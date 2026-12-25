@@ -12,7 +12,7 @@ export const getSetup = query(
   {
     name: "pipeline.setup",
     description:
-      "How the CRM is set: the stages in order (odds in percent, days before a deal is not moving), the reasons of loss, the currency, who may do what, the target of this quarter and of the next one, today's date and who asks.",
+      "How the CRM is set: the stages in order (odds in percent, days before a deal is not moving), the reasons of loss, the currency, who may do what, the target of this quarter and of the next one, whether answers to emails can come back in the CRM, today's date and who asks.",
     access: "read",
     input: z.object({}),
     output: z.object({
@@ -21,6 +21,7 @@ export const getSetup = query(
       stages: z.array(Stage),
       settings: CrmSettings,
       targets: z.array(Quarter),
+      receives: z.boolean(),
     }),
   },
   async (_input, ctx) => {
@@ -34,6 +35,7 @@ export const getSetup = query(
       me: { id: person.id, writes: person.has("write"), manager: person.has("manage") },
       stages: await board.stages(),
       settings: await board.settings(),
+      receives: await board.receives(),
       targets: [now, nextQuarter(now)].map((id) => ({ id, amount: targetOf(set, id) })),
     };
   },

@@ -9,7 +9,7 @@ export const writeEntry = action(
   {
     name: "records.write",
     description:
-      "Write in the activity of a deal, a company or a person: a note for the team (note), what was said in a call or a meeting with these people (call, meeting), or an email that is sent to them now (out, with a subject). answers names the email it answers; replyTo is where answers go when the settings name no address.",
+      "Write in the activity of a deal, a company or a person: a note for the team (note), what was said in a call or a meeting with these people (call, meeting), or an email that is sent to them now (out, with a subject). answers names the email it answers; the answers come back in the activity, unless the settings name another address; replyTo is where they go when the CRM cannot receive emails.",
     access: "write",
     input: z.object({
       on: Target,
@@ -44,13 +44,14 @@ export const writeEntry = action(
       if (missing) throw domainError("INVALID_INPUT", `${missing.name} has no email address yet.`);
       const { replyTo: shared, showName } = await ledger.pipeline.settings();
       title = subject || deal?.name || company.name;
+      const elsewhere = shared ?? ((await ledger.pipeline.receives()) ? undefined : replyTo);
       const mail = await email.send({
         to: addresses,
         subject: title,
         text,
         tag: "record",
         thread: deal?.id ?? company.id,
-        ...((shared ?? replyTo) ? { replyTo: (shared ?? replyTo)! } : {}),
+        ...(elsewhere ? { replyTo: elsewhere } : {}),
         ...(showName && person.name ? { fromName: person.name } : {}),
       });
       mailId = mail.id;

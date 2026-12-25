@@ -75,7 +75,10 @@ export const reader = service("reader", (ctx: Context): Reader => {
       return rows.map(({ company, ...entry }) => ({
         ...entry,
         company: { id: entry.companyId, name: company?.name ?? "" },
-        from: entry.kind === "in" ? (names.get(entry.personIds[0] ?? "") ?? "Someone") : null,
+        from:
+          entry.kind === "in"
+            ? (names.get(entry.personIds[0] ?? "") ?? entry.sender ?? "Someone")
+            : null,
       }));
     },
   };

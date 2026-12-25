@@ -25,7 +25,7 @@ test("an email leaves in the name of who writes, answers go where the settings s
   expect(record.company.lastAt).not.toBeNull();
 });
 
-test("without an address in the settings, answers go to who wrote", async () => {
+test("without an address in the settings, answers come back in the CRM", async () => {
   const { app, deal, person } = await withDeal();
   const input = {
     on: { kind: "deal" as const, id: deal.id },
@@ -38,7 +38,7 @@ test("without an address in the settings, answers go to who wrote", async () => 
   await app.run(saveSettings, { replyTo: "sales@moreau.example" });
   await app.run(writeEntry, input);
   expect(app.outbox.email.map((email) => email.content)).toMatchObject([
-    { reply_to: { email: "camille@moreau.example" } },
+    { reply_to: { email: expect.stringMatching(/^r-[a-z0-9]+\.forgeron\.crm@/) } },
     { reply_to: { email: "sales@moreau.example" } },
   ]);
 });
@@ -77,6 +77,8 @@ test("a note does not date the last exchange, an answer ends the wait", async ()
     authorId: null,
     title: "Route plan",
     body: "Can you confirm the price?",
+    sender: null,
+    unproven: false,
     waiting: true,
     before: null,
   });

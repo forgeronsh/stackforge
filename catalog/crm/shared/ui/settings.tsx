@@ -34,7 +34,11 @@ function Email() {
     <section className="fg-ap-sec">
       <Setting
         name="Where answers go"
-        help="An address your team reads. Empty: answers go to the person who wrote."
+        help={
+          setup.receives
+            ? "Leave empty to read them on the record, or give an address your team reads."
+            : "An address your team reads. Left empty, they go to the person who wrote."
+        }
       >
         <Input
           type="email"

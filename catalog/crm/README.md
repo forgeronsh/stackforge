@@ -5,8 +5,8 @@ what to do next.
 
 | Module | What it holds |
 | --- | --- |
-| `pipeline` | the stages of a deal (odds, days before a deal counts as not moving, won and lost), the settings (currency, reasons of loss, who may change deals, where answers to emails go) and the target of each quarter |
-| `records` | companies, people and deals, the next steps, the activity (notes, calls, meetings, emails sent from a record), the fields each Organization adds, the import and the export of companies, the trash; the Today page and the reports |
+| `pipeline` | the stages of a deal (odds, days before a deal counts as not moving, won and lost), the settings (currency, reasons of loss, who may change deals, where answers to emails go when it is not the CRM) and the target of each quarter |
+| `records` | companies, people and deals, the next steps, the activity (notes, calls, meetings, emails sent from a record and the answers to them, received at `sales`), the fields each Organization adds, the import and the export of companies, the trash; the Today page and the reports |
 | `lists` | lists of companies with steps of their own (renewals, a fair to prepare) and the saved views of the deals, the companies and the people |
 
 Profiles: Viewer (read), Member (read and write; the default), Manager (also the pipeline, the

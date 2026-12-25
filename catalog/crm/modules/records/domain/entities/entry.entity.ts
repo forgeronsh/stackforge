@@ -30,6 +30,10 @@ export const EntryFields = z.object({
   /** The names of the stages, as they were then. */
   fromStage: z.string().nullable(),
   toStage: z.string().nullable(),
+  /** Who wrote from outside, when the CRM does not know them. */
+  sender: z.string().max(300).nullable(),
+  /** Their mail server did not prove that this email is theirs. */
+  unproven: z.boolean(),
   /** Someone outside waits for an answer. */
   waiting: z.boolean(),
   mailId: z.string().nullable(),

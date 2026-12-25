@@ -9,7 +9,7 @@ const SettingsFields = z.object({
   currency: z.string().regex(/^[A-Z]{3}$/, "Write the currency in three letters, like EUR."),
   changeDeals: z.enum(["all", "owner"]),
   manage: z.enum(["all", "managers"]),
-  /** Where the answers to the emails of the CRM go. */
+  /** Where the answers to the emails of the CRM go, instead of the activity. */
   replyTo: z.email().nullable(),
   /** Whether an email shows the name of the member who writes it. */
   showName: z.boolean(),

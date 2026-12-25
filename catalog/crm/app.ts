@@ -32,6 +32,11 @@ export default app({
       level: "sensitive",
       why: "Send the emails that members write to a customer from a company, a person or a deal.",
     },
+    "email.receive": {
+      level: "sensitive",
+      why: "Show the answers of customers on the record they are about.",
+    },
+    "notifications.in-app": { level: "standard" },
     "directory.members.read": {
       level: "sensitive",
       why: "Show the names of colleagues, and choose who owns a deal or a company.",

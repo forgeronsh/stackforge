@@ -506,6 +506,9 @@
   line-height: 22px;
   text-wrap: pretty;
 }
+.c-ev p.c-late {
+  color: var(--bad);
+}
 .c-ev .fg-btn {
   margin-top: 6px;
 }

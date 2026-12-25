@@ -135,6 +135,8 @@ CREATE TABLE "activity" (
   "body" TEXT,
   "fromStage" TEXT,
   "toStage" TEXT,
+  "sender" TEXT,
+  "unproven" INTEGER NOT NULL,
   "waiting" INTEGER NOT NULL,
   "mailId" TEXT,
   "mailIssue" TEXT,

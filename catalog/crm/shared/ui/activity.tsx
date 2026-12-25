@@ -91,6 +91,9 @@ function Line({
         </header>
         {entry.title && talk ? <h4>{entry.title}</h4> : entry.title ? <p>{entry.title}</p> : null}
         {talk ? <p className="c-ev-body">{entry.body}</p> : null}
+        {entry.unproven ? (
+          <p className="c-late">This email may not come from the address it shows.</p>
+        ) : null}
         {entry.mailIssue ? <p className="c-late">{ISSUE[entry.mailIssue]}</p> : null}
         {entry.waiting && onReply && can.write ? (
           <Button size="sm" onClick={() => onReply(entry)}>

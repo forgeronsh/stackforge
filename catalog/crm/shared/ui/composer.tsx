@@ -39,7 +39,8 @@ export function Composer(props: {
     const title = reply.title ?? "";
     setMode("out");
     setSubject(/^re:/i.test(title) ? title : `Re: ${title}`);
-    if (reply.personIds[0]) setTo([reply.personIds[0]]);
+    // Someone the CRM does not know: whoever writes chooses, no one else gets it by mistake.
+    setTo(reply.personIds.slice(0, 1));
     box.current?.focus();
   }, [reply]);
 
@@ -47,7 +48,7 @@ export function Composer(props: {
   const names = chosen.map((p) => p.name).join(", ");
   const mail = mode === "out";
   const unreachable = mail ? chosen.filter((p) => !p.email) : [];
-  const answers = setup.settings.replyTo ?? email;
+  const elsewhere = setup.settings.replyTo ?? (setup.receives ? null : email);
   const ready =
     text.trim() !== "" &&
     !busy &&
@@ -75,9 +76,11 @@ export function Composer(props: {
     ? ""
     : unreachable.length
       ? `${unreachable[0]!.name} has no email address`
-      : answers
-        ? `Answers go to ${answers}`
-        : "Nobody would receive the answers: set an address in Settings, Email";
+      : elsewhere
+        ? `Answers go to ${elsewhere}`
+        : setup.receives
+          ? "Answers come back here"
+          : "Nobody would receive the answers: set an address in Settings, Email";
   return (
     <div className="fg-composer c-composer">
       <div className="c-comp-top">

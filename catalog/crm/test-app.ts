@@ -50,6 +50,7 @@ import { companies } from "./modules/records/data/tables/companies.table.ts";
 import { deals } from "./modules/records/data/tables/deals.table.ts";
 import { people } from "./modules/records/data/tables/people.table.ts";
 import { steps } from "./modules/records/data/tables/steps.table.ts";
+import { answerReceived } from "./modules/records/messages/answer-received.message.tsx";
 import { dealPolicy } from "./modules/records/policies/deal.policy.ts";
 import { recordPolicy } from "./modules/records/policies/record.policy.ts";
 import { findRecords } from "./modules/records/queries/find-records.query.ts";
@@ -65,6 +66,7 @@ import { matchCompanies } from "./modules/records/queries/match-companies.query.
 import { exportCompanies } from "./modules/records/routes/export-companies.route.ts";
 import { ledger } from "./modules/records/services/ledger.service.ts";
 import { reader } from "./modules/records/services/reader.service.ts";
+import { mailReceived } from "./modules/records/triggers/mail-received.trigger.ts";
 import { mailReturned } from "./modules/records/triggers/mail-returned.trigger.ts";
 
 const definitions = [
@@ -131,6 +133,8 @@ const definitions = [
   exportCompanies,
   ledger,
   reader,
+  answerReceived,
+  mailReceived,
   mailReturned,
 ];
 

@@ -33,7 +33,7 @@ export const PersonLine = ContactFields.extend({ custom: CustomValues, company: 
 
 export const StepLine = StepFields.extend({ company: Named, deal: Named.nullable() });
 
-export const EntryLine = EntryFields.omit({ before: true, mailId: true }).extend({
+export const EntryLine = EntryFields.omit({ before: true, mailId: true, sender: true }).extend({
   /** Who wrote from outside, when `kind` is `in`. */
   from: z.string().nullable(),
   company: Named,

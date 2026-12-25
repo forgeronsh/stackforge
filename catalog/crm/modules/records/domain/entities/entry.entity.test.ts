@@ -14,6 +14,8 @@ const entry: EntryRow = {
   body: "They want a phased start.",
   fromStage: null,
   toStage: null,
+  sender: null,
+  unproven: false,
   waiting: false,
   mailId: null,
   mailIssue: null,
