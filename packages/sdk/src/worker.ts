@@ -269,7 +269,13 @@ export function createWorker(options: WorkerOptions) {
             "Use GET for a query, POST for an action.",
           );
         }
-        return json(200, { ok: true, result: await app.run(definition, input, caller()) });
+        const key = request.headers.get("idempotency-key");
+        if (key === null)
+          return json(200, { ok: true, result: await app.run(definition, input, caller()) });
+        const { value, again } = await app.runOnce(definition, input, caller(), key);
+        const done = json(200, { ok: true, result: value });
+        if (again) done.headers.set("idempotent-replayed", "true");
+        return done;
       }
 
       if (url.pathname === callbackPaths["run.advance"] && request.method === "POST") {

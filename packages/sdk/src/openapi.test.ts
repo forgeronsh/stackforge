@@ -132,6 +132,14 @@ const answer = (body: any, name: string) =>
   body.paths[`/api/${name}`].post.responses["200"].content["application/json"].schema;
 
 describe("the description of an app's API", () => {
+  it("offers a key on actions, to call again without doing it twice", async () => {
+    const { body } = await read();
+    const keys = (name: string) =>
+      (body.paths[`/api/${name}`].post.parameters ?? []).map((p: { name: string }) => p.name);
+    expect(keys("notes.write")).toEqual(["Idempotency-Key"]);
+    expect(keys("notes.list")).toEqual([]);
+  });
+
   it("describes each call the API offers, as a POST", async () => {
     const { status, body } = await read();
     expect(status).toBe(200);

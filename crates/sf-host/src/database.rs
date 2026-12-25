@@ -432,10 +432,14 @@ impl Database {
         }
         self.within(room, |db| {
             let results = db.write(args, clock, started)?;
+            let mut answer = json!({ "results": results });
             if let Some(work) = work {
-                db.internally(|| Work(&db.conn).apply(work, now_of(clock), by))?;
+                let once = db.internally(|| Work(&db.conn).apply(work, now_of(clock), by))?;
+                if let (Some(once), Some(answer)) = (once, answer.as_object_mut()) {
+                    answer.insert("once".to_owned(), once);
+                }
             }
-            Ok(json!({ "results": results }))
+            Ok(answer)
         })
     }
 
