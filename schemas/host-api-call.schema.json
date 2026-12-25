@@ -13,6 +13,8 @@
             "database.batch",
             "database.search",
             "database.run",
+            "approval.list",
+            "approval.answer",
             "kv.get",
             "kv.put",
             "kv.delete",

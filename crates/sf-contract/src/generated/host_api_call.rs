@@ -177,6 +177,10 @@ pub enum HostCallOp {
     DatabaseSearch,
     #[serde(rename = "database.run")]
     DatabaseRun,
+    #[serde(rename = "approval.list")]
+    ApprovalList,
+    #[serde(rename = "approval.answer")]
+    ApprovalAnswer,
     #[serde(rename = "kv.get")]
     KvGet,
     #[serde(rename = "kv.put")]
@@ -330,6 +334,8 @@ impl ::std::fmt::Display for HostCallOp {
             Self::DatabaseBatch => f.write_str("database.batch"),
             Self::DatabaseSearch => f.write_str("database.search"),
             Self::DatabaseRun => f.write_str("database.run"),
+            Self::ApprovalList => f.write_str("approval.list"),
+            Self::ApprovalAnswer => f.write_str("approval.answer"),
             Self::KvGet => f.write_str("kv.get"),
             Self::KvPut => f.write_str("kv.put"),
             Self::KvDelete => f.write_str("kv.delete"),
@@ -407,6 +413,8 @@ impl ::std::str::FromStr for HostCallOp {
             "database.batch" => Ok(Self::DatabaseBatch),
             "database.search" => Ok(Self::DatabaseSearch),
             "database.run" => Ok(Self::DatabaseRun),
+            "approval.list" => Ok(Self::ApprovalList),
+            "approval.answer" => Ok(Self::ApprovalAnswer),
             "kv.get" => Ok(Self::KvGet),
             "kv.put" => Ok(Self::KvPut),
             "kv.delete" => Ok(Self::KvDelete),

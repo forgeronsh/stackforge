@@ -20,6 +20,7 @@ import type {
   Mail,
   SentMail,
   MailAddress,
+  PendingApproval,
   Person,
   RunState,
 } from "../context.ts";
@@ -58,7 +59,7 @@ import { forget, opening } from "./history.ts";
 import { giveInside } from "./inside.ts";
 import { NIGHTLY_JOB, purge } from "./trash.ts";
 import type { LogEntry, RunRecorder, RunSink } from "./telemetry.ts";
-import { Course, isFinal } from "./workflow.ts";
+import { Course, answerOf, isFinal } from "./workflow.ts";
 
 /*
  * The one place where definitions run: the app's server (createWorker) and testApp both go
@@ -1064,6 +1065,35 @@ export class Engine {
           return scope.writes.cancel(schedule.name, by) || waited;
         },
       }),
+      approvals: () => ({
+        list: async () => {
+          const { approvals } = await scope.session.call<OpResult<"approval.list">>(
+            "approval.list",
+            MAIN,
+            {},
+          );
+          return approvals.map(({ name, asked_at, until, answers, ...asked }): PendingApproval => ({
+            ...asked,
+            workflow: name,
+            askedAt: new Date(asked_at),
+            until: until === null ? null : new Date(until),
+            answers: answers.map(answerOf),
+          }));
+        },
+        answer: async (
+          { run, step }: { run: string; step: string },
+          { approved, comment }: { approved: boolean; comment?: string },
+        ) => {
+          if (scope.writes.mode === "forbid")
+            throw new StackforgeError("FORBIDDEN", "A query reads only: answer from an action.");
+          return scope.session.call("approval.answer", MAIN, {
+            run,
+            step,
+            approved,
+            ...(comment === undefined ? {} : { comment }),
+          });
+        },
+      }),
       workflows: () => ({
         start: async (
           { name }: { name: string },
@@ -1179,7 +1209,7 @@ export class Engine {
       const service = registry.services.get(name);
       // These came after the first apps: a table or a service of that name keeps it.
       const own =
-        (name === "telemetry" || name === "workflows") &&
+        ["telemetry", "workflows", "approvals"].includes(name) &&
         (table !== undefined || service !== undefined);
       if (Object.hasOwn(builtins, name) && !own) value = builtins[name]!();
       else if (table !== undefined) {

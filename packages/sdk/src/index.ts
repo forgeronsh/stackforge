@@ -53,6 +53,8 @@ export type {
   ListOptions,
   NewRow,
   Loaded,
+  ApprovalAnswer,
+  Approvals,
   AppTelemetry,
   Logger,
   LogLevel,
@@ -63,6 +65,7 @@ export type {
   SentMailStatus,
   Notify,
   OrderBy,
+  PendingApproval,
   Person,
   RowPage,
   RelatedOptions,
@@ -157,6 +160,9 @@ export {
 export type { ExporterOptions, ImportedRow, ImporterOptions } from "./transfers.ts";
 export {
   workflow,
+  type Approved,
+  type ApprovalOptions,
+  type Approver,
   type Duration,
   type Saved,
   type Step,
