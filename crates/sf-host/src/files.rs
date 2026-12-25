@@ -2,6 +2,8 @@
 //! and the accepted media types. The same rules as host-core's `files.ts`, so that the Local
 //! Runtime refuses what Forgeron Cloud refuses.
 
+use std::sync::Arc;
+
 use sf_core::host::{ErrorKind, HostError};
 
 /// The size and the types of files the app accepts.
@@ -164,7 +166,8 @@ pub struct FileGrant {
 /// Runtime's front checks the token and serves the file; the app never sees the bytes.
 #[derive(Clone)]
 pub struct FileUrls {
-    origin: String,
+    /// Asked at each address: an app may move to a domain of its own while it runs.
+    origin: Arc<dyn Fn() -> String + Send + Sync>,
     key: Vec<u8>,
 }
 
@@ -174,7 +177,7 @@ pub const FILE_URL_PATH: &str = "/_sf/files/";
 impl std::fmt::Debug for FileUrls {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("FileUrls")
-            .field("origin", &self.origin)
+            .field("origin", &(self.origin)())
             .finish_non_exhaustive()
     }
 }
@@ -183,20 +186,21 @@ impl FileUrls {
     /// Addresses on `origin` (`http://tasks.localhost:3000`), signed with `key`.
     #[must_use]
     pub fn new(origin: impl Into<String>, key: Vec<u8>) -> Self {
+        let origin = origin.into();
         Self {
-            origin: origin.into(),
+            origin: Arc::new(move || origin.clone()),
             key,
         }
     }
 
-    /// Addresses on `origin`, signed with a key made now and known to this host alone.
+    /// Addresses on what `origin` says, signed with a key made now and known to this host alone.
     ///
     /// # Errors
     /// When the system has no randomness.
-    pub fn random(origin: impl Into<String>) -> Result<Self, getrandom::Error> {
+    pub fn random(origin: Arc<dyn Fn() -> String + Send + Sync>) -> Result<Self, getrandom::Error> {
         let mut key = vec![0_u8; 32];
         getrandom::fill(&mut key)?;
-        Ok(Self::new(origin, key))
+        Ok(Self { origin, key })
     }
 
     fn mac(&self, body: &str) -> Option<Vec<u8>> {
@@ -213,7 +217,7 @@ impl FileUrls {
         let engine = base64::engine::general_purpose::URL_SAFE_NO_PAD;
         let body = engine.encode(serde_json::to_vec(grant).ok()?);
         let mac = engine.encode(self.mac(&body)?);
-        Some(format!("{}{FILE_URL_PATH}{body}.{mac}", self.origin))
+        Some(format!("{}{FILE_URL_PATH}{body}.{mac}", (self.origin)()))
     }
 
     /// The grant of a token this host signed, if it has not expired at `now` (epoch seconds).

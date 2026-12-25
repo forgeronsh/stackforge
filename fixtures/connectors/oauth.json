@@ -1,0 +1,74 @@
+{
+  "ask": {
+    "scopes": ["https://www.googleapis.com/auth/calendar.events", "email"],
+    "redirect": "https://moreau.forgeron.run/_sf/connect/callback",
+    "state": "st-1",
+    "challenge": "ch-1"
+  },
+  "services": [
+    {
+      "provider": "google",
+      "client": { "client_id": "g-id", "client_secret": "g+secret" },
+      "authorize": "https://accounts.google.com/o/oauth2/v2/auth?response_type=code&client_id=g-id&redirect_uri=https%3A%2F%2Fmoreau.forgeron.run%2F_sf%2Fconnect%2Fcallback&scope=openid+email+https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcalendar.events&state=st-1&code_challenge=ch-1&code_challenge_method=S256&access_type=offline&prompt=consent",
+      "code": "grant_type=authorization_code&code=c%2F1&redirect_uri=https%3A%2F%2Fmoreau.forgeron.run%2F_sf%2Fconnect%2Fcallback&code_verifier=v-1&client_id=g-id&client_secret=g%2Bsecret",
+      "renewal": "grant_type=refresh_token&refresh_token=r-1&client_id=g-id&client_secret=g%2Bsecret",
+      "token": "https://oauth2.googleapis.com/token",
+      "authorization": null
+    },
+    {
+      "provider": "microsoft",
+      "client": { "client_id": "m-id", "client_secret": "m", "tenant": "moreau.fr" },
+      "authorize": "https://login.microsoftonline.com/moreau.fr/oauth2/v2.0/authorize?response_type=code&client_id=m-id&redirect_uri=https%3A%2F%2Fmoreau.forgeron.run%2F_sf%2Fconnect%2Fcallback&scope=openid+email+profile+offline_access+https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcalendar.events&state=st-1&code_challenge=ch-1&code_challenge_method=S256&prompt=select_account",
+      "code": "grant_type=authorization_code&code=c%2F1&redirect_uri=https%3A%2F%2Fmoreau.forgeron.run%2F_sf%2Fconnect%2Fcallback&code_verifier=v-1&client_id=m-id&client_secret=m",
+      "renewal": "grant_type=refresh_token&refresh_token=r-1&client_id=m-id&client_secret=m",
+      "token": "https://login.microsoftonline.com/moreau.fr/oauth2/v2.0/token",
+      "authorization": null
+    },
+    {
+      "connection": {
+        "url": "https://api.example.com",
+        "auth": {
+          "kind": "oauth2",
+          "authorize_url": "https://id.example.com/authorize?audience=api",
+          "token_url": "https://id.example.com/token",
+          "client_id": "o:id",
+          "client_secret": "o secret",
+          "client_auth": "basic"
+        }
+      },
+      "authorize": "https://id.example.com/authorize?audience=api&response_type=code&client_id=o%3Aid&redirect_uri=https%3A%2F%2Fmoreau.forgeron.run%2F_sf%2Fconnect%2Fcallback&scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcalendar.events+email&state=st-1&code_challenge=ch-1&code_challenge_method=S256",
+      "code": "grant_type=authorization_code&code=c%2F1&redirect_uri=https%3A%2F%2Fmoreau.forgeron.run%2F_sf%2Fconnect%2Fcallback&code_verifier=v-1",
+      "renewal": "grant_type=refresh_token&refresh_token=r-1",
+      "token": "https://id.example.com/token",
+      "authorization": "Basic byUzQWlkOm8rc2VjcmV0"
+    }
+  ],
+  "answers": [
+    {
+      "status": 200,
+      "body": "{\"access_token\":\"a\",\"token_type\":\"Bearer\",\"expires_in\":3600,\"refresh_token\":\"r\",\"scope\":\"x y\",\"id_token\":\"i\"}",
+      "tokens": { "access": "a", "refresh": "r", "expires": 3601000, "scopes": ["x", "y"], "identity": "i" }
+    },
+    {
+      "status": 200,
+      "body": "{\"access_token\":\"a\",\"scope\":\"repo,gist\"}",
+      "tokens": { "access": "a", "refresh": null, "expires": null, "scopes": ["repo", "gist"], "identity": null }
+    },
+    { "status": 400, "body": "{\"error\":\"invalid_grant\"}", "over": true, "code": "invalid_grant" },
+    { "status": 401, "body": "{\"error\":\"invalid_client\"}", "over": false, "code": "invalid_client" },
+    { "status": 200, "body": "{\"error\":\"bad_verification_code\"}", "over": false, "code": "bad_verification_code" },
+    { "status": 503, "body": "<html>", "over": false, "code": "http_503" },
+    { "status": 200, "body": "{\"access_token\":\"a\",\"token_type\":\"mac\"}", "over": false, "code": "http_200" },
+    { "status": 200, "body": "{\"access_token\":\"a\\r\\nX: 1\"}", "over": false, "code": "http_200" }
+  ],
+  "missing": [
+    { "asked": ["https://graph.microsoft.com/Mail.Read"], "given": ["mail.read", "User.Read"], "missing": [] },
+    { "asked": ["Mail.Read", "Mail.Send"], "given": ["Mail.Read"], "missing": ["Mail.Send"] },
+    { "asked": ["Mail.Send"], "given": null, "missing": [] }
+  ],
+  "labels": [
+    { "identity": "h.eyJlbWFpbCI6Im1hcmllQG1vcmVhdS5mciJ9.s", "label": "marie@moreau.fr" },
+    { "identity": "h.eyJwcmVmZXJyZWRfdXNlcm5hbWUiOiJwYXVsQG1vcmVhdS5mciJ9.s", "label": "paul@moreau.fr" },
+    { "identity": "nothing", "label": null }
+  ]
+}

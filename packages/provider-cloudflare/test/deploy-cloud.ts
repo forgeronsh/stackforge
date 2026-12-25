@@ -24,7 +24,11 @@ const [handle = "lea", org = "moreau"] = process.argv.slice(2);
 const stackforge = process.env.STACKFORGE_BIN;
 if (stackforge === undefined) throw new Error("Set STACKFORGE_BIN, the CLI the builder runs.");
 const builders = await localBuilders(stackforge);
-const worker = await deployCloud(org, { SF_OPERATOR_TOKEN: OPERATOR }, builders.address);
+const worker = await deployCloud(
+  org,
+  { SF_OPERATOR_TOKEN: OPERATOR, SF_DOMAIN: "forgeron.test", SF_DOMAINS_ZONE: "zone" },
+  builders.address,
+);
 
 const at = (url: string, init: RequestInit & { cookie?: string } = {}) =>
   worker.fetch("/", {

@@ -11,14 +11,14 @@ export const listTeams = query(
     input: z.object({ mine: z.boolean().default(false), archived: z.boolean().default(false) }),
     output: z.array(Team),
   },
-  async ({ mine, archived }, { teams, person }) => {
+  async ({ mine, archived }, { teams, caller }) => {
     const all: TeamRow[] = await teams.list({ orderBy: { name: "a-z" } });
     return all.filter(
       (team) =>
         (archived || team.archivedAt === null) &&
         (mine
-          ? team.memberIds.includes(person.id)
-          : !team.private || team.memberIds.includes(person.id) || person.has("admin")),
+          ? team.memberIds.includes(caller.id)
+          : !team.private || team.memberIds.includes(caller.id) || caller.has("admin")),
     );
   },
 );

@@ -1,0 +1,1453 @@
+{
+  "suite": "host-api/1",
+  "group": "connectors",
+  "title": "Connectors: the host holds the address and the proof, a call never leaves the address",
+  "header": {
+    "now": "2026-12-25T09:00:00Z",
+    "app": {
+      "id": "moreau.crm",
+      "version": "1.4.0"
+    },
+    "resources": [
+      {
+        "kind": "connector",
+        "name": "erp"
+      },
+      {
+        "kind": "connector",
+        "name": "shop"
+      },
+      {
+        "kind": "connector",
+        "name": "legacy"
+      },
+      {
+        "kind": "connector",
+        "name": "open"
+      },
+      {
+        "kind": "connector",
+        "name": "inside"
+      },
+      {
+        "kind": "connector",
+        "name": "plain"
+      },
+      {
+        "kind": "connector",
+        "name": "later"
+      },
+      {
+        "kind": "connector",
+        "name": "mail",
+        "scope": "person"
+      },
+      {
+        "kind": "connector",
+        "name": "drive"
+      },
+      {
+        "kind": "connector",
+        "name": "sales"
+      },
+      {
+        "kind": "connector",
+        "name": "stock",
+        "write": true
+      },
+      {
+        "kind": "connector",
+        "name": "near"
+      }
+    ],
+    "grants": ["connectors.use"],
+    "connections": {
+      "erp": {
+        "url": "https://erp.example.com/api/",
+        "auth": {
+          "kind": "bearer",
+          "token": "t-123"
+        }
+      },
+      "shop": {
+        "url": "https://shop.example.com:8443",
+        "auth": {
+          "kind": "header",
+          "name": "X-Api-Key",
+          "value": "k-9"
+        }
+      },
+      "legacy": {
+        "url": "https://legacy.example.com",
+        "auth": {
+          "kind": "basic",
+          "username": "me",
+          "password": "pw"
+        }
+      },
+      "open": {
+        "url": "https://open.example.com",
+        "auth": {
+          "kind": "none"
+        }
+      },
+      "inside": {
+        "url": "https://10.0.0.8",
+        "auth": {
+          "kind": "none"
+        }
+      },
+      "plain": {
+        "url": "http://erp.example.com",
+        "auth": {
+          "kind": "none"
+        }
+      },
+      "drive": {
+        "url": "https://www.googleapis.com",
+        "auth": {
+          "kind": "bearer",
+          "token": "g-app"
+        },
+        "account": {
+          "label": "office@moreau.fr",
+          "hosts": ["*.googleapis.com"]
+        }
+      },
+      "sales": {
+        "url": "postgres://db.example.com/sales",
+        "auth": {
+          "kind": "basic",
+          "username": "app",
+          "password": "p-7"
+        }
+      },
+      "stock": {
+        "url": "mysql://db.example.com:3307/my%20stock",
+        "auth": {
+          "kind": "basic",
+          "username": "app",
+          "password": "p-8"
+        }
+      },
+      "near": {
+        "url": "postgres://10.0.0.8/sales",
+        "auth": {
+          "kind": "basic",
+          "username": "app",
+          "password": "p-9"
+        }
+      }
+    },
+    "outside": {
+      "https://erp.example.com/api/orders?open=1": {
+        "echo": true
+      },
+      "https://shop.example.com:8443/items": {
+        "echo": true
+      },
+      "https://legacy.example.com/a": {
+        "echo": true
+      },
+      "https://open.example.com/a": {
+        "echo": true
+      },
+      "https://erp.example.com/api/moved": {
+        "status": 302,
+        "headers": [
+          {
+            "name": "location",
+            "value": "https://elsewhere.example.org/"
+          }
+        ]
+      },
+      "https://gmail.googleapis.com/gmail/v1/users/me/messages": {
+        "echo": true
+      },
+      "https://www.googleapis.com/drive/v3/files": {
+        "echo": true
+      }
+    },
+    "people": {
+      "usr_marie": {
+        "email": "marie@moreau.fr",
+        "name": "Marie Moreau"
+      },
+      "usr_paul": {
+        "email": "paul@moreau.fr",
+        "name": "Paul"
+      }
+    },
+    "tickets": {
+      "tkt_marie": {
+        "kind": "user",
+        "id": "usr_marie"
+      },
+      "tkt_paul": {
+        "kind": "user",
+        "id": "usr_paul"
+      },
+      "tkt_job": {
+        "kind": "job",
+        "id": "nightly"
+      }
+    },
+    "integrity": "official",
+    "person_connections": {
+      "usr_marie": {
+        "mail": {
+          "url": "https://www.googleapis.com",
+          "auth": {
+            "kind": "bearer",
+            "token": "g-marie"
+          },
+          "account": {
+            "label": "marie@moreau.fr",
+            "hosts": ["*.googleapis.com"]
+          }
+        }
+      }
+    }
+  },
+  "guarantees": [
+    {
+      "id": "HA-CONNECT-01",
+      "title": "The host adds the address and the proof; the app gives a path",
+      "steps": [
+        {
+          "call": {
+            "op": "connector.fetch",
+            "resource": "erp",
+            "args": {
+              "path": "/orders?open=1",
+              "method": "POST",
+              "body": "cGluZw==",
+              "headers": [
+                {
+                  "name": "Accept",
+                  "value": "application/json"
+                }
+              ]
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "status": 200,
+              "body": "eyJib2R5IjoiY0dsdVp3PT0iLCJoZWFkZXJzIjpbeyJuYW1lIjoiYWNjZXB0IiwidmFsdWUiOiJhcHBsaWNhdGlvbi9qc29uIn0seyJuYW1lIjoiYXV0aG9yaXphdGlvbiIsInZhbHVlIjoiQmVhcmVyIHQtMTIzIn1dLCJtZXRob2QiOiJQT1NUIiwidXJsIjoiaHR0cHM6Ly9lcnAuZXhhbXBsZS5jb20vYXBpL29yZGVycz9vcGVuPTEifQ=="
+            }
+          },
+          "audit": [
+            {
+              "op": "connector.fetch",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": null,
+              "actor_id": "usr_marie"
+            }
+          ]
+        },
+        {
+          "call": {
+            "op": "connector.fetch",
+            "resource": "erp",
+            "args": {
+              "path": "https://erp.example.com/api/orders?open=1"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "status": 200,
+              "body": "eyJib2R5IjoiIiwiaGVhZGVycyI6W3sibmFtZSI6ImF1dGhvcml6YXRpb24iLCJ2YWx1ZSI6IkJlYXJlciB0LTEyMyJ9XSwibWV0aG9kIjoiR0VUIiwidXJsIjoiaHR0cHM6Ly9lcnAuZXhhbXBsZS5jb20vYXBpL29yZGVycz9vcGVuPTEifQ=="
+            }
+          },
+          "audit": [
+            {
+              "op": "connector.fetch",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        },
+        {
+          "call": {
+            "op": "connector.fetch",
+            "resource": "shop",
+            "args": {
+              "path": "/items"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "status": 200,
+              "body": "eyJib2R5IjoiIiwiaGVhZGVycyI6W3sibmFtZSI6IngtYXBpLWtleSIsInZhbHVlIjoiay05In1dLCJtZXRob2QiOiJHRVQiLCJ1cmwiOiJodHRwczovL3Nob3AuZXhhbXBsZS5jb206ODQ0My9pdGVtcyJ9"
+            }
+          },
+          "audit": [
+            {
+              "op": "connector.fetch",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        },
+        {
+          "call": {
+            "op": "connector.fetch",
+            "resource": "legacy",
+            "args": {
+              "path": "/a"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "status": 200,
+              "body": "eyJib2R5IjoiIiwiaGVhZGVycyI6W3sibmFtZSI6ImF1dGhvcml6YXRpb24iLCJ2YWx1ZSI6IkJhc2ljIGJXVTZjSGM9In1dLCJtZXRob2QiOiJHRVQiLCJ1cmwiOiJodHRwczovL2xlZ2FjeS5leGFtcGxlLmNvbS9hIn0="
+            }
+          },
+          "audit": [
+            {
+              "op": "connector.fetch",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        },
+        {
+          "call": {
+            "op": "connector.fetch",
+            "resource": "open",
+            "args": {
+              "path": "/a",
+              "headers": [
+                {
+                  "name": "X-Mine",
+                  "value": "1"
+                }
+              ]
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "status": 200,
+              "body": "eyJib2R5IjoiIiwiaGVhZGVycyI6W3sibmFtZSI6IngtbWluZSIsInZhbHVlIjoiMSJ9XSwibWV0aG9kIjoiR0VUIiwidXJsIjoiaHR0cHM6Ly9vcGVuLmV4YW1wbGUuY29tL2EifQ=="
+            }
+          },
+          "audit": [
+            {
+              "op": "connector.fetch",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-CONNECT-02",
+      "title": "The app cannot write the proof itself",
+      "steps": [
+        {
+          "call": {
+            "op": "connector.fetch",
+            "resource": "erp",
+            "args": {
+              "path": "/orders?open=1",
+              "headers": [
+                {
+                  "name": "AUTHORIZATION",
+                  "value": "Bearer mine"
+                },
+                {
+                  "name": "Host",
+                  "value": "evil.example.org"
+                }
+              ]
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "status": 200,
+              "body": "eyJib2R5IjoiIiwiaGVhZGVycyI6W3sibmFtZSI6ImF1dGhvcml6YXRpb24iLCJ2YWx1ZSI6IkJlYXJlciB0LTEyMyJ9XSwibWV0aG9kIjoiR0VUIiwidXJsIjoiaHR0cHM6Ly9lcnAuZXhhbXBsZS5jb20vYXBpL29yZGVycz9vcGVuPTEifQ=="
+            }
+          },
+          "audit": [
+            {
+              "op": "connector.fetch",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-CONNECT-03",
+      "title": "A path never leaves the connector's address",
+      "steps": [
+        {
+          "call": {
+            "op": "connector.fetch",
+            "resource": "erp",
+            "args": {
+              "path": "/../admin"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "permission_denied",
+              "code": "SF4005",
+              "retryable": false,
+              "permission": "connectors.use"
+            }
+          },
+          "audit": [
+            {
+              "op": "connector.fetch",
+              "decision": "deny",
+              "reason": "permission_denied",
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        },
+        {
+          "call": {
+            "op": "connector.fetch",
+            "resource": "erp",
+            "args": {
+              "path": "/%2e%2e/admin"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "permission_denied",
+              "code": "SF4005",
+              "retryable": false,
+              "permission": "connectors.use"
+            }
+          },
+          "audit": [
+            {
+              "op": "connector.fetch",
+              "decision": "deny",
+              "reason": "permission_denied",
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        },
+        {
+          "call": {
+            "op": "connector.fetch",
+            "resource": "erp",
+            "args": {
+              "path": "/..%2Fadmin"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "permission_denied",
+              "code": "SF4005",
+              "retryable": false,
+              "permission": "connectors.use"
+            }
+          },
+          "audit": [
+            {
+              "op": "connector.fetch",
+              "decision": "deny",
+              "reason": "permission_denied",
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        },
+        {
+          "call": {
+            "op": "connector.fetch",
+            "resource": "erp",
+            "args": {
+              "path": "https://evil.example.org/api/orders"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "permission_denied",
+              "code": "SF4005",
+              "retryable": false,
+              "permission": "connectors.use"
+            }
+          },
+          "audit": [
+            {
+              "op": "connector.fetch",
+              "decision": "deny",
+              "reason": "permission_denied",
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        },
+        {
+          "call": {
+            "op": "connector.fetch",
+            "resource": "erp",
+            "args": {
+              "path": "http://erp.example.com/api/orders"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "permission_denied",
+              "code": "SF4005",
+              "retryable": false,
+              "permission": "connectors.use"
+            }
+          },
+          "audit": [
+            {
+              "op": "connector.fetch",
+              "decision": "deny",
+              "reason": "permission_denied",
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        },
+        {
+          "call": {
+            "op": "connector.fetch",
+            "resource": "erp",
+            "args": {
+              "path": "https://erp.example.com/apis"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "permission_denied",
+              "code": "SF4005",
+              "retryable": false,
+              "permission": "connectors.use"
+            }
+          },
+          "audit": [
+            {
+              "op": "connector.fetch",
+              "decision": "deny",
+              "reason": "permission_denied",
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-CONNECT-04",
+      "title": "A path is a path or a whole address",
+      "steps": [
+        {
+          "call": {
+            "op": "connector.fetch",
+            "resource": "erp",
+            "args": {
+              "path": "orders"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call",
+              "code": "SF4001",
+              "retryable": false
+            }
+          },
+          "audit": []
+        },
+        {
+          "call": {
+            "op": "connector.fetch",
+            "resource": "erp",
+            "args": {
+              "path": "@evil.example.org/x"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call",
+              "code": "SF4001",
+              "retryable": false
+            }
+          },
+          "audit": []
+        },
+        {
+          "call": {
+            "op": "connector.fetch",
+            "resource": "erp",
+            "args": {
+              "path": ""
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call",
+              "code": "SF4001",
+              "retryable": false
+            }
+          },
+          "audit": []
+        }
+      ]
+    },
+    {
+      "id": "HA-CONNECT-05",
+      "title": "An address inside the network is refused, even given by an admin",
+      "steps": [
+        {
+          "call": {
+            "op": "connector.fetch",
+            "resource": "inside",
+            "args": {
+              "path": "/"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "permission_denied",
+              "code": "SF4005",
+              "retryable": false,
+              "permission": "connectors.use"
+            }
+          },
+          "audit": [
+            {
+              "op": "connector.fetch",
+              "decision": "deny",
+              "reason": "permission_denied",
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        },
+        {
+          "call": {
+            "op": "connector.fetch",
+            "resource": "plain",
+            "args": {
+              "path": "/"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "permission_denied",
+              "code": "SF4005",
+              "retryable": false,
+              "permission": "connectors.use"
+            }
+          },
+          "audit": [
+            {
+              "op": "connector.fetch",
+              "decision": "deny",
+              "reason": "permission_denied",
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-CONNECT-06",
+      "title": "A connector nobody connected says so",
+      "steps": [
+        {
+          "call": {
+            "op": "connector.fetch",
+            "resource": "later",
+            "args": {
+              "path": "/"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "not_connected",
+              "code": "SF4022",
+              "retryable": false
+            }
+          },
+          "audit": []
+        },
+        {
+          "call": {
+            "op": "connector.status",
+            "resource": "later",
+            "args": {}
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "connected": false,
+              "account": null,
+              "connect": null
+            }
+          },
+          "audit": []
+        },
+        {
+          "call": {
+            "op": "connector.status",
+            "resource": "erp",
+            "args": {}
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "connected": true,
+              "account": null,
+              "connect": null
+            }
+          },
+          "audit": []
+        }
+      ]
+    },
+    {
+      "id": "HA-CONNECT-07",
+      "title": "A connector the manifest does not name is refused",
+      "steps": [
+        {
+          "call": {
+            "op": "connector.fetch",
+            "resource": "other",
+            "args": {
+              "path": "/"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "resource_not_declared",
+              "code": "SF4004",
+              "retryable": false,
+              "permission": "connector:other"
+            }
+          },
+          "audit": [
+            {
+              "op": "connector.fetch",
+              "decision": "deny",
+              "reason": "resource_not_declared",
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-CONNECT-08",
+      "title": "A redirect comes back as it is, without a second call",
+      "steps": [
+        {
+          "call": {
+            "op": "connector.fetch",
+            "resource": "erp",
+            "args": {
+              "path": "/moved"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "status": 302,
+              "headers": [
+                {
+                  "name": "location",
+                  "value": "https://elsewhere.example.org/"
+                }
+              ],
+              "body": ""
+            }
+          },
+          "audit": [
+            {
+              "op": "connector.fetch",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-CONNECT-09",
+      "title": "Without the permission, nothing leaves",
+      "header": {
+        "grants": []
+      },
+      "steps": [
+        {
+          "call": {
+            "op": "connector.fetch",
+            "resource": "erp",
+            "args": {
+              "path": "/orders?open=1"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "permission_denied",
+              "code": "SF4005",
+              "retryable": false,
+              "permission": "connectors.use"
+            }
+          },
+          "audit": [
+            {
+              "op": "connector.fetch",
+              "decision": "deny",
+              "reason": "permission_denied",
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        },
+        {
+          "call": {
+            "op": "connector.status",
+            "resource": "erp",
+            "args": {}
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "permission_denied",
+              "code": "SF4005",
+              "retryable": false,
+              "permission": "connectors.use"
+            }
+          },
+          "audit": [
+            {
+              "op": "connector.status",
+              "decision": "deny",
+              "reason": "permission_denied",
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-CONNECT-10",
+      "title": "A modified installation calls nothing",
+      "header": {
+        "integrity": "modified"
+      },
+      "steps": [
+        {
+          "call": {
+            "op": "connector.fetch",
+            "resource": "erp",
+            "args": {
+              "path": "/orders?open=1"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "integrity_degraded",
+              "code": "SF4016",
+              "retryable": false
+            }
+          },
+          "audit": [
+            {
+              "op": "connector.fetch",
+              "decision": "deny",
+              "reason": "integrity_degraded",
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-CONNECT-11",
+      "title": "A call counts with the calls outside",
+      "header": {
+        "quotas": {
+          "http_calls": 1
+        }
+      },
+      "steps": [
+        {
+          "call": {
+            "op": "connector.fetch",
+            "resource": "erp",
+            "args": {
+              "path": "/orders?open=1"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "status": 200,
+              "body": "eyJib2R5IjoiIiwiaGVhZGVycyI6W3sibmFtZSI6ImF1dGhvcml6YXRpb24iLCJ2YWx1ZSI6IkJlYXJlciB0LTEyMyJ9XSwibWV0aG9kIjoiR0VUIiwidXJsIjoiaHR0cHM6Ly9lcnAuZXhhbXBsZS5jb20vYXBpL29yZGVycz9vcGVuPTEifQ=="
+            }
+          },
+          "audit": [
+            {
+              "op": "connector.fetch",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        },
+        {
+          "call": {
+            "op": "connector.fetch",
+            "resource": "erp",
+            "args": {
+              "path": "/orders?open=1"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "rate_limited",
+              "code": "SF4013",
+              "retryable": true
+            }
+          },
+          "audit": []
+        }
+      ]
+    },
+    {
+      "id": "HA-CONNECT-12",
+      "title": "A connector of each person's own calls with the account of the ticket's person",
+      "steps": [
+        {
+          "call": {
+            "op": "connector.fetch",
+            "resource": "mail",
+            "args": {
+              "path": "https://gmail.googleapis.com/gmail/v1/users/me/messages"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "status": 200,
+              "body": "eyJib2R5IjoiIiwiaGVhZGVycyI6W3sibmFtZSI6ImF1dGhvcml6YXRpb24iLCJ2YWx1ZSI6IkJlYXJlciBnLW1hcmllIn1dLCJtZXRob2QiOiJHRVQiLCJ1cmwiOiJodHRwczovL2dtYWlsLmdvb2dsZWFwaXMuY29tL2dtYWlsL3YxL3VzZXJzL21lL21lc3NhZ2VzIn0="
+            }
+          },
+          "audit": [
+            {
+              "op": "connector.fetch",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": null,
+              "actor_id": "usr_marie"
+            }
+          ]
+        },
+        {
+          "call": {
+            "op": "connector.status",
+            "resource": "mail",
+            "args": {},
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "connected": true,
+              "account": "marie@moreau.fr",
+              "connect": "/_sf/connect/mail"
+            }
+          },
+          "audit": []
+        },
+        {
+          "call": {
+            "op": "connector.fetch",
+            "resource": "mail",
+            "args": {
+              "path": "https://gmail.googleapis.com/gmail/v1/users/me/messages"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_paul"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "not_connected",
+              "code": "SF4022",
+              "retryable": false
+            }
+          },
+          "audit": []
+        },
+        {
+          "call": {
+            "op": "connector.status",
+            "resource": "mail",
+            "args": {},
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_paul"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "connected": false,
+              "account": null,
+              "connect": "/_sf/connect/mail"
+            }
+          },
+          "audit": []
+        }
+      ]
+    },
+    {
+      "id": "HA-CONNECT-13",
+      "title": "Without a person, it has no account to call with",
+      "steps": [
+        {
+          "call": {
+            "op": "connector.fetch",
+            "resource": "mail",
+            "args": {
+              "path": "https://gmail.googleapis.com/gmail/v1/users/me/messages"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "person_unknown",
+              "code": "SF4018",
+              "retryable": false
+            }
+          },
+          "audit": [
+            {
+              "op": "connector.fetch",
+              "decision": "deny",
+              "reason": "person_unknown",
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        },
+        {
+          "call": {
+            "op": "connector.fetch",
+            "resource": "mail",
+            "args": {
+              "path": "https://gmail.googleapis.com/gmail/v1/users/me/messages"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_job"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "person_unknown",
+              "code": "SF4018",
+              "retryable": false
+            }
+          },
+          "audit": [
+            {
+              "op": "connector.fetch",
+              "decision": "deny",
+              "reason": "person_unknown",
+              "data_domain": null,
+              "actor_id": "nightly"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-CONNECT-14",
+      "title": "An account opens the hosts of its service, and no other",
+      "steps": [
+        {
+          "call": {
+            "op": "connector.fetch",
+            "resource": "drive",
+            "args": {
+              "path": "/drive/v3/files"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "status": 200,
+              "body": "eyJib2R5IjoiIiwiaGVhZGVycyI6W3sibmFtZSI6ImF1dGhvcml6YXRpb24iLCJ2YWx1ZSI6IkJlYXJlciBnLWFwcCJ9XSwibWV0aG9kIjoiR0VUIiwidXJsIjoiaHR0cHM6Ly93d3cuZ29vZ2xlYXBpcy5jb20vZHJpdmUvdjMvZmlsZXMifQ=="
+            }
+          },
+          "audit": [
+            {
+              "op": "connector.fetch",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        },
+        {
+          "call": {
+            "op": "connector.fetch",
+            "resource": "drive",
+            "args": {
+              "path": "https://gmail.googleapis.com/gmail/v1/users/me/messages"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "status": 200,
+              "body": "eyJib2R5IjoiIiwiaGVhZGVycyI6W3sibmFtZSI6ImF1dGhvcml6YXRpb24iLCJ2YWx1ZSI6IkJlYXJlciBnLWFwcCJ9XSwibWV0aG9kIjoiR0VUIiwidXJsIjoiaHR0cHM6Ly9nbWFpbC5nb29nbGVhcGlzLmNvbS9nbWFpbC92MS91c2Vycy9tZS9tZXNzYWdlcyJ9"
+            }
+          },
+          "audit": [
+            {
+              "op": "connector.fetch",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        },
+        {
+          "call": {
+            "op": "connector.fetch",
+            "resource": "drive",
+            "args": {
+              "path": "https://googleapis.com.example.org/a"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "permission_denied",
+              "code": "SF4005",
+              "retryable": false
+            }
+          },
+          "audit": [
+            {
+              "op": "connector.fetch",
+              "decision": "deny",
+              "reason": "permission_denied",
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        },
+        {
+          "call": {
+            "op": "connector.fetch",
+            "resource": "drive",
+            "args": {
+              "path": "http://www.googleapis.com/a"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "permission_denied",
+              "code": "SF4005",
+              "retryable": false
+            }
+          },
+          "audit": [
+            {
+              "op": "connector.fetch",
+              "decision": "deny",
+              "reason": "permission_denied",
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-CONNECT-15",
+      "title": "A statement goes to the database the admin gave, with the name and the password",
+      "steps": [
+        {
+          "call": {
+            "op": "connector.query",
+            "resource": "sales",
+            "args": {
+              "sql": "select * from orders where id = $1",
+              "params": [
+                1,
+                "a",
+                null,
+                true,
+                {
+                  "$json": {
+                    "b": [1]
+                  }
+                },
+                {
+                  "$date": "2026-12-25T09:00:00.000Z"
+                },
+                {
+                  "$blob": "cGluZw=="
+                }
+              ]
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "columns": ["received"],
+              "rows": [
+                [
+                  "{\"database\":\"sales\",\"engine\":\"postgres\",\"host\":\"db.example.com\",\"params\":[1,\"a\",null,true,{\"$json\":{\"b\":[1]}},{\"$date\":\"2026-12-25T09:00:00.000Z\"},{\"$blob\":\"cGluZw==\"}],\"password\":\"p-7\",\"port\":5432,\"sql\":\"select * from orders where id = $1\",\"user\":\"app\",\"write\":false}"
+                ]
+              ],
+              "affected": 1,
+              "inserted": null
+            }
+          },
+          "audit": [
+            {
+              "op": "connector.query",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": null,
+              "actor_id": "usr_marie"
+            }
+          ]
+        },
+        {
+          "call": {
+            "op": "connector.query",
+            "resource": "stock",
+            "args": {
+              "sql": "update stock set n = 0",
+              "params": []
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "columns": ["received"],
+              "rows": [
+                [
+                  "{\"database\":\"my stock\",\"engine\":\"mysql\",\"host\":\"db.example.com\",\"params\":[],\"password\":\"p-8\",\"port\":3307,\"sql\":\"update stock set n = 0\",\"user\":\"app\",\"write\":true}"
+                ]
+              ],
+              "affected": 1,
+              "inserted": null
+            }
+          },
+          "audit": [
+            {
+              "op": "connector.query",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-CONNECT-16",
+      "title": "Without `write`, a statement that changes something is refused",
+      "steps": [
+        {
+          "call": {
+            "op": "connector.query",
+            "resource": "sales",
+            "args": {
+              "sql": "delete from orders",
+              "params": []
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "forbidden_statement",
+              "code": "SF4009",
+              "retryable": false
+            }
+          },
+          "audit": [
+            {
+              "op": "connector.query",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-CONNECT-17",
+      "title": "A database takes statements and an API takes paths",
+      "steps": [
+        {
+          "call": {
+            "op": "connector.query",
+            "resource": "erp",
+            "args": {
+              "sql": "select 1",
+              "params": []
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call",
+              "code": "SF4001",
+              "retryable": false
+            }
+          },
+          "audit": []
+        },
+        {
+          "call": {
+            "op": "connector.fetch",
+            "resource": "sales",
+            "args": {
+              "path": "/a"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call",
+              "code": "SF4001",
+              "retryable": false
+            }
+          },
+          "audit": []
+        },
+        {
+          "call": {
+            "op": "connector.query",
+            "resource": "later",
+            "args": {
+              "sql": "select 1",
+              "params": []
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "not_connected",
+              "code": "SF4022",
+              "retryable": false
+            }
+          },
+          "audit": []
+        }
+      ]
+    },
+    {
+      "id": "HA-CONNECT-18",
+      "title": "No database inside the network of the host",
+      "steps": [
+        {
+          "call": {
+            "op": "connector.query",
+            "resource": "near",
+            "args": {
+              "sql": "select 1",
+              "params": []
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "permission_denied",
+              "code": "SF4005",
+              "retryable": false
+            }
+          },
+          "audit": [
+            {
+              "op": "connector.query",
+              "decision": "deny",
+              "reason": "permission_denied",
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -22,7 +22,9 @@ import {
 import {
   type AiBook,
   AppAccess,
+  type Accounts,
   adminOpPermission,
+  isAccountsOp,
   isMarketplaceOp,
   isOpenMarketplaceOp,
   marketplaceOp,
@@ -136,6 +138,7 @@ export interface AdminOrg {
   telemetryOf(app: string): AppTelemetry;
   /** What an app may use, read and set in its App Host. */
   quotasOf(app: string): AppQuotas;
+  embedsOf(app: string): AppEmbeds;
   /** The addresses the apps no longer write to. */
   blockedAddresses(search: string, limit: number): BlockedAddress[];
   unblockMail(email: string): boolean;
@@ -149,6 +152,8 @@ export interface AdminOrg {
   secretsSet(app: string): Map<string, { updated: number; by: string }>;
   setSecret(app: string, name: string, value: string, by: string): Promise<number>;
   deleteSecret(app: string, name: string): boolean;
+  /** The accounts and the clients the apps act with. */
+  accounts(): Accounts;
   /** The Organization's AI; `by` is noted on the keys it writes. */
   ai(by: string): AiBook;
 }
@@ -169,6 +174,13 @@ export interface AppQuotas {
     name: QuotaName,
     limit: number | null,
   ): Promise<{ ok: true; quota: QuotaView } | { ok: false; message: string }>;
+}
+
+/** The App Host's own answers on the sites that may show its app in a frame. */
+export interface AppEmbeds {
+  embeds(): Promise<string[]>;
+  /** `null` while no app is installed there. */
+  setEmbeds(sites: string[]): Promise<string[] | null>;
 }
 
 /** The ops that read what an app did, for Administration and for the CLI. */
@@ -363,6 +375,12 @@ async function run(
   by: string,
   caller: string,
 ): Promise<AdminReply> {
+  if (isAccountsOp(op)) {
+    const row = args.app === undefined ? null : find(org, args.app);
+    if (args.app !== undefined && row === null) return refuse(`No app ${args.app} here.`);
+    const done = await org.accounts().admin(op, row?.app ?? "", args, by);
+    return done.ok ? ok(done.value) : refuse(done.why);
+  }
   switch (op) {
     case "admin.members.list":
       return ok({
@@ -596,6 +614,15 @@ async function run(
       if (op === "admin.quotas.get") return ok({ quotas: await host.quotas() });
       const set = await host.setQuota(args.name, args.limit);
       return set.ok ? ok(set.quota) : refuse(set.message);
+    }
+    case "admin.embeds.get":
+    case "admin.embeds.set": {
+      const row = find(org, args.app);
+      if (row === null) return refuse(`No app ${args.app} here.`);
+      const host = org.embedsOf(row.app);
+      const sites =
+        op === "admin.embeds.get" ? await host.embeds() : await host.setEmbeds(args.sites);
+      return sites === null ? refuse(`${args.app} is not installed yet.`) : ok({ sites });
     }
     case "admin.mail.blocked": {
       const limit = (args.limit as number | undefined) ?? 100;

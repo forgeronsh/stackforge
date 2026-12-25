@@ -8,11 +8,11 @@ import type { TeamRow } from "../domain/entities/team.entity.ts";
  * manage its workflow, labels and settings.
  */
 export const teamPolicy = policy("team", {
-  read: ({ person }, team: TeamRow) =>
-    !team.private || team.memberIds.includes(person.id) || person.has("admin"),
-  file: ({ person }, team: TeamRow) =>
+  read: ({ caller }, team: TeamRow) =>
+    !team.private || team.memberIds.includes(caller.id) || caller.has("admin"),
+  file: ({ caller }, team: TeamRow) =>
     team.archivedAt === null &&
-    (!team.private || team.memberIds.includes(person.id) || person.has("admin")),
-  join: ({ person }, team: TeamRow) => !team.private || person.has("admin"),
-  manage: ({ person }, team: TeamRow) => team.leadId === person.id || person.has("admin"),
+    (!team.private || team.memberIds.includes(caller.id) || caller.has("admin")),
+  join: ({ caller }, team: TeamRow) => !team.private || caller.has("admin"),
+  manage: ({ caller }, team: TeamRow) => team.leadId === caller.id || caller.has("admin"),
 });
