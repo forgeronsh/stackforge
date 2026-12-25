@@ -235,7 +235,8 @@
                     "type": "string",
                     "enum": [
                       "sleep",
-                      "event"
+                      "event",
+                      "approval"
                     ]
                   },
                   "failed": {

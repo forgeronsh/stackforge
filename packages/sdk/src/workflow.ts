@@ -1,6 +1,6 @@
 import type { z } from "zod";
 
-import type { Context } from "./context.ts";
+import type { ApprovalAnswer, Context } from "./context.ts";
 import type { EventDefinition } from "./declarations.ts";
 import { brand, splitOptions, type Branded } from "./definition.ts";
 
@@ -79,6 +79,33 @@ export interface Step {
       within?: Duration;
     },
   ): Promise<z.output<P> | null>;
+  /**
+   * Asks people, and stops until they answered: `declined` at the first no, `approved` once `need`
+   * said yes, `expired` when `within` is over. A "no" is an answer, not an error. The host keeps
+   * the question and checks who answers (`approvals.answer`): someone asked, at that time, and
+   * never who started the workflow, unless `self` says so.
+   */
+  approval(name: string, options: ApprovalOptions): Promise<Approved>;
+}
+
+/** Someone, or whoever is in a team when they answer. */
+export type Approver = { person: string } | { team: string };
+
+export interface ApprovalOptions {
+  to: Approver | readonly Approver[];
+  title: string;
+  /** What they decide on, by label: `{ amount: 5000 }`. */
+  show?: Readonly<Record<string, string | number | boolean | null>>;
+  /** How many must say yes; one by default. */
+  need?: number;
+  within?: Duration;
+  /** Lets who started the workflow answer too. */
+  self?: boolean;
+}
+
+export interface Approved {
+  status: "approved" | "declined" | "expired";
+  answers: ApprovalAnswer[];
 }
 
 type Given<O> = O extends z.ZodType ? z.input<O> : unknown;

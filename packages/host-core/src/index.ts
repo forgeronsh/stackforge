@@ -173,6 +173,7 @@ export {
   type Attempt,
   type DueRun,
   type LeasedRun,
+  type Member,
   type RunOutcome,
   type Work,
 } from "./work.ts";

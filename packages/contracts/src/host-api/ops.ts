@@ -349,8 +349,35 @@ const RunStart = z.strictObject({
 });
 
 /**
- * What a run waits for, under the name of the step that waits: a time, an event, or an event
- * until a time. The host then saves the step: the payload of the event, `null` once it is late.
+ * A question to people, kept by the host and not by the app: who may answer is checked when they
+ * do. One "no" declines it; it is approved once `need` people said yes.
+ */
+const Approval = z.strictObject({
+  title: z.string().min(1).max(200),
+  /** What they decide on, by label: `{ amount: 5000 }`. */
+  show: z.record(z.string().min(1).max(64), z.json()).optional(),
+  /** Who may answer: people, and those who are in a team when they answer. */
+  to: z
+    .array(z.union([z.strictObject({ person: PersonId }), z.strictObject({ team: TeamId })]))
+    .min(1)
+    .max(50),
+  /** How many must say yes; default: one. */
+  need: z.int().min(1).max(50).optional(),
+  /** Whoever started the run may answer as well; they may not by default. */
+  self: z.boolean().optional(),
+});
+
+const Answer = z.strictObject({
+  person: z.string(),
+  approved: z.boolean(),
+  comment: z.string().nullable(),
+  at: Timestamp,
+});
+
+/**
+ * What a run waits for, under the name of the step that waits: a time, an event, an approval, or
+ * one of these two until a time. The host then saves the step: the payload of the event, `null`
+ * once it is late; for an approval its `status` and its `answers`.
  */
 const RunWait = z
   .strictObject({
@@ -365,11 +392,17 @@ const RunWait = z
           .optional(),
       })
       .optional(),
+    approval: Approval.optional(),
   })
-  .refine((w) => w.at !== undefined || w.event !== undefined, {
-    message: "give a time, an event, or both",
-    path: ["at"],
-  });
+  .refine(
+    (w) =>
+      (w.at ?? w.event ?? w.approval) !== undefined &&
+      (w.event === undefined || w.approval === undefined),
+    {
+      message: "give a time, an event or an approval, or one of these two and a time",
+      path: ["at"],
+    },
+  );
 
 /**
  * What is saved in the same transaction as the statements of a batch: all of it, or nothing. A
@@ -560,6 +593,46 @@ export const operations = {
           error: z.string().optional(),
         })
         .nullable(),
+    }),
+  },
+  /** The approvals this app asks for that wait for the person of the ticket. */
+  "approval.list": {
+    kind: "database",
+    args: z.strictObject({}),
+    result: z.strictObject({
+      approvals: z.array(
+        z.strictObject({
+          run: z.string(),
+          step: z.string(),
+          /** The workflow that asks. */
+          name: z.string(),
+          title: z.string(),
+          show: z.record(z.string(), z.json()),
+          asked_at: Timestamp,
+          /** After it, it is too late to answer. */
+          until: Timestamp.nullable(),
+          need: z.int(),
+          answers: z.array(Answer),
+        }),
+      ),
+    }),
+  },
+  /**
+   * The answer of the person of the ticket: one of those asked, now, and not who started the run
+   * unless the approval says so.
+   */
+  "approval.answer": {
+    kind: "database",
+    args: z.strictObject({
+      run: RunId,
+      step: StepName,
+      approved: z.boolean(),
+      comment: z.string().max(2000).optional(),
+    }),
+    result: z.strictObject({
+      status: z.enum(["open", "approved", "declined"]),
+      /** How many more must say yes. */
+      missing: z.int().nonnegative(),
     }),
   },
   "kv.get": {

@@ -897,6 +897,42 @@ export interface Workflows {
   ): Promise<boolean>;
 }
 
+export interface ApprovalAnswer {
+  person: string;
+  approved: boolean;
+  comment: string | null;
+  at: Date;
+}
+
+/** What a workflow asks with `step.approval`, as those who may answer see it. */
+export interface PendingApproval {
+  run: string;
+  step: string;
+  /** The workflow that asks. */
+  workflow: string;
+  title: string;
+  show: Record<string, unknown>;
+  askedAt: Date;
+  /** After it, it is too late to answer. */
+  until: Date | null;
+  need: number;
+  answers: ApprovalAnswer[];
+}
+
+/** The approvals of the app, for the person who acts: a job has none. */
+export interface Approvals {
+  /** Those that wait for this person, the oldest first. */
+  list(): Promise<PendingApproval[]>;
+  /**
+   * This person's answer, given at once and once. Throws FORBIDDEN when they are not asked or
+   * started it themselves, PRECONDITION_FAILED when it is over or they already answered.
+   */
+  answer(
+    approval: { readonly run: string; readonly step: string },
+    answer: { approved: boolean; comment?: string },
+  ): Promise<{ status: "open" | "approved" | "declined"; missing: number }>;
+}
+
 /** The built-ins of the context. */
 export interface BaseContext {
   readonly clock: Clock;
@@ -921,6 +957,7 @@ export interface BaseContext {
   readonly admin: Administration;
   readonly timers: Timers;
   readonly workflows: Workflows;
+  readonly approvals: Approvals;
   readonly secrets: Secrets;
   readonly http: Http;
   readonly kv: Kv;

@@ -30,7 +30,22 @@
         "kind": "job",
         "name": "purchase"
       }
-    ]
+    ],
+    "people": {
+      "per_ada": {
+        "email": "ada@moreau.fr"
+      }
+    },
+    "tickets": {
+      "tkt_ada": {
+        "kind": "user",
+        "id": "per_ada"
+      },
+      "tkt_job": {
+        "kind": "job",
+        "id": "purchase"
+      }
+    }
   },
   "guarantees": [
     {
@@ -1085,6 +1100,184 @@
                   {
                     "step": "s",
                     "at": "2026-12-18T09:00:00Z"
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-WORK-16",
+      "title": "An approval needs the ticket of a person: a job or a call without one answers nothing",
+      "steps": [
+        {
+          "call": {
+            "op": "approval.answer",
+            "resource": "main",
+            "args": {
+              "run": "wf_1",
+              "step": "chief",
+              "approved": true
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "person_unknown"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "approval.answer",
+            "resource": "main",
+            "args": {
+              "run": "wf_1",
+              "step": "chief",
+              "approved": true
+            },
+            "ctx": {
+              "request_id": "r1",
+              "ticket": "tkt_job"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "person_unknown"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "approval.list",
+            "resource": "main",
+            "args": {},
+            "ctx": {
+              "request_id": "r1",
+              "ticket": "tkt_job"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "person_unknown"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-WORK-17",
+      "title": "An approval nobody asked for is refused as one that is not for this person",
+      "steps": [
+        {
+          "call": {
+            "op": "approval.list",
+            "resource": "main",
+            "args": {},
+            "ctx": {
+              "request_id": "r1",
+              "ticket": "tkt_ada"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "approvals": []
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "approval.answer",
+            "resource": "main",
+            "args": {
+              "run": "wf_1",
+              "step": "chief",
+              "approved": true
+            },
+            "ctx": {
+              "request_id": "r1",
+              "ticket": "tkt_ada"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "permission_denied"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-WORK-18",
+      "title": "A wait is for an event or for an approval, and an approval is asked to someone",
+      "steps": [
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [],
+              "work": {
+                "run": {
+                  "id": "wf_1",
+                  "attempt": 1
+                },
+                "waits": [
+                  {
+                    "step": "s",
+                    "approval": {
+                      "title": "Buy",
+                      "to": []
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [],
+              "work": {
+                "run": {
+                  "id": "wf_1",
+                  "attempt": 1
+                },
+                "waits": [
+                  {
+                    "step": "s",
+                    "event": {
+                      "name": "e"
+                    },
+                    "approval": {
+                      "title": "Buy",
+                      "to": [
+                        {
+                          "team": "sales"
+                        }
+                      ]
+                    }
                   }
                 ]
               }

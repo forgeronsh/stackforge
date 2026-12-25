@@ -27,7 +27,14 @@ use crate::work::{self, Work};
 const MIGRATIONS_TABLE: &str = "_stackforge_migrations";
 
 /// The host's other tables (the runs). The app cannot reach them either.
-const HOST_TABLES: [&str; 4] = ["_sf_run", "_sf_step", "_sf_wait", "_sf_signal"];
+const HOST_TABLES: [&str; 6] = [
+    "_sf_run",
+    "_sf_step",
+    "_sf_wait",
+    "_sf_signal",
+    "_sf_approval",
+    "_sf_answer",
+];
 
 /// The largest integer JSON carries exactly: beyond it a value is tagged `$bigint`.
 const SAFE_INTEGER: i64 = 9_007_199_254_740_991;
@@ -404,6 +411,7 @@ impl Database {
         clock: &Clock,
         started: Started,
         room: Option<Room>,
+        by: Option<&str>,
     ) -> OpResult {
         let work = args.get("work");
         if work.is_some() {
@@ -412,7 +420,7 @@ impl Database {
         self.within(room, |db| {
             let results = db.write(args, clock, started)?;
             if let Some(work) = work {
-                db.internally(|| Work(&db.conn).apply(work, now_of(clock)))?;
+                db.internally(|| Work(&db.conn).apply(work, now_of(clock), by))?;
             }
             Ok(json!({ "results": results }))
         })
@@ -742,6 +750,7 @@ fn from_sql(value: ValueRef<'_>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::approvals::Member;
     use crate::work::PARALLEL_RUNS;
 
     fn db(read_only: bool) -> Database {
@@ -800,7 +809,13 @@ mod tests {
     }
 
     fn batch(db: &mut Database, args: &Value) -> OpResult {
-        db.batch(args, &at(0), Clock::Fixed(String::new()).started(), None)
+        db.batch(
+            args,
+            &at(0),
+            Clock::Fixed(String::new()).started(),
+            None,
+            Some("ada"),
+        )
     }
 
     fn event(id: &str) -> Value {
@@ -859,7 +874,7 @@ mod tests {
         let mut db = db(false);
         let cron = json!({ "id": "digest@now", "kind": "cron", "name": "digest", "input": null });
         for (run, tries) in [(event("evt_1"), 9), (cron, 4)] {
-            db.runs(&at(0), |w, now| w.start(&run, now)).unwrap();
+            db.runs(&at(0), |w, now| w.start(&run, now, None)).unwrap();
             let mut waits = Vec::new();
             loop {
                 let leased = db
@@ -987,6 +1002,74 @@ mod tests {
         assert_eq!(state(&mut db, "b"), "cancelled");
     }
 
+    #[test]
+    fn an_approval_waits_for_those_asked_and_not_for_who_started() {
+        let mut db = db(false);
+        let work = |work: Value| json!({ "statements": [], "work": work });
+        let flow = json!({ "id": "a", "kind": "workflow", "name": "spend", "input": null });
+        batch(&mut db, &work(json!({ "start": [flow] }))).unwrap();
+        let lease = |db: &mut Database, second: u32| {
+            db.runs(&at(second), |w, now| w.lease(now, None, PARALLEL_RUNS))
+                .unwrap()
+        };
+        let first = lease(&mut db, 0);
+        let ask = |step: &str, need: i64| {
+            json!({ "step": step, "at": "2026-12-17T09:00:30Z", "approval": {
+                "title": "Buy", "show": { "amount": 5 }, "need": need,
+                "to": [{ "person": "ada" }, { "person": "bob" }, { "team": "finance" }],
+            } })
+        };
+        batch(
+            &mut db,
+            &work(json!({
+                "run": { "id": "a", "attempt": first[0].attempt },
+                "waits": [ask("chief", 2), ask("late", 1)],
+                "park": true,
+            })),
+        )
+        .unwrap();
+        let member = |person: &str, team: &str| Member {
+            person: person.into(),
+            teams: vec![team.into()],
+        };
+        let list = |db: &mut Database, by: &Member| {
+            let found = db.runs(&at(1), |w, _| w.approvals(by)).unwrap();
+            found["approvals"].as_array().unwrap().clone()
+        };
+        let say = |db: &mut Database, second: u32, by: &Member, approved: bool| {
+            let args = json!({ "run": "a", "step": "chief", "approved": approved });
+            db.runs(&at(second), |w, now| w.answer_approval(&args, by, now))
+        };
+        // `batch` starts runs for ada.
+        let (ada, bob) = (member("ada", "sales"), member("bob", "sales"));
+        assert!(list(&mut db, &ada).is_empty());
+        let own = say(&mut db, 1, &ada, true).unwrap_err();
+        assert_eq!(own.kind, ErrorKind::PermissionDenied);
+        let stranger = say(&mut db, 1, &member("eve", "sales"), true).unwrap_err();
+        assert_eq!(stranger.kind, ErrorKind::PermissionDenied);
+        assert_eq!(list(&mut db, &bob).len(), 2);
+        let one = say(&mut db, 1, &bob, true).unwrap();
+        assert_eq!(one, json!({ "status": "open", "missing": 1 }));
+        let twice = say(&mut db, 1, &bob, true).unwrap_err();
+        assert_eq!(twice.kind, ErrorKind::PreconditionFailed);
+        assert_eq!(list(&mut db, &bob).len(), 1);
+        assert!(lease(&mut db, 1).is_empty());
+        let two = say(&mut db, 2, &member("cy", "finance"), true).unwrap();
+        assert_eq!(two, json!({ "status": "approved", "missing": 0 }));
+
+        let woken = lease(&mut db, 2);
+        assert_eq!(woken[0].steps[0]["kind"], "approval");
+        assert_eq!(woken[0].steps[0]["value"]["status"], "approved");
+        assert_eq!(woken[0].steps[0]["value"]["answers"][1]["person"], "cy");
+        let run = json!({ "id": "a", "attempt": woken[0].attempt });
+        batch(&mut db, &work(json!({ "run": run, "park": true }))).unwrap();
+        let expired = lease(&mut db, 30);
+        assert_eq!(
+            expired[0].steps[1]["value"],
+            json!({ "status": "expired", "answers": [] })
+        );
+    }
+
     /// What relations, the trash and the history need of the engine, under the authorizer.
     #[test]
     fn keys_partial_indexes_and_host_triggers_work_for_the_app() {
@@ -1024,7 +1107,9 @@ mod tests {
         let late = json!({ "statements": [{ "sql": "INSERT INTO late VALUES ('l', 'nobody')" }] });
         let clock = Clock::Fixed("2026-12-17T09:00:00Z".into());
         for _ in 0..2 {
-            let error = db.batch(&late, &clock, clock.started(), None).unwrap_err();
+            let error = db
+                .batch(&late, &clock, clock.started(), None, None)
+                .unwrap_err();
             assert_eq!(error.kind, ErrorKind::ConstraintFailed);
         }
     }
@@ -1096,7 +1181,8 @@ mod tests {
         let clock = Clock::Fixed("2026-12-24T09:00:00Z".into());
         let write = |db: &mut Database, sql: &str| {
             let args = json!({ "statements": [{ "sql": sql }] });
-            db.batch(&args, &clock, clock.started(), None).unwrap();
+            db.batch(&args, &clock, clock.started(), None, None)
+                .unwrap();
         };
         write(&mut db, &define("cf_abcd0123"));
         write(&mut db, &define("cf_''); --"));

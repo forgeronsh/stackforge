@@ -53,6 +53,8 @@ export type {
   ListOptions,
   NewRow,
   Loaded,
+  ApprovalAnswer,
+  Approvals,
   AppTelemetry,
   Logger,
   LogLevel,
@@ -61,6 +63,7 @@ export type {
   MailAttachment,
   Notify,
   OrderBy,
+  PendingApproval,
   Person,
   RowPage,
   RelatedOptions,
@@ -141,6 +144,9 @@ export {
 export { action, query, type OperationDefinition, type OperationOptions } from "./operations.ts";
 export {
   workflow,
+  type Approved,
+  type ApprovalOptions,
+  type Approver,
   type Duration,
   type Saved,
   type Step,
