@@ -191,6 +191,8 @@ export interface TestApp {
   ): Promise<Screen>;
   /** The same app, as another person: `app.as({ profile: "sales" })`. */
   as(person: TestPerson): TestApp;
+  /** The same app, as a visitor of its public address, whom nobody signed in. */
+  anyone(): TestApp;
   /**
    * A valid row from the table's schema, with `values` on top, written straight to the database.
    * A row it must point at (`one`) is made too, unless `values` names it.
@@ -663,7 +665,9 @@ export function testApp(options: TestAppOptions): TestApp {
   const make = (person: Caller["person"]): TestApp => {
     // Each call carries a ticket for its person, as the front door gives one per request.
     const ticket =
-      person.kind === "none" ? undefined : host.ticket({ kind: person.kind, id: person.id });
+      person.kind === "none" || person.kind === "anyone"
+        ? undefined
+        : host.ticket({ kind: person.kind, id: person.id });
     const caller = (): Caller => ({
       person,
       requestId: requestOf("req"),
@@ -706,6 +710,7 @@ export function testApp(options: TestAppOptions): TestApp {
           (who.profile === undefined ? registry.levels : registry.profileLevels(who.profile));
         return make({ kind: "user", id: who.id ?? `p_${who.profile ?? "other"}`, levels });
       },
+      anyone: () => make({ kind: "anyone", id: "visitor_test", levels: [] }),
       seed: async (table, values = {}) => {
         const definition = tableOf(table as string | TableDefinition);
         const session = new HostSession(transport, SEED);

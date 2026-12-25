@@ -20,6 +20,7 @@ pub fn not_ready(permission: &str) -> Option<&'static str> {
     match permission {
         "sms.send" => Some("sending SMS"),
         "chat.send" => Some("posting in a chat"),
+        "public.expose" => Some("a public address"),
         _ => None,
     }
 }

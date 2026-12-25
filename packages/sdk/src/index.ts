@@ -168,7 +168,13 @@ export {
   isStackforgeError,
   type ErrorCode,
 } from "./errors.ts";
-export { action, query, type OperationDefinition, type OperationOptions } from "./operations.ts";
+export {
+  action,
+  query,
+  type Audience,
+  type OperationDefinition,
+  type OperationOptions,
+} from "./operations.ts";
 export { csv, sse, type CsvOptions, type Send } from "./responses.ts";
 export {
   route,

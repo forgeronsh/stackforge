@@ -181,12 +181,34 @@ export interface TableOptions<
    */
   customFields?: C;
   /**
+   * What code run for somebody who is no member may do here; without it, nothing. `insert` lets
+   * it add rows. `read` is the filter that every read goes through, whatever the code asks, and
+   * `columns` the only fields it gives, `id` with them: `{ public: { read: { published: true },
+   * columns: ["title"] } }`.
+   */
+  outside?: {
+    public: {
+      insert?: true;
+      read?: Where<z.output<S>>;
+      columns?: (keyof z.output<S> & string)[];
+    };
+  };
+  /**
    * Keeps what each write changes, before and after, with who made it and in which action:
    * `true`, or `{ except: ["draft"], days: 730 }`. It is kept a year without `days`. The database
    * writes it down itself, so raw SQL (`db`) and cascades are in it too. Read it with `history`,
    * and put a row back with `revert`.
    */
   history?: true | { except?: (keyof z.output<S> & string)[]; days?: number };
+}
+
+/** `outside` of a table, as the runtime reads it. */
+interface Outside {
+  readonly public: {
+    readonly insert?: true;
+    readonly read?: unknown;
+    readonly columns?: readonly string[];
+  };
 }
 
 export type TableDefinition<
@@ -203,6 +225,7 @@ export type TableDefinition<
   readonly trash: T;
   readonly search: Readonly<Record<string, number>>;
   readonly customFields: boolean;
+  readonly outside: Outside | undefined;
   readonly history: { readonly except: readonly string[]; readonly days: number } | undefined;
   readonly rights: G;
   /**
@@ -270,6 +293,14 @@ export function table(
   }
   if (history !== undefined && !(Number.isInteger(history.days) && history.days >= 1))
     throw new TypeError(`The history of \`${name}\` is kept a whole number of days, 1 or more.`);
+  const outside = options.outside as Outside | undefined;
+  if ((outside?.public.read === undefined) !== (outside?.public.columns === undefined))
+    throw new TypeError(
+      `What \`${name}\` opens outside is \`read\` with \`columns\`, never one alone.`,
+    );
+  for (const column of outside?.public.columns ?? [])
+    if (!Object.hasOwn(shapeOf(row) ?? {}, column))
+      throw new TypeError(`\`${name}\` opens \`${column}\` outside, which it does not have.`);
   if (rights !== undefined) checkRights(name, row, search, rights);
   const schemas = {
     filter: (fields: readonly string[]) => filterSchema(name, row, fields, customFields) as never,
@@ -289,6 +320,7 @@ export function table(
       trash,
       search,
       customFields,
+      outside,
       history,
       rights,
       ...schemas,

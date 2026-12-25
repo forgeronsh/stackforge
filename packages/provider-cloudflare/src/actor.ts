@@ -31,6 +31,10 @@ export function actorHeader(p: {
   }).replace(/[^\x20-\x7e]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
 }
 
+/** The `x-stackforge-actor` of a visitor nobody signed in. */
+export const visitorHeader = (id: string): string =>
+  JSON.stringify({ kind: "anyone", id, levels: [] });
+
 /** Which instance the app runs in, for `ctx.instance`: said beside the main one only. */
 export const instanceHeader = (address: string): Record<string, string> => {
   const name = instanceOf(address);

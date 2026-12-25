@@ -622,6 +622,52 @@ export default app({ id: "a.b", name: "A", modules: ["deals"] });
 }
 
 #[test]
+fn what_is_open_to_anyone_is_in_the_manifest_and_not_served_yet() {
+    let files = [
+        (
+            "app.ts",
+            r#"import { app } from "@stackforge/sdk";
+export default app({ id: "a.b", name: "A", modules: ["site"], permissions: { "public.expose": { level: "sensitive", why: "Visitors write." } } });
+"#,
+        ),
+        (
+            "modules/site/actions/send.action.ts",
+            r#"import { action, z } from "@stackforge/sdk";
+export const send = action({ name: "site.send", description: "Sends.", access: "read", audience: "public", asApp: "Count.", input: z.object({}), rateLimit: { per: "caller", max: 5, window: "1h" } }, () => {});
+"#,
+        ),
+        (
+            "modules/site/data/tables/posts.table.ts",
+            r#"import { table, z } from "@stackforge/sdk";
+export const posts = table("posts", { row: z.object({ id: z.string(), title: z.string() }), outside: { public: { insert: true, read: { title: "x", id: "y" }, columns: ["title"] } } });
+"#,
+        ),
+    ];
+    let analysis = analyze_sources(&files.map(|(path, text)| SourceFile {
+        path: path.to_owned(),
+        text: text.to_owned(),
+    }))
+    .unwrap();
+    assert!(codes(&analysis).iter().any(|c| c == "SF1039"));
+    let send = &analysis.manifest["actions"]["site.send"];
+    assert_eq!(send["audience"], "public");
+    assert_eq!(send["asApp"], "Count.");
+    assert_eq!(
+        analysis.manifest["tables"]["posts"]["outside"],
+        json!({ "public": { "insert": true, "read": { "id": "y", "title": "x" }, "columns": ["title"] } })
+    );
+    assert_eq!(
+        analysis.manifest["permissions"]["public.expose"]["targets"],
+        json!([
+            "posts.title",
+            "posts:add",
+            r#"posts?{"id":"y","title":"x"}"#,
+            "site.send"
+        ])
+    );
+}
+
+#[test]
 fn a_trigger_is_read_by_what_starts_it() {
     let on = |on: &str| {
         let text = format!(
