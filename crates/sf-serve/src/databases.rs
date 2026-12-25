@@ -66,8 +66,8 @@ impl Drop for Turn<'_> {
 }
 
 impl Databases {
-    /// Runs a statement. `inside`: the database is on the network of the server, or on the
-    /// developer's machine, so its certificate proves nothing and it may have none.
+    /// Runs a statement. `inside`: the database may be on the network of the server, or on the
+    /// developer's machine. When it is, its certificate proves nothing and it may have none.
     pub(crate) fn query(&self, query: &DatabaseQuery<'_>, inside: bool) -> OpResult {
         let address = query.address;
         let engine = Engine::of(address.engine).ok_or_else(unreachable)?;
@@ -144,6 +144,8 @@ fn open(engine: Engine, key: &Key, inside: bool) -> Result<Connection<Net>, Host
     if !inside && addresses.iter().any(|a| private(a.ip())) {
         return Err(unreachable());
     }
+    // A name the operator opened may still lead outside: there, the certificate counts.
+    let inside = inside && addresses.iter().all(|a| private(a.ip()));
     let trust = if inside {
         Trust::Anyone
     } else {
@@ -251,7 +253,7 @@ mod tests {
         let query = DatabaseQuery {
             address: &address,
             user: "app",
-            password: "",
+            password: &address.port.to_string(),
             write: false,
             sql: "select 1 where false",
             params: &[],
