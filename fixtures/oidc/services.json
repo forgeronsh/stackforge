@@ -1,0 +1,230 @@
+{
+  "discovery": [
+    {
+      "name": "a service",
+      "issuer": "https://id.moreau.example",
+      "at": "https://id.moreau.example/.well-known/openid-configuration",
+      "status": 200,
+      "document": {
+        "issuer": "https://id.moreau.example",
+        "authorization_endpoint": "https://id.moreau.example/authorize",
+        "token_endpoint": "https://id.moreau.example/token",
+        "jwks_uri": "https://id.moreau.example/keys"
+      },
+      "expect": {
+        "issuer": "https://id.moreau.example",
+        "authorize": "https://id.moreau.example/authorize",
+        "token": "https://id.moreau.example/token",
+        "keys": "https://id.moreau.example/keys",
+        "auth": "basic"
+      }
+    },
+    {
+      "name": "one that takes the secret in the body only",
+      "issuer": "https://id.moreau.example",
+      "at": "https://id.moreau.example/.well-known/openid-configuration",
+      "status": 200,
+      "document": {
+        "issuer": "https://id.moreau.example",
+        "authorization_endpoint": "https://id.moreau.example/authorize",
+        "token_endpoint": "https://id.moreau.example/token",
+        "jwks_uri": "https://id.moreau.example/keys",
+        "token_endpoint_auth_methods_supported": [
+          "client_secret_post"
+        ]
+      },
+      "expect": {
+        "issuer": "https://id.moreau.example",
+        "authorize": "https://id.moreau.example/authorize",
+        "token": "https://id.moreau.example/token",
+        "keys": "https://id.moreau.example/keys",
+        "auth": "body"
+      }
+    },
+    {
+      "name": "one that takes it both ways",
+      "issuer": "https://id.moreau.example",
+      "at": "https://id.moreau.example/.well-known/openid-configuration",
+      "status": 200,
+      "document": {
+        "issuer": "https://id.moreau.example",
+        "authorization_endpoint": "https://id.moreau.example/authorize",
+        "token_endpoint": "https://id.moreau.example/token",
+        "jwks_uri": "https://id.moreau.example/keys",
+        "token_endpoint_auth_methods_supported": [
+          "client_secret_post",
+          "client_secret_basic"
+        ]
+      },
+      "expect": {
+        "issuer": "https://id.moreau.example",
+        "authorize": "https://id.moreau.example/authorize",
+        "token": "https://id.moreau.example/token",
+        "keys": "https://id.moreau.example/keys",
+        "auth": "basic"
+      }
+    },
+    {
+      "name": "an issuer with a slash at its end",
+      "issuer": "https://id.moreau.example/",
+      "at": "https://id.moreau.example/.well-known/openid-configuration",
+      "status": 200,
+      "document": {
+        "issuer": "https://id.moreau.example/",
+        "authorization_endpoint": "https://id.moreau.example/authorize",
+        "token_endpoint": "https://id.moreau.example/token",
+        "jwks_uri": "https://id.moreau.example/keys"
+      },
+      "expect": {
+        "issuer": "https://id.moreau.example/",
+        "authorize": "https://id.moreau.example/authorize",
+        "token": "https://id.moreau.example/token",
+        "keys": "https://id.moreau.example/keys",
+        "auth": "basic"
+      }
+    },
+    {
+      "name": "one that calls itself otherwise",
+      "issuer": "https://id.moreau.example",
+      "at": "https://id.moreau.example/.well-known/openid-configuration",
+      "status": 200,
+      "document": {
+        "issuer": "https://other.example",
+        "authorization_endpoint": "https://id.moreau.example/authorize",
+        "token_endpoint": "https://id.moreau.example/token",
+        "jwks_uri": "https://id.moreau.example/keys"
+      },
+      "expect": {
+        "refused": "This service calls itself https://other.example: give that address."
+      }
+    },
+    {
+      "name": "nothing there",
+      "issuer": "https://id.moreau.example",
+      "at": "https://id.moreau.example/.well-known/openid-configuration",
+      "status": 404,
+      "document": {},
+      "expect": {
+        "refused": "Nothing that signs people in answers at https://id.moreau.example/.well-known/openid-configuration."
+      }
+    },
+    {
+      "name": "no keys",
+      "issuer": "https://id.moreau.example",
+      "at": "https://id.moreau.example/.well-known/openid-configuration",
+      "status": 200,
+      "document": {
+        "issuer": "https://id.moreau.example",
+        "authorization_endpoint": "https://id.moreau.example/authorize",
+        "token_endpoint": "https://id.moreau.example/token"
+      },
+      "expect": {
+        "refused": "What answers at https://id.moreau.example/.well-known/openid-configuration does not say how to sign people in."
+      }
+    },
+    {
+      "name": "an address that is no web address",
+      "issuer": "https://id.moreau.example",
+      "at": "https://id.moreau.example/.well-known/openid-configuration",
+      "status": 200,
+      "document": {
+        "issuer": "https://id.moreau.example",
+        "authorization_endpoint": "javascript:alert(1)",
+        "token_endpoint": "https://id.moreau.example/token",
+        "jwks_uri": "https://id.moreau.example/keys"
+      },
+      "expect": {
+        "refused": "What answers at https://id.moreau.example/.well-known/openid-configuration does not say how to sign people in."
+      }
+    }
+  ],
+  "addresses": [
+    {
+      "client": {
+        "service": {
+          "issuer": "https://id.moreau.example",
+          "authorize": "https://id.moreau.example/authorize",
+          "token": "https://id.moreau.example/token",
+          "keys": "https://id.moreau.example/keys",
+          "auth": "basic"
+        },
+        "id": "stackforge",
+        "domain": null
+      },
+      "ask": {
+        "redirect": "https://moreau.forgeron.test/company/callback",
+        "state": "s-1",
+        "nonce": "n-1",
+        "challenge": "c-1"
+      },
+      "expect": "https://id.moreau.example/authorize?response_type=code&client_id=stackforge&redirect_uri=https%3A%2F%2Fmoreau.forgeron.test%2Fcompany%2Fcallback&scope=openid+email+profile&state=s-1&code_challenge=c-1&code_challenge_method=S256&nonce=n-1"
+    },
+    {
+      "client": {
+        "service": {
+          "issuer": "https://accounts.google.com",
+          "authorize": "https://accounts.google.com/authorize",
+          "token": "https://accounts.google.com/token",
+          "keys": "https://accounts.google.com/keys",
+          "auth": "basic"
+        },
+        "id": "a.apps",
+        "domain": "moreau.example"
+      },
+      "ask": {
+        "redirect": "https://moreau.forgeron.test/company/callback",
+        "state": "s-1",
+        "nonce": "n-1",
+        "challenge": "c-1"
+      },
+      "expect": "https://accounts.google.com/authorize?response_type=code&client_id=a.apps&redirect_uri=https%3A%2F%2Fmoreau.forgeron.test%2Fcompany%2Fcallback&scope=openid+email+profile&state=s-1&code_challenge=c-1&code_challenge_method=S256&nonce=n-1&hd=moreau.example"
+    }
+  ],
+  "issuers": [
+    {
+      "issuer": "https://id.moreau.example",
+      "domain": null,
+      "refused": false
+    },
+    {
+      "issuer": "https://id.moreau.example",
+      "domain": "moreau.example",
+      "refused": true
+    },
+    {
+      "issuer": "https://accounts.google.com",
+      "domain": null,
+      "refused": true
+    },
+    {
+      "issuer": "https://accounts.google.com",
+      "domain": "moreau.example",
+      "refused": false
+    },
+    {
+      "issuer": "https://accounts.google.com",
+      "domain": "gmail",
+      "refused": true
+    },
+    {
+      "issuer": "https://login.microsoftonline.com/6f1c1f0e-2f53-4a53-9b7e-0d3f6f7f1a11/v2.0",
+      "domain": null,
+      "refused": false
+    },
+    {
+      "issuer": "https://login.microsoftonline.com/common/v2.0",
+      "domain": null,
+      "refused": true
+    },
+    {
+      "issuer": "https://login.microsoftonline.com/organizations/v2.0",
+      "domain": null,
+      "refused": true
+    },
+    {
+      "issuer": "https://login.microsoftonline.com/consumers/v2.0",
+      "domain": null,
+      "refused": true
+    }
+  ]
+}

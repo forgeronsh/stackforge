@@ -28,6 +28,7 @@ mod mail_in;
 mod mail_states;
 mod mail_text;
 pub mod oauth;
+pub mod oidc;
 mod people;
 mod proof;
 mod quotas;

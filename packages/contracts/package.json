@@ -9,6 +9,7 @@
     "./bundle": "./src/bundle/index.ts",
     "./machines": "./src/machines.ts",
     "./webhooks-out": "./src/webhooks-out.ts",
+    "./company": "./src/company.ts",
     "./manifest": "./src/manifest/index.ts",
     "./host-api": "./src/host-api/index.ts",
     "./worker": "./src/worker/index.ts",

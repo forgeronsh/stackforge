@@ -3,6 +3,7 @@
  * its modules as JSON) through a Worker Loader with the capability of each request. The App
  * Host reaches the same code for its timers and crons.
  */
+import { COMPANY_ISSUER, companyService } from "./company-service.ts";
 import type { InstallPlace } from "../src/grants.ts";
 import type { TrustEnvelope } from "@stackforge/contracts/trust";
 import { DurableObject } from "cloudflare:workers";
@@ -251,8 +252,11 @@ export class OrgHostObject extends BaseOrgHost {
 
   /** Google, as far as an account goes: each code and each renewal gives the next access. */
   #given = 0;
+  #companyService = companyService();
   protected override outside(): Outside {
-    return async ({ url, body }) => {
+    return async (request) => {
+      const { url, body } = request;
+      if (url.startsWith(COMPANY_ISSUER)) return this.#companyService(request);
       const form = new URLSearchParams(new TextDecoder().decode(body ?? new Uint8Array()));
       this.#given += 1;
       const known = url === "https://oauth2.googleapis.com/token" && form.get("client_id") === "g";

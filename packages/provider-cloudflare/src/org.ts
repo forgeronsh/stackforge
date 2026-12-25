@@ -14,6 +14,7 @@ import { DurableObject } from "cloudflare:workers";
 import type { InstallPlace } from "./grants.ts";
 import type { AuditEvent, OpResult, QuotaName, QuotaView } from "@stackforge/contracts/host-api";
 import type { MachineChange } from "@stackforge/contracts/machines";
+import type { CompanyChange } from "@stackforge/contracts/company";
 import type { WebhookChange } from "@stackforge/contracts/webhooks-out";
 import {
   revokedSet,
@@ -100,6 +101,7 @@ import {
   type NewKey,
 } from "./machines.ts";
 import { openSecret, sealSecret, vaultKey } from "./vault.ts";
+import { COMPANY_SCHEMA, CompanyError, CompanyStore, type CompanyView } from "./company.ts";
 import { WEBHOOK_SCHEMA, WebhookError, WebhookStore, type WebhookView } from "./webhooks-out.ts";
 import { dumpRows, dumpTables, insertRows, loadTables, type TableDump } from "./dump.ts";
 import { ErasureRegister, registerPrefix } from "./erasures.ts";
@@ -174,6 +176,9 @@ import {
   CONNECTED_PATH,
   Failure,
   outsideFetch,
+  COMPANY_PATH,
+  companyAddress,
+  companyPerson,
   type AiRequest,
   type AiReservation,
   type Assurance,
@@ -281,6 +286,7 @@ const SCHEMA = [
   ...OAUTH_SCHEMA,
   ...MACHINE_SCHEMA,
   ...WEBHOOK_SCHEMA,
+  ...COMPANY_SCHEMA,
   // The Vault: each value sealed under the Organization's key (vault.ts); `person` is empty for
   // the app's own secret.
   `CREATE TABLE IF NOT EXISTS sf_vault (app TEXT NOT NULL, person TEXT NOT NULL, name TEXT NOT NULL,
@@ -393,13 +399,18 @@ export interface PersonRow {
 /** The ways in an Organization allows besides passkey and code by mail. */
 export interface SignInMethods {
   forgeron: boolean;
+  /** The company's own accounts, by the name of its button. `only`: for everyone but admins. */
+  company: { name: string; only: boolean } | null;
 }
 
 /** Why Sign in with Forgeron did not open a session. */
 export type ForgeronRefusal = "method_off" | "not_member" | "linked_elsewhere" | "person_disabled";
 
+/** Why a company account did not open a session. `identity`: what the company answered. */
+export type CompanyRefusal = ForgeronRefusal | "unreachable" | "refused" | "identity";
+
 /** Why a sign-in did not open a session. */
-export type SignInRefusal = "wrong_code" | "unknown_passkey" | PasskeyRefusal;
+export type SignInRefusal = "wrong_code" | "unknown_passkey" | "company_only" | PasskeyRefusal;
 
 /** A session the sign-in opened: the token goes once into the Organization's cookie. */
 export interface Opened {
@@ -722,6 +733,7 @@ const DIRECTORY = new Set([
   "sf_install_history",
   "sf_app_code",
   "sf_account_link",
+  "sf_company_link",
   "sf_app_request",
   "sf_vault",
   // What was spent is not here: like the audit, a restore never rewinds it.
@@ -734,6 +746,8 @@ const DIRECTORY = new Set([
 const AI_LABEL = "sf:ai";
 /** The Vault's label of the secrets that sign the webhooks sent, by id. */
 const WEBHOOK_LABEL = "sf:webhooks";
+/** The Vault's label of the secret of the company's sign-in. */
+const COMPANY_LABEL = "sf:sign-in";
 const backedUp = (table: string) => DIRECTORY.has(table);
 /** A restore keeps the install history as it is: like the audit, it is never rewound. */
 const restored = (table: string) => DIRECTORY.has(table) && table !== "sf_install_history";
@@ -1156,7 +1170,8 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     token: string,
     email: string,
     name: string | null,
-  ): Opened | { ok: false; reason: InvitationRefusal | "unknown_invitation" } {
+  ): Opened | { ok: false; reason: InvitationRefusal | "unknown_invitation" | "company_only" } {
+    if (this.#company().declared()?.required) return { ok: false, reason: "company_only" };
     const found = this.#invitation(token);
     if (!found) return { ok: false, reason: "unknown_invitation" };
     const now = nowSeconds();
@@ -1187,7 +1202,18 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
   /** The ways in this Organization allows besides passkey and code: Forgeron is on by default. */
   signInMethods(): SignInMethods {
     const row = this.#rows("SELECT v FROM sf_org_config WHERE k = 'sign_in_forgeron'")[0];
-    return { forgeron: row === undefined || String(row[0]) !== "off" };
+    const company = this.#company().declared();
+    return {
+      forgeron: row === undefined || String(row[0]) !== "off",
+      company: company && { name: company.name, only: company.required },
+    };
+  }
+
+  /** Whether this person signs in with the company's account and no other way. */
+  #companyOnly(person: string): boolean {
+    if (!this.#company().declared()?.required) return false;
+    const admin = "SELECT 1 FROM team_member WHERE person = ? AND team = ?";
+    return this.#rows(admin, person, ADMIN_TEAM).length === 0;
   }
 
   /** An admin turns Sign in with Forgeron on or off. Off, the links made stay for later. */
@@ -1285,22 +1311,9 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         if (taken.length > 0) return { ok: false, reason: "linked_elsewhere" };
         person = member.id;
       } else {
-        const invited = this.#rows(
-          `SELECT id, email, teams FROM invitation WHERE email = ? AND accepted IS NULL
-           AND revoked = 0 AND expires > ? ORDER BY created DESC LIMIT 1`,
-          address,
-          now,
-        )[0];
-        if (invited === undefined) return { ok: false, reason: "not_member" };
-        person = this.#accept(
-          {
-            id: String(invited[0]),
-            email: String(invited[1]),
-            teams: JSON.parse(String(invited[2])) as string[],
-          },
-          who.name.trim().slice(0, 100) || null,
-          now,
-        );
+        const invited = this.#invited(address, now);
+        if (invited === null) return { ok: false, reason: "not_member" };
+        person = this.#accept(invited, who.name.trim().slice(0, 100) || null, now);
       }
       this.ctx.storage.sql.exec(
         "INSERT INTO sf_account_link (account, person, created) VALUES (?, ?, ?)",
@@ -1312,8 +1325,102 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     }
     const row = this.#rows("SELECT disabled FROM person WHERE id = ?", person)[0];
     if (!row || Number(row[0]) === 1) return { ok: false, reason: "person_disabled" };
+    if (this.#companyOnly(person)) return { ok: false, reason: "method_off" };
     const opened = this.#open(person, "passkey", who.authenticated);
     return { ok: true, token: opened.token, expires: opened.expires, linked };
+  }
+
+  /** The invitation that waits for an address. */
+  #invited(address: string, now: number) {
+    const row = this.#rows(
+      `SELECT id, email, teams FROM invitation WHERE email = ? AND accepted IS NULL
+       AND revoked = 0 AND expires > ? ORDER BY created DESC LIMIT 1`,
+      address,
+      now,
+    )[0];
+    if (row === undefined) return null;
+    const teams = JSON.parse(String(row[2])) as string[];
+    return { id: String(row[0]), email: String(row[1]), teams };
+  }
+
+  // --- sign-in with the company's own accounts (company.ts) ---
+
+  #company(): CompanyStore {
+    return new CompanyStore(this.ctx.storage.sql);
+  }
+
+  /** The company's sign-in, for its owner, and the address to give its service. */
+  companySignIn(): { company: CompanyView | null; redirect: string } {
+    const domains = domainsOf(this.env);
+    const origin = domains === null ? "" : orgOrigin(this.#place().address, domains.domain);
+    return { company: this.#company().view(), redirect: `${origin}${COMPANY_PATH}` };
+  }
+
+  /** Makes a change to it; the secret is kept sealed. */
+  async changeCompany(change: CompanyChange, by: string): Promise<{ refused: string } | null> {
+    const secret = async (value: string | null) =>
+      value === null
+        ? this.deleteSecret(COMPANY_LABEL, "", "secret")
+        : this.setSecret(COMPANY_LABEL, "", "secret", value, by);
+    try {
+      await this.#company().change(change, this.outside(), ownDomainsOf(this.env), secret);
+      return null;
+    } catch (error) {
+      if (error instanceof CompanyError) return { refused: error.message };
+      throw error;
+    }
+  }
+
+  /** Where a person signs in at their company; null when it is not offered. */
+  companyStart(ask: Parameters<typeof companyAddress>[1]): string | null {
+    const declared = this.#company().declared();
+    return declared && companyAddress(declared.client, ask);
+  }
+
+  /**
+   * Signs in a person who comes back from their company. The account is the one linked to a
+   * member, or it is linked now, once: to the person whose invitation it came with, or where the
+   * owner allowed it to the member, or the person invited, with the address the company proved.
+   */
+  async signInWithCompany(
+    given: { code: string; verifier: string; nonce: string; redirect: string },
+    invitation: string | null,
+  ): Promise<Opened | { ok: false; reason: CompanyRefusal }> {
+    const company = this.#company();
+    const declared = company.declared();
+    const secret = await this.secretValue(COMPANY_LABEL, "secret", null);
+    if (declared === null || secret === undefined) return { ok: false, reason: "method_off" };
+    const now = nowSeconds();
+    const answer = await companyPerson(this.outside(), declared.client, secret, given, now);
+    if (!answer.ok) {
+      company.note({ at: now, why: answer.why.slice(0, 200) });
+      return { ok: false, reason: answer.reason };
+    }
+    company.note(null);
+    const { subject, email, name, at } = answer.person;
+    const { issuer } = declared.client.service;
+    let person = company.personOf(issuer, subject);
+    if (person === null) {
+      // The link of an invitation was only ever sent to the address it is for.
+      const held = invitation === null ? null : this.#invitation(invitation);
+      const asked = held && invitationRefusal(held, held.email, now) === null ? held : null;
+      const address = asked?.email ?? (declared.byAddress && email ? normalizeEmail(email) : null);
+      if (address === null) return { ok: false, reason: "not_member" };
+      const member = this.#personByEmail(address);
+      if (member !== null) {
+        if (company.taken(issuer, member.id)) return { ok: false, reason: "linked_elsewhere" };
+        person = member.id;
+      } else {
+        const invited = asked ?? this.#invited(address, now);
+        if (invited === null) return { ok: false, reason: "not_member" };
+        person = this.#accept(invited, name, now);
+      }
+      company.link(issuer, subject, person, now);
+    }
+    const row = this.#rows("SELECT disabled FROM person WHERE id = ?", person)[0];
+    if (!row || Number(row[0]) === 1) return { ok: false, reason: "person_disabled" };
+    const opened = this.#open(person, "company", at);
+    return { ok: true, token: opened.token, expires: opened.expires };
   }
 
   // --- apps and grants ---
@@ -4684,6 +4791,8 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
   requestCode(email: string): { to: string; name: string; code: string } | null {
     const person = this.#personByEmail(normalizeEmail(email));
     if (!person || person.disabled) return null;
+    // Where the company's account is required, an admin's other way in is a passkey.
+    if (this.#company().declared()?.required) return null;
     const address = normalizeEmail(email);
     const now = nowSeconds();
     if (!this.#maySendCode(address)) return null;
@@ -4720,7 +4829,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     // Used up: the code is gone; the hourly count stays in sign_in_rate.
     this.ctx.storage.sql.exec("DELETE FROM sign_in_code WHERE email = ?", address);
     const person = this.#personByEmail(address);
-    if (!person || person.disabled) return wrong;
+    if (!person || person.disabled || this.#company().declared()?.required) return wrong;
     const opened = this.#open(person.id, "email_code");
     return { ok: true, token: opened.token, expires: opened.expires };
   }
@@ -4840,6 +4949,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       challenge: taken.challenge,
     });
     if (!checked.ok) return checked;
+    if (this.#companyOnly(String(row[0]))) return { ok: false, reason: "company_only" };
     const opened = this.#open(String(row[0]), "passkey");
     return { ok: true, token: opened.token, expires: opened.expires };
   }
