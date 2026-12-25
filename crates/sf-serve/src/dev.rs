@@ -499,6 +499,7 @@ impl Runtime {
                 let current = Arc::clone(&files_host);
                 move || current.read().ok().and_then(|h| h.clone())
             }))),
+            paused: None,
             runs: Some(Arc::new(crate::runs::HostRuns::new({
                 let current = Arc::clone(&files_host);
                 move || current.read().ok().and_then(|h| h.clone())

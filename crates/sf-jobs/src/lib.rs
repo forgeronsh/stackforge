@@ -450,6 +450,16 @@ impl Jobs {
         Ok(())
     }
 
+    /// The crons start over from now: what they missed is not made up. For an app that was
+    /// paused, unlike a host that was down.
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub fn forget_missed(&self) -> Result<(), JobsError> {
+        self.conn().execute("DELETE FROM crons", [])?;
+        Ok(())
+    }
+
     fn schedule_at(
         conn: &Connection,
         schedule: &str,

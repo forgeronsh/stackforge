@@ -11,8 +11,8 @@ use sf_identity::IdentityError;
 use sf_term::Term;
 
 use crate::cli::{
-    OnOff, OrgCreateArgs, OrgDeveloperModeArgs, OrgDevelopersCommand, OrgHandleArgs,
-    OrgIsolationArgs, OrgRestoreArgs,
+    HeldMails, OnOff, OrgAppArgs, OrgCreateArgs, OrgDeveloperModeArgs, OrgDevelopersCommand,
+    OrgHandleArgs, OrgHeldMailsArgs, OrgIsolationArgs, OrgPauseArgs, OrgRestoreArgs,
 };
 use crate::codes;
 use crate::deploy::{Cloud, answer};
@@ -269,6 +269,89 @@ pub fn isolation(term: &Term, args: &OrgIsolationArgs) -> Result<Exit, Failure> 
         Exit::Done,
         json!({ "organization": org, "isolation": mode }),
     ))
+}
+
+/// Where the pause of an app stands, for people: the same answer from Forgeron Cloud and from an
+/// Organization's own server.
+pub fn pause_lines(term: &Term, app: &str, view: &Value) {
+    let text = |pointer: &str| view.pointer(pointer).and_then(Value::as_str);
+    let day = |at: &str| at.get(..16).unwrap_or(at).replace('T', " ");
+    if view.get("paused").is_some_and(|p| !p.is_null()) {
+        let by = if text("/paused/by") == Some("forgeron") {
+            format!(
+                " by Forgeron ({})",
+                text("/paused/reason").unwrap_or_default()
+            )
+        } else {
+            String::new()
+        };
+        term.line(&format!(
+            "  {app} is paused{by} since {} UTC. Nothing of it runs, its data is kept.",
+            day(text("/paused/since").unwrap_or_default())
+        ));
+        if let Some(message) = text("/paused/message") {
+            term.line(&format!("  {message}"));
+        }
+        if let Some(version) = text("/paused/safeVersion") {
+            term.line(&format!(
+                "  Version {version} is safe: it runs once installed."
+            ));
+        }
+    } else if let Some(until) = text("/resumedUntil") {
+        term.line(&format!(
+            "  {app} runs until {} UTC in spite of Forgeron's order: move to another version.",
+            day(until)
+        ));
+    } else {
+        term.line(&format!("  {app} runs."));
+    }
+    let held = view.get("heldMails").and_then(Value::as_u64).unwrap_or(0);
+    if held > 0 {
+        term.line(&format!(
+            "  {held} mails it wrote before the pause wait: `held-mails` sends or drops them."
+        ));
+    }
+}
+
+/// The address of an app's pause in the API.
+fn pause_path(args: &OrgAppArgs) -> Result<(Cloud, String), Failure> {
+    let cloud = Cloud::new()?;
+    let org =
+        crate::instance::target(&cloud, args.org.org.as_deref(), &args.instance, None)?.address;
+    Ok((cloud, format!("/v1/orgs/{org}/apps/{}/pause", args.app)))
+}
+
+/// `stackforge org pause <app>` and `stackforge org resume <app>`.
+pub fn pause(term: &Term, args: &OrgPauseArgs, paused: bool) -> Result<Exit, Failure> {
+    let (cloud, path) = pause_path(&args.app)?;
+    let mut body = json!({ "paused": paused });
+    if let (Some(message), Some(body)) = (&args.message, body.as_object_mut()) {
+        body.insert("message".into(), json!(message));
+    }
+    let view = cloud.post_ok(&path, &body)?;
+    pause_lines(term, &args.app.app, &view);
+    Ok(term.end(Exit::Done, json!({ "app": args.app.app, "pause": view })))
+}
+
+/// `stackforge org held-mails <app> [send|drop]`.
+pub fn held_mails(term: &Term, args: &OrgHeldMailsArgs) -> Result<Exit, Failure> {
+    let (cloud, path) = pause_path(&args.app)?;
+    let view = match args.then {
+        Some(then) => cloud.post_ok(&path, &json!({ "mails": then.word() }))?,
+        None => cloud.get(&path)?,
+    };
+    held_lines(term, args.then, &view);
+    Ok(term.end(Exit::Done, json!({ "app": args.app.app, "pause": view })))
+}
+
+/// What became of the held mails, for people.
+pub fn held_lines(term: &Term, then: Option<HeldMails>, view: &Value) {
+    let held = view.get("heldMails").and_then(Value::as_u64).unwrap_or(0);
+    term.line(&match then {
+        Some(HeldMails::Send) => "  They leave as soon as the app runs.".to_owned(),
+        Some(HeldMails::Drop) => "  They are dropped.".to_owned(),
+        None => format!("  {held} mails wait."),
+    });
 }
 
 /// A call about one Organization of the account.

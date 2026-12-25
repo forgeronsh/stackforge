@@ -439,6 +439,22 @@ fn deploys_an_app_then_rolls_it_back() {
     let (code, events) = stackforge(&cloud, home.path(), dir, &["org", "isolation", "off"]);
     assert_eq!(code, 0, "{events:?}");
     assert_eq!(end(&events)["isolation"]["on"], false);
+    // An app paused, then running again: the data stays, the owner decides.
+    let args = ["org", "pause", "lea.greeter", "-m", "Back on Monday."];
+    let (code, events) = stackforge(&cloud, home.path(), dir, &args);
+    assert_eq!(code, 0, "{events:?}");
+    assert_eq!(
+        end(&events)["pause"]["paused"]["message"],
+        "Back on Monday."
+    );
+    let args = ["org", "held-mails", "lea.greeter"];
+    let (code, events) = stackforge(&cloud, home.path(), dir, &args);
+    assert_eq!(code, 0, "{events:?}");
+    assert_eq!(end(&events)["pause"]["heldMails"], 0);
+    let args = ["org", "resume", "lea.greeter"];
+    let (code, events) = stackforge(&cloud, home.path(), dir, &args);
+    assert_eq!(code, 0, "{events:?}");
+    assert!(end(&events)["pause"]["paused"].is_null());
     // The Organization joins the Developer Program; Forgeron granted nothing in advance.
     let args = ["developer", "join", "--org", "moreau", "--name", "Moreau"];
     let (code, events) = stackforge(&cloud, home.path(), dir, &args);

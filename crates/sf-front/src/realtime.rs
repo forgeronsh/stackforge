@@ -329,6 +329,12 @@ impl Hub {
         }
     }
 
+    /// Closes every socket: the app is paused.
+    pub fn close_all(&self) {
+        // A socket ends once nothing can send to it any more.
+        lock(&self.peers).clear();
+    }
+
     /// The app's own message (host-api/1 `realtime.publish`): how many sockets it reached.
     pub fn publish(&self, ch: &str, key: Option<&str>, event: &str, data: &Value) -> usize {
         let frame = frame_with(
