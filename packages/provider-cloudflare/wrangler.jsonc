@@ -89,6 +89,22 @@
       { "name": "SF_CONTROL", "class_name": "ControlObject" },
       { "name": "SF_DEPLOY", "class_name": "DeployObject" },
       { "name": "SF_BUILD", "class_name": "BuildObject", "script_name": "forgeron-builds" },
+      // The boxes of `compute()` (wrangler.computes.jsonc).
+      {
+        "name": "SF_COMPUTE_SMALL",
+        "class_name": "SmallCompute",
+        "script_name": "forgeron-computes",
+      },
+      {
+        "name": "SF_COMPUTE_MEDIUM",
+        "class_name": "MediumCompute",
+        "script_name": "forgeron-computes",
+      },
+      {
+        "name": "SF_COMPUTE_LARGE",
+        "class_name": "LargeCompute",
+        "script_name": "forgeron-computes",
+      },
     ],
   },
   "migrations": [
@@ -154,6 +170,22 @@
           { "name": "SF_CONTROL", "class_name": "ControlObject" },
           { "name": "SF_DEPLOY", "class_name": "DeployObject" },
           { "name": "SF_BUILD", "class_name": "BuildObject", "script_name": "forgeron-builds" },
+          // The boxes of `compute()` (wrangler.computes.jsonc).
+          {
+            "name": "SF_COMPUTE_SMALL",
+            "class_name": "SmallCompute",
+            "script_name": "forgeron-computes",
+          },
+          {
+            "name": "SF_COMPUTE_MEDIUM",
+            "class_name": "MediumCompute",
+            "script_name": "forgeron-computes",
+          },
+          {
+            "name": "SF_COMPUTE_LARGE",
+            "class_name": "LargeCompute",
+            "script_name": "forgeron-computes",
+          },
         ],
       },
       "r2_buckets": [
