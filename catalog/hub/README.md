@@ -6,13 +6,18 @@ holds no data of its own.
 
 | Page | Path | What it shows |
 | --- | --- | --- |
-| Home | `/` | a greeting and the person's apps, each with its one line; a Blueprint scene when none is open to them |
-| Account | `/account` | profile (name, address, teams) and open sessions, with a sign-out of each and of all the others |
+| Home | `/` | a greeting and the person's apps as tiles; a Blueprint scene when none is open to them |
+| All apps | `/apps` | every app with its one line, a search, and the way to the Marketplace |
+| Notifications | `/notifications` | what happened in the person's apps, the list behind the bell of every app |
+| Profile | `/account` | name, address, teams, and the theme |
+| Sessions | `/account/sessions` | where the person is signed in, with a sign-out of each and of all the others |
+| Claude | `/account/claude` | the Organization's MCP address, on a server that has one |
+| Keys | `/account/keys` | the secrets some apps ask each person for (the Vault) |
 
 Its data is the runtime's: `GET /_sf/launcher` (the Organization, the person, the apps where they
-hold at least one access level) and `/_sf/account` (profile, sessions), answered by the front door
-of the server with the person's session (crates/sf-serve/src/hub.rs). The same launcher is in the
-shared bar that `mountPages` draws above every app's pages (`@stackforge/sdk/pages`, `Shell`).
+hold at least one access level), `/_sf/account` (profile, sessions, keys) and `/_sf/notifications`,
+answered by the front door of the server with the person's session (crates/sf-serve/src/hub.rs).
+The switcher, the bell and the account menu are those of every app: `@stackforge/ui/frame`.
 
 On a server, run it under the label `hub` with the other apps. In `stackforge dev` there are no
 members: the home page says so.
