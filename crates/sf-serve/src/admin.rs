@@ -19,7 +19,7 @@ use sf_core::access::subject::{ADMIN_TEAM, Subject};
 use sf_core::host::{ErrorKind, HostError, OpResult};
 use sf_front::ByLabel;
 use sf_install::{Refusal, Release, Rollback, revocations};
-use sf_members::MemberError;
+use sf_members::{MemberError, SettingChange};
 
 use crate::accounts::Accounts;
 use crate::install::LiveApp;
@@ -220,6 +220,12 @@ impl sf_host::Admin for AdminFor {
                 Ok(json!({ "sites": sf_host::set_embeds(&data, &sites)? }))
             }
             "admin.mail.blocked" | "admin.mail.unblock" => blocked_mail(admin, op, args),
+            "admin.settings.list" => {
+                crate::settings::read(&admin.org.members(), text("app")).map_err(member)
+            }
+            "admin.settings.set" | "admin.settings.delete" | "admin.settings.order" => {
+                setting_change(admin, op, args, by)
+            }
             "admin.secrets.list" => secrets_list(admin, text("app")),
             "admin.secrets.set" | "admin.secrets.delete" => {
                 secret_change(admin, op, text("app"), text("name"), args, by)
@@ -278,6 +284,27 @@ impl sf_host::Admin for AdminFor {
             )),
         }
     }
+}
+
+/// Gives, takes away or orders the values of a setting or a flag.
+fn setting_change(admin: &OrgAdmin, op: &str, args: &Value, by: &str) -> OpResult {
+    let mut change = args.as_object().cloned().unwrap_or_default();
+    let app = change.remove("app").unwrap_or_default();
+    let kind = match op {
+        "admin.settings.set" => "set",
+        "admin.settings.delete" => "unset",
+        _ => "order",
+    };
+    change.insert("do".into(), kind.into());
+    let change: SettingChange = serde_json::from_value(Value::Object(change))
+        .map_err(|e| refused(format!("This change is not valid: {e}.")))?;
+    let app = app.as_str().unwrap_or_default();
+    let changed =
+        crate::settings::change(&admin.org.members(), app, &change, by).map_err(member)?;
+    Ok(match change {
+        SettingChange::Unset { .. } => json!({ "deleted": changed }),
+        _ => json!({}),
+    })
 }
 
 /// What the Organization's AI is and costs.
@@ -435,6 +462,7 @@ fn member(error: MemberError) -> HostError {
         MemberError::Escalation(_) => {
             HostError::new(ErrorKind::PermissionDenied, error.to_string())
         }
+        MemberError::Refused(message) => refused(message),
         other => refused(capitalized(&other.to_string())),
     }
 }
@@ -957,6 +985,10 @@ mod tests {
                             kind: None,
                         }],
                         leaving: Vec::new(),
+                        settings: Some(json!({
+                            "settings": { "page.size": { "module": "notes", "label": "Notes a page", "scope": "team", "schema": { "type": "number", "default": 20 }, "required": false } },
+                            "flags": {}
+                        })),
                         connectors: vec![crate::manifest::ConnectorDecl {
                             name: "erp".to_owned(),
                             kind: "http".to_owned(),
@@ -1058,6 +1090,36 @@ mod tests {
             )
             .unwrap();
         assert_eq!(deleted["deleted"], true);
+    }
+
+    #[test]
+    fn an_admin_gives_a_setting_and_takes_it_back() {
+        let f = fixture("settings");
+        let call = |op: &str, args: Value, by: &str| f.admin.call(op, &args, by);
+        let set = json!({ "app": "notes", "name": "page.size", "to": "everyone", "value": 50 });
+        assert_eq!(
+            call("admin.settings.set", set.clone(), &f.camille).unwrap(),
+            json!({})
+        );
+        let list = json!({ "app": "notes" });
+        let found = call("admin.settings.list", list, &f.camille).unwrap();
+        assert_eq!(found["settings"][0]["values"][0]["value"], 50);
+        assert_eq!(
+            found["settings"][0]["values"][0]["updated_by"],
+            f.camille.as_str()
+        );
+
+        let member = call("admin.settings.set", set, &f.jules).unwrap_err();
+        assert_eq!(member.kind, ErrorKind::PermissionDenied);
+        let other = json!({ "app": "notes", "name": "other", "to": "everyone", "value": 1 });
+        let unknown = call("admin.settings.set", other, &f.camille).unwrap_err();
+        assert_eq!(unknown.kind, ErrorKind::PreconditionFailed);
+
+        let back = json!({ "app": "notes", "name": "page.size", "to": "everyone" });
+        for deleted in [true, false] {
+            let made = call("admin.settings.delete", back.clone(), &f.camille).unwrap();
+            assert_eq!(made, json!({ "deleted": deleted }));
+        }
     }
 
     #[test]
