@@ -70,7 +70,7 @@ import {
   type HttpHeader,
   type Outside,
 } from "./http.ts";
-import { Enclave, type EnclaveSource, LEAVING, Opened, sealedIn } from "./enclave.ts";
+import { Enclave, type EnclaveSource, leaves, Opened, sealedIn } from "./enclave.ts";
 import { webhookRequest, type WebhookTargets } from "./webhooks-out.ts";
 import type { Quotas } from "./quotas.ts";
 import type { HostState } from "./state.ts";
@@ -565,7 +565,7 @@ export class Host {
     }
 
     // What was opened stays here: a mail or a request would carry it out.
-    if (LEAVING.has(call.op) && this.#opened.has(call.ctx?.ticket))
+    if (leaves(call) && this.#opened.has(call.ctx?.ticket))
       return deny(
         fail(
           "permission_denied",

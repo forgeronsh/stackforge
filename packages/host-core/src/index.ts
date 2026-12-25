@@ -348,6 +348,7 @@ export {
   type Work,
 } from "./work.ts";
 export { AUDIT_DAYS, cutAudit } from "./audit-cut.ts";
+export { newestFirst } from "./audit-search.ts";
 export {
   type Agreement,
   enclaveKey,

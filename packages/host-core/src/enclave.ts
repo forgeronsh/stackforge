@@ -59,7 +59,7 @@ const NONCE = 12;
 const AES = "AES-GCM";
 
 /** Ops that may take a value out of the Organization. */
-export const LEAVING: ReadonlySet<string> = new Set([
+const LEAVING: ReadonlySet<string> = new Set([
   "email.send",
   "http.fetch",
   "webhook.send",
@@ -69,6 +69,11 @@ export const LEAVING: ReadonlySet<string> = new Set([
   "connector.fetch",
   "connector.query",
 ]);
+
+/** Whether a call may take a value out: a notification does once it shows on a device. */
+export const leaves = (call: { op: string; args?: unknown }): boolean =>
+  LEAVING.has(call.op) ||
+  (call.op === "notification.send" && (call.args as { push?: unknown }).push !== undefined);
 
 const labelOf = (name: readonly string[]) => utf8(canonicalJson(name)) as Bytes;
 

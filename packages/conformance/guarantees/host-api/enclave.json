@@ -39,7 +39,7 @@
         "fields": ["employees.iban", "employees.salary"]
       }
     ],
-    "grants": ["email.send"],
+    "grants": ["email.send", "notifications.in-app", "notifications.push"],
     "people": {
       "usr_marie": {
         "email": "marie@acme.test"
@@ -392,6 +392,39 @@
           "audit": [
             {
               "op": "email.send",
+              "decision": "deny",
+              "reason": "permission_denied",
+              "data_domain": null,
+              "actor_id": "usr_marie"
+            }
+          ]
+        },
+        {
+          "call": {
+            "op": "notification.send",
+            "resource": null,
+            "args": {
+              "person": "usr_paul",
+              "title": "IBAN",
+              "push": {
+                "title": "IBAN"
+              }
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "permission_denied",
+              "code": "SF4005"
+            }
+          },
+          "audit": [
+            {
+              "op": "notification.send",
               "decision": "deny",
               "reason": "permission_denied",
               "data_domain": null,

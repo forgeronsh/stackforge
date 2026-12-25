@@ -162,7 +162,9 @@ impl Host {
 
     /// Whether this call would take outside what its run opened.
     pub(crate) fn leaves_with_opened(&self, call: &check::Call) -> bool {
-        LEAVING.contains(&call.op.as_str())
+        // A notification leaves once it shows on a device.
+        let pushes = call.op == "notification.send" && call.args.get("push").is_some();
+        (pushes || LEAVING.contains(&call.op.as_str()))
             && call
                 .ticket
                 .as_ref()

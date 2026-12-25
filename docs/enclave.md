@@ -38,7 +38,7 @@ const { iban } = await ctx.enclave.open(employees, id, ["iban"], { why: "Pays th
 - Rows are opened one by one, by somebody whose [rights](rights.md) show them the row. A job, a machine, a
   guest and a visitor open nothing.
 - The audit log keeps who opened which field of which row, when and why, never the value.
-- After it, the same call sends nothing out: no mail, no message, no request, no AI. It gets a
+- After it, the same call sends nothing out: no mail, no message, no notification on a device, no request, no AI. It gets a
   `FORBIDDEN`. Give the person what they asked for, and send what must leave from another call.
 - A row must be saved before it is opened.
 
