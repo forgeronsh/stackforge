@@ -19,7 +19,7 @@
     },
     "catalog/admin": {
       "name": "admin",
-      "version": "0.8.0",
+      "version": "0.8.1",
       "dependencies": {
         "@forgeron/icons": "https://github.com/forgeronsh/icons/releases/download/v0.2.1/forgeron-icons-0.2.1.tgz",
         "@stackforge/sdk": "workspace:*",

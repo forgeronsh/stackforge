@@ -1051,6 +1051,7 @@
             "type": "string",
             "enum": [
               "in-app",
+              "push",
               "email",
               "sms",
               "chat"

@@ -62,6 +62,7 @@ type Issue = { path: (string | number)[]; message: string };
 
 const CHANNEL_PERMISSION: Record<z.infer<typeof MessageSchema>["channels"][number], string> = {
   "in-app": "notifications.in-app",
+  push: "notifications.push",
   email: "email.send",
   sms: "sms.send",
   chat: "chat.send",
@@ -306,6 +307,8 @@ export function manifestIssues(manifest: Manifest): Issue[] {
 
   for (const [name, message] of Object.entries(manifest.messages)) {
     ref(["messages", name, "payload"], message.payload);
+    if (message.channels.includes("push") && !message.channels.includes("in-app"))
+      add(["messages", name, "channels"], "The push channel needs the in-app channel beside it.");
     message.channels.forEach((channel, i) => {
       const needed = CHANNEL_PERMISSION[channel];
       if (!(needed in manifest.permissions)) {
