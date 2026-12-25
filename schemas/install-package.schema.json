@@ -335,6 +335,8 @@
             "application/vnd.stackforge.clearance+json",
             "application/vnd.stackforge.partner-approval+json",
             "application/vnd.stackforge.revocations+json",
+            "application/vnd.stackforge.stop-order+json",
+            "application/vnd.stackforge.stop-lift+json",
             "application/vnd.stackforge.runtime-release+json",
             "application/vnd.stackforge.integrity-report+json",
             "application/vnd.stackforge.integrity-verdict+json",

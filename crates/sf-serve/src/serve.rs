@@ -683,6 +683,18 @@ impl Server {
         let mut floor = None;
         if let Some(install) = &config.install {
             let always_on = config.apps.iter().filter(|a| a.always_on);
+            let trust = ServerTrust::open(install.policy.clone(), &config.state_dir)
+                .map(Arc::new)
+                .map_err(|source| ServeError::App {
+                    app: "admin".into(),
+                    source: Box::new(DevError::State {
+                        path: config.state_dir.join("trust.json"),
+                        source,
+                    }),
+                })?;
+            if let Some(admin) = &admin {
+                admin.set_trust(Arc::clone(&trust));
+            }
             let opened = Arc::new(Floor::new(
                 Ground {
                     instance: production
@@ -696,6 +708,7 @@ impl Server {
                     fence: config.fence(),
                     slot_policy: config.policy.clone(),
                     integrity: watch.clone(),
+                    trust: Arc::clone(&trust),
                     sink: Arc::clone(&sink),
                     org: org.clone(),
                     admin: admin.clone(),
@@ -706,7 +719,7 @@ impl Server {
                 always_on.map(|a| a.name.clone()).collect(),
             ));
             tokio::task::block_in_place(|| open_installed(&opened, &config, &sink));
-            floor = Some((opened, install));
+            floor = Some((opened, install, trust));
         } else {
             for spec in &config.apps {
                 let booted = boot_app(
@@ -764,39 +777,22 @@ impl Server {
             backups: backups.clone(),
             integrity: watch.clone(),
         });
-        if let Some((floor, install)) = floor {
+        if let Some((floor, install, trust)) = floor {
             let socket = install
                 .admin_socket
                 .clone()
                 .unwrap_or_else(|| sockets.join("admin.sock"));
-            let served = ServerTrust::open(install.policy.clone(), &config.state_dir)
-                .map(Arc::new)
-                .map_err(|source| DevError::State {
-                    path: config.state_dir.join("trust.json"),
-                    source,
-                })
-                .and_then(|trust| {
-                    if let Some(admin) = &admin {
-                        admin.set_trust(Arc::clone(&trust));
-                    }
-                    let told = Arc::clone(&sink);
-                    let revoker = Arc::new(Revoker::new(
-                        Arc::clone(&trust),
-                        Arc::clone(&floor),
-                        org.clone(),
-                        production.revocations.clone(),
-                        move |event| told(ServeEvent::Server(ServerEvent::Revocations(event))),
-                    ));
-                    beside.push(tokio::spawn(Arc::clone(&revoker).run()));
-                    install::serve_admin(
-                        &socket,
-                        floor,
-                        install,
-                        trust,
-                        revoker,
-                        Arc::clone(&gauges),
-                    )
-                });
+            let told = Arc::clone(&sink);
+            let revoker = Arc::new(Revoker::new(
+                Arc::clone(&trust),
+                Arc::clone(&floor),
+                org.clone(),
+                production.revocations.clone(),
+                move |event| told(ServeEvent::Server(ServerEvent::Revocations(event))),
+            ));
+            beside.push(tokio::spawn(Arc::clone(&revoker).run()));
+            let served =
+                install::serve_admin(&socket, floor, install, trust, revoker, Arc::clone(&gauges));
             match served {
                 Ok(task) => beside.push(task),
                 Err(source) => {

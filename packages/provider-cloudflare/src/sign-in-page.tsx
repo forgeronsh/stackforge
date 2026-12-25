@@ -422,6 +422,25 @@ export const signedOutPage = (nonce: string): Rendered => ({
   }),
 });
 
+/** What the members of an app read while it is paused. */
+export const pausedPage = (text: string, since: string, org: string, nonce: string): Rendered => ({
+  status: 503,
+  html: page({
+    title: "This app is paused",
+    go: null,
+    nonce,
+    script: "",
+    children: (
+      <>
+        <Lead>{text}</Lead>
+        <p>
+          Since {since.slice(0, 10)}. Its data is kept. An admin of {org} can say when it is back.
+        </p>
+      </>
+    ),
+  }),
+});
+
 /** What the MCP address says when it cannot go back to the client: a refusal. */
 export const refusedPage = (text: string, nonce: string): Rendered => ({
   status: 400,

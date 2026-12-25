@@ -6,6 +6,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./bytes": "./src/bytes.ts",
+    "./ids": "./src/access/ids.ts",
     "./install": "./src/install/index.ts"
   },
   "dependencies": {

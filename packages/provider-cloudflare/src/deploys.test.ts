@@ -537,6 +537,122 @@ describe("stackforge deploy against Forgeron Cloud", () => {
     ).toMatchObject({ status: 409, body: { state: "failed", error: { code: "SF6005" } } });
   });
 
+  it("pauses a dangerous version until another one is live, or its order is lifted", async () => {
+    const lea = devs.get("lea")!;
+    const operator = async (path: string, body: unknown) =>
+      (
+        await at(`${ACCOUNT}/v1/operator/${path}`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${OPERATOR}`, "content-type": "application/json" },
+          body: JSON.stringify(body),
+        })
+      ).json() as Promise<Record<string, unknown>>;
+    const pause = (body?: unknown) =>
+      lea.call(body === undefined ? "GET" : "POST", "/v1/orgs/moreau/apps/lea.notes/pause", body);
+    const { result } = await org("installState", "lea.notes");
+    const { digest, version } = (result as { current: { digest: string; version: string } })
+      .current;
+    // A member signed in to the app.
+    const sam = String((await org("addPerson", { email: "sam@moreau.test" })).result);
+    await org("addToTeam", sam, "admin");
+    const { token } = (await org("startSession", sam, "passkey")).result as { token: string };
+    const app = "https://notes-moreau.forgeron.test";
+    const handed = await at("https://moreau.forgeron.test/?app=notes&return=/", {
+      cookie: `__Host-sf_org=${token}`,
+    });
+    const traded = await at(handed.headers.get("location") ?? "");
+    const cookie = (traded.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+    const open = (accept = "text/html") => at(`${app}/`, { cookie, headers: { accept } });
+    expect((await open()).status).not.toBe(503);
+
+    const order = {
+      app: "lea.notes",
+      versions: [{ version, digest }],
+      reason: "vulnerability",
+      message: "Anyone can read the notes.",
+    };
+    // The operator first hears who it stops, and signs with that count.
+    const counted = { ok: true, signed: false, running: ["moreau"] };
+    expect(await operator("stops/add", order)).toEqual(counted);
+    expect(await operator("stops/add", { ...order, confirm: 3 })).toMatchObject({
+      ok: false,
+      reason: "count_changed",
+    });
+    expect(await operator("stops/add", { ...order, reason: "policy", confirm: 1 })).toEqual({
+      ok: false,
+      reason: "malformed",
+    });
+    expect((await open()).status).not.toBe(503);
+    await worker.fetch("/__test/mail");
+    const signed = await operator("stops/add", { ...order, confirm: 1 });
+    expect(signed).toMatchObject({ ok: true, signed: true, waiting: [] });
+
+    const page = await open();
+    expect(page.status).toBe(503);
+    expect(await page.text()).toContain("Anyone can read the notes.");
+    const call = await open("application/json");
+    expect([call.status, call.headers.get("retry-after")]).toEqual([503, "3600"]);
+    // Without a session, a caller learns only that it is paused.
+    const hook = await at(`${app}/_sf/hooks/x`, { method: "POST", body: "{}" });
+    expect(hook.status).toBe(503);
+    expect(await hook.text()).not.toContain("notes.");
+    expect(
+      ((await (await worker.fetch("/__test/mail")).json()) as { text: string }[]).map(
+        (m) => JSON.parse(m.text) as unknown,
+      ),
+    ).toContainEqual([{ app: "lea.notes", version, reason: "vulnerability", paused: true }]);
+    expect((await pause()).body).toMatchObject({
+      paused: { by: "forgeron", reason: "vulnerability", order: signed.order },
+      resumedUntil: null,
+    });
+
+    // Its owner may run it 72 hours more, and says why.
+    expect(await pause({ paused: false })).toMatchObject({ status: 409 });
+    const resumed = await pause({ paused: false, message: "Closing the month." });
+    expect(resumed).toMatchObject({ status: 200, body: { paused: null } });
+    const left = Date.parse(String(resumed.body.resumedUntil)) - Date.now();
+    expect(Math.round(left / 3_600_000)).toBe(72);
+    expect((await open()).status).not.toBe(503);
+
+    // Their own pause is theirs to end; Forgeron's order still holds behind it.
+    await pause({ paused: true, message: "Moving off it." });
+    expect((await open()).status).toBe(503);
+    await pause({ paused: false, message: "Again." });
+
+    // For malware nobody but another version ends it.
+    const harmful = await operator("stops/add", { ...order, reason: "malware", confirm: 1 });
+    expect(await pause({ paused: false, message: "Please." })).toMatchObject({ status: 409 });
+    expect((await open()).status).toBe(503);
+    expect(await operator("stops/lift", { order: "stop_01JF0000000000000000000000" })).toEqual({
+      ok: false,
+      reason: "unknown_order",
+    });
+    expect((await deploy(lea, "1.4.0")).sealed.body).toMatchObject({ state: "live" });
+    expect((await open()).status).not.toBe(503);
+    const back = () =>
+      lea.call("POST", "/v1/orgs/moreau/apps/lea.notes/rollbacks", {
+        to: version,
+        restore: "none",
+      });
+    expect(await back()).toMatchObject({ status: 409, body: { error: { code: "SF6005" } } });
+    // Nor does a workflow it started go on with it.
+    const gone = async () => (await org("goneVersion", "lea.notes", digest)).result;
+    expect(await gone()).toContain("revoked");
+
+    // Lifted, both orders let it come back.
+    for (const { order: id } of [signed, harmful])
+      expect(await operator("stops/lift", { order: id })).toMatchObject({ ok: true, waiting: [] });
+    expect(await gone()).toBeNull();
+    expect(await back()).toMatchObject({ status: 201, body: { state: "live" } });
+    expect((await open()).status).not.toBe(503);
+    await deploy(lea, "1.4.1");
+
+    const { result: history } = await org("installHistory", "lea.notes");
+    expect(history).toContainEqual(
+      expect.objectContaining({ action: "resumed", reason: "Closing the month." }),
+    );
+  });
+
   it("takes a bundle built on the workstation as a development version only", async () => {
     const lea = devs.get("lea")!;
     const send = async (distribution: string, bundle: Uint8Array) => {

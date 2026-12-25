@@ -52,7 +52,7 @@ use crate::bridges::{BridgeApp, ServerBridges};
 use crate::dev::{DevError, DevEvent, Sink};
 use crate::floor::Floor;
 use crate::manifest::AppBundle;
-use crate::older::Older;
+use crate::older::{Older, StillGood};
 use crate::revoke::Revoker;
 use crate::serve::{AppConfig, IntegrityWatch, ServeEvent};
 use crate::server::Gauges;
@@ -99,6 +99,7 @@ pub(crate) struct LiveApp {
     slot_policy: SlotPolicy,
     tickets: Arc<SignedTickets>,
     integrity: IntegrityWatch,
+    trust: Arc<ServerTrust>,
     org: Option<Arc<Org>>,
     admin: Option<Arc<dyn sf_host::Admin>>,
     bridges: Arc<crate::bridges::ServerBridges>,
@@ -209,6 +210,23 @@ impl LiveApp {
         done
     }
 
+    /// What keeps a workflow from going on with a version taken down since. It reads the versions
+    /// from the disk: the installer is held while a version is switched.
+    fn still_good(&self) -> StillGood {
+        let state = self.home.join("install").join("state.json");
+        let trust = Arc::clone(&self.trust);
+        Box::new(move |digest| {
+            let bytes = std::fs::read(&state).map_err(|e| e.to_string())?;
+            let known: sf_install::State =
+                serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+            let release = known.kept.iter().find(|r| r.digest == digest);
+            release.map_or(Ok(()), |release| {
+                sf_install::revocations::still_good(release, &trust.policy(), now())
+                    .map_err(|refusal| refusal.to_string())
+            })
+        })
+    }
+
     /// Whether a version serves or waits for an admin: an app without either was never installed.
     pub(crate) fn has_version(&self) -> bool {
         let (state, _) = self.versions();
@@ -313,6 +331,7 @@ impl LiveApp {
                     token: opened.token,
                     policy: self.slot_policy.clone(),
                     on_event: Arc::new(slot_events(&self.name, &self.sink, &self.stopped)),
+                    still_good: self.still_good(),
                     slots: Mutex::new(Some(BTreeMap::new())),
                 })
             });
@@ -466,6 +485,7 @@ pub(crate) struct Ground {
     pub fence: Fence,
     pub slot_policy: SlotPolicy,
     pub integrity: IntegrityWatch,
+    pub trust: Arc<ServerTrust>,
     pub sink: Arc<dyn Fn(ServeEvent) + Send + Sync>,
     /// The members, when they sign in: the front checks their session, the host reads the
     /// directory.
@@ -524,6 +544,7 @@ pub(crate) fn boot(b: &Ground, spec: &AppConfig) -> Result<(Arc<LiveApp>, Arc<Fr
         slot_policy: b.slot_policy.clone(),
         tickets,
         integrity: b.integrity.clone(),
+        trust: Arc::clone(&b.trust),
         org: b.org.clone(),
         admin: b.admin.as_ref().map(|a| a.for_app(&spec.name)),
         bridges: Arc::clone(&b.bridges),

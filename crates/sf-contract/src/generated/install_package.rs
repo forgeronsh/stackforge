@@ -1393,6 +1393,10 @@ pub enum TrustEnvelopePayloadType {
     ApplicationVndStackforgePartnerApprovalJson,
     #[serde(rename = "application/vnd.stackforge.revocations+json")]
     ApplicationVndStackforgeRevocationsJson,
+    #[serde(rename = "application/vnd.stackforge.stop-order+json")]
+    ApplicationVndStackforgeStopOrderJson,
+    #[serde(rename = "application/vnd.stackforge.stop-lift+json")]
+    ApplicationVndStackforgeStopLiftJson,
     #[serde(rename = "application/vnd.stackforge.runtime-release+json")]
     ApplicationVndStackforgeRuntimeReleaseJson,
     #[serde(rename = "application/vnd.stackforge.integrity-report+json")]
@@ -1431,6 +1435,12 @@ impl ::std::fmt::Display for TrustEnvelopePayloadType {
             Self::ApplicationVndStackforgeRevocationsJson => {
                 f.write_str("application/vnd.stackforge.revocations+json")
             }
+            Self::ApplicationVndStackforgeStopOrderJson => {
+                f.write_str("application/vnd.stackforge.stop-order+json")
+            }
+            Self::ApplicationVndStackforgeStopLiftJson => {
+                f.write_str("application/vnd.stackforge.stop-lift+json")
+            }
             Self::ApplicationVndStackforgeRuntimeReleaseJson => {
                 f.write_str("application/vnd.stackforge.runtime-release+json")
             }
@@ -1461,6 +1471,12 @@ impl ::std::str::FromStr for TrustEnvelopePayloadType {
             }
             "application/vnd.stackforge.revocations+json" => {
                 Ok(Self::ApplicationVndStackforgeRevocationsJson)
+            }
+            "application/vnd.stackforge.stop-order+json" => {
+                Ok(Self::ApplicationVndStackforgeStopOrderJson)
+            }
+            "application/vnd.stackforge.stop-lift+json" => {
+                Ok(Self::ApplicationVndStackforgeStopLiftJson)
             }
             "application/vnd.stackforge.runtime-release+json" => {
                 Ok(Self::ApplicationVndStackforgeRuntimeReleaseJson)

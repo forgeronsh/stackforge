@@ -261,6 +261,26 @@ describe("the mails of an app, in workerd", () => {
     expect(await service()).toEqual([]);
   });
 
+  it("wait while the app is paused, then for an admin when its version was replaced", async () => {
+    await open("acme/paused");
+    await service({ code: "E_INTERNAL_SERVER_ERROR" });
+    await send("acme/paused");
+    await expect.poll(async () => (await queue("acme/paused")).rows[0]?.attempts).toBe(1);
+    await service(null);
+    const pause = (paused: unknown, mails: string) =>
+      post("acme/paused", "/pause", { paused, mails });
+    await pause({ since: "2026-01-01T00:00:00Z", message: "Paused." }, "send");
+    await pass("acme/paused", 60);
+    expect(await queue("acme/paused")).toMatchObject({ rows: [{ state: "queued" }], alarm: null });
+    await pause(null, "hold");
+    await pass("acme/paused", 60);
+    expect((await queue("acme/paused")).rows).toMatchObject([{ state: "held" }]);
+    expect(await service()).toEqual([]);
+    expect(await post("acme/paused", "/settle", "send")).toBe(1);
+    expect((await settled("acme/paused")).rows).toMatchObject([{ state: "sent" }]);
+    expect(await service()).toHaveLength(1);
+  });
+
   it("stay in the host of an app that is in no Organization", async () => {
     await open("alone");
     expect(await send("alone")).toMatchObject({ result: { status: "captured" } });

@@ -22,6 +22,9 @@ const IDLE: Duration = Duration::from_secs(30);
 /// The processes of older versions, by digest; `None` once they are stopped for good.
 pub(crate) type Slots = Option<BTreeMap<String, (Arc<Slot>, Task<()>)>>;
 
+/// Refuses a version, by digest, that may not run any more, in words.
+pub(crate) type StillGood = Box<dyn Fn(&str) -> Result<(), String> + Send + Sync>;
+
 /// What starts a version kept beside the live one, on the same host.
 pub(crate) struct Older {
     /// The version that serves, by digest.
@@ -35,6 +38,8 @@ pub(crate) struct Older {
     pub token: String,
     pub policy: SlotPolicy,
     pub on_event: Arc<dyn Fn(SlotEvent) + Send + Sync>,
+    /// Why a version, by digest, may not run any more: it was revoked since, or it expired.
+    pub still_good: StillGood,
     pub slots: Mutex<Slots>,
 }
 
@@ -48,6 +53,7 @@ fn folder_of(releases: &Path, digest: &str) -> Option<PathBuf> {
 
 impl Older {
     fn slot(&self, digest: &str) -> Result<Arc<Slot>, String> {
+        (self.still_good)(digest)?;
         let mut slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
         let slots = slots.as_mut().ok_or("the app is being switched")?;
         if let Some((slot, _)) = slots.get(digest) {
