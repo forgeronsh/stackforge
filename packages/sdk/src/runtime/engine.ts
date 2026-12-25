@@ -53,6 +53,7 @@ import { HostSession, MAIN, fromHostError, toBase64, type HostTransport } from "
 import { hostFetch } from "./http.ts";
 import { finished, inputOf, readRequest, routeFor } from "./routes.ts";
 import { Registry, type Source } from "./registry.ts";
+import { Rights } from "./rights.ts";
 import { sequencesOf } from "./sequences.ts";
 import { tableRepo } from "./table-repo.ts";
 import { dropFields } from "./fields.ts";
@@ -898,6 +899,9 @@ export class Engine {
     const registry = this.registry;
     const person = scope.caller.person;
     const at = () => this.now().toISOString();
+    // A job is the work of the app itself: no person, no rights to hold it to.
+    const rights =
+      person.kind === "job" ? undefined : new Rights(registry.tables, () => ctx.person);
     const builtins: Record<string, () => unknown> = {
       clock: () => ({
         now: () => this.now(),
@@ -958,7 +962,7 @@ export class Engine {
           throw new StackforgeError("FORBIDDEN", `Not allowed by the policy \`${rule}\`.`);
         }
       },
-      db: () => kyselyFor(scope.writes),
+      db: () => kyselyFor(scope.writes, rights?.checkSql),
       sequences: () => sequencesOf(scope.writes),
       events: () => ({
         emit: (name: string, payload: unknown) => this.#emit(scope, name, payload),
@@ -1286,10 +1290,8 @@ export class Engine {
         (table !== undefined || service !== undefined);
       if (Object.hasOwn(builtins, name) && !own) value = builtins[name]!();
       else if (table !== undefined) {
-        value = tableRepo(table, registry.tables, scope.writes, () => ({
-          now: at(),
-          by: person.id,
-        }));
+        const stamp = () => ({ now: at(), by: person.id });
+        value = tableRepo(table, registry.tables, scope.writes, stamp, rights);
       } else if (service !== undefined) value = service.create(ctx);
       else {
         throw new StackforgeError(

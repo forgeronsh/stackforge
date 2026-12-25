@@ -298,9 +298,13 @@ function isRead(query: CompiledQuery): boolean {
 }
 
 class HostConnection implements DatabaseConnection {
-  constructor(readonly writes: Writes) {}
+  constructor(
+    readonly writes: Writes,
+    readonly check?: (sql: string) => void,
+  ) {}
 
   async executeQuery<R>(compiled: CompiledQuery): Promise<QueryResult<R>> {
+    this.check?.(compiled.sql);
     if (isRead(compiled)) {
       return { rows: (await select(this.writes, compiled.sql, [...compiled.parameters])) as R[] };
     }
@@ -335,9 +339,9 @@ class HostDriver implements Driver {
   async destroy() {}
 }
 
-/** Kysely for one call, on the host. */
-export function kyselyFor(writes: Writes): Kysely<any> {
-  const connection = new HostConnection(writes);
+/** Kysely for one call, on the host. `check` throws when it refuses a statement. */
+export function kyselyFor(writes: Writes, check?: (sql: string) => void): Kysely<any> {
+  const connection = new HostConnection(writes, check);
   return new Kysely<any>({
     dialect: {
       createAdapter: () => new SqliteAdapter(),
