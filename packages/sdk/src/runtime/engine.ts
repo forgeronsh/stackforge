@@ -1919,12 +1919,26 @@ export class Engine {
         });
         continue;
       }
+      // It goes with the notification it opens.
+      if (channel === "push") continue;
       if (channel === "in-app") {
+        const text = render(value) as { title: string; body?: string; link?: string };
+        const { push } = message.renders;
+        const device =
+          push === undefined || !this.granted(CHANNEL_PERMISSIONS.push)
+            ? undefined
+            : push === true
+              ? // A device shows less than the inbox, which keeps it whole.
+                { title: text.title.slice(0, 100), body: text.body?.slice(0, 300) }
+              : push(value);
         this.#notifyInApp(scope, {
           person: to,
-          ...(render(value) as { title: string; body?: string; link?: string }),
+          ...text,
           tag: tagOf(message.name),
           message: said.id,
+          ...(device && {
+            push: { ...device, urgent: definitionOf(message)?.options["urgent"] === true },
+          }),
         });
         continue;
       }

@@ -4201,6 +4201,8 @@ pub struct Message {
 pub enum MessageChannelsItem {
     #[serde(rename = "in-app")]
     InApp,
+    #[serde(rename = "push")]
+    Push,
     #[serde(rename = "email")]
     Email,
     #[serde(rename = "sms")]
@@ -4226,6 +4228,7 @@ impl ::std::fmt::Display for MessageChannelsItem {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
             Self::InApp => f.write_str("in-app"),
+            Self::Push => f.write_str("push"),
             Self::Email => f.write_str("email"),
             Self::Sms => f.write_str("sms"),
             Self::Chat => f.write_str("chat"),
@@ -4237,6 +4240,7 @@ impl ::std::str::FromStr for MessageChannelsItem {
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         match value {
             "in-app" => Ok(Self::InApp),
+            "push" => Ok(Self::Push),
             "email" => Ok(Self::Email),
             "sms" => Ok(Self::Sms),
             "chat" => Ok(Self::Chat),

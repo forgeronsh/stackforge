@@ -116,12 +116,34 @@ export class HostFake {
   readonly notifications: (OutgoingNotification & { id: string; at: string })[] = [];
   /** When the mails of the messages leave: by person, or by person and message (`lea late`). */
   readonly mailChoices = new Map<string, MailChoice>();
+  /** Whether the devices of a person show the pushes, by person, or by person and message. */
+  readonly pushChoices = new Map<string, "on" | "off">();
   /** The notifications their person saw. */
   readonly #read = new Set<string>();
+  /** What the devices show, in the order it was sent; `at` is when they do. */
+  readonly #pushes: { of: HostFake["notifications"][number]; at: number }[] = [];
   /** The person opens their inbox: every notification there is read. */
   readInbox(person: string): void {
     for (const n of this.notifications)
       if (n.person === person && n.message !== null) this.#read.add(`${person} ${n.message}`);
+    const now = Date.parse(this.#now());
+    for (let i = this.#pushes.length - 1; i >= 0; i -= 1)
+      if (this.#pushes[i]!.of.person === person && this.#pushes[i]!.at > now)
+        this.#pushes.splice(i, 1);
+  }
+  /** What the devices of the people show by now: a push waits a minute, unless it is urgent. */
+  get pushes() {
+    const now = Date.parse(this.#now());
+    return this.#pushes
+      .filter(({ at }) => at <= now)
+      .map(({ of: { id, person, tag, link, push }, at }) => ({
+        ...push!,
+        id,
+        person,
+        message: tag,
+        link,
+        at: new Date(at).toISOString(),
+      }));
   }
   /** Every message posted in a chat tool, oldest first. */
   readonly chats: (OutgoingChat & { at: string })[] = [];
@@ -334,7 +356,12 @@ export class HostFake {
         }),
         notify: (n) => {
           const id = nextId("ntf");
-          this.notifications.push({ ...n, id, at: now() });
+          const kept = { ...n, id, at: now() };
+          this.notifications.push(kept);
+          const choice =
+            this.pushChoices.get(`${n.person} ${n.tag}`) ?? this.pushChoices.get(n.person);
+          if (n.push !== undefined && choice !== "off")
+            this.#pushes.push({ of: kept, at: Date.parse(kept.at) + (n.push.urgent ? 0 : 60_000) });
           return id;
         },
         chat: (message) => {

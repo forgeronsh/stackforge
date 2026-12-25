@@ -857,3 +857,34 @@ export default app({
         );
     }
 }
+
+#[test]
+fn a_message_shown_on_devices_asks_for_its_permission() {
+    let app = |permissions: &str| {
+        format!(
+            r#"import {{ app }} from "@stackforge/sdk";
+export default app({{ id: "a.b", name: "A", modules: ["deals"], permissions: {{ {permissions} }} }});
+"#
+        )
+    };
+    let late = r#"import { message } from "@stackforge/sdk";
+import { z } from "zod";
+export const late = message({ name: "deal.late", payload: z.object({}) }, {
+  "in-app": () => ({ title: "Late" }),
+  push: true,
+});
+"#;
+    let in_app = r#""notifications.in-app": { level: "standard" }"#;
+    let both = format!(r#"{in_app}, "notifications.push": {{ level: "standard" }}"#);
+    let asked = |permissions: &str| {
+        let files = [
+            ("app.ts", &*app(permissions)),
+            ("modules/deals/messages/late.message.ts", late),
+        ];
+        messages(&files, "SF1020")
+    };
+    let missing = asked(in_app);
+    assert_eq!(missing.len(), 1, "{missing:#?}");
+    assert!(missing[0].contains("notifications.push"), "{missing:#?}");
+    assert_eq!(asked(&both), Vec::<String>::new());
+}

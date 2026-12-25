@@ -1151,13 +1151,15 @@ export class AppHostObject extends DurableObject<HostBindings> {
   // Realtime (M03): the WebSockets of the app's pages, kept through the host's sleep.
 
   /** The sockets of this host as the realtime hub's peers. */
-  #sockets() {
+  #sockets = this.#openSockets();
+
+  #openSockets() {
     return socketPeers(() => this.ctx.getWebSockets(), this.ctx.storage.sql);
   }
 
   #hub(): RealtimeHub {
     const channels = (this.#open() ? this.#config?.realtime : undefined) ?? {};
-    return new RealtimeHub(channels, this.#sockets(), (person, action, where) =>
+    return new RealtimeHub(channels, this.#sockets, (person, action, where) =>
       this.#authorize(person as SocketPeer["person"], action, where),
     );
   }
@@ -1184,7 +1186,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
 
   override async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
     if (this.#paused() !== null) return this.#closeSockets();
-    const sockets = this.#sockets();
+    const sockets = this.#sockets;
     const peer = sockets.of(ws);
     if (peer === null) return ws.close(1008, "Unknown socket.");
     await this.#hub().receive(peer, typeof message === "string" ? message : "");
@@ -1206,7 +1208,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
 
   /** A socket is gone: its channels are forgotten, and the others see the person leave. */
   #leave(ws: WebSocket): void {
-    const sockets = this.#sockets();
+    const sockets = this.#sockets;
     const peer = sockets.of(ws);
     sockets.forget(ws);
     if (peer !== null) this.#hub().drop(peer);
@@ -1567,6 +1569,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
     this.#mails = new MailQueue(this.ctx.storage.sql);
     this.#chats = new ChatQueue(this.ctx.storage.sql);
     this.#texts = new SmsQueue(this.ctx.storage.sql);
+    this.#sockets = this.#openSockets();
     this.#host = null;
     this.#state = null;
     this.#quotas = null;
@@ -1665,7 +1668,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
   /** Pages of a paused app hear nothing more. */
   #closeSockets(): void {
     for (const ws of this.ctx.getWebSockets()) {
-      this.#sockets().forget(ws);
+      this.#sockets.forget(ws);
       ws.close(1013, "This app is paused.");
     }
   }

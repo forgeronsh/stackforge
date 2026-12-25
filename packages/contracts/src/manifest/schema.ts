@@ -22,7 +22,7 @@ export const MANIFEST_FORMAT = "stackforge.manifest/4";
 
 export const BUILT_IN_ACCESS_LEVELS = ["read", "write", "delete", "admin"] as const;
 export const INTERFACES = ["web", "api", "mcp", "cli"] as const;
-export const MESSAGE_CHANNELS = ["in-app", "email", "sms", "chat"] as const;
+export const MESSAGE_CHANNELS = ["in-app", "push", "email", "sms", "chat"] as const;
 
 /** Paths of an app that belong to the runtime. */
 export const RESERVED_PAGE_PATHS = ["/api", "/mcp", "/cli", "/_sf", "/__stackforge"] as const;
