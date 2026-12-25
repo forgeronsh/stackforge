@@ -289,6 +289,17 @@ export {
   type WebhookAnswer,
 } from "./webhooks.ts";
 export {
+  COMPANY_PATH,
+  companyAddress,
+  companyName,
+  companyPerson,
+  discover,
+  refusedIssuer,
+  type CompanyClient,
+  type CompanyPerson,
+  type CompanyService,
+} from "./oidc.ts";
+export {
   OLD_SECRET_SECONDS,
   newWebhookSecret,
   webhookRequest,
@@ -322,3 +333,10 @@ export {
   setRetention,
 } from "./retention.ts";
 export { dropHistory, historyTriggers, keepHistory, type HistoryRules } from "./history.ts";
+export {
+  declaredSettings,
+  SETTING_SCHEMA,
+  SettingRefused,
+  SettingStore,
+  type DeclaredSettings,
+} from "./settings.ts";

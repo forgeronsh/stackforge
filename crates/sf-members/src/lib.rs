@@ -6,15 +6,18 @@
 //!
 //! Times are seconds since the epoch, given by the caller, so that tests fix the clock.
 
+mod company;
 mod gone;
 mod inbox;
 mod machines;
 mod oauth;
 mod phone;
+mod settings;
 mod store;
 mod token;
 mod webhooks;
 
+pub use company::{Company, CompanyAccount, CompanyChange, CompanyTrouble};
 pub use gone::FORMER_MEMBER;
 pub use inbox::{INBOX_KEPT, INBOX_PAGE, InboxPage, Notice, NoticeRow};
 pub use machines::{Holder, KeyView, MachineAccess, MachineChange, MachineView, NewKey};
@@ -24,6 +27,7 @@ pub use oauth::{
     pkce_matches, redirect_matches, redirect_uri_allowed,
 };
 
+pub use settings::{SettingChange, declared_settings};
 pub use store::{
     AppSession, CODE_WINDOW, CODES_PER_WINDOW, CodeRefusal, MemberError, Members,
     PendingInvitation, PersonRow, SIGN_IN_CODE_TTL, SessionInfo, SessionRow,

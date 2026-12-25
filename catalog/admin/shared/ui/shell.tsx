@@ -320,7 +320,6 @@ export function Page<V extends string>({
               person={{
                 name: launcher.person.name ?? launcher.person.email ?? "You",
                 email: launcher.person.email,
-                detail: admin ? "Admin" : "Member",
               }}
               links={[
                 ...(launcher.account

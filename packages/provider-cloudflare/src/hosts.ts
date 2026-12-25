@@ -29,6 +29,7 @@ import {
   type OpArgs,
   type OpResult,
   type AiModelInfo,
+  type GivenSetting,
 } from "@stackforge/contracts/host-api";
 import {
   importTicketKey,
@@ -247,9 +248,11 @@ export function ownDomainsOf(env: HostBindings): string[] {
 
 /** What an App Host reads of its Org Host. */
 interface DirectoryHost extends DurableObject {
-  directory(): Promise<{
+  directory(app: string): Promise<{
     people: Record<string, ListedPerson>;
     teams: Record<string, { name: string }>;
+    /** What was given to its settings and flags (`GivenSetting[]`, in JSON). */
+    settings: string;
   }>;
   /** Why a version of the app may not run any more (revoked since, or expired); else `null`. */
   goneVersion(app: string, digest: string): Promise<string | null>;
@@ -1038,6 +1041,13 @@ const appStopped = (error: unknown): NonNullable<RunEnd["error"]> => ({
   message: (error instanceof Error ? error.message : String(error)).slice(0, 8000),
 });
 
+/** What an App Host keeps of its Organization for a few seconds. */
+interface Directory {
+  people: Record<string, ListedPerson>;
+  teams: Record<string, { name: string }>;
+  settings: GivenSetting[];
+}
+
 /**
  * The host of one installed app: host-api/1 on the SQLite of this object. Its alarm wakes it
  * for the earliest timer or cron, which it hands to the app with a ticket of the job's own.
@@ -1055,10 +1065,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
   /** The proofs given to it; forgotten when it sleeps, which gives a robot one replay at most. */
   readonly #proofs = new Proofs();
   /** The Organization's directory, as the Org Host last gave it. */
-  #directory: {
-    people: Record<string, ListedPerson>;
-    teams: Record<string, { name: string }>;
-  } | null = null;
+  #directory: Directory | null = null;
   #directoryAt = 0;
   #mails: MailQueue;
   #chats: ChatQueue;
@@ -2722,6 +2729,16 @@ export class AppHostObject extends DurableObject<HostBindings> {
     return Object.keys(config.people ?? {}).length > 0 ? null : org;
   }
 
+  /** The app, as its Organization knows it. */
+  #appOf(config: AppHostConfig): string {
+    return config.name?.split("/")[1] ?? config.setup.app.id;
+  }
+
+  /** The Organization changed something this host keeps for a while: it reads it again. */
+  directoryChanged(): void {
+    this.#directoryAt = 0;
+  }
+
   /** Where the webhooks of the app go: its Org Host keeps the addresses. */
   #webhooksOut(config: AppHostConfig): { webhooks?: WebhookTargets } {
     const [org, ns] = [this.#orgOf(config), this.env.SF_ORG_HOST];
@@ -2729,7 +2746,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
       return config.webhooksOut === undefined
         ? {}
         : { webhooks: recordedWebhooks(config.webhooksOut) };
-    const app = config.name?.split("/")[1] ?? config.setup.app.id;
+    const app = this.#appOf(config);
     return {
       webhooks: {
         listening: (event) => euStub(ns, org).webhooksFor(app, event),
@@ -2754,7 +2771,10 @@ export class AppHostObject extends DurableObject<HostBindings> {
     if (!force && this.#directory !== null && Date.now() - this.#directoryAt < DIRECTORY_TTL)
       return;
     try {
-      this.#directory = await euStub(ns, org).directory();
+      const { settings, ...directory } = await euStub(ns, org).directory(this.#appOf(config!));
+      // Nothing, for a moment, from an Org Host that still runs the version before this one.
+      const given = JSON.parse(settings || "[]") as GivenSetting[];
+      this.#directory = { ...directory, settings: given };
       this.#directoryAt = Date.now();
     } catch {
       // The Org Host did not answer: the last directory stands, or none.
@@ -3093,7 +3113,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
       ownDomains: ownDomainsOf(this.env),
       ...this.#webhooksOut(config),
       servedHere: (host) => this.servedHere(host),
-      settings: () => config.settings ?? [],
+      settings: () => this.#directory?.settings ?? config.settings ?? [],
       // The app's message to the pages that joined the channel.
       realtime: (channel, key, event, data) => this.#hub().publish(channel, key, event, data),
       // On a platform that sends mail, it waits in the queue for the alarm; else it is kept here.

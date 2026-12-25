@@ -101,6 +101,14 @@ pub enum Command {
     /// The addresses the events of the Organization's apps are sent to
     #[command(args_conflicts_with_subcommands = true)]
     Webhooks(WebhooksArgs),
+
+    /// How the Organization's members sign in: with their company's own accounts (OpenID Connect)
+    #[command(args_conflicts_with_subcommands = true)]
+    SignIn(SignInArgs),
+    /// The settings of an app: what may be chosen, what was, for whom
+    Settings(SettingsArgs),
+    /// The flags of an app: new code, open to all, to some or to nobody
+    Flags(FlagsArgs),
     /// Sign this computer in to your Forgeron Cloud account
     Login(LoginArgs),
     /// Show the Identity of this computer, renewed when it is due
@@ -1549,6 +1557,135 @@ pub struct MachineEndKeyArgs {
     /// The key's id, as the list shows it (`key_…`)
     pub key: String,
 
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+/// Whom a value is for; without one, everyone.
+#[derive(Debug, Args)]
+#[group(multiple = false)]
+pub struct ForArgs {
+    /// Only for this team, by id (`finance`)
+    #[arg(long)]
+    pub team: Option<String>,
+
+    /// Only for this person, by id (`per_…`)
+    #[arg(long)]
+    pub person: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct SettingsArgs {
+    /// The app, by the first label of its address (`purchases`)
+    pub app: String,
+
+    /// Give a setting this value (`approval.above=1000`; JSON for a list or an object)
+    #[arg(long, value_name = "NAME=VALUE", conflicts_with_all = ["unset", "order"])]
+    pub set: Option<String>,
+
+    /// Nobody may have another value: no team, no person
+    #[arg(long, requires = "set", conflicts_with_all = ["team", "person"])]
+    pub lock: bool,
+
+    /// Take the value away: the next one that counts does, or the default of the app
+    #[arg(long, value_name = "NAME", conflicts_with = "order")]
+    pub unset: Option<String>,
+
+    /// Which team counts first for somebody in several (`approval.above=finance,sales`)
+    #[arg(long, value_name = "NAME=TEAMS", conflicts_with_all = ["team", "person"])]
+    pub order: Option<String>,
+
+    #[command(flatten)]
+    pub whom: ForArgs,
+
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Args)]
+pub struct FlagsArgs {
+    /// The app, by the first label of its address (`purchases`)
+    pub app: String,
+
+    /// Turn a flag on, for everyone unless you say whom
+    #[arg(long, value_name = "NAME", conflicts_with_all = ["off", "unset"])]
+    pub on: Option<String>,
+
+    /// Turn a flag off; for everyone, whatever a team or a person was given
+    #[arg(long, value_name = "NAME", conflicts_with = "unset")]
+    pub off: Option<String>,
+
+    /// Take away what was given: the default of the app counts again
+    #[arg(long, value_name = "NAME")]
+    pub unset: Option<String>,
+
+    /// Open it to this part of the people: 0 to 100, always the same ones
+    #[arg(long, requires = "on", conflicts_with_all = ["team", "person"], value_parser = clap::value_parser!(u8).range(0..=100))]
+    pub percent: Option<u8>,
+
+    #[command(flatten)]
+    pub whom: ForArgs,
+
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Args)]
+pub struct SignInArgs {
+    #[command(subcommand)]
+    pub change: Option<SignInCommand>,
+
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SignInCommand {
+    /// Sign members in with the company's accounts; the client secret is read on stdin
+    Company(SignInCompanyArgs),
+    /// Leave only the company's accounts, admins aside (`off`: the other ways come back)
+    Require(SignInRequireArgs),
+    /// Stop signing in with the company's accounts; the members stay
+    Remove(SignInRemoveArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct SignInCompanyArgs {
+    /// Who vouches for the people: `https://login.microsoftonline.com/<tenant id>/v2.0`,
+    /// `https://accounts.google.com`, `https://example.okta.com`
+    pub issuer: String,
+
+    /// The client id of the application you declared there
+    #[arg(long, value_name = "ID")]
+    pub client_id: String,
+
+    /// Google: the main domain of your Workspace, whose accounts alone sign in
+    #[arg(long, value_name = "NAME")]
+    pub domain: Option<String>,
+
+    /// What the button says after "Continue with" (default: Microsoft or Google, by the issuer)
+    #[arg(long, value_name = "TEXT")]
+    pub name: Option<String>,
+
+    /// Never recognize a member by their address: only invitations bring people in
+    #[arg(long)]
+    pub not_by_address: bool,
+
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Args)]
+pub struct SignInRequireArgs {
+    #[arg(value_enum)]
+    pub set: OnOff,
+
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Args)]
+pub struct SignInRemoveArgs {
     #[command(flatten)]
     pub at: AiWhere,
 }
