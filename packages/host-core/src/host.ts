@@ -430,7 +430,7 @@ export class Host {
       }
       if (this.#setup.integrity === "modified") {
         const what =
-          call.op === "email.send" || call.op === "notification.send"
+          call.op.startsWith("email.") || call.op === "notification.send"
             ? "sending"
             : call.op === "http.fetch"
               ? "calling outside"
@@ -450,6 +450,10 @@ export class Host {
       if (call.op === "teams.list") return this.#guard(call, () => this.#teams());
       if (call.op === "notification.send")
         return this.#guard(call, () => this.#notification(call.args));
+      if (call.op === "email.get")
+        return this.#guard(call, () => ({
+          mail: this.#deps.state.mail(operations["email.get"].args.parse(call.args).id),
+        }));
       return this.#guard(call, () =>
         this.#email(call, actor, operations["email.send"].args.parse(call.args)),
       );
@@ -1063,7 +1067,7 @@ export class Host {
   #email(call: Call, actor: Actor, a: z.output<(typeof operations)["email.send"]["args"]>) {
     const { state } = this.#deps;
     const status = this.#deps.mailStatus;
-    const known = a.idempotency_key === undefined ? null : state.mailKey(a.idempotency_key);
+    const known = state.sentMail(a.id, a.idempotency_key);
     if (known !== null) return { message_id: known, deduplicated: true, status };
     const resolve = (r: (typeof a.to)[number]): Mailbox => {
       if ("email" in r) return r;
@@ -1104,7 +1108,7 @@ export class Host {
       );
     }
     this.#deps.quotas.take("mail_recipients", to.length + cc.length + bcc.length);
-    const id = this.#deps.nextId("eml");
+    const id = a.id ?? this.#deps.nextId("eml");
     this.#deps.mail({
       message_id: id,
       at: this.#deps.now(),
@@ -1122,7 +1126,21 @@ export class Host {
       actor,
     });
     // Once taken: a mail the host refused (its daily limit) can be sent again under its key.
-    if (a.idempotency_key !== undefined) state.rememberMailKey(a.idempotency_key, id);
+    const asked = [...a.to, ...(a.cc ?? []), ...(a.bcc ?? [])];
+    state.addMail(
+      {
+        id,
+        key: a.idempotency_key ?? null,
+        subject: a.subject,
+        tag: a.tag ?? null,
+        thread: a.thread ?? null,
+      },
+      [...to, ...cc, ...bcc].map(({ email }, i) => {
+        const as = asked[i];
+        return { email, person: as !== undefined && "person" in as ? as.person : null };
+      }),
+      status,
+    );
     return { message_id: id, deduplicated: false, status };
   }
 

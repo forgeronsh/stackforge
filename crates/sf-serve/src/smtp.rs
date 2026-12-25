@@ -20,7 +20,7 @@ use lettre::transport::smtp::client::{Certificate, Tls, TlsParameters};
 use lettre::transport::smtp::extension::ClientId;
 use lettre::{Address, SmtpTransport, Transport as _};
 use rusqlite::{Connection, OptionalExtension as _, params};
-use sf_host::CapturedMail;
+use sf_host::{CapturedMail, MailNews};
 use tokio::sync::Notify;
 
 const DB_FILE: &str = "mail.sqlite";
@@ -92,11 +92,14 @@ pub enum MailEvent {
     Sent {
         id: String,
         app: String,
+        /// The id the app knows the mail by.
+        mail: String,
     },
     /// It will be tried again.
     Delayed {
         id: String,
         app: String,
+        mail: String,
         error: String,
         attempts: u32,
     },
@@ -104,8 +107,31 @@ pub enum MailEvent {
     Failed {
         id: String,
         app: String,
+        mail: String,
         error: String,
     },
+}
+
+impl MailEvent {
+    /// Whose mail it is, its id in that app, and what the app reads of it (`email.get`).
+    #[must_use]
+    pub fn news(&self) -> (&str, &str, MailNews) {
+        let (app, mail, status, reason) = match self {
+            Self::Sent { app, mail, .. } => (app, mail, "sent", None),
+            Self::Delayed {
+                app, mail, error, ..
+            } => (app, mail, "delayed", Some(error.clone())),
+            Self::Failed {
+                app, mail, error, ..
+            } => (app, mail, "failed", Some(error.clone())),
+        };
+        let news = MailNews {
+            status,
+            email: None,
+            reason,
+        };
+        (app, mail, news)
+    }
 }
 
 /// The queue at one moment, for the metrics and `host status`.
@@ -193,6 +219,15 @@ impl MailQueue {
                expires INTEGER, error TEXT, done_at INTEGER);
              CREATE INDEX IF NOT EXISTS mail_next ON mail (state, next_at);",
         )?;
+        // A queue of before the apps could follow their mails has no such column.
+        if db
+            .prepare("SELECT 1 FROM pragma_table_info('mail') WHERE name = 'app_id'")?
+            .query([])?
+            .next()?
+            .is_none()
+        {
+            db.execute_batch("ALTER TABLE mail ADD COLUMN app_id TEXT NOT NULL DEFAULT ''")?;
+        }
         Ok(Self {
             db: Mutex::new(db),
             transport,
@@ -252,8 +287,8 @@ impl MailQueue {
         sent.message_id.clone_from(&id);
         let at = now();
         self.db().execute(
-            "INSERT OR IGNORE INTO mail (id, app, at, recipients, eml, next_at, expires)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?3, ?6)",
+            "INSERT OR IGNORE INTO mail (id, app, at, recipients, eml, next_at, expires, app_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?3, ?6, ?7)",
             params![
                 id,
                 app,
@@ -261,6 +296,7 @@ impl MailQueue {
                 serde_json::to_string(&recipients).unwrap_or_default(),
                 sent.to_eml().into_bytes(),
                 ttl.map(|t| at.saturating_add(t)),
+                mail.message_id,
             ],
         )?;
         self.wake.notify_one();
@@ -297,11 +333,11 @@ impl MailQueue {
 
     /// Sends what is due at `now`; gives back what happened. Blocks on the network.
     fn send_due(&self, now: i64) -> Result<Vec<MailEvent>, MailError> {
-        type Due = (String, String, String, Vec<u8>, u32, Option<i64>);
+        type Due = (String, String, String, Vec<u8>, u32, Option<i64>, String);
         let due: Vec<Due> = {
             let db = self.db();
             let mut statement = db.prepare(
-                "SELECT id, app, recipients, eml, attempts, expires FROM mail
+                "SELECT id, app, recipients, eml, attempts, expires, app_id FROM mail
                  WHERE state = 'waiting' AND next_at <= ?1 AND eml IS NOT NULL
                  ORDER BY next_at LIMIT 20",
             )?;
@@ -313,16 +349,22 @@ impl MailQueue {
                     r.get(3)?,
                     r.get(4)?,
                     r.get(5)?,
+                    r.get(6)?,
                 ))
             })?;
             rows.collect::<Result<_, _>>()?
         };
         let mut events = Vec::new();
-        for (id, app, recipients, eml, attempts, expires) in due {
+        for (id, app, recipients, eml, attempts, expires, mail) in due {
             if expires.is_some_and(|e| e <= now) {
                 let error = "it could not be sent before it expired".to_owned();
                 self.finish(&id, "failed", Some(&error), now)?;
-                events.push(MailEvent::Failed { id, app, error });
+                events.push(MailEvent::Failed {
+                    id,
+                    app,
+                    mail,
+                    error,
+                });
                 continue;
             }
             // Told before it leaves: a disk that can no longer be written stops the mail, where
@@ -336,7 +378,7 @@ impl MailQueue {
             match self.send(&recipients, &eml) {
                 Ok(()) => {
                     self.finish(&id, "sent", None, now)?;
-                    events.push(MailEvent::Sent { id, app });
+                    events.push(MailEvent::Sent { id, app, mail });
                 }
                 Err((error, for_good)) => {
                     match wait.filter(|_| !for_good) {
@@ -351,13 +393,19 @@ impl MailQueue {
                             events.push(MailEvent::Delayed {
                                 id,
                                 app,
+                                mail,
                                 error,
                                 attempts: attempts.saturating_add(1),
                             });
                         }
                         None => {
                             self.finish(&id, "failed", Some(&error), now)?;
-                            events.push(MailEvent::Failed { id, app, error });
+                            events.push(MailEvent::Failed {
+                                id,
+                                app,
+                                mail,
+                                error,
+                            });
                         }
                     }
                 }
