@@ -230,9 +230,10 @@ export class AppDatabase {
     args: Parameters<WorkStore["answer"]>[0],
     by: Member,
     now: number,
+    signature?: string | boolean,
   ): OpResult<"approval.answer"> {
     const runs = this.#work();
-    return this.#driver.transaction(() => runs.answer(args, by, now));
+    return this.#driver.transaction(() => runs.answer(args, by, now, signature));
   }
 
   #work(): WorkStore {

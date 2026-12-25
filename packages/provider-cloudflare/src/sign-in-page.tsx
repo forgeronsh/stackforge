@@ -7,11 +7,14 @@
 import { Alert } from "@stackforge/ui/alert";
 import { Button } from "@stackforge/ui/button";
 import { Field, Input } from "@stackforge/ui/form";
+import { Table, TableBody, TableCell, TableRow } from "@stackforge/ui/table";
 import type { ComponentProps, ReactNode } from "react";
+import { CONSOLE_CSS } from "./console-css.ts";
 import { KIT_CSS } from "./kit-css.ts";
 import { doc } from "./console-ui.tsx";
 import { Stamp } from "./stamps.tsx";
 import { FORGERON_ICON } from "./icon.ts";
+import type { AskedApproval } from "./org.ts";
 
 /** Where the person was going: kept through every form. */
 export interface Continue {
@@ -26,13 +29,17 @@ const Hidden = ({ go }: { go: Continue }) => (
   </>
 );
 
+/**
+ * Whether a page of this address waits for the sign-in: the consent screen of the MCP address, or
+ * an approval to sign.
+ */
+export const comesBack = (go: Continue): boolean => /^\/(?:authorize|approve)\?/.test(go.return);
+
 /** The address to go on to once signed in. */
 export const continueUrl = (go: Continue): string => {
-  // Signing in for the MCP address goes back to its consent screen, whichever way the person signed in.
+  // Whichever way the person signed in.
   if (go.app === null)
-    return go.return.startsWith("/authorize?")
-      ? `/?${new URLSearchParams({ return: go.return }).toString()}`
-      : "/";
+    return comesBack(go) ? `/?${new URLSearchParams({ return: go.return }).toString()}` : "/";
   const params = new URLSearchParams({ app: go.app, return: go.return });
   return `/?${params.toString()}`;
 };
@@ -133,6 +140,20 @@ document.getElementById("passkey-sign-in")?.addEventListener("click", async () =
     if (r.ok) location.assign(r.next); else fail("This passkey did not sign you in. Use a code by mail.");
   } catch { fail("No passkey was used. Use a code by mail."); }
 });
+for (const key of document.querySelectorAll("[data-answer]")) key.addEventListener("click", async () => {
+  try {
+    const o = await post("/approve/options", { ...go.approval, approved: key.dataset.answer === "yes" });
+    const c = await navigator.credentials.get({ publicKey: { challenge: bytes(o.challenge),
+      rpId: o.rpId, userVerification: "required", timeout: 120000,
+      allowCredentials: o.allow.map((id) => ({ type: "public-key", id: bytes(id) })) } });
+    const r = await post("/approve/sign", { credential: { id: c.id, type: c.type,
+      response: { clientDataJSON: b64(c.response.clientDataJSON),
+        authenticatorData: b64(c.response.authenticatorData), signature: b64(c.response.signature) } } });
+    if (!r.ok) return fail("Your answer was not kept. Reload the page and try again.");
+    document.getElementById("approval").remove();
+    document.getElementById("approval-kept").hidden = false;
+  } catch { fail("No passkey was used: nothing was answered."); }
+});
 document.getElementById("passkey-add")?.addEventListener("click", async () => {
   try {
     const o = await post("/passkey/register/options");
@@ -162,6 +183,8 @@ export function page(options: {
   go: Continue | null;
   nonce: string;
   script?: string;
+  /** The approval its keys answer. */
+  approval?: Pick<AskedApproval, "app" | "run" | "step">;
   heading?: string;
   css?: string;
 }): string {
@@ -169,7 +192,10 @@ export function page(options: {
   const data =
     go === null
       ? "{}"
-      : JSON.stringify({ ...go, next: continueUrl(go) }).replaceAll("<", "\\u003c");
+      : JSON.stringify({ ...go, next: continueUrl(go), approval: options.approval }).replaceAll(
+          "<",
+          "\\u003c",
+        );
   const script = options.script ?? SCRIPT;
   return doc(
     <html lang="en">
@@ -318,6 +344,69 @@ export const offerPasskeyPage = (name: string, go: Continue, nonce: string): Ren
         </form>
       </>
     ),
+  }),
+});
+
+/** A value as a person reads it: its text, or the JSON of anything else. */
+const shown = (json: string): string => {
+  const value: unknown = JSON.parse(json);
+  if (typeof value === "boolean") return value ? "Yes" : "No";
+  return typeof value === "string" ? value : json;
+};
+
+/** What an app asks a person to approve: read here, and answered with their passkey. */
+export const approvalPage = (asked: AskedApproval, nonce: string): Rendered => {
+  const { app, run, step } = asked;
+  return {
+    status: 200,
+    html: page({
+      title: "Your approval",
+      heading: asked.title,
+      go: { app: null, return: "/" },
+      approval: { app, run, step },
+      // The whole kit: its tables.
+      css: CONSOLE_CSS,
+      nonce,
+      children: (
+        <>
+          <form id="approval">
+            <Lead>{asked.appName} asks for your answer.</Lead>
+            <Table>
+              <TableBody>
+                {asked.show.map(({ label, value }) => (
+                  <TableRow key={label}>
+                    <TableCell>{label}</TableCell>
+                    <TableCell>{shown(value)}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+            <Key type="button" data-answer="yes">
+              Approve with my passkey
+            </Key>
+            <Key type="button" kind="secondary" data-answer="no">
+              Decline
+            </Key>
+            <PasskeyError />
+          </form>
+          <div id="approval-kept" hidden>
+            <Lead>Your answer is kept. You can close this page.</Lead>
+          </div>
+        </>
+      ),
+    }),
+  };
+};
+
+/** An approval that is over, answered, or somebody else's: nothing says which. */
+export const approvalGonePage = (nonce: string): Rendered => ({
+  status: 404,
+  html: page({
+    title: "Nothing to approve",
+    go: null,
+    nonce,
+    script: "",
+    children: <Lead>This approval is over, already answered, or not for you.</Lead>,
   }),
 });
 

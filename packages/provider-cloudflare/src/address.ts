@@ -131,6 +131,9 @@ function under(
   return dash > 0 && NAME.test(app) && readPlace(org) !== null ? { kind: "app", app, org } : null;
 }
 
+/** The page of the sign-in address where an approval is signed. */
+export const APPROVE_PATH = "/approve";
+
 /** The sign-in address of an Organization. */
 export const orgOrigin = (org: string, domain: string) => `https://${org}.${domain}`;
 
