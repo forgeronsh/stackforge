@@ -138,6 +138,12 @@ export class WebhookStore {
     }
   }
 
+  /** The app is erased: its addresses and their secrets go too. */
+  forgetApp(app: string): void {
+    for (const [id] of this.#rows("DELETE FROM webhook_out WHERE app = ? RETURNING id", app))
+      this.secrets.forget(String(id));
+  }
+
   #stop(id: string, why: WebhookView["stopped"]): void {
     this.sql.exec("UPDATE webhook_out SET stopped = ? WHERE id = ?", why, id);
   }

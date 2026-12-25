@@ -16,6 +16,7 @@ export {
   type Finished,
   type Started,
 } from "./accounts.ts";
+export { AGENT_PATH, AGENT_PING, AGENT_PONG, readAgentAnswer, type AgentCall } from "./agents.ts";
 export { providerService } from "./oauth.ts";
 export {
   connectionAddress,
@@ -54,7 +55,7 @@ export {
   type SentPart,
 } from "./files.ts";
 export { Failure } from "./failure.ts";
-export { GUEST_CODE, GUEST_SIGN_IN_TABLES, Guests, type Guest } from "./guests.ts";
+export { GUEST_CODE, GUEST_SIGN_IN_TABLES, Guests, type Guest, invitationMail } from "./guests.ts";
 export {
   AppDatabase,
   HOST_TABLES,

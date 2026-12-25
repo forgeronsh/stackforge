@@ -505,6 +505,10 @@ impl Runtime {
                 let current = Arc::clone(&files_host);
                 move || current.read().ok().and_then(|h| h.clone())
             }))),
+            guests: Some(Arc::new(crate::guests::HostGuests::new({
+                let current = Arc::clone(&files_host);
+                move || current.read().ok().and_then(|h| h.clone())
+            }))),
             paused: None,
             runs: Some(Arc::new(crate::runs::HostRuns::new({
                 let current = Arc::clone(&files_host);
@@ -675,6 +679,7 @@ impl Runtime {
                 leaving: bundle.leaving.clone(),
                 webhooks_out: None,
                 open: bundle.open.clone(),
+                guests: crate::guests::dev_entry(&bundle, &self.url, &self.paths.data, &self.sink),
                 mail_triggers: bundle.mail_triggers.clone(),
                 mailboxes: Some(dev_mailboxes(&bundle.id)),
                 faults: Some(self.controlled.faults()),

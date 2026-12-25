@@ -113,6 +113,9 @@ const Statement = z.strictObject({
   params: z.array(SqlValue).max(limits.sql_params).default([]),
 });
 
+/** What an admin calls an agent. */
+const AgentName = z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/);
+
 /** The headers of a call outside, in order; those of the connection (host...) are left out. */
 const CallHeaders = z
   .array(
@@ -228,6 +231,14 @@ const Mailbox = z.strictObject({
  */
 const Recipient = z.union([Mailbox, z.strictObject({ person: z.string().min(1).max(128) })]);
 
+const GuestId = z.string().regex(/^gst_[0-9A-Z]{26}$/);
+const GuestView = z.strictObject({
+  id: GuestId,
+  email: z.string(),
+  created_at: Timestamp,
+  /** The day of their last visit, or when they were invited. */
+  seen_at: Timestamp,
+});
 /** The SDK draws it before the mail leaves, so that the app can keep it with its own rows. */
 const MailId = z.string().regex(/^eml_[A-Za-z0-9_-]{1,64}$/);
 const MailThread = z.string().min(1).max(200);
@@ -1181,6 +1192,49 @@ export const operations = {
     result: z.strictObject({ people: z.array(PersonView) }),
   },
   /**
+   * Makes a guest of the app out of an address, and mails it the way in: a page of the public
+   * address, where they sign in with a code. An address that is a guest already keeps its id and
+   * gets the mail again, 5 times an hour at most (`rate_limited`).
+   */
+  "guests.invite": {
+    kind: "guests",
+    args: z.strictObject({
+      email: EmailAddress,
+      /** The page the mail leads to. */
+      path: z
+        .string()
+        .max(2048)
+        .regex(/^\/(?![/\\])[!-[\]-~]*$/)
+        .default("/"),
+    }),
+    result: z.strictObject({ id: GuestId }),
+  },
+  /** A guest of the app; null when there is none, or they left. */
+  "guests.get": {
+    kind: "guests",
+    args: z.strictObject({ id: GuestId }),
+    result: z.strictObject({
+      guest: GuestView.nullable(),
+    }),
+  },
+  /** The guests of the app, in the order of their ids: those after `after`, `limit` at most. */
+  "guests.list": {
+    kind: "guests",
+    args: z.strictObject({
+      after: GuestId.optional(),
+      /** Only those who did not come since. */
+      seen_before: Timestamp.optional(),
+      limit: z.int().min(1).max(100).default(50),
+    }),
+    result: z.strictObject({ guests: z.array(GuestView) }),
+  },
+  /** Signs a guest out everywhere and forgets them. Their rows are the app's to delete. */
+  "guests.remove": {
+    kind: "guests",
+    args: z.strictObject({ id: GuestId }),
+    result: z.strictObject({ removed: z.boolean() }),
+  },
+  /**
    * Calls an operation another app publishes (Bridges v1). The resource is the name under which
    * the manifest consumes it (`bridges.consumes`); the op is guarded by the Trust permission
    * `bridges.consume` and needs the ticket of a person, since the provider runs the operation
@@ -1651,6 +1705,36 @@ export const operations = {
     result: z.strictObject({ deleted: z.boolean() }),
   },
   /**
+   * The agents that open the Organization's own network to the connectors (`agent://<name>/...`):
+   * a program that runs there and calls `url`. `connected`: how many of it are there now.
+   */
+  "admin.agents.list": {
+    kind: "admin",
+    args: z.strictObject({}),
+    result: z.strictObject({
+      url: z.string(),
+      agents: z.array(
+        z.strictObject({
+          name: AgentName,
+          connected: z.int().nonnegative(),
+          created_at: Timestamp,
+          created_by: PersonId,
+        }),
+      ),
+    }),
+  },
+  /** Names an agent and gives its token, once. For a name in use, the token before is over. */
+  "admin.agents.create": {
+    kind: "admin",
+    args: z.strictObject({ name: AgentName }),
+    result: z.strictObject({ url: z.string(), token: z.string() }),
+  },
+  "admin.agents.delete": {
+    kind: "admin",
+    args: z.strictObject({ name: AgentName }),
+    result: z.strictObject({ deleted: z.boolean() }),
+  },
+  /**
    * The audit log of every app, newest first, under `system.audit.read`. `before` pages: the
    * `at` of the last event of the previous page.
    */
@@ -1763,6 +1847,10 @@ export const permissionOps = {
   "people.get": "directory.members.read",
   "people.search": "directory.members.read",
   "teams.list": "directory.teams.read",
+  "guests.invite": "guests.sign-in",
+  "guests.get": "guests.sign-in",
+  "guests.list": "guests.sign-in",
+  "guests.remove": "guests.sign-in",
   "ai.generate": "ai.tokens",
   "ai.models": "ai.tokens",
   "admin.members.list": "system.members.manage",
@@ -1793,6 +1881,9 @@ export const permissionOps = {
   "admin.oauth.list": "system.apps.manage",
   "admin.oauth.set": "system.apps.manage",
   "admin.oauth.delete": "system.apps.manage",
+  "admin.agents.list": "system.apps.manage",
+  "admin.agents.create": "system.apps.manage",
+  "admin.agents.delete": "system.apps.manage",
   "admin.audit.search": "system.audit.read",
   "admin.logs.search": "system.logs.read",
   "admin.logs.run": "system.logs.read",

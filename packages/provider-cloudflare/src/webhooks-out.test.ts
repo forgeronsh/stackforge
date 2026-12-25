@@ -188,3 +188,14 @@ it("refuses what would never work, and says why", async () => {
   );
   expect(await list()).toEqual([]);
 });
+
+it("keeps the addresses of a removed app until it is erased", async () => {
+  const { id } = await add();
+  const remove = (days: number) =>
+    org("removeApp", "local.crm", { days, force: true }, "lea@moreau.fr");
+  await remove(30);
+  await org("putBackApp", "local.crm", "lea@moreau.fr");
+  expect(await list()).toMatchObject([{ id }]);
+  await remove(0);
+  expect(await list()).toEqual([]);
+}, 30_000);

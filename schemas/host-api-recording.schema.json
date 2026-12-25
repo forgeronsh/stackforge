@@ -1160,6 +1160,9 @@
                 }
               }
             },
+            "guests": {
+              "$ref": "#/$defs/Guests"
+            },
             "quotas": {
               "default": {},
               "type": "object",
@@ -1379,6 +1382,27 @@
           }
         }
       ]
+    },
+    "Guests": {
+      "type": "object",
+      "properties": {
+        "signUp": {
+          "type": "string",
+          "enum": [
+            "invited",
+            "open"
+          ]
+        },
+        "keep": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,3} (days|months)$"
+        }
+      },
+      "required": [
+        "signUp",
+        "keep"
+      ],
+      "additionalProperties": false
     }
   }
 }

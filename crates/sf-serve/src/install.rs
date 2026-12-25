@@ -577,6 +577,10 @@ impl LiveApp {
                     .as_ref()
                     .map(|org| crate::webhooks_out::for_app(org, &self.name)),
                 open: bundle.open.clone(),
+                guests: self
+                    .org
+                    .as_ref()
+                    .and_then(|org| crate::guests::entry(org, &self.name, &bundle)),
                 mail_triggers: bundle.mail_triggers.clone(),
                 mailboxes: None,
                 faults: None,
@@ -817,6 +821,10 @@ pub(crate) fn boot(b: &Ground, spec: &AppConfig) -> Result<(Arc<LiveApp>, Arc<Fr
                 as Arc<dyn sf_front::OwnRight>
         }),
         hooks: Some(Arc::new(crate::hooks::HostHooks::new({
+            let live = Arc::clone(&live);
+            move || live.current_host()
+        }))),
+        guests: Some(Arc::new(crate::guests::HostGuests::new({
             let live = Arc::clone(&live);
             move || live.current_host()
         }))),

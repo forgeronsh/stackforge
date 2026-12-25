@@ -24,6 +24,7 @@ export const CLOSED_OUTSIDE: ReadonlySet<string> = new Set([
   "db",
   "directory",
   "files",
+  "guests",
   "kv",
 ]);
 

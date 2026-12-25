@@ -16,7 +16,7 @@ const APP = `
 import { action, app, query, route, table, z } from ${JSON.stringify(join(root, "packages/sdk/src/index.ts"))};
 import { createWorker } from ${JSON.stringify(join(root, "packages/sdk/src/worker.ts"))};
 
-const site = app({ id: "local.site", name: "Site", modules: ["site"], guests: { signUp: "open", keep: "12 months" } });
+const site = app({ id: "local.site", name: "Site", modules: ["site"], guests: { signUp: "open", keep: "12 months" }, permissions: { "guests.sign-in": { level: "sensitive", why: "Orders." } } });
 const orders = table("orders", {
   row: z.object({ id: z.string(), guest: z.string(), item: z.string() }),
   outside: { guests: { own: "guest" } },
@@ -49,6 +49,10 @@ const mine = query(
   { name: "site.mine", input: z.object({}), ...forGuests },
   async (_, { orders }) => (await orders.list()).map((o) => o.item),
 );
+const invite = action(
+  { name: "site.invite", ...open, asApp: "Invites who asks.", rateLimit: { per: "app", max: 9, window: "1h" }, input: z.object({ email: z.string() }) },
+  ({ email }, { asApp }) => asApp.guests.invite({ email, path: "/account" }),
+);
 const account = route(
   { name: "site.account", method: "GET", path: "/account", ...forGuests },
   () => new Response("yours"),
@@ -65,7 +69,7 @@ const back = route(
   { name: "site.back", description: "Back.", method: "GET", path: "/back", access: "read" },
   () => new Response("in"),
 );
-export default createWorker({ definitions: [site, messages, orders, order, mine, account, send, peek, all, feed, back] });
+export default createWorker({ definitions: [site, messages, orders, order, mine, invite, account, send, peek, all, feed, back] });
 `;
 
 let worker: Workerd;
@@ -78,7 +82,7 @@ beforeAll(async () => {
       SF_DATABASE: "DatabaseObject",
       SF_ORG_HOST: "OrgHostObject",
     },
-    text: { APP: await bundle({ "sf-entry": APP }) },
+    text: { APP: await bundle({ "sf-entry": APP }), SF_DOMAIN: "forgeron.test" },
     loaders: ["LOADER"],
   });
   await worker.fetch("/__test/open?host=acme/local.site", {
@@ -99,6 +103,9 @@ beforeAll(async () => {
         },
       ],
       guests: { signUp: "open", keep: "12 months" },
+      grants: ["guests.sign-in"],
+      address: "acme",
+      slug: "site",
     }),
   });
   const org = (method: string, ...args: unknown[]) =>
@@ -107,7 +114,7 @@ beforeAll(async () => {
       body: JSON.stringify({ method, args }),
     });
   for (const id of ["local.site", "local.shut"]) await org("installApp", id, {});
-  const open = ["site.feed", "site.peek", "site.send"];
+  const open = ["site.feed", "site.invite", "site.peek", "site.send"];
   await org("openToAnyoneForTest", "local.site", open, ["/account", "site.mine", "site.order"]);
 }, 60_000);
 
@@ -201,6 +208,26 @@ describe("the guests of an app", () => {
     expect(await (await at(`${SITE}/account`, { headers: { cookie: ada } })).text()).toBe("yours");
     await guestForm("/sign-out", {}, { cookie: ada });
     expect((await asGuest(ada, "site.mine", {})).status).toBe(401);
+  });
+
+  it("are invited by a mail that leads to a page and gives no right", async () => {
+    const ip = "203.0.113.40";
+    const asked = await post(
+      "site.invite",
+      { email: "cy@example.com" },
+      ip,
+      await proofFor("site.invite", ip),
+    );
+    expect([asked.status, await asked.json()]).toMatchObject([
+      200,
+      { result: { id: expect.stringMatching(/^gst_/) } },
+    ]);
+    const mails = (await (await worker.fetch("/__test/mail")).json()) as {
+      to: string;
+      text: string;
+    }[];
+    expect(mails).toMatchObject([{ org: "acme", to: "cy@example.com" }]);
+    expect(mails[0]?.text).toContain(`${SITE}/account\n`);
   });
 
   it("are asked to sign in, and nobody else's page does it for them", async () => {

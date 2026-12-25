@@ -191,9 +191,9 @@ fn open_app(url: &str, sign_in: &str, org_cookie: &str, app: &str, path: &str) -
     cookie
 }
 
-/// A server with sign-in and two apps, `notes` and `tasks`, its state in `root/state`.
-fn org_server(name: &str) -> (PathBuf, sf_serve::serve::ServeHandle) {
-    let root = std::env::temp_dir().join(format!("sf-{name}-{}", std::process::id()));
+/// The folder of a server with two apps, `notes` and `tasks`, and how it starts.
+fn acme(test: &str) -> (PathBuf, ServeConfig) {
+    let root = std::env::temp_dir().join(format!("sf-{test}-{}", std::process::id()));
     let _fresh = std::fs::remove_dir_all(&root).is_ok();
     std::fs::create_dir_all(&root).unwrap();
     let crate_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -232,6 +232,12 @@ fn org_server(name: &str) -> (PathBuf, sf_serve::serve::ServeHandle) {
             ..SignInConfig::default()
         }),
     };
+    (root, config)
+}
+
+/// The same server, started.
+fn org_server(name: &str) -> (PathBuf, sf_serve::serve::ServeHandle) {
+    let (root, config) = acme(name);
     let server = serve(config, |_| {}).expect("the server starts (is Bun on the PATH?)");
     (root, server)
 }
@@ -955,4 +961,95 @@ fn now() -> i64 {
             .as_secs(),
     )
     .unwrap()
+}
+
+#[test]
+fn a_guest_signs_in_at_the_public_address_with_a_code() {
+    let (root, config) = acme("guests");
+    let file = root.join("bundles/notes/manifest.json");
+    let mut manifest: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    manifest["guests"] = serde_json::json!({ "signUp": "open", "keep": "12 months" });
+    manifest["permissions"]["guests.sign-in"] =
+        serde_json::json!({ "level": "sensitive", "targets": ["/actor", "site.mine"] });
+    std::fs::write(&file, manifest.to_string()).unwrap();
+    let server = serve(config, |_| {}).expect("the server starts (is Bun on the PATH?)");
+    let url = server.url().to_owned();
+    let port = url.rsplit(':').next().unwrap();
+    let notes = format!("notes-public.acme.localhost:{port}");
+    let get = |path: &str, cookie: &str| request(&url, &notes, "GET", path, cookie, "");
+    let post = |path: &str, form: &str| request(&url, &notes, "POST", path, "", form);
+
+    // A page of the guests leads to the sign-in, then back.
+    let first = get("/actor?x=1", "");
+    assert_eq!(first.status, 303);
+    let to = first.header("location").unwrap();
+    assert_eq!(to, "/_sf/guest?return=/actor%3Fx%3D1");
+    let form = get(to, "");
+    assert!(form.body.contains("value=\"/actor?x=1\""), "{}", form.body);
+
+    // Another site's page posts nothing there.
+    let elsewhere = "Origin: http://evil.test\r\nSec-Fetch-Site: cross-site\r\n";
+    let email = "email=bob%40example.com&return=%2Factor%3Fx%3D1";
+    let refused = request_with(
+        &url,
+        &notes,
+        "POST",
+        "/_sf/guest/code",
+        "",
+        email,
+        elsewhere,
+    );
+    assert_eq!(refused.status, 403);
+
+    assert_eq!(post("/_sf/guest/code", email).status, 200);
+    // The code leaves once the answer did.
+    let outbox = root.join("state/outbox");
+    let code = (0..100)
+        .find_map(|_| {
+            std::thread::sleep(Duration::from_millis(20));
+            let mail = outbox
+                .exists()
+                .then(|| last_mail(&outbox, "bob@example.com"))?;
+            let (_, rest) = mail
+                .split_once("Notes: ")
+                .or_else(|| mail.split_once(": "))?;
+            rest.get(..6).map(str::to_owned)
+        })
+        .expect("a mail with the code");
+    let wrong = post("/_sf/guest/verify", &format!("{email}&code=x"));
+    assert_eq!(wrong.status, 400);
+    assert_eq!(wrong.cookie("__Host-sf_guest"), None);
+    let opened = post("/_sf/guest/verify", &format!("{email}&code={code}"));
+    assert_eq!(opened.status, 303, "{}", opened.body);
+    assert_eq!(opened.header("location"), Some("/actor?x=1"));
+    let session = opened.cookie("__Host-sf_guest").unwrap();
+    let session = format!("__Host-sf_guest={session}");
+
+    let seen = get("/actor", &session);
+    assert_eq!(seen.status, 200, "{:?} {}", seen.headers, seen.body);
+    let actor: Value = serde_json::from_str(&seen.body).unwrap();
+    assert_eq!(actor["kind"], "guest");
+    assert!(actor["id"].as_str().unwrap().starts_with("gst_"), "{actor}");
+    // It opens nothing of the members, and another site's page cannot use it.
+    let members = format!("notes.acme.localhost:{port}");
+    assert_eq!(
+        request(&url, &members, "GET", "/actor", &session, "").status,
+        303
+    );
+    let forged = request_with(
+        &url,
+        &notes,
+        "POST",
+        "/api/site.mine",
+        &session,
+        "",
+        elsewhere,
+    );
+    assert_eq!(forged.status, 403);
+
+    let out = request(&url, &notes, "POST", "/_sf/guest/sign-out", &session, "");
+    assert_eq!(out.status, 303);
+    assert_eq!(get("/actor", &session).status, 303);
+    server.shutdown();
+    std::fs::remove_dir_all(&root).unwrap();
 }

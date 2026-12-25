@@ -7,6 +7,7 @@
  */
 import { Connection, type ConnectionAuth } from "@stackforge/contracts/host-api";
 
+import { agentAddress } from "./agents.ts";
 import { toBase64, utf8 } from "./bytes.ts";
 import { refusedHost, type HttpHeader } from "./http.ts";
 import type { DatabaseAddress } from "./sql/pool.ts";
@@ -88,6 +89,8 @@ export function refusedConnection(
   options: { development: boolean; ownDomains?: readonly string[] },
   type = "http",
 ): string | null {
+  // The agent knows where it leads.
+  if (agentAddress(text) !== null) return null;
   if (isDatabase(type)) {
     const address = databaseAddress(text);
     return address?.engine === type

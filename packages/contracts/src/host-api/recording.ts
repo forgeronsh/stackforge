@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { Connection } from "./connection.ts";
 import { AiSettingsPatch } from "./ai.ts";
+import { GuestsSchema } from "../manifest/schema.ts";
 import { HostReply } from "./envelope.ts";
 import { ResourceKind } from "./ops.ts";
 import { QuotaName } from "./quotas.ts";
@@ -157,6 +158,8 @@ export const RecordingHeader = z.strictObject({
     .default({}),
   /** The other apps of the Organization, by id, and the operations they publish. */
   providers: z.record(z.string(), z.record(z.string(), ProvidedStandIn)).default({}),
+  /** Who may become a guest of the app (`guests` of its manifest); absent, it has none. */
+  guests: GuestsSchema.optional(),
   /** What the app may use (`admin.quotas.*`): a quota not named has no limit. */
   quotas: z.partialRecord(QuotaName, z.int().nonnegative()).default({}),
 });

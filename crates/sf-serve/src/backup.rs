@@ -656,6 +656,7 @@ fn unpack(
     instance: Option<&str>,
 ) -> Result<About, BackupError> {
     let mut other = None;
+    let mut stores = Vec::new();
     let about = read(path, key, |entry, from| {
         let place = |path: &str| -> std::io::Result<PathBuf> {
             let relative = Path::new(path);
@@ -677,6 +678,9 @@ fn unpack(
                 let mut into = private::create(&place(path)?)?;
                 std::io::copy(from, &mut into)?;
                 into.flush()?;
+                if Path::new(path).file_name() == Some("host.sqlite".as_ref()) {
+                    stores.push(fresh.join(path));
+                }
                 into.sync_all()
             }
             Entry::Link { path, to } => {
@@ -700,6 +704,9 @@ fn unpack(
         sf_members::Members::file(&members, sf_core::access::session::SessionPolicy::default())
             .and_then(|m| m.end_every_session())
             .map_err(|e| io(&members)(std::io::Error::other(e)))?;
+    }
+    for store in stores {
+        sf_host::sign_guests_out(&store).map_err(|e| io(&store)(std::io::Error::other(e)))?;
     }
     Ok(about)
 }

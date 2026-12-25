@@ -699,8 +699,7 @@ export const orders = table("orders", { row: z.object({ id: z.string(), who: z.s
         text: text.to_owned(),
     }))
     .unwrap();
-    // No host signs guests in yet.
-    assert_eq!(codes(&analysis), ["SF1039"]);
+    assert_eq!(codes(&analysis), [""; 0]);
     assert_eq!(analysis.manifest["guests"]["keep"], "12 months");
     assert_eq!(
         analysis.manifest["permissions"]["guests.sign-in"]["targets"],
