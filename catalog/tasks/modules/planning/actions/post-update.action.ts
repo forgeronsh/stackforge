@@ -17,14 +17,14 @@ export const postUpdate = action(
     output: ProjectUpdate,
     cliArgs: ["projectId", "health", "body"],
   },
-  async ({ projectId, health, body }, { projects, updates, ids, caller, clock }) => {
+  async ({ projectId, health, body }, { projects, updates, ids, person, clock }) => {
     const project = await projects.get(projectId);
     await projects.update(Project.create({ ...project, health }));
     return updates.insert(
       ProjectUpdate.create({
         id: ids.next("pu"),
         projectId,
-        authorId: caller.id,
+        authorId: person.id,
         health,
         body,
         at: clock.now(),

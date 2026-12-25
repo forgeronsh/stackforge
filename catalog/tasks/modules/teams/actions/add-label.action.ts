@@ -18,9 +18,9 @@ export const addLabel = action(
     output: Label,
     cliArgs: ["name"],
   },
-  async (input, { db, teams, labels, ids, authorize, caller }) => {
+  async (input, { db, teams, labels, ids, authorize, person }) => {
     if (input.teamId === null) {
-      if (!caller.has("admin"))
+      if (!person.has("admin"))
         throw domainError("FORBIDDEN", "Labels of the whole app are for admins.");
     } else authorize("team.file", await teams.get(input.teamId));
     const same = await db

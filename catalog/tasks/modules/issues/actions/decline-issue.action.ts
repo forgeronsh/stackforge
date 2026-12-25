@@ -13,7 +13,7 @@ export const declineIssue = action(
     output: Issue,
     emits: ["issue.updated"],
   },
-  async ({ issue: ref, reason }, { tracker, comments, ids, caller, clock }) => {
+  async ({ issue: ref, reason }, { tracker, comments, ids, person, clock }) => {
     const { issue, team } = await tracker.writable(ref);
     if (issue.family !== "triage") throw domainError("CONFLICT", `${issue.key} is not in triage.`);
     if (reason) {
@@ -21,7 +21,7 @@ export const declineIssue = action(
         Comment.create({
           id: ids.next("cm"),
           issueId: issue.id,
-          authorId: caller.id,
+          authorId: person.id,
           body: reason,
           parentId: null,
           editedAt: null,

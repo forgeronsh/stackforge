@@ -15,7 +15,7 @@ export const commentIssue = action(
     cliArgs: ["issue", "body"],
   },
   async ({ issue: ref, body, parentId }, ctx) => {
-    const { tracker, issues, comments, ids, caller, events } = ctx;
+    const { tracker, issues, comments, ids, person, events } = ctx;
     const { issue } = await tracker.writable(ref);
     let threadId: string | null = null;
     if (parentId !== undefined) {
@@ -26,7 +26,7 @@ export const commentIssue = action(
       Comment.create({
         id: ids.next("cm"),
         issueId: issue.id,
-        authorId: caller.id,
+        authorId: person.id,
         body,
         parentId: threadId,
         editedAt: null,
@@ -34,8 +34,7 @@ export const commentIssue = action(
       }),
     );
     const mentionIds = Comment.mentions(comment, body);
-    // A program has no inbox: it follows nothing.
-    let followed = caller.kind === "machine" ? issue : Issue.subscribe(issue, caller.id);
+    let followed = Issue.subscribe(issue, person.id);
     for (const id of mentionIds) followed = Issue.subscribe(followed, id);
     if (followed !== issue) await issues.update(followed);
     await tracker.changed(issue.id);
@@ -44,7 +43,7 @@ export const commentIssue = action(
       key: issue.key,
       title: issue.title,
       commentId: comment.id,
-      actorId: caller.id,
+      actorId: person.id,
       excerpt: body.length > 200 ? `${body.slice(0, 199)}…` : body,
       mentionIds,
       subscriberIds: followed.subscriberIds,
