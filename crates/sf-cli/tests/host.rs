@@ -362,6 +362,24 @@ fn an_organization_runs_its_own_server() {
     let listed = host.request("notes", "POST", "/api/notes.list", &session, "{}");
     assert!(listed.contains("Kept"), "{listed}");
 
+    // Paused: its people read why, and everything is there when it runs again.
+    let (code, end) = host.run(&["pause", "notes", "--message", "Back on Monday."]);
+    assert_eq!(code, 0, "{end}");
+    assert_eq!(end["pause"]["paused"]["by"], "organization", "{end}");
+    let paused = host.request("notes", "POST", "/api/notes.list", &session, "{}");
+    assert!(paused.starts_with("HTTP/1.0 503"), "{paused}");
+    assert!(paused.contains("Back on Monday."), "{paused}");
+    let (_, status) = host.run(&["status"]);
+    let shown = status["apps"].as_array().unwrap();
+    let notes_shown = shown.iter().find(|a| a["app"] == "notes").unwrap();
+    assert!(notes_shown["pause"]["paused"].is_object(), "{notes_shown}");
+    let (code, end) = host.run(&["held-mails", "notes"]);
+    assert_eq!((code, &end["pause"]["heldMails"]), (0, &json!(0)), "{end}");
+    let (code, end) = host.run(&["resume", "notes"]);
+    assert_eq!(code, 0, "{end}");
+    let listed = host.request("notes", "POST", "/api/notes.list", &session, "{}");
+    assert!(listed.contains("Kept"), "{listed}");
+
     let (code, end) = host.run(&["remove", "notes"]);
     assert_eq!(code, 0, "{end}");
     let gone = host.request("notes", "GET", "/", &session, "");

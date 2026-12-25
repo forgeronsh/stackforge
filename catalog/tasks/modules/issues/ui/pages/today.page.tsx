@@ -13,7 +13,7 @@ function Today() {
   const mine = day.data?.mine ?? [];
   const waiting = day.data?.waiting ?? [];
   return (
-    <Shell title={<b>Today</b>} flush>
+    <Shell title={<b>Today</b>} flush people={[...mine, ...waiting].map((i) => i.assigneeId)}>
       <div className="fg-list">
         <Loading error={day.error} loading={day.loading && !day.data} />
         {day.data && mine.length === 0 && waiting.length === 0 ? (
