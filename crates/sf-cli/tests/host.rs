@@ -403,6 +403,45 @@ fn an_organization_runs_its_own_server() {
     let set = ["retention", "notes", "--table", "notes", "--days", "9"];
     assert_ne!(host.run(&set).0, 0);
 
+    // The audit log is kept without end, unless an admin says how long.
+    for (args, days) in [
+        (vec!["audit-retention"], json!(null)),
+        (vec!["audit-retention", "--days", "365"], json!(365)),
+        (vec!["audit-retention"], json!(365)),
+        (vec!["audit-retention", "--forever"], json!(null)),
+    ] {
+        let (code, end) = host.run(&args);
+        assert_eq!((code, &end["days"]), (0, &days), "{end}");
+    }
+
+    // Nothing erases who is held, nor an app that may hold data of them, until the hold ends.
+    let hold = ["hold", "jules@acme.test", "--why", "a dispute"];
+    let (code, end) = host.run(&hold);
+    assert_eq!(
+        (code, &end["people"][0]["why"]),
+        (0, &json!("a dispute")),
+        "{end}"
+    );
+    let refused = [
+        "erase-person",
+        "jules@acme.test",
+        "--confirm",
+        "jules@acme.test",
+    ];
+    assert_ne!(host.run(&refused).0, 0);
+    let row = [
+        "hold",
+        "--app",
+        "notes",
+        "--row",
+        "notes/none",
+        "--why",
+        "x",
+    ];
+    assert_ne!(host.run(&row).0, 0);
+    let (code, end) = host.run(&["end-hold", "jules@acme.test"]);
+    assert_eq!((code, &end["people"]), (0, &json!([])), "{end}");
+
     // The copy of what is held of a person, then their erasure, once confirmed.
     let who = "jules@acme.test";
     let copy = dir.path().join("jules.json");

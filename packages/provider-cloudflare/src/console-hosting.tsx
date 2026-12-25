@@ -556,6 +556,13 @@ export function eventsOf(org: HostingOrg, facts: HostingFactsView): HostingEvent
         line: "The rows whose time is over are erased each night",
         state: "done",
       });
+    else if (h.action === "hold" || h.action === "hold-ended")
+      events.push({
+        at,
+        title: `${who} ${h.action === "hold" ? "holds a row" : "no longer holds a row"}`,
+        line: h.action === "hold" ? "Nothing erases it meanwhile" : "It goes when its time is over",
+        state: "done",
+      });
     else if (h.action === "erased")
       events.push({
         at,

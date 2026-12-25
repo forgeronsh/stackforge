@@ -96,7 +96,7 @@ export class CompanyStore {
 
   /** Makes one change. `secret` keeps the one of the application, or forgets it. */
   async change(
-    change: CompanyChange,
+    change: Exclude<CompanyChange, { do: "directory" }>,
     outside: Outside,
     ownDomains: readonly string[],
     secret: (value: string | null) => Promise<unknown>,
@@ -161,7 +161,9 @@ export class CompanyStore {
     return this.#rows(query, issuer, person).length > 0;
   }
 
+  /** From now on this account is this member, and no other of the service is. */
   link(issuer: string, subject: string, person: string, now: number): void {
+    this.sql.exec("DELETE FROM sf_company_link WHERE issuer = ? AND person = ?", issuer, person);
     this.sql.exec(
       "INSERT INTO sf_company_link (issuer, subject, person, created) VALUES (?, ?, ?, ?)",
       issuer,

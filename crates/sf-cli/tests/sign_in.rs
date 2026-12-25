@@ -69,4 +69,14 @@ fn an_admin_reads_requires_and_removes_the_company_sign_in() {
     let (code, found, _) = sign_in(root, &["remove"], "");
     assert_eq!((code, &found["company"]), (0, &Value::Null));
     assert_eq!(members.company().unwrap(), None);
+
+    let (code, found, text) = sign_in(root, &["directory"], "");
+    let token = found["directory_token"].as_str().unwrap();
+    assert_eq!((code, text.matches(token).count()), (0, 1), "{text}");
+    assert!(members.directory_opens(token, 1).unwrap());
+    let (_, found, _) = sign_in(root, &[], "");
+    assert_eq!(found["directory"]["people"], 0);
+    assert_eq!(found["directory_token"], Value::Null);
+    let (_, found, _) = sign_in(root, &["directory", "off"], "");
+    assert_eq!(found["directory"], Value::Null);
 }

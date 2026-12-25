@@ -26,9 +26,10 @@ fn read(place: &Place) -> Result<Value, Failure> {
         Place::Cloud { cloud, path } => return cloud.get(path),
         Place::Here { members, .. } => members,
     };
+    let directory = members.directory().map_err(|e| failed(&e))?;
     let company = members.company().map_err(|e| failed(&e))?;
     let Some(company) = company else {
-        return Ok(json!({ "company": null }));
+        return Ok(json!({ "company": null, "directory": directory }));
     };
     let people = members
         .company_people(&company.issuer)
@@ -42,7 +43,7 @@ fn read(place: &Place) -> Result<Value, Failure> {
         "required": company.required,
         "people": people,
         "refusal": company.refusal,
-    } }))
+    }, "directory": directory }))
 }
 
 fn change(place: &Place, change: &CompanyChange) -> Result<Value, Failure> {
@@ -52,11 +53,15 @@ fn change(place: &Place, change: &CompanyChange) -> Result<Value, Failure> {
     };
     let io = |e: String| Failure::new(Finding::error(codes::IO, e));
     let vault = Vault::shared(state).map_err(|e| io(e.to_string()))?;
-    change_company(members, &vault, change, BY).map_err(|e| match &e {
+    let token = change_company(members, &vault, change, BY).map_err(|e| match &e {
         CompanyError::Members(e) => failed(e),
         CompanyError::Vault(e) => io(e.to_string()),
     })?;
-    read(place)
+    let mut found = read(place)?;
+    if let (Some(token), Some(fields)) = (token, found.as_object_mut()) {
+        fields.insert("directory_token".into(), json!(token));
+    }
+    Ok(found)
 }
 
 pub fn run(term: &Term, args: &SignInArgs) -> Result<Exit, Failure> {
@@ -65,6 +70,7 @@ pub fn run(term: &Term, args: &SignInArgs) -> Result<Exit, Failure> {
         Some(SignInCommand::Company(args)) => &args.at,
         Some(SignInCommand::Require(args)) => &args.at,
         Some(SignInCommand::Remove(args)) => &args.at,
+        Some(SignInCommand::Directory(args)) => &args.at,
     };
     let asked = match &args.change {
         None => None,
@@ -82,6 +88,9 @@ pub fn run(term: &Term, args: &SignInArgs) -> Result<Exit, Failure> {
             on: matches!(args.set, OnOff::On),
         }),
         Some(SignInCommand::Remove(_)) => Some(CompanyChange::Remove {}),
+        Some(SignInCommand::Directory(args)) => Some(CompanyChange::Directory {
+            on: matches!(args.set, OnOff::On),
+        }),
     };
     let dev = "`stackforge dev` signs nobody in";
     let place = Place::find(term, at, "sign-in", dev)?;
@@ -89,10 +98,40 @@ pub fn run(term: &Term, args: &SignInArgs) -> Result<Exit, Failure> {
         None => read(&place)?,
         Some(asked) => change(&place, asked)?,
     };
-    Ok(show(term, &found))
+    if !matches!(asked, Some(CompanyChange::Directory { .. })) {
+        show_company(term, &found);
+    }
+    show_directory(term, &found);
+    Ok(term.end(Exit::Done, found))
 }
 
-fn show(term: &Term, found: &Value) -> Exit {
+fn show_directory(term: &Term, found: &Value) {
+    let address = found.get("directory_address").and_then(Value::as_str);
+    let address = address.unwrap_or("https://sign-in.<your domain>/scim/v2");
+    let directory = found
+        .get("directory")
+        .filter(|directory| !directory.is_null());
+    let Some(directory) = directory else {
+        term.line("  No directory adds or removes members: stackforge sign-in directory");
+        return;
+    };
+    let count = |key: &str| directory.get(key).and_then(Value::as_i64);
+    let state = match count("used") {
+        None => "it has not called yet".to_owned(),
+        Some(_) => format!(
+            "it keeps {} members and {} teams",
+            count("people").unwrap_or(0),
+            count("teams").unwrap_or(0)
+        ),
+    };
+    term.line(&format!("  directory  {address}, {state}"));
+    if let Some(token) = found.get("directory_token").and_then(Value::as_str) {
+        term.line("  Its token, shown once. The one before works until this one is used:");
+        term.line(&format!("  {token}"));
+    }
+}
+
+fn show_company(term: &Term, found: &Value) {
     let redirect = found.get("redirect").and_then(Value::as_str);
     let redirect = redirect.unwrap_or("https://sign-in.<your domain>/company/callback");
     let company = found.get("company").filter(|company| !company.is_null());
@@ -104,7 +143,7 @@ fn show(term: &Term, found: &Value) -> Exit {
         term.line(
             "  then: printf %s \"$SECRET\" | stackforge sign-in company <issuer> --client-id <id>",
         );
-        return term.end(Exit::Done, found.clone());
+        return;
     };
     let text = |key: &str| company.get(key).and_then(Value::as_str).unwrap_or("");
     let is = |key: &str| company.get(key) == Some(&Value::Bool(true));
@@ -133,5 +172,4 @@ fn show(term: &Term, found: &Value) -> Exit {
     if let Some(why) = refusal.and_then(Value::as_str) {
         term.line(&format!("    the last sign-in failed: {why}"));
     }
-    term.end(Exit::Done, found.clone())
 }

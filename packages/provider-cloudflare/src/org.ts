@@ -109,6 +109,7 @@ import {
   type NewKey,
 } from "./machines.ts";
 import { openSecret, sealSecret, vaultKey } from "./vault.ts";
+import { DIRECTORY_SCHEMA, DirectoryStore, type DirectoryView } from "./directory.ts";
 import { COMPANY_SCHEMA, CompanyError, CompanyStore, type CompanyView } from "./company.ts";
 import { WEBHOOK_SCHEMA, WebhookError, WebhookStore, type WebhookView } from "./webhooks-out.ts";
 import { dumpRows, dumpTables, insertRows, loadTables, type TableDump } from "./dump.ts";
@@ -155,6 +156,8 @@ import type {
   Started,
   WebhookTarget,
   WebhookTry,
+  PersonHold,
+  RowHold,
   MailLogLine,
   Retention,
 } from "@stackforge/host-core";
@@ -193,6 +196,11 @@ import {
   Failure,
   outsideFetch,
   COMPANY_PATH,
+  SCIM_PATH,
+  ScimRefusal,
+  readScimBody,
+  scim,
+  type ScimReply,
   companyAddress,
   companyPerson,
   SETTING_SCHEMA,
@@ -306,6 +314,7 @@ const SCHEMA = [
   ...MACHINE_SCHEMA,
   ...WEBHOOK_SCHEMA,
   ...COMPANY_SCHEMA,
+  ...DIRECTORY_SCHEMA,
   // What was given to the settings and flags of the apps (`SettingStore`).
   SETTING_SCHEMA,
   // The Vault: each value sealed under the Organization's key (vault.ts); `person` is empty for
@@ -319,6 +328,10 @@ const SCHEMA = [
   // The addresses its apps no longer write to. Not in a backup: a restore must not forget one.
   `CREATE TABLE IF NOT EXISTS sf_mail_blocked (email TEXT PRIMARY KEY, why TEXT NOT NULL,
     reason TEXT, app TEXT NOT NULL, at INTEGER NOT NULL)`,
+  // The people an admin holds: neither they nor what names them is erased meanwhile. Not in a backup:
+  // a restore must not end a hold.
+  `CREATE TABLE IF NOT EXISTS sf_hold (person TEXT PRIMARY KEY, why TEXT NOT NULL, at TEXT NOT NULL,
+    by TEXT NOT NULL)`,
   // The mail servers of the Organization its apps write through; their passwords are in the Vault.
   `CREATE TABLE IF NOT EXISTS sf_mail_sender (app TEXT PRIMARY KEY, sender TEXT NOT NULL,
     updated INTEGER NOT NULL, updated_by TEXT NOT NULL)`,
@@ -629,6 +642,8 @@ export interface OrganizationConfig {
    */
   developerMode?: boolean;
   developerModeSet?: { by: string; at: string };
+  /** Set by the owner: the days the audit log of the apps is kept. Absent: without end. */
+  auditDays?: number;
   /** Set by an admin: only Official and Partner versions install (SF6020). */
   onlyTrusted?: boolean;
   /** Set by an admin: only versions Forgeron Cloud built install (SF6033). */
@@ -757,6 +772,8 @@ const DIRECTORY = new Set([
   "sf_app_code",
   "sf_account_link",
   "sf_company_link",
+  "sf_directory_person",
+  "sf_directory_team",
   "sf_app_request",
   "sf_vault",
   // What was spent is not here: like the audit, a restore never rewinds it.
@@ -774,6 +791,12 @@ const COMPANY_LABEL = "sf:sign-in";
 const backedUp = (table: string) => DIRECTORY.has(table);
 /** A restore keeps the install history as it is: like the audit, it is never rewound. */
 const restored = (table: string) => DIRECTORY.has(table) && table !== "sf_install_history";
+
+/** What an admin holds in an Organization. */
+export interface Holds {
+  people: (PersonHold & { email: string | null })[];
+  rows: (RowHold & { app: string })[];
+}
 
 /** One backup, as sealed. */
 interface OrganizationBackup {
@@ -1379,14 +1402,37 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
   }
 
   /** The company's sign-in, for its owner, and the address to give its service. */
-  companySignIn(): { company: CompanyView | null; redirect: string } {
+  companySignIn(): {
+    company: CompanyView | null;
+    redirect: string;
+    directory: DirectoryView | null;
+    directory_address: string;
+  } {
     const domains = domainsOf(this.env);
     const origin = domains === null ? "" : orgOrigin(this.#place().address, domains.domain);
-    return { company: this.#company().view(), redirect: `${origin}${COMPANY_PATH}` };
+    return {
+      company: this.#company().view(),
+      redirect: `${origin}${COMPANY_PATH}`,
+      directory: this.#directory().view(),
+      directory_address: `${origin}${SCIM_PATH}`,
+    };
   }
 
-  /** Makes a change to it; the secret is kept sealed. */
-  async changeCompany(change: CompanyChange, by: string): Promise<{ refused: string } | null> {
+  /** Makes a change to it; the secret is kept sealed. A token is given back once. */
+  async changeCompany(
+    change: CompanyChange,
+    by: string,
+  ): Promise<{ refused: string } | { directory_token: string } | null> {
+    if (change.do === "directory") {
+      const directory = this.#directory();
+      if (!change.on) {
+        directory.endTokens();
+        return null;
+      }
+      const token = `sfd_${randomToken()}`;
+      directory.addToken(token, by, nowSeconds());
+      return { directory_token: token };
+    }
     const secret = async (value: string | null) =>
       value === null
         ? this.deleteSecret(COMPANY_LABEL, "", "secret")
@@ -1396,6 +1442,44 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       return null;
     } catch (error) {
       if (error instanceof CompanyError) return { refused: error.message };
+      throw error;
+    }
+  }
+
+  // --- the company's directory (directory.ts) ---
+
+  #directory(): DirectoryStore {
+    return new DirectoryStore(this.ctx.storage.sql, {
+      join: (email, name) => {
+        const now = nowSeconds();
+        const invited = this.#invited(email, now);
+        return invited === null
+          ? this.addPerson({ email, name })
+          : this.#accept(invited, name, now);
+      },
+      setActive: (person, active) => this.setActive(person, active),
+      putTeam: (id, name) => this.putTeam(id, name),
+    });
+  }
+
+  /** Answers the company's directory; `null` when the token is not its own. */
+  directoryAsks(
+    token: string,
+    asked: { method: string; path: string; search: string; body: string; base: string },
+  ): { status: number; body: string | null } | null {
+    const directory = this.#directory();
+    if (!directory.opens(token, nowSeconds())) return null;
+    const { method, path, search, base } = asked;
+    const answer = ({ status, body }: ScimReply) => ({
+      status,
+      body: body === null ? null : JSON.stringify(body),
+    });
+    try {
+      const body = asked.body === "" ? undefined : readScimBody(asked.body);
+      const request = { method, path, query: new URLSearchParams(search), body, base };
+      return answer(this.ctx.storage.transactionSync(() => scim(directory, request)));
+    } catch (error) {
+      if (error instanceof ScimRefusal) return answer(error.reply());
       throw error;
     }
   }
@@ -1429,6 +1513,12 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     const { subject, email, name, at } = answer.person;
     const { issuer } = declared.client.service;
     let person = company.personOf(issuer, subject);
+    // The company's directory may have said who this account is, whatever its address.
+    const listed = person === null ? this.#directory().personOf(subject) : null;
+    if (listed !== null) {
+      person = listed;
+      company.link(issuer, subject, person, now);
+    }
     if (person === null) {
       // The link of an invitation was only ever sent to the address it is for.
       const held = invitation === null ? null : this.#invitation(invitation);
@@ -2061,6 +2151,8 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       const plan = await this.removalPlan(app);
       if (plan === null) return null;
       if (neverPaused(app)) return { refused: `${app} is part of every Organization: it stays.` };
+      const held = given.days === 0 ? await this.#holdsApp(app) : null;
+      if (held !== null) return { refused: held };
       if (plan.removed === null) {
         if (plan.usedBy.length > 0 && !given.force)
           return { refused: `${plan.usedBy.join(", ")} would stop working without ${app}.` };
@@ -2150,10 +2242,128 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     return this.#alone(async () => {
       for (const { app, until } of this.removedApps())
         if (Date.parse(until) <= Date.now())
-          await this.#eraseApp(app, null).catch((error: unknown) =>
-            console.error(JSON.stringify({ erase: app, error: String(error) })),
-          );
+          // What is held waits, for as long as it is.
+          await this.#holdsApp(app)
+            .then((held) => (held === null ? this.#eraseApp(app, null) : undefined))
+            .catch((error: unknown) =>
+              console.error(JSON.stringify({ erase: app, error: String(error) })),
+            );
     });
+  }
+
+  #heldPeople(): PersonHold[] {
+    return this.#rows("SELECT person, why, at, by FROM sf_hold ORDER BY at, person").map(
+      ([person, why, at, by]) => ({
+        person: String(person),
+        why: String(why),
+        at: String(at),
+        by: String(by),
+      }),
+    );
+  }
+
+  /** Why the data of an app cannot be erased now; `null` when nothing of it is held. */
+  async #holdsApp(app: string): Promise<string | null> {
+    if (this.#heldPeople().length > 0) return `${app} may hold data of a person who is held.`;
+    const rows = await this.#appHost(this.#place().storage, app).holds();
+    return rows.length > 0 ? `${rows.length} of its rows are held.` : null;
+  }
+
+  /** What an admin holds here: people, and rows of the apps, those removed included. */
+  async holds(): Promise<Holds> {
+    if (!this.configured()) return { people: [], rows: [] };
+    const { storage } = this.#place();
+    const rows = await Promise.all(
+      this.#appsWithData().map(async (app) =>
+        (await this.#appHost(storage, app).holds()).map((row) => ({ app, ...row })),
+      ),
+    );
+    const people = this.#heldPeople().map((held) => ({
+      ...held,
+      email: this.person(held.person)?.email ?? null,
+    }));
+    return { people, rows: rows.flat() };
+  }
+
+  #appsWithData(): string[] {
+    return [...this.#hostedApps(), ...this.removedApps().map((r) => r.app)];
+  }
+
+  /**
+   * Holds a person, or a row of an app: nothing erases them until `why` is null, which ends the
+   * hold. `null` when there is no such person, app or row.
+   */
+  async setHold(
+    what: { person: string } | { app: string; table: string; row: string },
+    why: string | null,
+    by: string,
+  ): Promise<Holds | null> {
+    const { storage } = this.#place();
+    const at = rfc3339(Date.now());
+    if ("person" in what) {
+      const id = this.#whoIs(what.person);
+      if (id === null) return null;
+      if (why === null) this.ctx.storage.sql.exec("DELETE FROM sf_hold WHERE person = ?", id);
+      else
+        this.ctx.storage.sql.exec(
+          "INSERT OR REPLACE INTO sf_hold (person, why, at, by) VALUES (?, ?, ?, ?)",
+          id,
+          why,
+          at,
+          by,
+        );
+      const people = this.#heldPeople();
+      for (const app of this.#appsWithData()) await this.#appHost(storage, app).holdPeople(people);
+      return this.holds();
+    }
+    const app = this.#appsWithData().find((a) => a === what.app || this.#addressOf(a) === what.app);
+    if (app === undefined) return null;
+    const { table, row } = what;
+    const host = this.#appHost(storage, app);
+    const done =
+      why === null
+        ? await host.releaseRow(table, row)
+        : await host.holdRow({ table, row, why, at, by });
+    if (!done) return null;
+    this.#history(app, [
+      { at, action: why === null ? "hold-ended" : "hold", version: "", table, row, by },
+    ]);
+    return this.holds();
+  }
+
+  /** How many days the audit log of the apps is kept; `null`: without end. */
+  auditDays(): number | null {
+    return this.#organization().auditDays ?? null;
+  }
+
+  /**
+   * Sets it. `gone` events are older than that: they go the next night, and nothing is set when
+   * there are some and the owner is not `sure`.
+   */
+  async setAuditDays(
+    days: number | null,
+    sure: boolean,
+  ): Promise<{ days: number | null; gone: number }> {
+    const gone = days === null ? 0 : await this.#cutAudits(days, true);
+    if (gone === 0 || sure) this.#configure({ auditDays: days ?? undefined });
+    return { days: this.auditDays(), gone };
+  }
+
+  /** Takes from the audit log of every app what is older than `days`, or counts it. */
+  async #cutAudits(days: number, count: boolean): Promise<number> {
+    const { storage } = this.#place();
+    const cut = this.#appsWithData().map((app) =>
+      this.#appHost(storage, app).cutAudit(days, count),
+    );
+    return (await Promise.all(cut)).reduce((all, one) => all + one, 0);
+  }
+
+  /** Each night. While something is held, the log that may tell of it stays whole. */
+  async #cutOldAudits(): Promise<void> {
+    const days = this.auditDays();
+    if (days === null) return;
+    const { people, rows } = await this.holds();
+    if (people.length + rows.length === 0) await this.#cutAudits(days, false);
   }
 
   /** The id of a person, by it or by their address; `null` when unknown. */
@@ -2222,6 +2432,9 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       const admins = this.people().filter((p) => !p.disabled && p.teams.includes(ADMIN_TEAM));
       if (admins.length === 1 && admins[0]?.id === id)
         return { refused: `${person.email} is the only admin: name another one first.` };
+      const held = this.#heldPeople().find((h) => h.person === id);
+      if (held !== undefined)
+        return { refused: `${person.email} is held (${held.why}): end that hold first.` };
       if (!plan) this.setActive(id, false);
       const at = Date.now();
       const { answers, removed } = await this.#askApps(id, plan ? "plan" : "erase");
@@ -3479,6 +3692,9 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     try {
       const { org } = this.#backups();
       await this.#eraseRemoved();
+      await this.#cutOldAudits().catch((error: unknown) =>
+        console.error(JSON.stringify({ event: "audit.cut", error: String(error) })),
+      );
       await this.backup();
       next = nextBackupAt(org, Date.now());
     } catch (error) {
@@ -3643,6 +3859,8 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
           digest: release.digest,
           realtime: release.realtime,
         });
+        const held = this.#heldPeople();
+        if (held.length > 0) await host().holdPeople(held);
         const ran = Math.max(0, ...Object.values(migrated));
         return ran === 0 ? [] : release.migrations.slice(-ran).map((m) => m.name);
       },

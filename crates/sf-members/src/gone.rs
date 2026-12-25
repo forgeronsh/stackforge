@@ -51,6 +51,18 @@ impl Members {
                 }))
             },
         )?;
+        let company = list(
+            "SELECT issuer, subject, created FROM company_link WHERE person = ?1",
+            |r| {
+                Ok(json!({
+                    "issuer": r.get::<_, String>(0)?, "subject": r.get::<_, String>(1)?,
+                    "created": r.get::<_, i64>(2)?,
+                }))
+            },
+        )?;
+        let directory = list("SELECT kept FROM directory_person WHERE person = ?1", |r| {
+            Ok(serde_json::from_str(&r.get::<_, String>(0)?).unwrap_or(Value::Null))
+        })?;
         let phone: Option<String> =
             self.conn
                 .query_row("SELECT phone FROM person WHERE id = ?1", params![id], |r| {
@@ -61,7 +73,7 @@ impl Members {
             "name": person.name,
             "locale": person.locale, "time_zone": person.time_zone, "disabled": person.disabled,
             "teams": person.teams, "sessions": sessions, "notifications": notifications,
-            "mails": mails,
+            "mails": mails, "company": company, "directory": directory,
         }))
     }
 

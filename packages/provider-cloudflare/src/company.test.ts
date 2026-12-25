@@ -132,6 +132,8 @@ it("tells its owner the address to declare, and never the secret", async () => {
       refusal: null,
     },
     redirect: `${SIGN_IN}/company/callback`,
+    directory: null,
+    directory_address: `${SIGN_IN}/scim/v2`,
   });
 });
 
@@ -192,6 +194,27 @@ it("lets nobody take a member's place by their address", async () => {
   await refused(proven(bob), "is not a member");
   await org("setActive", ana.id, false);
   await refused(proven(ana), "is not a member");
+});
+
+it("knows whom the company's directory named, whatever their address", async () => {
+  const ana = await member();
+  const given = await change({ do: "directory", on: true });
+  const listed = async (sub: string) =>
+    at(`/scim/v2/Users/${ana.id}`, {
+      method: "PATCH",
+      headers: { authorization: `Bearer ${given.directory_token}` },
+      body: JSON.stringify({ Operations: [{ op: "add", path: "externalId", value: sub }] }),
+    });
+  await change({ ...SET, by_address: false });
+  expect(await whoIs(await signIn(proven(ana)))).toBeNull();
+  expect((await listed(ana.sub)).status).toBe(200);
+  expect(await whoIs(await signIn({ sub: ana.sub }))).toMatchObject({ email: ana.email });
+  // Hired again, with a new account at the company: the old one is nobody's.
+  await listed(`${ana.sub}-again`);
+  expect(await whoIs(await signIn({ sub: `${ana.sub}-again` }))).toMatchObject({
+    email: ana.email,
+  });
+  expect(await whoIs(await signIn({ sub: ana.sub }))).toBeNull();
 });
 
 it("comes back only to the browser that left", async () => {

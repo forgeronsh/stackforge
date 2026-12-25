@@ -51,6 +51,7 @@ import {
   dropSearch,
   isSearchTable,
   dropHistory,
+  cutAudit,
   eraseAgain,
   type Erased,
   erasedRows,
@@ -59,6 +60,18 @@ import {
   keepFields,
   keepHistory,
   keepRetention,
+  dropHolds,
+  heldRows,
+  holdPeople,
+  holdRow,
+  keepHolds,
+  type PersonHold,
+  putHolds,
+  releaseRow,
+  type RowHold,
+  type SavedHolds,
+  type SqlDriver,
+  savedHolds,
   putRetention,
   type RetainRules,
   type Retention,
@@ -484,6 +497,7 @@ export type Outcome<T> = { ok: true; result: T } | { ok: false; error: HostError
 interface Carried {
   erased: Erased[];
   retention: SavedRetention;
+  holds: SavedHolds;
 }
 
 /** Where a database can go back to (see {@link DatabaseObject.restorePoint}). */
@@ -666,6 +680,7 @@ export class DatabaseObject extends DurableObject<HostBindings> {
     this.ctx.storage.transactionSync(() => {
       if (pending.length > 0) dropSearch(driver);
       dropHistory(driver);
+      dropHolds(driver);
       for (const [i, sql] of pending.entries()) {
         driver.exec(sql);
         driver.exec("INSERT INTO _sf_migration (n) VALUES (?)", [done + i]);
@@ -673,6 +688,7 @@ export class DatabaseObject extends DurableObject<HostBindings> {
       keepHistory(driver, history);
       keepRetention(driver, retain);
       keepFields(driver);
+      keepHolds(driver);
     });
     return pending.length;
   }
@@ -700,12 +716,16 @@ export class DatabaseObject extends DurableObject<HostBindings> {
   }
 
   /**
-   * What an older copy must not undo: the rows the app erased so far, and how long its tables keep
-   * theirs. Read before a bookmark is restored, for {@link carryOver}.
+   * What an older copy must not undo: the rows the app erased so far, how long its tables keep
+   * theirs, and what an admin holds. Read before a bookmark is restored, for {@link carryOver}.
    */
   carried(): Carried {
     const driver = durableSql(this.ctx.storage);
-    return { erased: erasedRows(driver), retention: savedRetention(driver) };
+    return {
+      erased: erasedRows(driver),
+      retention: savedRetention(driver),
+      holds: savedHolds(driver),
+    };
   }
 
   /** Puts it in the copy just put back. */
@@ -713,10 +733,41 @@ export class DatabaseObject extends DurableObject<HostBindings> {
     this.ctx.storage.transactionSync(() => this.#carryOver(carried));
   }
 
-  #carryOver({ erased, retention }: Carried): void {
+  #carryOver({ erased, retention, holds }: Carried): void {
     const driver = durableSql(this.ctx.storage);
+    dropHolds(driver);
     eraseAgain(driver, erased);
     putRetention(driver, retention);
+    putHolds(driver, holds);
+  }
+
+  /** The rows an admin holds here: nothing erases them (`holds.ts` of host-core). */
+  holds(): RowHold[] {
+    const driver = durableSql(this.ctx.storage);
+    for (const sql of HOST_TABLES) driver.exec(sql);
+    return heldRows(driver);
+  }
+
+  /** Holds a row; false when there is none such. */
+  holdRow(hold: RowHold): boolean {
+    return this.#holding((driver) => holdRow(driver, hold));
+  }
+
+  /** Holds a row no more; false when it was not held. */
+  releaseRow(table: string, row: string): boolean {
+    return this.#holding((driver) => releaseRow(driver, table, row));
+  }
+
+  /** Holds the rows that name these people, and no other. */
+  holdPeople(people: PersonHold[]): void {
+    this.#holding((driver) => holdPeople(driver, people));
+  }
+
+  #holding<T>(work: (driver: SqlDriver) => T): T {
+    const driver = durableSql(this.ctx.storage);
+    // An app without a database has never been here.
+    for (const sql of HOST_TABLES) driver.exec(sql);
+    return this.ctx.storage.transactionSync(() => work(driver));
   }
 
   /** How long the tables that say so keep their rows. */
@@ -1387,6 +1438,26 @@ export class AppHostObject extends DurableObject<HostBindings> {
   ): Promise<number | null> {
     const how = { now: Date.parse(this.#now()), sure };
     return this.#database(WORK_DATABASE).setRetention(table, days, how);
+  }
+
+  /** The rows of this app an admin holds. */
+  async holds(): Promise<RowHold[]> {
+    return this.#database(WORK_DATABASE).holds();
+  }
+
+  /** Holds a row; false when there is none such. */
+  async holdRow(hold: RowHold): Promise<boolean> {
+    return this.#database(WORK_DATABASE).holdRow(hold);
+  }
+
+  /** Holds a row no more; false when it was not held. */
+  async releaseRow(table: string, row: string): Promise<boolean> {
+    return this.#database(WORK_DATABASE).releaseRow(table, row);
+  }
+
+  /** Holds the rows that name these people, and no other. */
+  async holdPeople(people: PersonHold[]): Promise<void> {
+    await this.#database(WORK_DATABASE).holdPeople(people);
   }
 
   /** What this app takes, in bytes: its databases, its own host, and the files it keeps. */
@@ -2896,6 +2967,16 @@ export class AppHostObject extends DurableObject<HostBindings> {
     return Array.from(
       this.ctx.storage.sql.exec("SELECT event FROM sf_audit ORDER BY seq").raw(),
       (row) => JSON.parse(String(row[0])) as AuditEvent,
+    );
+  }
+
+  /** Takes from the audit log what is older than `days` (`cutAudit`), or counts it; how many. */
+  cutAudit(days: number, count = false): number {
+    this.ctx.storage.sql.exec(AUDIT);
+    const { ctx } = this;
+    const now = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+    return ctx.storage.transactionSync(() =>
+      cutAudit(durableSql(ctx.storage), "sf_audit", { days, now, count }),
     );
   }
 
