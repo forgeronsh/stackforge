@@ -1957,8 +1957,7 @@ fn build_manifest(
     );
     resources.insert(
         "realtime".to_owned(),
-        app_resources
-            .and_then(|r| r.get("realtime"))
+        field("realtime")
             .and_then(Node::to_json)
             .unwrap_or(json!({})),
     );
