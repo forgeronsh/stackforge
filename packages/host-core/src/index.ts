@@ -120,9 +120,34 @@ export {
   type DirectorySource,
   type ListedPerson,
   type OutgoingMail,
+  MAIL_CHOICES,
+  type MailChoice,
+  type MessageNotice,
   type OutgoingNotification,
   type Resource,
 } from "./host.ts";
+export {
+  chatAnswer,
+  chatBody,
+  chatTool,
+  type ChatAnswer,
+  type ChatTool,
+  type OutgoingChat,
+} from "./chat.ts";
+export {
+  isPrefix,
+  maskedNumber,
+  smsAccount,
+  smsAnswer,
+  smsOutcome,
+  smsParts,
+  smsRequest,
+  smsStateRequest,
+  type OutgoingSms,
+  type SmsAccount,
+  type SmsRequest,
+  type SmsState,
+} from "./sms.ts";
 export {
   outsideFetch,
   refusedHost,

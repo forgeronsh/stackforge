@@ -26,6 +26,8 @@ import type { Json } from "@stackforge/contracts/realtime";
 import type { z } from "zod";
 
 import type { AiService, Listener } from "./ai/index.ts";
+import type { OutgoingChat } from "./chat.ts";
+import { smsParts, type OutgoingSms, type SmsState } from "./sms.ts";
 import { byteLength, fromBase64, toBase64 } from "./bytes.ts";
 import { canonicalJson } from "./canonical.ts";
 import type { AppDatabase } from "./database.ts";
@@ -122,6 +124,24 @@ export interface OutgoingNotification {
   /** A path of the app, or an address of the Organization for what the host itself sends. */
   link: string | null;
   tag: string | null;
+  /** The message it tells (`msg_…`): its mail leaves only if this stays unread. */
+  message: string | null;
+}
+
+/** When the mail of a message leaves: once the notification stayed unread, at once, or never. */
+export const MAIL_CHOICES = ["wait", "now", "never"] as const;
+export type MailChoice = (typeof MAIL_CHOICES)[number];
+
+/** How long a person has to see a notification before its mail leaves. */
+const MAIL_WAIT_MS = 5 * 60_000;
+/** How long before the text message of an urgent one leaves. */
+const SMS_WAIT_MS = 15 * 60_000;
+
+/** What the Organization says of the mail of a message for one person. */
+export interface MessageNotice {
+  mail: MailChoice;
+  /** They saw the notification that went with it. */
+  read: boolean;
 }
 
 /** What the installation says of the app: fixed for the life of a host. */
@@ -271,6 +291,28 @@ export interface HostDeps {
   notify?(notification: OutgoingNotification): string | Promise<string>;
   /** The page where a person signs their yes to an approval, outside of the app. */
   signAt?(run: string, step: string): string | null;
+  /**
+   * What the person and the admin chose for the mail of a message named `tag`, and whether the
+   * person saw its notification. Absent: every such mail leaves at once.
+   */
+  notice?(
+    person: string,
+    message: { id: string; tag: string | null },
+  ): MessageNotice | Promise<MessageNotice>;
+  /**
+   * Keeps a message until the chat tool takes it, once for each id; throws a `Failure` to refuse
+   * it. `captured`: this host posts nothing.
+   */
+  chat?(message: OutgoingChat): "queued" | "captured";
+  /** The number a person gave and proved; null when they gave none. */
+  phone?(person: string): string | null | Promise<string | null>;
+  /**
+   * Keeps a text message until the provider takes it, once for each id; throws a `Failure` to
+   * refuse it. `captured`: this host sends nothing.
+   */
+  sms?(message: OutgoingSms): "queued" | "captured";
+  /** What became of a text message; null when none is known by this id. */
+  smsState?(id: string): SmsState | null;
   /**
    * The server side of the Administration ops (`admin.*`, P2-14), as the person `by`: it checks
    * that person's own rights and acts. Throws a `Failure` to refuse. Absent: unavailable.
@@ -540,14 +582,14 @@ export class Host {
         );
       }
       if (this.#setup.integrity === "modified") {
-        const what =
-          call.op.startsWith("email.") || call.op === "notification.send"
-            ? "sending"
-            : call.op === "http.fetch"
-              ? "calling outside"
-              : call.op.startsWith("ai.")
-                ? "AI"
-                : "sensitive data";
+        const sends = ["email.", "notification.", "chat.", "sms."];
+        const what = sends.some((start) => call.op.startsWith(start))
+          ? "sending"
+          : call.op === "http.fetch"
+            ? "calling outside"
+            : call.op.startsWith("ai.")
+              ? "AI"
+              : "sensitive data";
         return deny(
           fail("integrity_degraded", `This installation was modified: ${what} is paused.`),
           actor,
@@ -568,6 +610,19 @@ export class Host {
         return this.#guard(call, () => this.#guests(call.op, call.args));
       if (call.op === "notification.send")
         return this.#guard(call, () => this.#notification(call.args));
+      if (call.op === "chat.send")
+        return this.#guard(call, () => {
+          const { id = this.#deps.nextId("cht"), ...rest } = operations["chat.send"].args.parse(
+            call.args,
+          );
+          const status = this.#deps.chat?.({ ...rest, id }) ?? "captured";
+          return { id, status };
+        });
+      if (call.op === "sms.send") return this.#guard(call, () => this.#sms(call));
+      if (call.op === "sms.get")
+        return this.#guard(call, () => ({
+          sms: this.#deps.smsState?.(operations["sms.get"].args.parse(call.args).id) ?? null,
+        }));
       if (call.op === "email.get")
         return this.#guard(call, () => ({
           mail: this.#deps.state.mail(operations["email.get"].args.parse(call.args).id),
@@ -577,9 +632,7 @@ export class Host {
           const { to, thread } = operations["email.address"].args.parse(call.args);
           return { address: this.#threadAddress(to, thread) };
         });
-      return this.#guard(call, () =>
-        this.#email(call, actor, operations["email.send"].args.parse(call.args)),
-      );
+      return this.#guard(call, () => this.#mail(call, actor));
     }
 
     if (call.op === "bridge.call") return this.#bridge(call, actor);
@@ -707,7 +760,7 @@ export class Host {
     try {
       const link = sign === true ? (signAt?.(run, step) ?? null) : null;
       for (const person of await databases.asked(name, { run, step, among }))
-        await notify({ person, title, body: null, link, tag: "approval" });
+        await notify({ person, title, body: null, link, tag: "approval", message: null });
     } catch (error) {
       console.error(JSON.stringify({ event: "approval.notify", error: String(error) }));
     }
@@ -1590,8 +1643,8 @@ export class Host {
         hostError("precondition_failed", `No person \`${a.person}\` in this organization.`),
       );
     }
-    const { body = null, link = null, tag = null } = a;
-    const id = await this.#deps.notify?.({ person: a.person, title: a.title, body, link, tag });
+    const { person, title, body = null, link = null, tag = null, message = null } = a;
+    const id = await this.#deps.notify?.({ person, title, body, link, tag, message });
     return id === undefined
       ? { id: this.#deps.nextId("ntf"), status: "captured" }
       : { id, status: "delivered" };
@@ -1743,6 +1796,52 @@ export class Host {
       });
     state.spendRate(key, 1, day);
     return { ...headers, "Auto-Submitted": "auto-replied" };
+  }
+
+  /** The text of an urgent message leaves only when its person did not see the notification. */
+  async #sms(call: Call) {
+    const a = operations["sms.send"].args.parse(call.args);
+    const { text, tag = null, id = this.#deps.nextId("sms") } = a;
+    const { parts } = smsParts(text);
+    const { notice, phone, sms, smsState } = this.#deps;
+    // Sent before, and the answer was lost.
+    if (smsState?.(id)) return { id, parts, status: "queued" };
+    if (typeof a.to === "string")
+      return { id, parts, status: sms?.({ id, to: a.to, text, tag, parts }) ?? "captured" };
+    const { person } = a.to;
+    if (this.#active(person) === null)
+      throw new Failure(
+        hostError("precondition_failed", `No person \`${person}\` in this organization.`),
+      );
+    if (a.message !== undefined && notice !== undefined) {
+      const { read } = await notice(person, { id: a.message.id, tag });
+      if (read) return { id, parts, status: "skipped" };
+      const until = Date.parse(a.message.at) + SMS_WAIT_MS;
+      if (a.message.wait && Date.parse(this.#deps.now()) < until)
+        return { id, parts, status: "held", retry_at: new Date(until).toISOString() };
+    }
+    const to = phone === undefined ? person : await phone(person);
+    if (to === null) return { id, parts, status: "skipped" };
+    return { id, parts, status: sms?.({ id, to, text, tag, parts }) ?? "captured" };
+  }
+
+  /** The mail of a message leaves only when its person wants it, and did not see it elsewhere. */
+  async #mail(call: Call, actor: Actor) {
+    const a = operations["email.send"].args.parse(call.args);
+    const to = a.to[0]!;
+    const { notice, state } = this.#deps;
+    if (a.message !== undefined && "person" in to && notice !== undefined) {
+      const { id, at, wait } = a.message;
+      if (state.sentMail(a.id, a.idempotency_key) === null) {
+        const { mail, read } = await notice(to.person, { id, tag: a.tag ?? null });
+        const none = { message_id: a.id ?? id, deduplicated: false };
+        if (mail === "never" || (mail === "wait" && read)) return { ...none, status: "skipped" };
+        const until = Date.parse(at) + MAIL_WAIT_MS;
+        if (mail === "wait" && wait && Date.parse(this.#deps.now()) < until)
+          return { ...none, status: "held", retry_at: new Date(until).toISOString() };
+      }
+    }
+    return this.#email(call, actor, a);
   }
 
   #email(call: Call, actor: Actor, a: z.output<(typeof operations)["email.send"]["args"]>) {

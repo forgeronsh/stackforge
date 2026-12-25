@@ -174,10 +174,20 @@ export function handler(options: HandlerOptions, run: HandlerDefinition["run"]):
 
 export type Channel = "in-app" | "email" | "sms" | "chat";
 
+/**
+ * What a chat channel shows (Slack, Teams): a title, a text or both, then short facts and where
+ * it opens, a path of the app. Shown as written: no Markdown, and no one is called by a mention.
+ */
+export type ChatText = {
+  /** At most 10, 200 characters each: `{ Late: "12 days" }`. */
+  fields?: Readonly<Record<string, string | number>>;
+  link?: { text: string; path: string };
+} & ({ title: string; text?: string } | { title?: string; text: string });
+
 export interface Renders<P> {
   email?: (payload: P) => { subject: string; body: unknown };
   sms?: (payload: P) => { text: string };
-  chat?: (payload: P) => { text: string };
+  chat?: (payload: P) => ChatText;
   "in-app"?: (payload: P) => { title: string; body?: string; link?: string };
 }
 
@@ -192,11 +202,18 @@ export type MessageDefinition<P extends z.ZodType = z.ZodType> = Branded & {
 /**
  * A message written once, rendered per channel. The channels are the keys of `renders`; each
  * needs its permission (notifications.in-app, email.send, sms.send, chat.send).
+ *
+ * `urgent`: what cannot wait for the person to come back. It alone may have a `sms` text, which
+ * leaves if the notification is still unread after 15 minutes.
  */
 export function message<P extends z.ZodType>(
-  options: { name: string; description?: string; payload: P },
+  options: { name: string; description?: string; payload: P; urgent?: boolean },
   renders: Renders<z.output<P>>,
 ): MessageDefinition<P> {
+  if (renders.sms !== undefined && options.urgent !== true)
+    throw new TypeError(
+      `The message \`${options.name}\` has a \`sms\` text: say \`urgent: true\`, or leave it out.`,
+    );
   const { literal, schemas } = splitOptions({ ...options }, ["payload"]);
   const channels = Object.keys(renders) as Channel[];
   return brand(Object.freeze({ name: options.name, payload: options.payload, renders, channels }), {

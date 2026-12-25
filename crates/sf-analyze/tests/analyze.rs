@@ -425,29 +425,16 @@ export default bridge({ major: 1, provides: { moved: { event: "deal.moved" }, mo
 export const paid = trigger({ name: "paid", on: on.event("invoice.paid", { mode: "queue", from: "acme.billing" }) }, async () => {});
 "#,
         ),
-        (
-            "modules/deals/messages/late.message.ts",
-            r#"import { message, z } from "@stackforge/sdk";
-export const late = message({ name: "late", payload: z.object({}) }, { sms: () => ({ text: "x" }), chat: () => ({ text: "x" }) });
-"#,
-        ),
     ];
     let found = messages(&files, "SF1039");
-    for what in [
-        "(`crm`)",
-        "`data`",
-        "(`moved`)",
-        "(`from`)",
-        "the sms channel",
-        "the chat channel",
-    ] {
+    for what in ["(`crm`)", "`data`", "(`moved`)", "(`from`)"] {
         assert_eq!(
             found.iter().filter(|m| m.contains(what)).count(),
             1,
             "{what}: {found:#?}"
         );
     }
-    assert_eq!(found.len(), 6, "{found:#?}");
+    assert_eq!(found.len(), 4, "{found:#?}");
     // Asking for the permission would not help.
     assert_eq!(messages(&files, "SF1020"), Vec::<String>::new());
 }

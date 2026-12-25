@@ -241,6 +241,12 @@ pub enum HostCallOp {
     EmailAddress,
     #[serde(rename = "notification.send")]
     NotificationSend,
+    #[serde(rename = "chat.send")]
+    ChatSend,
+    #[serde(rename = "sms.send")]
+    SmsSend,
+    #[serde(rename = "sms.get")]
+    SmsGet,
     #[serde(rename = "http.fetch")]
     HttpFetch,
     #[serde(rename = "people.get")]
@@ -424,6 +430,9 @@ impl ::std::fmt::Display for HostCallOp {
             Self::EmailGet => f.write_str("email.get"),
             Self::EmailAddress => f.write_str("email.address"),
             Self::NotificationSend => f.write_str("notification.send"),
+            Self::ChatSend => f.write_str("chat.send"),
+            Self::SmsSend => f.write_str("sms.send"),
+            Self::SmsGet => f.write_str("sms.get"),
             Self::HttpFetch => f.write_str("http.fetch"),
             Self::PeopleGet => f.write_str("people.get"),
             Self::PeopleSearch => f.write_str("people.search"),
@@ -532,6 +541,9 @@ impl ::std::str::FromStr for HostCallOp {
             "email.get" => Ok(Self::EmailGet),
             "email.address" => Ok(Self::EmailAddress),
             "notification.send" => Ok(Self::NotificationSend),
+            "chat.send" => Ok(Self::ChatSend),
+            "sms.send" => Ok(Self::SmsSend),
+            "sms.get" => Ok(Self::SmsGet),
             "http.fetch" => Ok(Self::HttpFetch),
             "people.get" => Ok(Self::PeopleGet),
             "people.search" => Ok(Self::PeopleSearch),

@@ -17,7 +17,7 @@ use crate::token::{fingerprint, new_code, new_id, new_token};
 /// How long a mailed sign-in code is valid: ten minutes.
 pub const SIGN_IN_CODE_TTL: i64 = 10 * 60;
 /// Wrong codes before a code is burnt.
-const CODE_ATTEMPTS: i64 = 5;
+pub(crate) const CODE_ATTEMPTS: i64 = 5;
 /// At most this many codes are mailed to one address in [`CODE_WINDOW`] seconds.
 pub const CODES_PER_WINDOW: i64 = 5;
 pub const CODE_WINDOW: i64 = 60 * 60;
@@ -39,8 +39,10 @@ CREATE TABLE IF NOT EXISTS app_session (token_sha256 TEXT PRIMARY KEY, org_sessi
 CREATE TABLE IF NOT EXISTS handshake_code (code_sha256 TEXT PRIMARY KEY, org_session TEXT NOT NULL REFERENCES org_session(id) ON DELETE CASCADE, app TEXT NOT NULL, expires INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS sign_in_code (email TEXT PRIMARY KEY, code_sha256 TEXT NOT NULL, expires INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS sign_in_rate (email TEXT PRIMARY KEY, window_start INTEGER NOT NULL, sent INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS phone_code (person TEXT PRIMARY KEY REFERENCES person(id) ON DELETE CASCADE, phone TEXT NOT NULL, code_sha256 TEXT NOT NULL, expires INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS notification (id INTEGER PRIMARY KEY AUTOINCREMENT, person TEXT NOT NULL REFERENCES person(id) ON DELETE CASCADE, app TEXT NOT NULL, tag TEXT, title TEXT NOT NULL, body TEXT, link TEXT, created INTEGER NOT NULL, read INTEGER);
 CREATE INDEX IF NOT EXISTS notification_person ON notification (person, id);
+CREATE TABLE IF NOT EXISTS message_mail (person TEXT NOT NULL, app TEXT NOT NULL, message TEXT NOT NULL, mail TEXT NOT NULL, PRIMARY KEY (person, app, message));
 CREATE TABLE IF NOT EXISTS oauth_client (id TEXT PRIMARY KEY, name TEXT NOT NULL, redirect_uris TEXT NOT NULL, kind TEXT NOT NULL, created INTEGER NOT NULL, fetched INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS oauth_grant (id TEXT PRIMARY KEY, client TEXT NOT NULL, person TEXT NOT NULL REFERENCES person(id) ON DELETE CASCADE, resource TEXT NOT NULL, scope TEXT NOT NULL, method TEXT NOT NULL, authenticated_at INTEGER NOT NULL, created INTEGER NOT NULL, used INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS oauth_code (code_sha256 TEXT PRIMARY KEY, client TEXT NOT NULL, person TEXT NOT NULL REFERENCES person(id) ON DELETE CASCADE, redirect_uri TEXT NOT NULL, challenge TEXT NOT NULL, resource TEXT NOT NULL, scope TEXT NOT NULL, method TEXT NOT NULL, authenticated_at INTEGER NOT NULL, expires INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0, grant_id TEXT);
@@ -188,6 +190,13 @@ impl Members {
         conn.execute_batch(SCHEMA)?;
         conn.execute_batch(crate::machines::SCHEMA)?;
         conn.execute_batch(crate::webhooks::SCHEMA)?;
+        // A store of before the mails waited for the notifications has no such column.
+        if !conn.column_exists(None, "notification", "message")? {
+            conn.execute_batch("ALTER TABLE notification ADD COLUMN message TEXT")?;
+        }
+        if !conn.column_exists(None, "person", "phone")? {
+            conn.execute_batch("ALTER TABLE person ADD COLUMN phone TEXT")?;
+        }
         for team in BUILT_IN_TEAMS {
             conn.execute(
                 "INSERT OR IGNORE INTO team (id, name, built_in) VALUES (?1, ?2, 1)",
@@ -700,6 +709,30 @@ impl Members {
 
     // Sign-in codes by mail.
 
+    /// Counts one more code to an address or a phone; false past those of an hour.
+    pub(crate) fn may_send_code(&self, address: &str, now: i64) -> Result<bool, MemberError> {
+        let window: Option<(i64, i64)> = self
+            .conn
+            .query_row(
+                "SELECT window_start, sent FROM sign_in_rate WHERE email = ?1",
+                params![address],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let (start, sent) = match window {
+            Some((start, sent)) if now < start.saturating_add(CODE_WINDOW) => (start, sent),
+            _ => (now, 0),
+        };
+        if sent >= CODES_PER_WINDOW {
+            return Ok(false);
+        }
+        self.conn.execute(
+            "INSERT INTO sign_in_rate (email, window_start, sent) VALUES (?1, ?2, ?3) ON CONFLICT (email) DO UPDATE SET window_start = excluded.window_start, sent = excluded.sent",
+            params![address, start, sent.saturating_add(1)],
+        )?;
+        Ok(true)
+    }
+
     /// A six-digit code for an active person's address, to mail; `None` for an address that is
     /// no one's, or that got [`CODES_PER_WINDOW`] codes in the last hour (the screen says the
     /// same either way). A new code replaces the last one.
@@ -710,25 +743,9 @@ impl Members {
         let Some(person) = self.person_by_email(email)?.filter(|p| !p.disabled) else {
             return Ok(None);
         };
-        let window: Option<(i64, i64)> = self
-            .conn
-            .query_row(
-                "SELECT window_start, sent FROM sign_in_rate WHERE email = ?1",
-                params![person.email],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()?;
-        let (start, sent) = match window {
-            Some((start, sent)) if now < start.saturating_add(CODE_WINDOW) => (start, sent),
-            _ => (now, 0),
-        };
-        if sent >= CODES_PER_WINDOW {
+        if !self.may_send_code(&person.email, now)? {
             return Ok(None);
         }
-        self.conn.execute(
-            "INSERT INTO sign_in_rate (email, window_start, sent) VALUES (?1, ?2, ?3) ON CONFLICT (email) DO UPDATE SET window_start = excluded.window_start, sent = excluded.sent",
-            params![person.email, start, sent.saturating_add(1)],
-        )?;
         let code = new_code()?;
         self.conn.execute(
             "INSERT INTO sign_in_code (email, code_sha256, expires, attempts) VALUES (?1, ?2, ?3, 0) ON CONFLICT (email) DO UPDATE SET code_sha256 = excluded.code_sha256, expires = excluded.expires, attempts = 0",

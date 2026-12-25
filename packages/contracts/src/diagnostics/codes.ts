@@ -83,6 +83,8 @@ export const CODES = {
     fixes: [],
   },
   SF0021: { title: "The test mail of an app did not leave", severity: "error", fixes: [] },
+  SF0022: { title: "A chat channel did not take the test message", severity: "error", fixes: [] },
+  SF0023: { title: "The test text message did not leave", severity: "error", fixes: [] },
   SF1001: {
     title: "An action that writes has no test",
     severity: "error",

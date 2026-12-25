@@ -74,6 +74,12 @@ pub enum Command {
     /// The mails of an app, and the addresses the apps no longer write to
     #[command(subcommand)]
     Mail(MailCommand),
+    /// The chat channels an app posts in, connected to those of Slack or Teams
+    #[command(subcommand)]
+    Chat(ChatCommand),
+    /// The text messages of the apps, through your own account at OVHcloud or Twilio
+    #[command(subcommand)]
+    Sms(SmsCommand),
     /// The domains of your own where people open your apps, on Forgeron Cloud
     #[command(subcommand)]
     Domain(DomainCommand),
@@ -267,6 +273,136 @@ pub enum MailCommand {
     Sender(SenderCommand),
     /// Send one real mail from an app now, and say what stops it (Forgeron Cloud)
     Test(MailTestArgs),
+    /// When the mails that say the same as a notification leave: see it, or impose it on everyone
+    Notices(NoticesArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct NoticesArgs {
+    /// `wait`: if the notification is still unread after 5 minutes; `now`; `never`; `default`:
+    /// each person chooses again. Absent, shows what is imposed
+    #[arg(value_parser = ["wait", "now", "never", "default"])]
+    pub mail: Option<String>,
+
+    /// One app only: its name in its address, or its id
+    #[arg(long, value_name = "APP")]
+    pub app: Option<String>,
+
+    /// One message of the app only, as its code names it (`payment.late`)
+    #[arg(long, value_name = "NAME", requires = "app")]
+    pub message: Option<String>,
+
+    #[command(flatten)]
+    pub at: ServerArgs,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ChatCommand {
+    /// Post what an app says in a channel to a real one: the address Slack or Teams gave is read
+    /// on stdin
+    Connect(ChatArgs),
+    /// The channels of an app, and what it posted in the last 30 days
+    List(ChatListArgs),
+    /// Post one real message in a channel now, and say what stops it
+    Test(ChatArgs),
+    /// Post there no more, and erase the address
+    Disconnect(ChatArgs),
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SmsCommand {
+    /// Send the text messages of the apps through your account: its secret is read on stdin
+    Connect(SmsConnectArgs),
+    /// The account, and what each app sent this month
+    List(SmsListArgs),
+    /// How many messages each app may send in a month, or one app alone
+    Limit(SmsLimitArgs),
+    /// Send one real text message now, and say what stops it
+    Test(SmsTestArgs),
+    /// Send no text message any more, and erase the account
+    Disconnect(SmsListArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct SmsListArgs {
+    #[command(flatten)]
+    pub at: ServerArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct SmsConnectArgs {
+    #[arg(value_parser = ["ovh", "twilio"])]
+    pub provider: String,
+
+    /// The account: `sms-ab12345-1` at OVHcloud, `AC…` at Twilio
+    #[arg(long, value_name = "ID")]
+    pub account: String,
+
+    /// The application key at OVHcloud, the API key (`SK…`) at Twilio
+    #[arg(long, value_name = "KEY")]
+    pub key: String,
+
+    /// The consumer key, at OVHcloud
+    #[arg(long, value_name = "KEY", required_if_eq("provider", "ovh"))]
+    pub consumer: Option<String>,
+
+    /// What people see as the sender: a name of 3 to 11 letters and digits, or at Twilio a number
+    /// or a messaging service (`MG…`)
+    #[arg(long, value_name = "NAME")]
+    pub sender: String,
+
+    /// A country the apps may write to, as its numbers start (`+33`); several are allowed
+    #[arg(
+        long = "country",
+        value_name = "PREFIX",
+        required = true,
+        value_delimiter = ','
+    )]
+    pub countries: Vec<String>,
+
+    #[command(flatten)]
+    pub at: ServerArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct SmsLimitArgs {
+    /// Messages a month, as the provider bills them, or `default`
+    pub limit: String,
+
+    /// One app only: its name in its address, or its id
+    #[arg(long, value_name = "APP")]
+    pub app: Option<String>,
+
+    #[command(flatten)]
+    pub at: ServerArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct SmsTestArgs {
+    /// The number to write to, with its country: `+33612345678`
+    pub to: String,
+
+    #[command(flatten)]
+    pub at: ServerArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct ChatListArgs {
+    /// The app: its name in its address, or its id
+    #[arg(long, value_name = "APP")]
+    pub app: String,
+
+    #[command(flatten)]
+    pub at: ServerArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct ChatArgs {
+    /// The channel, as the app names it (`sales`)
+    pub channel: String,
+
+    #[command(flatten)]
+    pub of: ChatListArgs,
 }
 
 #[derive(Debug, Subcommand)]

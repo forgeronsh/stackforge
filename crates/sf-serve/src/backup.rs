@@ -51,7 +51,8 @@ const LEFT_OUT: [&str; 9] = [
     "run",
     "server.lock",
 ];
-const MAIL_QUEUE: &str = "mail.sqlite";
+/// What waits to be sent: a restore would send it again.
+const QUEUES: [&str; 3] = ["mail.sqlite", "chat.sqlite", crate::sms::DB_FILE];
 /// How long the command after a backup may run.
 const AFTER_LIMIT: Duration = Duration::from_secs(3600);
 
@@ -171,7 +172,7 @@ fn look(state: &Path, backups: &Path) -> Result<Found, BackupError> {
                 || (top
                     && (LEFT_OUT.contains(&&*text)
                         || text.starts_with(ASIDE)
-                        || text.starts_with(MAIL_QUEUE)))
+                        || QUEUES.iter().any(|queue| text.starts_with(queue))))
                 || relative.ends_with("install/incoming")
                 || (of_an_app(&relative) && text.starts_with(sf_host::TELEMETRY_FILE))
             {
