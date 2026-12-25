@@ -45,7 +45,7 @@ beforeAll(async () => {
       description: "hello behind the front door",
       app: { id: "local.hello", version: "0.1.0" },
       resources: [{ kind: "database", name: "main", migrations }],
-      grants: ["notifications.in-app"],
+      grants: ["notifications.in-app", "email.send"],
     }),
   });
 }, 60_000);
@@ -454,6 +454,45 @@ describe("the front door of an Organization", () => {
     expect(await mark("read-all")).toBe(200);
     expect((await inbox()).unread).toBe(0);
     expect((await at(`${APP}/_sf/notifications`)).status).toBe(401);
+    // A mail that says the same as a notification waits for it to be read, as each one chose.
+    const told = async (name: string, wait = true) => {
+      const message = `msg_${name}`;
+      await call("notification.send", { person, title: name, tag: "late", message });
+      return async () =>
+        (
+          (await call("email.send", {
+            to: [{ person }],
+            subject: name,
+            text: "Late.",
+            tag: "late",
+            message: { id: message, at: new Date().toISOString(), wait },
+          })) as { result: { status: string; retry_at?: string } }
+        ).result;
+    };
+    const mail = await told("a");
+    const held = await mail();
+    expect(held.status).toBe("held");
+    expect(Date.parse(held.retry_at ?? "")).toBeGreaterThan(Date.now() + 200_000);
+    expect(await mark("read-all")).toBe(200);
+    expect((await mail()).status).toBe("skipped");
+    expect((await (await told("b", false))()).status).toBe("captured");
+    expect(await mark("mail/never")).toBe(200);
+    expect(await mark("mail/now?app=hello&message=late")).toBe(200);
+    expect((await (await told("c"))()).status).toBe("captured");
+    expect(await mark("mail/later")).toBe(404);
+    expect(await mark("mail/now?app=nowhere")).toBe(404);
+    // An admin decides over them.
+    await org("chooseMail", null, { app: "hello", message: null, mail: "never" });
+    expect((await (await told("d"))()).status).toBe("skipped");
+    const choices = await (await at(`${APP}/_sf/notifications/mail`, { cookie })).json();
+    expect(choices).toEqual({
+      choices: [
+        { app: "hello", message: null, mail: "never", imposed: true },
+        { app: null, message: null, mail: "never", imposed: false },
+        { app: "hello", message: "late", mail: "now", imposed: false },
+      ],
+      messages: [{ app: "hello", message: "late" }],
+    });
     // A person it does not list is unknown.
     const { ticket: ghost } = (await app(
       "issueRequestTicket",
@@ -873,7 +912,7 @@ describe("the Administration ops of an Organization", () => {
         root,
       ),
     ).toEqual({ ok: true, value: {} });
-    expect(await admin("admin.audit.search", { limit: 10 }, root)).toMatchObject({
+    expect(await admin("admin.audit.search", { limit: 50 }, root)).toMatchObject({
       ok: true,
       value: { more: false },
     });

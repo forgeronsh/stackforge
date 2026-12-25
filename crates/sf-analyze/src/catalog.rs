@@ -14,22 +14,11 @@ pub fn channel_permission(channel: &str) -> Option<&'static str> {
     }
 }
 
-/// What a permission is for, when no host serves it yet: asking for it would promise the admin
-/// something the app cannot do. A line goes when its feature comes.
-pub fn not_ready(permission: &str) -> Option<&'static str> {
-    match permission {
-        "sms.send" => Some("sending SMS"),
-        "chat.send" => Some("posting in a chat"),
-        _ => None,
-    }
-}
-
 /// The permission a name of the context needs: a client exists only if it is permitted (D-040).
 pub fn context_permission(name: &str) -> Option<&'static str> {
     match name {
         "email" | "mail" => Some("email.send"),
         "sms" => Some("sms.send"),
-        "chat" => Some("chat.send"),
         "http" => Some("network.fetch"),
         "connectors" => Some("connectors.use"),
         "ai" => Some("ai.tokens"),

@@ -398,6 +398,22 @@ impl TermSink {
                 ),
                 json!({ "kind": "notification", "person": person, "title": title, "link": link }),
             ),
+            DevEvent::Chat { channel, title } => self.term.log(
+                &format!(
+                    "{} chat in {channel} {}",
+                    p.green("•"),
+                    p.bold(&format!("\"{title}\""))
+                ),
+                json!({ "kind": "chat", "channel": channel, "title": title }),
+            ),
+            DevEvent::Sms { to, text } => self.term.log(
+                &format!(
+                    "{} text message to {to} {}",
+                    p.green("•"),
+                    p.bold(&format!("\"{text}\""))
+                ),
+                json!({ "kind": "sms", "to": to, "text": text }),
+            ),
             DevEvent::Migrated { database, name } => self.term.log(
                 &format!("{} migration {} {}", p.green("+"), database, p.dim(&name)),
                 json!({ "kind": "migration", "database": database, "name": name }),

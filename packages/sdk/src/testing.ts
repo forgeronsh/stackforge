@@ -33,6 +33,7 @@ import { tableRepo } from "./runtime/table-repo.ts";
 import {
   Engine,
   PERSON_JOB,
+  tagOf,
   type BusinessRecord,
   type Caller,
   type Delivery,
@@ -47,6 +48,7 @@ import {
   AppAccess,
   Failure,
   NIGHTLY_CRON,
+  type MailChoice,
   fileLimits,
   readAddress,
   subjectsOf,
@@ -200,6 +202,33 @@ export interface TestInbox {
   receive(mail: TestMail & { to: string }): Promise<MailAnswer>;
   /** Whoever received a mail of the app answers it, what they answer quoted below. */
   reply(sent: MailDelivery, answer: TestMail): Promise<MailAnswer>;
+}
+
+/** A text message the app sent. */
+export interface SmsDelivery extends Delivery {
+  /** What `ctx.sms.send` gave, and `ctx.sms.get` takes. */
+  id: string;
+  /** How many messages it is billed as. */
+  content: { text: string; parts: number };
+  /** The phone got it: `ctx.sms.get` says so. */
+  deliver(): void;
+  /** It never arrives, for `reason`. */
+  fail(reason?: string): void;
+}
+
+/** A message the app posted in a chat channel. */
+export interface ChatDelivery {
+  /** The app's own name of the channel. */
+  channel: string;
+  to: string;
+  message: string;
+  content: {
+    title?: string | undefined;
+    text?: string | undefined;
+    fields: Record<string, string>;
+    link?: { text: string; path: string } | undefined;
+  };
+  at: string;
 }
 
 /**
@@ -360,12 +389,28 @@ export interface TestApp {
   };
   /**
    * What the app sent, by channel. `email` holds the mails the host kept (`ctx.email.send` and
-   * the email of `notify`): `to` is the first address, `message` the tag, `content` the mail.
+   * the email of `notify`, which waits 5 minutes for the notification to be read): `to` is the first address, `message` the tag, `content` the mail.
    * `t.outbox.email[0].bounce({ reason })` plays what comes back, as `deliver` and `complain` do.
    * `in-app` holds the notifications it delivered: `content` is `{ title, body, link }`.
+   * `sms` holds the text messages: `to` is the number, or the id of the person; that of an urgent
+   * message is there once `clock.advance("15m")` let its notification stay unread.
+   * `chat` holds what it posted: `channel` is the app's name of the channel, as `to`.
    */
-  readonly outbox: Readonly<Record<"sms" | "chat" | "in-app", Delivery[]>> & {
+  readonly outbox: {
+    readonly "in-app": Delivery[];
     readonly email: MailDelivery[];
+    readonly sms: SmsDelivery[];
+    readonly chat: ChatDelivery[];
+  };
+  /** The inbox of each person in the Organization, where the notifications go. */
+  readonly notifications: {
+    /** The person reads all they have: the mails that say the same no longer leave. */
+    read(person: string): void;
+    /**
+     * When those mails leave for this person: `wait` (as at first) if the notification is still
+     * unread after 5 minutes, `now`, or `never`; for one `message` of the app, or for all.
+     */
+    mail(person: string, choice: MailChoice, message?: { name: string }): void;
   };
   /** The mails the app receives (`on.mail`): `app.inbox.receive({ to: "support", text })`. */
   readonly inbox: TestInbox;
@@ -518,7 +563,7 @@ export function testApp(options: TestAppOptions): TestApp {
     ...(options.instance === undefined ? {} : { instance: options.instance }),
   };
   let overrides: Record<string, unknown> = {};
-  const outbox = { email: [], sms: [], chat: [], "in-app": [] } as Record<string, Delivery[]>;
+  const outbox = {};
   const trust: TrustRecord[] = [];
   const records: BusinessRecord[] = [];
   const logs: LogEntry[] = [];
@@ -797,6 +842,36 @@ export function testApp(options: TestAppOptions): TestApp {
         at,
       })),
   });
+  Object.defineProperty(outbox, "sms", {
+    enumerable: true,
+    get: (): SmsDelivery[] =>
+      host.texts.map(({ id, to, tag, text, parts, at }) => ({
+        channel: "sms",
+        id,
+        to,
+        message: tag ?? "",
+        content: { text, parts },
+        at,
+        deliver: () => host.smsNews(id, "delivered"),
+        fail: (reason) => host.smsNews(id, "failed", reason),
+      })),
+  });
+  Object.defineProperty(outbox, "chat", {
+    enumerable: true,
+    get: (): ChatDelivery[] =>
+      host.chats.map(({ channel, tag, title, text, fields, link, at }) => ({
+        channel,
+        to: channel,
+        message: tag ?? "",
+        content: {
+          title,
+          text,
+          fields: Object.fromEntries((fields ?? []).map((f) => [f.name, f.value])),
+          link,
+        },
+        at,
+      })),
+  });
   const transport = fakeTransport(host);
   const requestOf = (kind: "req" | "job") => `${kind}_${String((counter += 1)).padStart(4, "0")}`;
 
@@ -855,7 +930,6 @@ export function testApp(options: TestAppOptions): TestApp {
       },
       trust: (record) => trust.push(record),
       business: (record) => records.push(record),
-      deliver: (delivery) => outbox[delivery.channel]?.push(delivery),
       emitted: (event) => events.push({ name: event.name, payload: event.payload }),
     },
   });
@@ -1076,6 +1150,13 @@ export function testApp(options: TestAppOptions): TestApp {
         emitted: (name) => events.filter((e) => e.name === name).map((e) => e.payload),
       },
       inbox,
+      notifications: {
+        read: (person) => host.readInbox(person),
+        mail: (person, choice, message) => {
+          const key = message === undefined ? person : `${person} ${tagOf(message.name)}`;
+          host.mailChoices.set(key, choice);
+        },
+      },
       outbox: outbox as TestApp["outbox"],
       published: host.published,
       get audit() {

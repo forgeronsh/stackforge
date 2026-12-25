@@ -758,10 +758,10 @@ impl Gate for AppGate {
             .as_deref()
             .and_then(|t| org.members().app_session(t, &self.app, now()).ok());
         if let (Some(info), true) = (&session, crate::hub::takes_body(&self.app, request)) {
-            // A secret of the person's own: the front hands the whole request, body included.
+            // A secret or the phone of the person: the front hands the whole request, body included.
             let (org, info) = (Arc::clone(org), info.clone());
             return Admission::Take(Box::new(move |request| {
-                Box::pin(async move { crate::hub::secret_form(&org, &info, request).await })
+                Box::pin(async move { crate::hub::own_form(&org, &info, request).await })
             }));
         }
         if crate::hub::is_own_path(path) {

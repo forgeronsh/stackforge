@@ -110,6 +110,8 @@ pub(crate) struct LiveApp {
     admin: Option<Arc<dyn sf_host::Admin>>,
     bridges: Arc<crate::bridges::ServerBridges>,
     mail: Option<Arc<crate::smtp::MailQueue>>,
+    chat: Arc<crate::chat::ChatQueue>,
+    sms: Arc<crate::sms::SmsQueue>,
     mail_domain: Option<String>,
     /// The channels of the version that serves; the sockets stay open across a switch.
     realtime: Arc<sf_front::realtime::Hub>,
@@ -129,8 +131,8 @@ pub(crate) struct LiveApp {
     trust: Arc<ServerTrust>,
     /// Why nothing of the app runs, when it is paused, and what its people read.
     paused: RwLock<Option<(AppPause, String)>>,
-    /// The version and the pause the mail queue was last told.
-    mail_told: Mutex<Option<(String, Option<bool>)>>,
+    /// The version and the pause the queues were last told.
+    queues_told: Mutex<Option<(String, Option<bool>)>>,
 }
 
 impl sf_front::Pause for LiveApp {
@@ -291,25 +293,33 @@ impl LiveApp {
             _ if was != next => self.set_paused(next.clone()),
             _ => {}
         }
-        self.tell_mail(&live);
+        self.tell_queues(&live);
     }
 
-    /// Tells the mail queue whether the app is paused, when that changed.
-    fn tell_mail(&self, live: &Release) {
-        let Some(queue) = &self.mail else { return };
+    /// Tells the queues of mails and messages whether the app is paused, when that changed.
+    fn tell_queues(&self, live: &Release) {
         let by_forgeron = self.pause_now().map(|(pause, _)| pause.by == "forgeron");
         let now = Some((live.digest.clone(), by_forgeron));
         let mut told = self
-            .mail_told
+            .queues_told
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         if *told == now {
             return;
         }
-        match queue.pause(&self.name, &live.digest, by_forgeron) {
+        let of = (self.name.as_str(), live.digest.as_str());
+        let mails = self
+            .mail
+            .as_ref()
+            .map_or(Ok(()), |queue| queue.pause(of.0, of.1, by_forgeron));
+        let done = mails
+            .map_err(|e| e.to_string())
+            .and_then(|()| self.chat.pause(of, by_forgeron).map_err(|e| e.to_string()))
+            .and_then(|()| self.sms.pause(of, by_forgeron).map_err(|e| e.to_string()));
+        match done {
             Ok(()) => *told = now,
             Err(error) => (self.sink)(DevEvent::Warning {
-                message: format!("The mail queue does not know of the app's pause: {error}"),
+                message: format!("What waits to be sent does not know of the app's pause: {error}"),
             }),
         }
     }
@@ -415,7 +425,7 @@ impl LiveApp {
         let done = work(&mut installer, &mut switch);
         self.switching.send_replace(false);
         if let Some(live) = &installer.state().current {
-            self.tell_mail(live);
+            self.tell_queues(live);
         }
         done
     }
@@ -587,6 +597,12 @@ impl LiveApp {
                     Arc::clone(&self.bridges) as Arc<dyn sf_host::Bridges>,
                 )),
                 mailer: crate::serve::mailer(self.mail.as_ref(), &self.name),
+                chat: Some(crate::serve::chat(
+                    &self.chat,
+                    self.org.as_ref(),
+                    &self.name,
+                )),
+                sms: Some(crate::serve::sms(&self.sms, self.org.as_ref(), &self.name)),
                 webhooks: bundle.webhooks.clone(),
                 leaving: bundle.leaving.clone(),
                 webhooks_out: self
@@ -744,6 +760,8 @@ pub(crate) struct Ground {
     pub bridges: Arc<ServerBridges>,
     pub mail: Option<Arc<crate::smtp::MailQueue>>,
     pub trust: Arc<ServerTrust>,
+    pub chat: Arc<crate::chat::ChatQueue>,
+    pub sms: Arc<crate::sms::SmsQueue>,
     /// Where the apps receive mails (`<box>.<app>@<domain>`).
     pub mail_domain: Option<String>,
 }
@@ -795,6 +813,8 @@ pub(crate) fn boot(b: &Ground, spec: &AppConfig) -> Result<(Arc<LiveApp>, Arc<Fr
         admin: b.admin.as_ref().map(|a| a.for_app(&spec.name)),
         bridges: Arc::clone(&b.bridges),
         mail: b.mail.clone(),
+        chat: Arc::clone(&b.chat),
+        sms: Arc::clone(&b.sms),
         mail_domain: b.mail_domain.clone(),
         realtime: Arc::new(sf_front::realtime::Hub::new(BTreeMap::new())),
         front: OnceLock::new(),
@@ -809,7 +829,7 @@ pub(crate) fn boot(b: &Ground, spec: &AppConfig) -> Result<(Arc<LiveApp>, Arc<Fr
         self_ref: OnceLock::new(),
         trust: Arc::clone(&b.trust),
         paused: RwLock::new(None),
-        mail_told: Mutex::new(None),
+        queues_told: Mutex::new(None),
     });
     let _set = live.self_ref.set(Arc::downgrade(&live));
     let served_sink = Arc::clone(&sink);
@@ -861,7 +881,7 @@ pub(crate) fn boot(b: &Ground, spec: &AppConfig) -> Result<(Arc<LiveApp>, Arc<Fr
                 message: format!("The installed version cannot start: {why}"),
             });
         }
-        live.tell_mail(&version);
+        live.tell_queues(&version);
     }
     Ok((live, front))
 }

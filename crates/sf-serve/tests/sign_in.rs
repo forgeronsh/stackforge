@@ -821,6 +821,18 @@ fn the_hub_and_the_launcher_list_the_apps_of_each_member() {
     assert_eq!(mark(&format!("{theirs}/read"), from_page), 404);
     assert_eq!(mark("read-all", from_page), 200);
     assert_eq!(inbox("")["unread"], 0);
+    // She wants no mail beside what Notes tells her; Tasks is not hers to choose for.
+    assert_eq!(mark("mail/never?app=notes", ""), 403);
+    assert_eq!(mark("mail/never?app=notes", from_page), 200);
+    assert_eq!(mark("mail/now?app=notes&message=note.late", from_page), 200);
+    assert_eq!(mark("mail/never?app=tasks", from_page), 404);
+    assert_eq!(mark("mail/later?app=notes", from_page), 404);
+    let choices = inbox("/mail");
+    assert_eq!(choices["choices"][0]["mail"], "never");
+    assert_eq!(choices["choices"][1]["message"], "note.late");
+    assert_eq!(choices["choices"][1]["imposed"], false);
+    assert_eq!(mark("mail/default?app=notes", from_page), 200);
+    assert_eq!(inbox("/mail")["choices"].as_array().unwrap().len(), 1);
     let nobody = request(&url, &hub, "GET", "/_sf/notifications", "", "");
     assert_eq!(nobody.status, 401);
 
@@ -948,6 +960,26 @@ fn the_hub_and_the_launcher_list_the_apps_of_each_member() {
     );
     assert_eq!(others.status, 200, "{}", others.body);
     assert_eq!(org.members().sessions_of(&ada, now()).unwrap().len(), 1);
+    // No account sends text messages here: a phone cannot be proved, and nothing is kept.
+    let phone = |path: &str, body: &str| {
+        let path = format!("/_sf/account/phone{path}");
+        let answer = request_with(
+            &url,
+            &hub,
+            "POST",
+            &path,
+            &hub_session,
+            body,
+            "x-stackforge-request: 1\r\n",
+        );
+        let said: Value = serde_json::from_str(&answer.body).unwrap();
+        (answer.status, said["error"]["code"].clone())
+    };
+    let number = r#"{"phone":"+33612345678"}"#;
+    assert_eq!(phone("", number), (400, Value::from("NOT_CONNECTED")));
+    assert_eq!(phone("", r#"{"phone":"0612345678"}"#).1, "BAD_REQUEST");
+    assert_eq!(phone("/prove", r#"{"code":"123456"}"#).1, "WRONG_CODE");
+    assert_eq!(phone("/delete", "").0, 200);
     let elsewhere = request(&url, &notes, "GET", "/_sf/account", "", "");
     assert_eq!(elsewhere.status, 401);
 

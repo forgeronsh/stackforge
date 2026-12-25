@@ -82,6 +82,10 @@ pub(crate) struct Extras {
     pub mail_triggers: std::collections::BTreeMap<String, sf_host::MailTrigger>,
     /// The addresses it receives mails at; `None`: it receives none.
     pub mailboxes: Option<sf_host::Mailboxes>,
+    /// Who posts in its chat channels; `None`: what it posts is shown, never sent.
+    pub chat: Option<Arc<dyn sf_host::Chat>>,
+    /// Who sends its text messages; `None`: they are shown, never sent.
+    pub sms: Option<Arc<dyn sf_host::Sms>>,
     /// The failures a developer asks for; `None` but in `stackforge dev`.
     pub faults: Option<Arc<sf_host::Faults>>,
 }
@@ -135,6 +139,8 @@ pub(crate) fn open_host(
             HostEvent::Audit(_)
             | HostEvent::Mail(_)
             | HostEvent::Notification(_)
+            | HostEvent::Chat(_)
+            | HostEvent::Sms(_)
             | HostEvent::NearQuota { .. } => {}
         }
     }
@@ -175,6 +181,12 @@ pub(crate) fn open_host(
     if let Some(inbox) = extras.inbox {
         host.serve_inbox(inbox);
     }
+    if let Some(chat) = extras.chat {
+        host.serve_chat(chat);
+    }
+    if let Some(sms) = extras.sms {
+        host.serve_sms(sms);
+    }
     host.serve_outside(Arc::new(crate::outside::Network::new()));
     if let Some(hub) = extras.realtime {
         host.serve_realtime(Arc::new(HubSink(hub)));
@@ -198,6 +210,26 @@ pub(crate) fn open_host(
             subject: mail.subject.clone(),
             path: mail.path.clone(),
         }),
+        HostEvent::Sms(message) => {
+            let text = |at: &str| message.pointer(at).and_then(serde_json::Value::as_str);
+            audit_sink(DevEvent::Sms {
+                to: text("/to/person")
+                    .or(text("/to"))
+                    .unwrap_or_default()
+                    .to_owned(),
+                text: text("/text").unwrap_or_default().to_owned(),
+            });
+        }
+        HostEvent::Chat(message) => {
+            let text = |key: &str| message.get(key).and_then(serde_json::Value::as_str);
+            audit_sink(DevEvent::Chat {
+                channel: text("channel").unwrap_or_default().to_owned(),
+                title: text("title")
+                    .or(text("text"))
+                    .unwrap_or_default()
+                    .to_owned(),
+            });
+        }
         HostEvent::Notification(n) => audit_sink(DevEvent::Notification {
             person: n.person.clone(),
             title: n.title.clone(),

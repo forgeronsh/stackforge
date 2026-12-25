@@ -6,12 +6,13 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 use sf_core::exit::Exit;
 use sf_diagnostics::Finding;
+use sf_serve::hub;
 use sf_serve::smtp;
 use sf_term::{Term, pad};
 
 use crate::cli::{
-    BlockedListArgs, BlockedRemoveArgs, InstanceArg, MailListArgs, MailTestArgs, SenderArgs,
-    SenderSetArgs, ServerArgs,
+    BlockedListArgs, BlockedRemoveArgs, InstanceArg, MailListArgs, MailTestArgs, NoticesArgs,
+    SenderArgs, SenderSetArgs, ServerArgs,
 };
 use crate::codes;
 use crate::deploy::{Cloud, answer};
@@ -55,13 +56,19 @@ pub fn list(term: &Term, args: &MailListArgs) -> Result<Exit, Failure> {
 }
 
 /// The server whose list it is.
-enum Server {
+pub(crate) enum Server {
     Folder(PathBuf),
     Cloud { cloud: Box<Cloud>, path: String },
 }
 
 impl Server {
-    fn find(term: &Term, command: &str, at: &ServerArgs) -> Result<Self, Failure> {
+    /// `what` is the list, as the API of Forgeron Cloud names it.
+    pub(crate) fn find(
+        term: &Term,
+        command: &str,
+        what: &str,
+        at: &ServerArgs,
+    ) -> Result<Self, Failure> {
         let (server, place) = if at.cloud || at.org.is_some() || at.instance.is_some() {
             let cloud = Box::new(Cloud::new()?);
             let instance = InstanceArg {
@@ -71,7 +78,7 @@ impl Server {
                     .or_else(|| std::env::var("STACKFORGE_INSTANCE").ok()),
             };
             let org = target(&cloud, at.org.as_deref(), &instance, None)?.address;
-            let path = format!("/v1/orgs/{org}/blocked-mail");
+            let path = format!("/v1/orgs/{org}/{what}");
             (Self::Cloud { cloud, path }, org)
         } else {
             let state = at.state.as_deref();
@@ -101,7 +108,7 @@ fn unreadable(error: &smtp::MailError) -> Failure {
 
 pub fn blocked(term: &Term, args: &BlockedListArgs) -> Result<Exit, Failure> {
     let search = args.search.as_deref().unwrap_or_default();
-    let found = match Server::find(term, "mail blocked list", &args.at)? {
+    let found = match Server::find(term, "mail blocked list", "blocked-mail", &args.at)? {
         Server::Folder(state) => {
             let blocked =
                 smtp::read_blocked(&state, search, BLOCKED).map_err(|e| unreadable(&e))?;
@@ -154,7 +161,7 @@ pub fn blocked(term: &Term, args: &BlockedListArgs) -> Result<Exit, Failure> {
 }
 
 pub fn unblock(term: &Term, args: &BlockedRemoveArgs) -> Result<Exit, Failure> {
-    let unblocked = match Server::find(term, "mail blocked remove", &args.at)? {
+    let unblocked = match Server::find(term, "mail blocked remove", "blocked-mail", &args.at)? {
         Server::Folder(state) => smtp::unblock(&state, &args.email).map_err(|e| unreadable(&e))?,
         Server::Cloud { cloud, path } => {
             let path = format!("{path}/{}", encoded(&args.email));
@@ -168,6 +175,99 @@ pub fn unblock(term: &Term, args: &BlockedRemoveArgs) -> Result<Exit, Failure> {
         format!("  {} was not blocked.", args.email)
     });
     Ok(term.end(Exit::Done, json!({ "unblocked": unblocked })))
+}
+
+/// How a person reads a choice.
+fn when(mail: &str) -> &str {
+    match mail {
+        "wait" => "if unread after 5 minutes",
+        "now" => "at once",
+        other => other,
+    }
+}
+
+pub fn notices(term: &Term, args: &NoticesArgs) -> Result<Exit, Failure> {
+    let NoticesArgs {
+        mail,
+        app,
+        message,
+        at,
+    } = args;
+    if let Some(name) = message.as_deref().filter(|name| !hub::is_message(name)) {
+        return Err(Failure::new(Finding::error(
+            codes::BAD_NAME,
+            format!("`{name}` is not the name of a message."),
+        )));
+    }
+    let chosen = mail.as_deref().filter(|mail| *mail != "default");
+    let found = match Server::find(term, "mail notices", "message-mail", at)? {
+        Server::Folder(state) => {
+            if let Some(app) = app {
+                observe::label(app)?;
+                if !state.join("apps").join(app).is_dir() {
+                    return Err(Failure::new(Finding::error(
+                        codes::IO,
+                        format!("There is no app {app} in {}.", state.display()),
+                    )));
+                }
+            }
+            let change = mail.is_some().then_some(hub::Imposed {
+                app: app.as_deref(),
+                message: message.as_deref(),
+                mail: chosen,
+            });
+            hub::imposed_mail(&state, change).map_err(|e| {
+                Failure::new(Finding::error(
+                    codes::IO,
+                    format!("Cannot read the members of the server: {e}"),
+                ))
+            })?
+        }
+        Server::Cloud { cloud, path } => {
+            if mail.is_some() {
+                let given = json!({ "app": app, "message": message, "mail": chosen });
+                cloud.post_ok(&path, &given)?
+            } else {
+                cloud.get(&path)?
+            }
+        }
+    };
+    let choices = observe::list(&found, "choices");
+    let p = term.paint();
+    let named = |item: &Value| match (text(item, "app"), text(item, "message")) {
+        ("", _) => "every app".to_owned(),
+        (app, "") => app.to_owned(),
+        (app, message) => format!("{app} {message}"),
+    };
+    for choice in choices {
+        term.event(&event("choice", choice));
+        term.line(&format!(
+            "  {} {}",
+            pad(&named(choice), 34),
+            when(text(choice, "mail"))
+        ));
+    }
+    if choices.is_empty() {
+        term.line(
+            "  Nothing is imposed: a mail leaves if its notification is still unread after 5 \
+             minutes, unless the person chose otherwise.",
+        );
+    }
+    let messages = observe::list(&found, "messages");
+    for message in messages {
+        term.event(&event("message", message));
+        if !choices.iter().any(|choice| named(choice) == named(message)) {
+            term.line(&format!(
+                "  {} {}",
+                pad(&named(message), 34),
+                p.dim("each person chooses")
+            ));
+        }
+    }
+    Ok(term.end(
+        Exit::Done,
+        json!({ "choices": choices.len(), "messages": messages.len() }),
+    ))
 }
 
 /// An app of Forgeron Cloud, and where the API speaks of it.

@@ -1113,15 +1113,6 @@ fn check_permissions(app: Option<&Decl<'_>>, decls: &[Decl<'_>], findings: &mut 
             );
             continue;
         };
-        if let Some(what) = catalog::not_ready(id) {
-            findings.push(not_ready(
-                app.path,
-                request.range,
-                &format!("\"{id}\" ({what})"),
-                "remove it from the permissions of app.ts",
-            ));
-            continue;
-        }
         match request.get("level").and_then(Node::as_str) {
             Some(level) if level == expected => {}
             Some(level) => findings.push(Finding::new(
@@ -1256,16 +1247,6 @@ fn check_permissions(app: Option<&Decl<'_>>, decls: &[Decl<'_>], findings: &mut 
     }
     let mut seen: HashSet<(&str, &str)> = HashSet::new();
     for (permission, path, range, what) in uses {
-        if catalog::not_ready(permission).is_some() {
-            let help = match permission {
-                "sms.send" | "chat.send" => "use the `email` or `in-app` channel",
-                _ => "remove it",
-            };
-            if seen.insert((permission, path)) {
-                findings.push(not_ready(path, range, &what, help));
-            }
-            continue;
-        }
         if asked.contains(permission) || !seen.insert((permission, path)) {
             continue;
         }
@@ -1305,8 +1286,7 @@ fn not_ready(path: &str, range: Range, what: &str, help: &str) -> Finding {
     .help(help)
 }
 
-/// The options that no host serves yet and that need no permission. Those behind a permission
-/// are in [`catalog::not_ready`]. A block goes when its feature comes.
+/// The options that no host serves yet. A block goes when its feature comes.
 fn check_not_ready(app: Option<&Decl<'_>>, decls: &[Decl<'_>], findings: &mut Vec<Finding>) {
     if let Some(app) = app
         && let Some(node) = app.field("data")

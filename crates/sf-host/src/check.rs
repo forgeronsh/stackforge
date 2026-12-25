@@ -299,11 +299,28 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
             let (to, cc, bcc) = (len(args, "to"), len(args, "cc"), len(args, "bcc"));
             ok(to >= 1 && to + cc + bcc <= limits::EMAIL_RECIPIENTS)?;
             ok(len(args, "attachments") <= limits::EMAIL_ATTACHMENTS)?;
+            // The mail of a message goes to one person.
+            let alone = to == 1
+                && args.pointer("/to/0/person").is_some()
+                && args.get("cc").is_none()
+                && args.get("bcc").is_none();
+            ok(alone || args.get("message").is_none())?;
             ok(args.get("text").is_some() || args.get("html").is_some())
         }
         "email.get" => typed::<ops::HostOpsEmailGetArgs>(args),
         "email.address" => typed::<ops::HostOpsEmailAddressArgs>(args),
         "notification.send" => typed::<ops::HostOpsNotificationSendArgs>(args),
+        "chat.send" => {
+            typed::<ops::HostOpsChatSendArgs>(args)?;
+            ok(len(args, "fields") <= 10)?;
+            ok(args.get("title").is_some() || args.get("text").is_some())
+        }
+        "sms.send" => {
+            typed::<ops::HostOpsSmsSendArgs>(args)?;
+            // The text of a message goes to a person of the Organization.
+            ok(args.pointer("/to/person").is_some() || args.get("message").is_none())
+        }
+        "sms.get" => typed::<ops::HostOpsSmsGetArgs>(args),
         "http.fetch" => {
             typed::<ops::HostOpsHttpFetchArgs>(args)?;
             let text = |key: &str| args.get(key).and_then(Value::as_str);

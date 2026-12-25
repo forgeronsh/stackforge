@@ -452,10 +452,17 @@ describe("backups of an Organization", () => {
     expect((await say(await signIn(ann), "Hi")).status).toBe(200);
     const sent = await org("invite", "zoe@globex.test", [], ann);
     expect(sent).toMatchObject({ email: "zoe@globex.test" });
+    await org("chooseMail", ann, { app: null, message: null, mail: "never" });
     const { key } = (await org("backup")) as { key: string };
 
+    const mails = [{ app: "", message: "", mail: "never" }];
     expect(await org("exportPerson", "Ann@globex.test")).toMatchObject({
-      person: { id: ann, email: "ann@globex.test", teams: expect.arrayContaining(["admin"]) },
+      person: {
+        id: ann,
+        email: "ann@globex.test",
+        teams: expect.arrayContaining(["admin"]),
+        mails,
+      },
       apps: { "local.hello": { about: {}, mentions: { greetings: [expect.any(String)] } } },
       unable: [],
     });
@@ -475,6 +482,7 @@ describe("backups of an Organization", () => {
 
     expect(await org("restoreBackup", key, { withoutBackup: true })).toMatchObject({ ok: true });
     expect(await org("person", ann)).toBeNull();
+    expect(await org("mailChoices", ann)).toMatchObject({ choices: [] });
     const { databases } = (await appHost("exportData")) as {
       databases: { main: { rows: Record<string, unknown> } };
     };

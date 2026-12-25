@@ -10,6 +10,9 @@
  *   newest first, 50 a page, with the number of unread ones (`notification.send`).
  *   `POST /_sf/notifications/<id>/read` and `POST /_sf/notifications/read-all` mark them read,
  *   with the same header as below.
+ * - `GET /_sf/notifications/mail`: when the mails that go with the notifications leave, as the
+ *   person and the admins chose. `POST /_sf/notifications/mail/<wait|now|never|default>
+ *   [?app=<app>[&message=<message>]]` chooses it for them, for an app or one of its messages.
  * - On the hub only, the person's account: `GET /_sf/account` (profile and open sessions),
  *   `POST /_sf/account/sessions/<id>/sign-out` and `POST /_sf/account/sign-out-others`. A POST
  *   needs the `x-stackforge-request` header, which a page of another site cannot send without a
@@ -19,23 +22,33 @@
  *   `{"value": "…"}` sets one, `POST /_sf/account/secrets/<app>/<NAME>/delete` removes it.
  * - The accounts they connected (`connectors`, `delegated`): `connections` of the same answer, and
  *   `POST /_sf/account/connections/<app>/<name>/delete` takes one back.
+ * - The person's own phone, where the urgent messages reach them: `POST /_sf/account/phone` with
+ *   `{"phone": "+33…"}` sends a code there, `/_sf/account/phone/prove` with `{"code": "…"}` keeps
+ *   the number, `/_sf/account/phone/delete` forgets it.
  */
 import { limits } from "@stackforge/contracts/host-api";
+import { MAIL_CHOICES } from "@stackforge/host-core";
 
 import { appOrigin, orgOrigin } from "./address.ts";
 import type { AssetReader } from "./assets.ts";
+import type { PhoneRefusal } from "./org.ts";
 import type { InstalledApp, OrgHostObject, ResolvedPerson } from "./org.ts";
 
 const LAUNCHER_PATH = "/_sf/launcher";
 const ACCOUNT_PATH = "/_sf/account";
 const NOTIFICATIONS_PATH = "/_sf/notifications";
 const READ_ALL_PATH = `${NOTIFICATIONS_PATH}/read-all`;
+const MAIL_PATH = `${NOTIFICATIONS_PATH}/mail`;
 const ICONS_PREFIX = "/_sf/icons/";
 const SESSIONS_PREFIX = "/_sf/account/sessions/";
 const SIGN_OUT_OTHERS_PATH = "/_sf/account/sign-out-others";
+const PHONE_PATH = "/_sf/account/phone";
+const PHONE = /^\+[1-9][0-9]{6,14}$/;
 const SECRETS_PREFIX = "/_sf/account/secrets/";
 /** The largest form a secret comes in: the value's bound (host-api/1) and room around it. */
 const SECRET_FORM_BYTES = limits.secret_bytes + 1024;
+/** The name of a message, as its notifications carry it (`tag`). */
+export const MESSAGE_NAME = /^[a-z][a-z0-9_.-]{0,63}$/;
 const REQUEST_HEADER = "x-stackforge-request";
 /** The largest icon the door serves. */
 const ICON_BYTES = 256 * 1024;
@@ -149,9 +162,19 @@ export async function hubAnswer(request: Request, url: URL, c: HubContext): Prom
       next: inbox.next,
     });
   }
+  if (path === MAIL_PATH && read) return reply(200, await c.host.mailChoices(c.person.id));
   if (path.startsWith(`${NOTIFICATIONS_PATH}/`)) {
     if (request.method !== "POST") return notFound();
     if (!request.headers.has(REQUEST_HEADER)) return notFromAPage();
+    if (path.startsWith(`${MAIL_PATH}/`)) {
+      const word = path.slice(MAIL_PATH.length + 1);
+      const mail = MAIL_CHOICES.find((choice) => choice === word) ?? null;
+      if (mail === null && word !== "default") return notFound();
+      const [app, message] = [url.searchParams.get("app"), url.searchParams.get("message")];
+      if (message !== null && !MESSAGE_NAME.test(message)) return notFound();
+      const chosen = await c.host.chooseMail(c.person.id, { app, message, mail });
+      return chosen ? reply(200, { ok: true }) : notFound();
+    }
     const one = /^\/([0-9]{1,15})\/read$/.exec(path.slice(NOTIFICATIONS_PATH.length))?.[1];
     if (path !== READ_ALL_PATH && one === undefined) return notFound();
     const done = await c.host.markRead(c.person.id, one === undefined ? null : Number(one));
@@ -168,6 +191,7 @@ export async function hubAnswer(request: Request, url: URL, c: HubContext): Prom
       sessions: sessions.map((s) => ({ ...s, current: s.id === c.person.session })),
       secrets: await c.host.personSecretsOf(c.person.id),
       connections: await c.host.accountsOf(c.person.id),
+      phone: await c.host.phoneShown(c.person.id),
     });
   }
   if (request.method !== "POST") return notFound();
@@ -178,6 +202,7 @@ export async function hubAnswer(request: Request, url: URL, c: HubContext): Prom
     return (await c.host.disconnectOwn(c.person.id, own[1], own[2]))
       ? reply(200, { ok: true })
       : notFound();
+  if (path === PHONE_PATH || path.startsWith(`${PHONE_PATH}/`)) return ownPhone(request, path, c);
   let which: { session: string } | "others" | null = null;
   if (path === SIGN_OUT_OTHERS_PATH) which = "others";
   else if (path.startsWith(SESSIONS_PREFIX) && path.endsWith("/sign-out"))
@@ -185,6 +210,48 @@ export async function hubAnswer(request: Request, url: URL, c: HubContext): Prom
   if (which === null) return notFound();
   const done = await c.host.endOwnSessions(c.person.id, c.person.session, which);
   return done ? reply(200, { ok: true }) : notFound();
+}
+
+const PHONE_REFUSED: Record<PhoneRefusal, string> = {
+  not_connected: "Your organization sends no text messages.",
+  country_closed: "Your organization does not send text messages to this country.",
+  too_many: "Too many codes were sent. Try again in an hour.",
+  not_sent: "The code could not be sent to this number.",
+  wrong_code: "This code is not the right one, or is too old.",
+};
+
+/** Gives, proves or removes the person's own number. */
+async function ownPhone(request: Request, path: string, c: HubContext): Promise<Response> {
+  const refused = (code: string, message: string) =>
+    reply(400, { ok: false, error: { code, message } });
+  if (path === `${PHONE_PATH}/delete`) {
+    await c.host.forgetPhone(c.person.id);
+    return reply(200, { ok: true });
+  }
+  const { phone, code } = (await shortForm(request, 256)) as { phone?: unknown; code?: unknown };
+  let refusal: PhoneRefusal | null;
+  if (path === PHONE_PATH) {
+    if (typeof phone !== "string" || !PHONE.test(phone))
+      return refused("BAD_REQUEST", "Give the number with its country, such as +33612345678.");
+    refusal = await c.host.givePhone(c.person.id, phone);
+  } else if (path === `${PHONE_PATH}/prove`) {
+    if (typeof code !== "string") return refused("BAD_REQUEST", "Give the code you received.");
+    refusal = await c.host.provePhone(c.person.id, code);
+  } else return notFound();
+  return refusal === null
+    ? reply(200, { ok: true })
+    : refused(refusal.toUpperCase(), PHONE_REFUSED[refusal]);
+}
+
+/** The JSON object of a small form; empty when it is none, or too long. */
+async function shortForm(request: Request, most: number): Promise<object> {
+  const text = await request.text();
+  try {
+    const body: unknown = text.length <= most ? JSON.parse(text) : null;
+    return body !== null && typeof body === "object" ? body : {};
+  } catch {
+    return {};
+  }
 }
 
 /** Sets or removes one of the person's own secrets, for an app they may open that declares it. */
@@ -195,14 +262,7 @@ async function ownSecret(request: Request, path: string, c: HubContext): Promise
   if (slug === undefined || name === undefined || more.length > 0) return notFound();
   let value: string | null = null;
   if (!remove) {
-    const text = await request.text();
-    let body: unknown = null;
-    try {
-      body = text.length <= SECRET_FORM_BYTES ? JSON.parse(text) : null;
-    } catch {
-      body = null;
-    }
-    const given = (body as { value?: unknown } | null)?.value;
+    const { value: given } = (await shortForm(request, SECRET_FORM_BYTES)) as { value?: unknown };
     if (typeof given !== "string" || given.length === 0 || given.length > limits.secret_bytes)
       return reply(400, {
         ok: false,

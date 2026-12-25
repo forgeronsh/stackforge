@@ -42,15 +42,32 @@ impl Members {
                 }))
             },
         )?;
+        let mails = list(
+            "SELECT app, message, mail FROM message_mail WHERE person = ?1 ORDER BY app, message",
+            |r| {
+                Ok(json!({
+                    "app": r.get::<_, String>(0)?, "message": r.get::<_, String>(1)?,
+                    "mail": r.get::<_, String>(2)?,
+                }))
+            },
+        )?;
+        let phone: Option<String> =
+            self.conn
+                .query_row("SELECT phone FROM person WHERE id = ?1", params![id], |r| {
+                    r.get(0)
+                })?;
         Ok(json!({
-            "id": person.id, "kind": person.kind, "email": person.email, "name": person.name,
+            "id": person.id, "kind": person.kind, "email": person.email, "phone": phone,
+            "name": person.name,
             "locale": person.locale, "time_zone": person.time_zone, "disabled": person.disabled,
             "teams": person.teams, "sessions": sessions, "notifications": notifications,
+            "mails": mails,
         }))
     }
 
-    /// Erases a person from the directory: who they are, their teams, sessions and notifications.
-    /// What they made for the others (an invitation, a machine) stays, made by a former member.
+    /// Erases a person from the directory: who they are, their phone, teams, sessions, notifications
+    /// and mail choices. What they made for the others (an invitation, a machine) stays, made by a
+    /// former member.
     ///
     /// # Errors
     /// When the store fails.
@@ -65,6 +82,11 @@ impl Members {
                 params![id],
             )?;
         }
+        all.execute(
+            "DELETE FROM sign_in_rate WHERE email = ?1",
+            params![format!("phone:{id}")],
+        )?;
+        all.execute("DELETE FROM message_mail WHERE person = ?1", params![id])?;
         for (table, column) in [
             ("invitation", "invited_by"),
             ("machine", "created_by"),
@@ -99,7 +121,17 @@ mod tests {
             .sign_in_code("ann@x.test", 1)
             .unwrap()
             .expect("a code");
-        assert_eq!(members.person_copy(&ann).unwrap()["email"], "ann@x.test");
+        let code = members
+            .phone_code(&ann, "+33612345678", 1)
+            .unwrap()
+            .unwrap();
+        assert!(members.prove_phone(&ann, &code, 2).unwrap());
+        let sql = "INSERT INTO message_mail VALUES (?1, 'tasks', 'due', 'never')";
+        members.conn.execute(sql, params![ann]).unwrap();
+        let copy = members.person_copy(&ann).unwrap();
+        assert_eq!(copy["email"], "ann@x.test");
+        assert_eq!(copy["phone"], "+33612345678");
+        assert_eq!(copy["mails"][0]["mail"], "never");
 
         members.forget_person(&ann).unwrap();
         assert!(members.person_copy(&ann).unwrap().is_null());
@@ -107,6 +139,8 @@ mod tests {
         let count = |sql: &str| -> i64 { members.conn.query_row(sql, [], |r| r.get(0)).unwrap() };
         assert_eq!(count("SELECT count(*) FROM team_member"), 0);
         assert_eq!(count("SELECT count(*) FROM sign_in_code"), 0);
+        assert_eq!(count("SELECT count(*) FROM message_mail"), 0);
+        assert_eq!(count("SELECT count(*) FROM sign_in_rate"), 0);
         assert_eq!(
             count("SELECT count(*) FROM invitation WHERE invited_by = 'per_former'"),
             1

@@ -10,6 +10,7 @@ mod gone;
 mod inbox;
 mod machines;
 mod oauth;
+mod phone;
 mod store;
 mod token;
 mod webhooks;

@@ -11,7 +11,7 @@ import type { z } from "zod";
 
 import { definitionOf, type Branded } from "./definition.ts";
 import { StackforgeError, isStackforgeError } from "./errors.ts";
-import { Engine, PERSON_JOB, type Caller, type Delivery, type Sinks } from "./runtime/engine.ts";
+import { Engine, PERSON_JOB, type Caller, type Sinks } from "./runtime/engine.ts";
 import { httpTransport, type HostTransport } from "./runtime/host.ts";
 import { MCP_PATH, mcpEndpoint, offersMcp } from "./runtime/mcp.ts";
 import { OPENAPI_PATH, openApiFor } from "./runtime/openapi.ts";
@@ -99,7 +99,7 @@ const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 /** What runs outside a run, or without a host op of its own yet, is printed as JSON lines. */
-function consoleSinks(outbox: Delivery[]): Sinks {
+function consoleSinks(): Sinks {
   return {
     log: print,
     span: () => {},
@@ -107,11 +107,6 @@ function consoleSinks(outbox: Delivery[]): Sinks {
     trust: (record) => printLine("audit", record),
     // Kept by the host, in the audit log.
     business: () => {},
-    deliver: (delivery) => {
-      outbox.push(delivery);
-      if (outbox.length > 200) outbox.shift();
-      printLine("delivery", delivery);
-    },
     emitted: () => {},
   };
 }
@@ -165,8 +160,7 @@ function actorOf(request: Request, levels: string[], dev: boolean): Caller["pers
 }
 
 export function createWorker(options: WorkerOptions) {
-  const outbox: Delivery[] = [];
-  const sinks = consoleSinks(outbox);
+  const sinks = consoleSinks();
   let engine: Engine | undefined;
   const engineFor = (env: WorkerEnv, capability: HostTransport | undefined) => {
     if (engine !== undefined) return engine;
@@ -409,9 +403,6 @@ export function createWorker(options: WorkerOptions) {
       if (url.pathname === "/__stackforge/health") {
         return json(200, { ok: true, app: app.registry.app.id });
       }
-
-      if (dev && url.pathname === "/__stackforge/dev/outbox")
-        return json(200, { ok: true, result: outbox });
 
       if (!url.pathname.startsWith("/__stackforge/")) {
         const response = await app.answer(request, caller());

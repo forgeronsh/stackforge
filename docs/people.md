@@ -38,9 +38,12 @@ stackforge org erase-person ada@acme.com
 ```
 
 `erase-person` first says what goes in each app. Add `--confirm ada@acme.com` to go on: the person is
-signed out at once, each app erases them, then the Organization forgets who they are, with their teams,
-sessions, passkeys, connected accounts, secrets and notifications. On your own server, the same with
-`stackforge host export-person` and `stackforge host erase-person`.
+signed out at once, each app erases them, then the Organization forgets who they are, with their phone,
+teams, sessions, passkeys, connected accounts, secrets, notifications and mail choices. On your own
+server, the same with `stackforge host export-person` and `stackforge host erase-person`.
+
+The trace of the text messages an app sent hides most of each number and names nobody: it is not in
+the copy, and goes by itself after 35 days.
 
 An app that is paused, that was removed and still waits, or that was built by an older Stackforge
 cannot answer. The person then stays, signed out, until you settle it and run the command again; `--force` goes

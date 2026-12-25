@@ -21,6 +21,8 @@ import type {
   JobRun,
   Mail,
   SentMail,
+  SentSms,
+  Sms,
   MailAddress,
   MailReply,
   PendingApproval,
@@ -40,6 +42,7 @@ interface WirePerson {
 }
 import {
   CHANNEL_PERMISSIONS,
+  type ChatText,
   type HandlerDefinition,
   type MessageDefinition,
   type ScheduleDefinition,
@@ -140,7 +143,6 @@ export interface Delivery {
 export interface Sinks extends RunSink {
   trust(record: TrustRecord): void;
   business(record: BusinessRecord): void;
-  deliver(delivery: Delivery): void;
   emitted(event: { name: string; payload: unknown; at: string }): void;
 }
 
@@ -1190,8 +1192,9 @@ export class Engine {
       events: () => ({
         emit: (name: string, payload: unknown) => this.#emit(scope, name, payload),
       }),
-      notify: () => (to: string, message: { name: string }, payload: unknown) =>
-        this.#notify(scope, to, message, payload),
+      notify:
+        () => (to: string | { channel: string }, message: { name: string }, payload: unknown) =>
+          this.#notify(scope, to, message, payload),
       email: () => {
         // An app that only receives still gives its addresses out.
         if (!this.granted("email.receive")) this.#require("email.send", "email.send", scope.caller);
@@ -1226,6 +1229,23 @@ export class Engine {
               id,
             });
             return mail === null ? null : sentMail(mail);
+          },
+        };
+      },
+      sms: () => {
+        this.#require("sms.send", "sms.send", scope.caller);
+        return {
+          send: async ({ to, text, tag }: Sms) => ({ id: this.#sms(scope, { to, text, tag }) }),
+          get: async (id: string): Promise<SentSms | null> => {
+            const { sms } = await scope.session.call<OpResult<"sms.get">>("sms.get", null, { id });
+            if (sms === null) return null;
+            return {
+              id: sms.id,
+              at: new Date(sms.at),
+              status: sms.status,
+              ...(sms.tag === null ? {} : { tag: sms.tag }),
+              ...(sms.reason === null ? {} : { reason: sms.reason }),
+            };
           },
         };
       },
@@ -1772,7 +1792,7 @@ export class Engine {
 
   async #notify(
     scope: Scope,
-    to: string,
+    to: string | { channel: string },
     target: { name: string },
     payload: unknown,
   ): Promise<void> {
@@ -1782,7 +1802,20 @@ export class Engine {
     if (message === undefined)
       throw new StackforgeError("INTERNAL", `No message \`${target.name}\`.`);
     const value = message.payload.parse(payload);
+    if (typeof to === "object" && message.renders.chat === undefined)
+      throw new StackforgeError(
+        "INTERNAL",
+        `The message \`${message.name}\` has no \`chat\` text for the channel \`${to.channel}\`.`,
+      );
+    // The mail says the same as the notification: with one id, it can wait to see it read.
+    const said = { id: this.#runId("msg"), at: this.now().toISOString() };
+    const shown =
+      message.channels.includes("in-app") &&
+      message.renders["in-app"] !== undefined &&
+      this.granted(CHANNEL_PERMISSIONS["in-app"]);
     for (const channel of message.channels) {
+      // A channel gets the chat text and nothing else; a person, every other one.
+      if ((channel === "chat") !== (typeof to === "object")) continue;
       const permission = CHANNEL_PERMISSIONS[channel];
       if (!this.granted(permission)) {
         this.#options.sinks.trust({
@@ -1798,6 +1831,23 @@ export class Engine {
       }
       const render = message.renders[channel] as ((p: unknown) => unknown) | undefined;
       if (render === undefined) continue;
+      if (typeof to === "object") {
+        const { fields, ...text } = render(value) as ChatText;
+        this.#chat(scope, {
+          ...text,
+          channel: to.channel,
+          ...(fields === undefined
+            ? {}
+            : {
+                fields: Object.entries(fields).map(([name, field]) => ({
+                  name,
+                  value: String(field),
+                })),
+              }),
+          tag: tagOf(message.name),
+        });
+        continue;
+      }
       if (channel === "email") {
         // Mail has its host op: the host resolves the person and keeps or sends the mail.
         const { subject, body } = render(value) as { subject: string; body: unknown };
@@ -1806,6 +1856,7 @@ export class Engine {
           subject,
           ...mailBody(body),
           tag: tagOf(message.name),
+          message: { ...said, wait: shown },
         });
         continue;
       }
@@ -1814,18 +1865,16 @@ export class Engine {
           person: to,
           ...(render(value) as { title: string; body?: string; link?: string }),
           tag: tagOf(message.name),
+          message: said.id,
         });
         continue;
       }
-      // sms and chat have no host op yet.
-      const delivery = {
-        channel,
-        to,
-        message: message.name,
-        content: render(value),
-        at: this.now().toISOString(),
-      };
-      scope.onCommit.push(() => this.#options.sinks.deliver(delivery));
+      this.#sms(scope, {
+        to: { person: to },
+        ...(render(value) as { text: string }),
+        tag: tagOf(message.name),
+        message: { ...said, wait: shown },
+      });
     }
   }
 
@@ -1889,6 +1938,43 @@ export class Engine {
     this.#send(scope, "notification.send", parsed.data);
   }
 
+  /** Checks a message for a chat channel now, and posts it once the writes are saved. */
+  #chat(scope: Scope, args: Record<string, unknown>): void {
+    if (scope.writes.mode === "forbid") {
+      throw new StackforgeError("INTERNAL", "A query cannot notify: do it from an action.");
+    }
+    // Its id goes with it: a send whose answer was lost does not post twice.
+    const parsed = operations["chat.send"].args.safeParse({ ...args, id: this.#runId("cht") });
+    if (!parsed.success) {
+      throw new StackforgeError("INVALID_INPUT", "Invalid chat message.", {
+        issues: parsed.error.issues.map((i) => ({
+          path: i.path.filter((p): p is string | number => typeof p !== "symbol"),
+          message: i.message,
+        })),
+      });
+    }
+    this.#send(scope, "chat.send", parsed.data);
+  }
+
+  /** Checks a text message now, and sends it once the writes are saved. Its id is known at once. */
+  #sms(scope: Scope, given: Record<string, unknown>): string {
+    if (scope.writes.mode === "forbid") {
+      throw new StackforgeError("INTERNAL", "A query cannot send a text message.");
+    }
+    const id = this.#runId("sms");
+    const parsed = operations["sms.send"].args.safeParse({ ...given, id });
+    if (!parsed.success) {
+      throw new StackforgeError("INVALID_INPUT", "Invalid text message.", {
+        issues: parsed.error.issues.map((i) => ({
+          path: i.path.filter((p): p is string | number => typeof p !== "symbol"),
+          message: i.message,
+        })),
+      });
+    }
+    this.#send(scope, "sms.send", parsed.data);
+    return id;
+  }
+
   /**
    * Checks a mail now, so that a wrong one fails in the code that wrote it, and sends it once
    * the scope's writes are saved: a failed action or job sends nothing. Its id is known at once.
@@ -1911,6 +1997,12 @@ export class Engine {
     return id;
   }
 
+  /** Where nothing is sent for real, says that a text will cost more than one message. */
+  #weigh(scope: Scope, sent: Sent | null): void {
+    if (sent?.status === "captured" && (sent.parts ?? 1) > 1)
+      this.#log(scope, "warn", `This text message is long: it is billed as ${sent.parts}.`);
+  }
+
   /**
    * Sends once the scope's writes are saved. The host keeps it with them, as a run of its own: a
    * process that stops in between loses nothing, and a send that fails is tried again. One too big
@@ -1931,9 +2023,13 @@ export class Engine {
       });
       return;
     }
+    // Nothing would come back for it: it does not wait.
+    if (args["message"] !== null && typeof args["message"] === "object")
+      args["message"] = { ...(args["message"] as Record<string, Json>), wait: false };
     scope.afterCommit.push(async () => {
       try {
-        const sent = await scope.session.call<{ to?: string[] } | null>(op, null, args);
+        const sent = await scope.session.call<Sent | null>(op, null, args);
+        this.#weigh(scope, sent);
         if (op !== "webhook.send") return;
         await Promise.all(
           (sent?.to ?? []).map((one) => scope.session.call(op, null, { ...args, to: one })),
@@ -1950,7 +2046,12 @@ export class Engine {
     const scope = this.#scope(SEND_RUN, caller, "batch", undefined, own);
     try {
       // The mail carries its id: one whose answer was lost does not leave twice.
-      const sent = await scope.session.call<{ to?: string[] } | null>(op, null, args);
+      const sent = await scope.session.call<Sent | null>(op, null, args);
+      this.#weigh(scope, sent);
+      if (sent?.status === "held" && sent.retry_at !== undefined) {
+        const waits = [{ step: `held-${Date.parse(sent.retry_at)}`, at: sent.retry_at }];
+        return await this.#commit(scope, { waits, park: true });
+      }
       // One run for each address: one that does not answer does not hold the others.
       if (op === "webhook.send" && args.to === undefined)
         for (const one of sent?.to ?? [])
@@ -1970,21 +2071,32 @@ export class Engine {
   }
 }
 
+/** What a host answers to a send. */
+interface Sent {
+  status?: string;
+  retry_at?: string;
+  parts?: number;
+  /** The addresses an event goes to, one send for each (`webhook.send`). */
+  to?: string[];
+}
+
 const NOT_SENT = {
   "email.send": "A mail could not be sent.",
   "notification.send": "A notification could not be delivered.",
   "webhook.send": "A webhook could not be sent.",
+  "chat.send": "A chat message could not be posted.",
+  "sms.send": "A text message could not be sent.",
 } as const;
 type SendOp = keyof typeof NOT_SENT;
 
 /** What a run of the name `SEND_RUN` carries. */
 const KEPT = z.object({
-  op: z.enum(["email.send", "notification.send", "webhook.send"]),
+  op: z.enum(["email.send", "notification.send", "webhook.send", "chat.send", "sms.send"]),
   args: z.record(z.string(), z.unknown()),
 });
 
 /** A message's name as the short label a host keeps with what it sends. */
-const tagOf = (name: string) =>
+export const tagOf = (name: string) =>
   name
     .toLowerCase()
     .replace(/[^a-z0-9_.-]/g, "-")

@@ -39,7 +39,7 @@ const rows = (storage: DurableObjectStorage, sql: string, ...params: unknown[]) 
 export function memberCopy(storage: DurableObjectStorage, id: string): Record<string, unknown> {
   const [member] = rows(
     storage,
-    "SELECT id, kind, email, name, locale, time_zone, disabled, created FROM person WHERE id = ?",
+    "SELECT id, kind, email, phone, name, locale, time_zone, disabled, created FROM person WHERE id = ?",
     id,
   );
   const of = (sql: string) => rows(storage, sql, id);
@@ -52,13 +52,14 @@ export function memberCopy(storage: DurableObjectStorage, id: string): Record<st
     notifications: of(
       "SELECT app, title, body, link, created, read FROM notification WHERE person = ? ORDER BY id",
     ),
+    mails: of("SELECT app, message, mail FROM message_mail WHERE person = ? ORDER BY app, message"),
     requests: of("SELECT app, note, requested FROM sf_app_request WHERE person = ?"),
   };
 }
 
 /**
  * Erases a person from the Organization itself, in one transaction of the caller: who they are,
- * their teams, sessions, passkeys, connections, secrets and notifications. What they made for the
+ * their phone, teams, sessions, passkeys, connections, secrets, notifications and mail choices. What they made for the
  * others (an invitation, a machine) stays, made by a former member.
  */
 export function forgetMember(storage: DurableObjectStorage, id: string): void {
@@ -66,7 +67,8 @@ export function forgetMember(storage: DurableObjectStorage, id: string): void {
   if (member !== undefined)
     for (const table of ["invitation", "sign_in_code", "sign_in_rate", "sf_mail_blocked"])
       storage.sql.exec(`DELETE FROM ${table} WHERE email = ?`, member["email"]);
-  for (const table of ["sf_vault", "sf_mcp_log"])
+  storage.sql.exec("DELETE FROM sign_in_rate WHERE email = ?", `phone:${id}`);
+  for (const table of ["sf_vault", "sf_mcp_log", "message_mail"])
     storage.sql.exec(`DELETE FROM ${table} WHERE person = ?`, id);
   for (const [table, column] of [
     ["invitation", "invited_by"],
