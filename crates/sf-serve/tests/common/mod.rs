@@ -1,13 +1,16 @@
 //! What the tests of the host share: a host opened on a recording header (in memory, with its
 //! clock fixed), as the recordings and the conformance guarantees describe it.
 
-use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::collections::{BTreeMap, VecDeque};
+use std::io::Cursor;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 
 use serde_json::{Value, json};
+use sf_ai::{AiBook, Gateway, Keys, NotReached, Provider, ProviderReply, WireRequest};
 use sf_core::host::{Actor, ErrorKind, HostError, OpResult, ResourceKind};
 use sf_host::{
     AppBridges, BridgeEvent, BridgeRequest, Bridges, Clock, Directory, FixedSecrets, Host,
@@ -114,6 +117,9 @@ pub fn host_for(header: &Value) -> Host {
     host.serve_outside(Arc::new(RecordedOutside(header["outside"].clone())));
     let delivered: BTreeMap<String, usize> =
         serde_json::from_value(header["publishes"].clone()).unwrap_or_default();
+    if !header["ai"].is_null() {
+        host.serve_ai(recorded_ai(&header["ai"], header["now"].as_str().unwrap()));
+    }
     host.serve_bridges(
         AppBridges {
             publishes: delivered.keys().cloned().collect(),
@@ -125,6 +131,53 @@ pub fn host_for(header: &Value) -> Host {
         }),
     );
     host
+}
+
+/// The AI of a recording: its settings, and providers that answer each call in turn
+/// (`recordedAi` of host-core).
+fn recorded_ai(ai: &Value, now: &str) -> Arc<Gateway> {
+    let now = now.to_owned();
+    let keys = Box::new(MemoryKeys::default());
+    let book = AiBook::open(None, keys, Box::new(move || now.clone())).unwrap();
+    book.set(&ai["settings"], "admin").unwrap();
+    let answers = ai["answers"].as_array().cloned().unwrap_or_default();
+    let provider = RecordedProvider(Mutex::new(answers.into()));
+    Arc::new(Gateway::new(Arc::new(book), Box::new(provider)))
+}
+
+#[derive(Default)]
+struct MemoryKeys(Mutex<BTreeMap<String, String>>);
+
+impl Keys for MemoryKeys {
+    fn known(&self) -> Result<Vec<String>, HostError> {
+        Ok(self.0.lock().unwrap().keys().cloned().collect())
+    }
+    fn open(&self, source: &str) -> Result<Option<String>, HostError> {
+        Ok(self.0.lock().unwrap().get(source).cloned())
+    }
+    fn set(&self, source: &str, key: &str, _by: &str) -> Result<(), HostError> {
+        self.0.lock().unwrap().insert(source.into(), key.into());
+        Ok(())
+    }
+    fn delete(&self, source: &str, _by: &str) -> Result<(), HostError> {
+        self.0.lock().unwrap().remove(source);
+        Ok(())
+    }
+}
+
+struct RecordedProvider(Mutex<VecDeque<Value>>);
+
+impl Provider for RecordedProvider {
+    fn post(&self, _request: &WireRequest, _within: Duration) -> Result<ProviderReply, NotReached> {
+        let answer = self.0.lock().unwrap().pop_front();
+        let answer = answer.ok_or(NotReached::Unreachable)?;
+        Ok(ProviderReply {
+            status: u16::try_from(answer["status"].as_u64().unwrap_or(200)).unwrap(),
+            retry_after: None,
+            body: Box::new(Cursor::new(answer["body"].as_str().unwrap().to_owned())),
+        })
+    }
+    fn wait(&self, _duration: Duration) {}
 }
 
 /// The world outside of a recording: each address answers what the header says, any other is

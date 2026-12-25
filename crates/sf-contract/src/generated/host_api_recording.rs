@@ -13,6 +13,12 @@ pub enum HostRecordingLine {
     Variant0 {
         #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
         agreements: ::std::vec::Vec<::std::string::String>,
+        #[serde(
+            default,
+            deserialize_with = "::json_serde::deserialize_some",
+            skip_serializing_if = "::std::option::Option::is_none"
+        )]
+        ai: ::std::option::Option<HostRecordingLineVariant0Ai>,
         app: HostRecordingLineVariant0App,
         #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
         bridges: ::std::collections::HashMap<
@@ -78,6 +84,763 @@ pub enum HostRecordingLine {
         call: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
         reply: HostRecordingLineVariant1Reply,
     },
+}
+#[doc = "`HostRecordingLineVariant0Ai`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HostRecordingLineVariant0Ai {
+    #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+    pub answers: ::std::vec::Vec<HostRecordingLineVariant0AiAnswersItem>,
+    pub settings: HostRecordingLineVariant0AiSettings,
+}
+#[doc = "`HostRecordingLineVariant0AiAnswersItem`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostRecordingLineVariant0AiAnswersItem {
+    pub body: ::std::string::String,
+    #[serde(default = "defaults::default_u64::<i64, 200>")]
+    pub status: i64,
+}
+#[doc = "`HostRecordingLineVariant0AiSettings`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, Default, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HostRecordingLineVariant0AiSettings {
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub budgets: ::std::option::Option<HostRecordingLineVariant0AiSettingsBudgets>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub enabled: ::std::option::Option<bool>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub europe_only: ::std::option::Option<bool>,
+    #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+    pub models: ::std::vec::Vec<HostRecordingLineVariant0AiSettingsModelsItem>,
+    #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+    pub sources: ::std::vec::Vec<HostRecordingLineVariant0AiSettingsSourcesItem>,
+}
+#[doc = "`HostRecordingLineVariant0AiSettingsBudgets`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, Default, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HostRecordingLineVariant0AiSettingsBudgets {
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub app: ::std::option::Option<HostRecordingLineVariant0AiSettingsBudgetsApp>,
+    #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
+    pub apps: ::std::collections::HashMap<
+        HostRecordingLineVariant0AiSettingsBudgetsAppsKey,
+        HostRecordingLineVariant0AiSettingsBudgetsAppsValue,
+    >,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub organization: ::std::option::Option<HostRecordingLineVariant0AiSettingsBudgetsOrganization>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub person: ::std::option::Option<HostRecordingLineVariant0AiSettingsBudgetsPerson>,
+}
+#[doc = "`HostRecordingLineVariant0AiSettingsBudgetsApp`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostRecordingLineVariant0AiSettingsBudgetsApp {
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub cost_micros: ::std::option::Option<i64>,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub tokens: ::std::option::Option<i64>,
+}
+#[doc = "`HostRecordingLineVariant0AiSettingsBudgetsAppsKey`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostRecordingLineVariant0AiSettingsBudgetsAppsKey(::std::string::String);
+impl ::std::ops::Deref for HostRecordingLineVariant0AiSettingsBudgetsAppsKey {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostRecordingLineVariant0AiSettingsBudgetsAppsKey>
+    for ::std::string::String
+{
+    fn from(value: HostRecordingLineVariant0AiSettingsBudgetsAppsKey) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostRecordingLineVariant0AiSettingsBudgetsAppsKey {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 256usize {
+            return Err("longer than 256 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostRecordingLineVariant0AiSettingsBudgetsAppsKey
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostRecordingLineVariant0AiSettingsBudgetsAppsKey {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostRecordingLineVariant0AiSettingsBudgetsAppsKey {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostRecordingLineVariant0AiSettingsBudgetsAppsKey {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostRecordingLineVariant0AiSettingsBudgetsAppsValue`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostRecordingLineVariant0AiSettingsBudgetsAppsValue {
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub cost_micros: ::std::option::Option<i64>,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub tokens: ::std::option::Option<i64>,
+}
+#[doc = "`HostRecordingLineVariant0AiSettingsBudgetsOrganization`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostRecordingLineVariant0AiSettingsBudgetsOrganization {
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub cost_micros: ::std::option::Option<i64>,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub tokens: ::std::option::Option<i64>,
+}
+#[doc = "`HostRecordingLineVariant0AiSettingsBudgetsPerson`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostRecordingLineVariant0AiSettingsBudgetsPerson {
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub cost_micros: ::std::option::Option<i64>,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub tokens: ::std::option::Option<i64>,
+}
+#[doc = "`HostRecordingLineVariant0AiSettingsModelsItem`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostRecordingLineVariant0AiSettingsModelsItem {
+    pub model: HostRecordingLineVariant0AiSettingsModelsItemModel,
+    pub name: HostRecordingLineVariant0AiSettingsModelsItemName,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub price: ::std::option::Option<HostRecordingLineVariant0AiSettingsModelsItemPrice>,
+    pub source: HostRecordingLineVariant0AiSettingsModelsItemSource,
+}
+#[doc = "`HostRecordingLineVariant0AiSettingsModelsItemModel`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostRecordingLineVariant0AiSettingsModelsItemModel(::std::string::String);
+impl ::std::ops::Deref for HostRecordingLineVariant0AiSettingsModelsItemModel {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostRecordingLineVariant0AiSettingsModelsItemModel>
+    for ::std::string::String
+{
+    fn from(value: HostRecordingLineVariant0AiSettingsModelsItemModel) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostRecordingLineVariant0AiSettingsModelsItemModel {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 256usize {
+            return Err("longer than 256 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostRecordingLineVariant0AiSettingsModelsItemModel
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostRecordingLineVariant0AiSettingsModelsItemModel {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostRecordingLineVariant0AiSettingsModelsItemModel {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostRecordingLineVariant0AiSettingsModelsItemModel {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostRecordingLineVariant0AiSettingsModelsItemName`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostRecordingLineVariant0AiSettingsModelsItemName(::std::string::String);
+impl ::std::ops::Deref for HostRecordingLineVariant0AiSettingsModelsItemName {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostRecordingLineVariant0AiSettingsModelsItemName>
+    for ::std::string::String
+{
+    fn from(value: HostRecordingLineVariant0AiSettingsModelsItemName) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostRecordingLineVariant0AiSettingsModelsItemName {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| {
+                ::regress::Regex::with_flags("^[a-z][a-z0-9_-]{0,62}$", "u").unwrap()
+            });
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^[a-z][a-z0-9_-]{0,62}$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostRecordingLineVariant0AiSettingsModelsItemName
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostRecordingLineVariant0AiSettingsModelsItemName {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostRecordingLineVariant0AiSettingsModelsItemName {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostRecordingLineVariant0AiSettingsModelsItemName {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostRecordingLineVariant0AiSettingsModelsItemPrice`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostRecordingLineVariant0AiSettingsModelsItemPrice {
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub above: ::std::option::Option<HostRecordingLineVariant0AiSettingsModelsItemPriceAbove>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub cache_write: ::std::option::Option<i64>,
+    pub cached: i64,
+    pub input: i64,
+    pub output: i64,
+}
+#[doc = "`HostRecordingLineVariant0AiSettingsModelsItemPriceAbove`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostRecordingLineVariant0AiSettingsModelsItemPriceAbove {
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub cache_write: ::std::option::Option<i64>,
+    pub cached: i64,
+    pub input: i64,
+    pub output: i64,
+    pub tokens: i64,
+}
+#[doc = "`HostRecordingLineVariant0AiSettingsModelsItemSource`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostRecordingLineVariant0AiSettingsModelsItemSource(::std::string::String);
+impl ::std::ops::Deref for HostRecordingLineVariant0AiSettingsModelsItemSource {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostRecordingLineVariant0AiSettingsModelsItemSource>
+    for ::std::string::String
+{
+    fn from(value: HostRecordingLineVariant0AiSettingsModelsItemSource) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostRecordingLineVariant0AiSettingsModelsItemSource {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| {
+                ::regress::Regex::with_flags("^[a-z][a-z0-9_-]{0,62}$", "u").unwrap()
+            });
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^[a-z][a-z0-9_-]{0,62}$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostRecordingLineVariant0AiSettingsModelsItemSource
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostRecordingLineVariant0AiSettingsModelsItemSource {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostRecordingLineVariant0AiSettingsModelsItemSource {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostRecordingLineVariant0AiSettingsModelsItemSource {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostRecordingLineVariant0AiSettingsSourcesItem`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostRecordingLineVariant0AiSettingsSourcesItem {
+    pub api: HostRecordingLineVariant0AiSettingsSourcesItemApi,
+    #[serde(default)]
+    pub europe: bool,
+    pub id: HostRecordingLineVariant0AiSettingsSourcesItemId,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub key: ::std::option::Option<HostRecordingLineVariant0AiSettingsSourcesItemKey>,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub url: ::std::option::Option<HostRecordingLineVariant0AiSettingsSourcesItemUrl>,
+}
+#[doc = "`HostRecordingLineVariant0AiSettingsSourcesItemApi`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum HostRecordingLineVariant0AiSettingsSourcesItemApi {
+    #[serde(rename = "anthropic")]
+    Anthropic,
+    #[serde(rename = "openai")]
+    Openai,
+    #[serde(rename = "mistral")]
+    Mistral,
+    #[serde(rename = "compatible")]
+    Compatible,
+    #[serde(rename = "simulated")]
+    Simulated,
+}
+impl ::std::convert::TryFrom<&str> for HostRecordingLineVariant0AiSettingsSourcesItemApi {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostRecordingLineVariant0AiSettingsSourcesItemApi
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for HostRecordingLineVariant0AiSettingsSourcesItemApi {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Anthropic => f.write_str("anthropic"),
+            Self::Openai => f.write_str("openai"),
+            Self::Mistral => f.write_str("mistral"),
+            Self::Compatible => f.write_str("compatible"),
+            Self::Simulated => f.write_str("simulated"),
+        }
+    }
+}
+impl ::std::str::FromStr for HostRecordingLineVariant0AiSettingsSourcesItemApi {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "anthropic" => Ok(Self::Anthropic),
+            "openai" => Ok(Self::Openai),
+            "mistral" => Ok(Self::Mistral),
+            "compatible" => Ok(Self::Compatible),
+            "simulated" => Ok(Self::Simulated),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+#[doc = "`HostRecordingLineVariant0AiSettingsSourcesItemId`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostRecordingLineVariant0AiSettingsSourcesItemId(::std::string::String);
+impl ::std::ops::Deref for HostRecordingLineVariant0AiSettingsSourcesItemId {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostRecordingLineVariant0AiSettingsSourcesItemId>
+    for ::std::string::String
+{
+    fn from(value: HostRecordingLineVariant0AiSettingsSourcesItemId) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostRecordingLineVariant0AiSettingsSourcesItemId {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| {
+                ::regress::Regex::with_flags("^[a-z][a-z0-9_-]{0,62}$", "u").unwrap()
+            });
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^[a-z][a-z0-9_-]{0,62}$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostRecordingLineVariant0AiSettingsSourcesItemId
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostRecordingLineVariant0AiSettingsSourcesItemId {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostRecordingLineVariant0AiSettingsSourcesItemId {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostRecordingLineVariant0AiSettingsSourcesItemId {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostRecordingLineVariant0AiSettingsSourcesItemKey`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostRecordingLineVariant0AiSettingsSourcesItemKey(::std::string::String);
+impl ::std::ops::Deref for HostRecordingLineVariant0AiSettingsSourcesItemKey {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostRecordingLineVariant0AiSettingsSourcesItemKey>
+    for ::std::string::String
+{
+    fn from(value: HostRecordingLineVariant0AiSettingsSourcesItemKey) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostRecordingLineVariant0AiSettingsSourcesItemKey {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 16384usize {
+            return Err("longer than 16384 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostRecordingLineVariant0AiSettingsSourcesItemKey
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostRecordingLineVariant0AiSettingsSourcesItemKey {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostRecordingLineVariant0AiSettingsSourcesItemKey {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostRecordingLineVariant0AiSettingsSourcesItemKey {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostRecordingLineVariant0AiSettingsSourcesItemUrl`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostRecordingLineVariant0AiSettingsSourcesItemUrl(::std::string::String);
+impl ::std::ops::Deref for HostRecordingLineVariant0AiSettingsSourcesItemUrl {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostRecordingLineVariant0AiSettingsSourcesItemUrl>
+    for ::std::string::String
+{
+    fn from(value: HostRecordingLineVariant0AiSettingsSourcesItemUrl) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostRecordingLineVariant0AiSettingsSourcesItemUrl {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 2048usize {
+            return Err("longer than 2048 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostRecordingLineVariant0AiSettingsSourcesItemUrl
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostRecordingLineVariant0AiSettingsSourcesItemUrl {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostRecordingLineVariant0AiSettingsSourcesItemUrl {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostRecordingLineVariant0AiSettingsSourcesItemUrl {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
 }
 #[doc = "`HostRecordingLineVariant0App`"]
 #[derive(
@@ -1346,6 +2109,12 @@ pub enum HostRecordingLineVariant1ReplyVariant1ErrorKind {
     IntegrityDegraded,
     #[serde(rename = "person_unknown")]
     PersonUnknown,
+    #[serde(rename = "budget_exhausted")]
+    BudgetExhausted,
+    #[serde(rename = "model_refused")]
+    ModelRefused,
+    #[serde(rename = "ai_not_configured")]
+    AiNotConfigured,
     #[serde(rename = "internal")]
     Internal,
 }
@@ -1385,6 +2154,9 @@ impl ::std::fmt::Display for HostRecordingLineVariant1ReplyVariant1ErrorKind {
             Self::Unavailable => f.write_str("unavailable"),
             Self::IntegrityDegraded => f.write_str("integrity_degraded"),
             Self::PersonUnknown => f.write_str("person_unknown"),
+            Self::BudgetExhausted => f.write_str("budget_exhausted"),
+            Self::ModelRefused => f.write_str("model_refused"),
+            Self::AiNotConfigured => f.write_str("ai_not_configured"),
             Self::Internal => f.write_str("internal"),
         }
     }
@@ -1410,6 +2182,9 @@ impl ::std::str::FromStr for HostRecordingLineVariant1ReplyVariant1ErrorKind {
             "unavailable" => Ok(Self::Unavailable),
             "integrity_degraded" => Ok(Self::IntegrityDegraded),
             "person_unknown" => Ok(Self::PersonUnknown),
+            "budget_exhausted" => Ok(Self::BudgetExhausted),
+            "model_refused" => Ok(Self::ModelRefused),
+            "ai_not_configured" => Ok(Self::AiNotConfigured),
             "internal" => Ok(Self::Internal),
             _ => Err("invalid value".into()),
         }

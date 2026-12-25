@@ -97,6 +97,12 @@ describe("a paused app on Forgeron Cloud's hosts, in workerd", () => {
       ok: false,
       error: { kind: "unavailable" },
     });
+    const lines = await host<string>("stream", { op: "ai.generate", args: {} });
+    expect(lines.trim().split("\n")).toHaveLength(1);
+    expect(JSON.parse(lines)).toMatchObject({
+      type: "reply",
+      reply: { ok: false, error: { kind: "unavailable", message: "Shop is paused." } },
+    });
     // Three mornings pass, and a new configuration does not wake it.
     await open("2027-01-13T06:00:00Z");
     expect(await wake()).toEqual({ messages: 0, timers: 0, runs: 0 });

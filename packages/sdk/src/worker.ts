@@ -44,7 +44,10 @@ type RunAdvanceReply = z.infer<typeof RunAdvanceReplySchema>;
 
 /** What the platform puts in the props of one request on Forgeron Cloud. */
 interface CloudProps {
-  host?: { call(call: unknown): Promise<unknown> };
+  host?: {
+    call(call: unknown): Promise<unknown>;
+    stream(call: unknown): Promise<unknown>;
+  };
 }
 
 /** A transport that has no host: outside a request on Forgeron Cloud, nothing reaches one. */
@@ -64,7 +67,10 @@ function capabilityOf(ctx: unknown): HostTransport | undefined {
   const props = (ctx as { props?: CloudProps } | undefined)?.props;
   const host = props?.host;
   if (host === undefined || typeof host.call !== "function") return undefined;
-  return { call: (call) => host.call(call) as ReturnType<HostTransport["call"]> };
+  return {
+    call: (call) => host.call(call) as ReturnType<HostTransport["call"]>,
+    stream: (call) => host.stream(call) as ReturnType<NonNullable<HostTransport["stream"]>>,
+  };
 }
 
 export interface WorkerEnv {

@@ -1,13 +1,19 @@
 [package]
 name = "sf-ai"
 version = "0.0.0"
-description = "The host's AI proxy."
+description = "The host's AI: each provider's language, the Organization's settings and budgets, the calls."
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [dependencies]
+base64.workspace = true
+jiff.workspace = true
+rusqlite.workspace = true
+serde_json.workspace = true
+sf-core.workspace = true
+url.workspace = true
 
 [lints]
 workspace = true

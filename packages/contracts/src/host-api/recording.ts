@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { AiSettingsPatch } from "./ai.ts";
 import { HostReply } from "./envelope.ts";
 import { ResourceKind } from "./ops.ts";
 import { QuotaName } from "./quotas.ts";
@@ -115,6 +116,24 @@ export const RecordingHeader = z.strictObject({
    * unreachable. A replay never touches the network.
    */
   outside: z.record(z.string(), OutsideAnswer).default({}),
+  /**
+   * The Organization's AI (`admin.ai.set`), and what its providers answer to each call in turn;
+   * past the last one, they cannot be reached. Absent: no AI is set up.
+   */
+  ai: z
+    .strictObject({
+      settings: AiSettingsPatch,
+      answers: z
+        .array(
+          z.strictObject({
+            status: z.int().min(100).max(599).default(200),
+            /** The body as the provider sends it, server-sent events for an answer. */
+            body: z.string(),
+          }),
+        )
+        .default([]),
+    })
+    .optional(),
   /** The operations of other apps it consumes (`bridges.consumes` of the manifest), by name. */
   bridges: z
     .record(

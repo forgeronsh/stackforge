@@ -10,7 +10,7 @@ const AuditEntry = z.strictObject({
   reason: z.string().nullable(),
   data_domain: z.string().nullable(),
   actor_id: z.string().nullable(),
-  /** For `audit.record`: the event's name and what the app says of it. Absent: not checked. */
+  /** For `audit.record` and `ai.generate`: what it is about and what is kept of it. Absent: not checked. */
   resource: z.string().optional(),
   details: z.string().optional(),
 });

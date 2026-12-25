@@ -1,0 +1,992 @@
+[
+  {
+    "name": "anthropic, everything",
+    "target": {
+      "api": "anthropic",
+      "url": null,
+      "key": "sk-a",
+      "model": "claude-opus-5-6"
+    },
+    "args": {
+      "model": "smart",
+      "max_output": 1000,
+      "effort": "low",
+      "output": {
+        "schema": {
+          "type": "object",
+          "properties": {
+            "total": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "total"
+          ],
+          "additionalProperties": false
+        },
+        "strict": true
+      },
+      "tools": [
+        {
+          "name": "close",
+          "description": "Closes a ticket",
+          "input": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              }
+            }
+          },
+          "strict": true
+        }
+      ],
+      "messages": [
+        {
+          "role": "system",
+          "content": [
+            {
+              "type": "text",
+              "text": "You help."
+            },
+            {
+              "type": "text",
+              "text": "Be short."
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "Read these."
+            },
+            {
+              "type": "file",
+              "media_type": "image/png",
+              "data": "iVBORw0KGgo="
+            },
+            {
+              "type": "file",
+              "media_type": "application/pdf",
+              "data": "JVBERi0=",
+              "name": "bill.pdf"
+            },
+            {
+              "type": "file",
+              "media_type": "text/csv",
+              "data": "YSxiCjEsMg=="
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "reasoning",
+              "text": "hm",
+              "opaque": {
+                "api": "anthropic",
+                "block": {
+                  "type": "thinking",
+                  "thinking": "hm",
+                  "signature": "c2ln"
+                }
+              }
+            },
+            {
+              "type": "reasoning",
+              "text": "other",
+              "opaque": {
+                "api": "elsewhere"
+              }
+            },
+            {
+              "type": "text",
+              "text": "Closing."
+            },
+            {
+              "type": "tool_call",
+              "id": "toolu_01",
+              "name": "close",
+              "input": {
+                "id": "T-1"
+              }
+            },
+            {
+              "type": "tool_call",
+              "id": "abcDEF123",
+              "name": "close",
+              "input": {
+                "id": "T-2"
+              }
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "content": [
+            {
+              "type": "tool_result",
+              "id": "toolu_01",
+              "name": "close",
+              "output": {
+                "done": true
+              }
+            },
+            {
+              "type": "tool_result",
+              "id": "abcDEF123",
+              "name": "close",
+              "output": "no such ticket",
+              "error": true
+            }
+          ]
+        },
+        {
+          "role": "system",
+          "content": [
+            {
+              "type": "text",
+              "text": "The person left."
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "And now?"
+            }
+          ]
+        }
+      ]
+    },
+    "input_estimate": 9461,
+    "request": {
+      "url": "https://api.anthropic.com/v1/messages",
+      "headers": {
+        "content-type": "application/json",
+        "anthropic-version": "2026-10-21",
+        "x-api-key": "sk-a"
+      },
+      "body": {
+        "model": "claude-opus-5-6",
+        "max_tokens": 1000,
+        "stream": true,
+        "system": "You help.\n\nBe short.",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "Read these."
+              },
+              {
+                "type": "image",
+                "source": {
+                  "type": "base64",
+                  "media_type": "image/png",
+                  "data": "iVBORw0KGgo="
+                }
+              },
+              {
+                "type": "document",
+                "source": {
+                  "type": "base64",
+                  "media_type": "application/pdf",
+                  "data": "JVBERi0="
+                },
+                "title": "bill.pdf"
+              },
+              {
+                "type": "document",
+                "source": {
+                  "type": "text",
+                  "media_type": "text/plain",
+                  "data": "a,b\n1,2"
+                }
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "thinking",
+                "thinking": "hm",
+                "signature": "c2ln"
+              },
+              {
+                "type": "text",
+                "text": "Closing."
+              },
+              {
+                "type": "tool_use",
+                "id": "toolu_01",
+                "name": "close",
+                "input": {
+                  "id": "T-1"
+                }
+              },
+              {
+                "type": "tool_use",
+                "id": "abcDEF123",
+                "name": "close",
+                "input": {
+                  "id": "T-2"
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "tool_result",
+                "tool_use_id": "toolu_01",
+                "content": "{\"done\":true}"
+              },
+              {
+                "type": "tool_result",
+                "tool_use_id": "abcDEF123",
+                "content": "no such ticket",
+                "is_error": true
+              }
+            ]
+          },
+          {
+            "role": "system",
+            "content": [
+              {
+                "type": "text",
+                "text": "The person left."
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "And now?"
+              }
+            ]
+          }
+        ],
+        "tools": [
+          {
+            "name": "close",
+            "description": "Closes a ticket",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                }
+              }
+            },
+            "strict": true
+          }
+        ],
+        "output_config": {
+          "format": {
+            "type": "json_schema",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "total": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "total"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "effort": "low"
+        },
+        "cache_control": {
+          "type": "ephemeral"
+        }
+      }
+    }
+  },
+  {
+    "name": "openai, everything",
+    "target": {
+      "api": "openai",
+      "url": null,
+      "key": "sk-o",
+      "model": "gpt-6.2-sol"
+    },
+    "args": {
+      "model": "smart",
+      "max_output": 1000,
+      "effort": "low",
+      "output": {
+        "schema": {
+          "type": "object",
+          "properties": {
+            "total": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "total"
+          ],
+          "additionalProperties": false
+        },
+        "strict": true
+      },
+      "tools": [
+        {
+          "name": "close",
+          "description": "Closes a ticket",
+          "input": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              }
+            }
+          },
+          "strict": true
+        }
+      ],
+      "messages": [
+        {
+          "role": "system",
+          "content": [
+            {
+              "type": "text",
+              "text": "You help."
+            },
+            {
+              "type": "text",
+              "text": "Be short."
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "Read these."
+            },
+            {
+              "type": "file",
+              "media_type": "image/png",
+              "data": "iVBORw0KGgo="
+            },
+            {
+              "type": "file",
+              "media_type": "application/pdf",
+              "data": "JVBERi0=",
+              "name": "bill.pdf"
+            },
+            {
+              "type": "file",
+              "media_type": "text/csv",
+              "data": "YSxiCjEsMg=="
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "reasoning",
+              "text": "hm",
+              "opaque": {
+                "api": "anthropic",
+                "block": {
+                  "type": "thinking",
+                  "thinking": "hm",
+                  "signature": "c2ln"
+                }
+              }
+            },
+            {
+              "type": "reasoning",
+              "text": "other",
+              "opaque": {
+                "api": "elsewhere"
+              }
+            },
+            {
+              "type": "text",
+              "text": "Closing."
+            },
+            {
+              "type": "tool_call",
+              "id": "toolu_01",
+              "name": "close",
+              "input": {
+                "id": "T-1"
+              }
+            },
+            {
+              "type": "tool_call",
+              "id": "abcDEF123",
+              "name": "close",
+              "input": {
+                "id": "T-2"
+              }
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "content": [
+            {
+              "type": "tool_result",
+              "id": "toolu_01",
+              "name": "close",
+              "output": {
+                "done": true
+              }
+            },
+            {
+              "type": "tool_result",
+              "id": "abcDEF123",
+              "name": "close",
+              "output": "no such ticket",
+              "error": true
+            }
+          ]
+        },
+        {
+          "role": "system",
+          "content": [
+            {
+              "type": "text",
+              "text": "The person left."
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "And now?"
+            }
+          ]
+        }
+      ]
+    },
+    "input_estimate": 9461,
+    "request": {
+      "url": "https://api.openai.com/v1/chat/completions",
+      "headers": {
+        "content-type": "application/json",
+        "authorization": "Bearer sk-o"
+      },
+      "body": {
+        "model": "gpt-6.2-sol",
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        },
+        "max_completion_tokens": 1000,
+        "store": false,
+        "messages": [
+          {
+            "role": "system",
+            "content": "You help.\n\nBe short."
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "Read these."
+              },
+              {
+                "type": "image_url",
+                "image_url": {
+                  "url": "data:image/png;base64,iVBORw0KGgo="
+                }
+              },
+              {
+                "type": "file",
+                "file": {
+                  "filename": "bill.pdf",
+                  "file_data": "data:application/pdf;base64,JVBERi0="
+                }
+              },
+              {
+                "type": "text",
+                "text": "a,b\n1,2"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": "Closing.",
+            "tool_calls": [
+              {
+                "id": "toolu_01",
+                "type": "function",
+                "function": {
+                  "name": "close",
+                  "arguments": "{\"id\":\"T-1\"}"
+                }
+              },
+              {
+                "id": "abcDEF123",
+                "type": "function",
+                "function": {
+                  "name": "close",
+                  "arguments": "{\"id\":\"T-2\"}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "toolu_01",
+            "content": "{\"done\":true}"
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "abcDEF123",
+            "content": "Error: no such ticket"
+          },
+          {
+            "role": "system",
+            "content": "The person left."
+          },
+          {
+            "role": "user",
+            "content": "And now?"
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "close",
+              "description": "Closes a ticket",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  }
+                }
+              },
+              "strict": true
+            }
+          }
+        ],
+        "response_format": {
+          "type": "json_schema",
+          "json_schema": {
+            "name": "answer",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "total": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "total"
+              ],
+              "additionalProperties": false
+            },
+            "strict": true
+          }
+        },
+        "reasoning_effort": "low"
+      }
+    }
+  },
+  {
+    "name": "mistral, everything",
+    "target": {
+      "api": "mistral",
+      "url": null,
+      "key": "sk-m",
+      "model": "mistral-large"
+    },
+    "args": {
+      "model": "smart",
+      "max_output": 1000,
+      "effort": "low",
+      "output": {
+        "schema": {
+          "type": "object",
+          "properties": {
+            "total": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "total"
+          ],
+          "additionalProperties": false
+        },
+        "strict": true
+      },
+      "tools": [
+        {
+          "name": "close",
+          "description": "Closes a ticket",
+          "input": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              }
+            }
+          },
+          "strict": true
+        }
+      ],
+      "messages": [
+        {
+          "role": "system",
+          "content": [
+            {
+              "type": "text",
+              "text": "You help."
+            },
+            {
+              "type": "text",
+              "text": "Be short."
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "Read these."
+            },
+            {
+              "type": "file",
+              "media_type": "image/png",
+              "data": "iVBORw0KGgo="
+            },
+            {
+              "type": "file",
+              "media_type": "application/pdf",
+              "data": "JVBERi0=",
+              "name": "bill.pdf"
+            },
+            {
+              "type": "file",
+              "media_type": "text/csv",
+              "data": "YSxiCjEsMg=="
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "reasoning",
+              "text": "hm",
+              "opaque": {
+                "api": "anthropic",
+                "block": {
+                  "type": "thinking",
+                  "thinking": "hm",
+                  "signature": "c2ln"
+                }
+              }
+            },
+            {
+              "type": "reasoning",
+              "text": "other",
+              "opaque": {
+                "api": "elsewhere"
+              }
+            },
+            {
+              "type": "text",
+              "text": "Closing."
+            },
+            {
+              "type": "tool_call",
+              "id": "toolu_01",
+              "name": "close",
+              "input": {
+                "id": "T-1"
+              }
+            },
+            {
+              "type": "tool_call",
+              "id": "abcDEF123",
+              "name": "close",
+              "input": {
+                "id": "T-2"
+              }
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "content": [
+            {
+              "type": "tool_result",
+              "id": "toolu_01",
+              "name": "close",
+              "output": {
+                "done": true
+              }
+            },
+            {
+              "type": "tool_result",
+              "id": "abcDEF123",
+              "name": "close",
+              "output": "no such ticket",
+              "error": true
+            }
+          ]
+        },
+        {
+          "role": "system",
+          "content": [
+            {
+              "type": "text",
+              "text": "The person left."
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "And now?"
+            }
+          ]
+        }
+      ]
+    },
+    "input_estimate": 9461,
+    "request": {
+      "url": "https://api.mistral.ai/v1/chat/completions",
+      "headers": {
+        "content-type": "application/json",
+        "authorization": "Bearer sk-m"
+      },
+      "body": {
+        "model": "mistral-large",
+        "stream": true,
+        "max_tokens": 1000,
+        "messages": [
+          {
+            "role": "system",
+            "content": "You help.\n\nBe short."
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "Read these."
+              },
+              {
+                "type": "image_url",
+                "image_url": {
+                  "url": "data:image/png;base64,iVBORw0KGgo="
+                }
+              },
+              {
+                "type": "document_url",
+                "document_url": "data:application/pdf;base64,JVBERi0="
+              },
+              {
+                "type": "text",
+                "text": "a,b\n1,2"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": "Closing.",
+            "tool_calls": [
+              {
+                "id": "call00000",
+                "type": "function",
+                "function": {
+                  "name": "close",
+                  "arguments": "{\"id\":\"T-1\"}"
+                }
+              },
+              {
+                "id": "abcDEF123",
+                "type": "function",
+                "function": {
+                  "name": "close",
+                  "arguments": "{\"id\":\"T-2\"}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "call00000",
+            "name": "close",
+            "content": "{\"done\":true}"
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "abcDEF123",
+            "name": "close",
+            "content": "Error: no such ticket"
+          },
+          {
+            "role": "system",
+            "content": "The person left."
+          },
+          {
+            "role": "user",
+            "content": "And now?"
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "close",
+              "description": "Closes a ticket",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  }
+                }
+              },
+              "strict": true
+            }
+          }
+        ],
+        "response_format": {
+          "type": "json_schema",
+          "json_schema": {
+            "name": "answer",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "total": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "total"
+              ],
+              "additionalProperties": false
+            },
+            "strict": true
+          }
+        },
+        "reasoning_effort": "low"
+      }
+    }
+  },
+  {
+    "name": "compatible, plain, no key",
+    "target": {
+      "api": "compatible",
+      "url": "http://localhost:11434/v1/",
+      "key": null,
+      "model": "qwen"
+    },
+    "args": {
+      "model": "fast",
+      "messages": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "Hello"
+            }
+          ]
+        }
+      ]
+    },
+    "input_estimate": 28,
+    "request": {
+      "url": "http://localhost:11434/v1/chat/completions",
+      "headers": {
+        "content-type": "application/json"
+      },
+      "body": {
+        "model": "qwen",
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        },
+        "max_tokens": 16000,
+        "messages": [
+          {
+            "role": "user",
+            "content": "Hello"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "anthropic, plain, own address",
+    "target": {
+      "api": "anthropic",
+      "url": "https://ai.example.com/v1",
+      "key": "sk-a",
+      "model": "claude-haiku-5-5"
+    },
+    "args": {
+      "model": "fast",
+      "messages": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "Hello"
+            }
+          ]
+        }
+      ]
+    },
+    "input_estimate": 28,
+    "request": {
+      "url": "https://ai.example.com/v1/messages",
+      "headers": {
+        "content-type": "application/json",
+        "anthropic-version": "2026-10-21",
+        "x-api-key": "sk-a"
+      },
+      "body": {
+        "model": "claude-haiku-5-5",
+        "max_tokens": 16000,
+        "stream": true,
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  }
+]

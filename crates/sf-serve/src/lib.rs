@@ -5,6 +5,7 @@
 
 pub mod acme;
 mod admin;
+pub mod ai;
 mod app;
 mod archive;
 mod authority;

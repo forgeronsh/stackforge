@@ -1167,6 +1167,10 @@ fn boot_app(
         source: std::io::Error::other(e.to_string()),
     })?;
     setup.vault = Some(vault.for_app(&spec.name));
+    let book = crate::ai::shared(&config.state_dir).map_err(|e| DevError::State {
+        path: config.state_dir.clone(),
+        source: std::io::Error::other(e.to_string()),
+    })?;
     let realtime = Arc::new(sf_front::realtime::Hub::new(bundle.realtime.clone()));
     let opened = app::open_host(
         setup,
@@ -1177,6 +1181,7 @@ fn boot_app(
         &app_sink,
         app::Extras {
             admin: admin.map(|a| a.for_app(&spec.name)),
+            ai: Some(crate::ai::for_app(book, &spec.name)),
             inbox: org.map(|org| crate::hub::inbox_for(org, &spec.name)),
             realtime: Some(Arc::clone(&realtime)),
             file_origin: org.map(|org| org.origin(&spec.name)),

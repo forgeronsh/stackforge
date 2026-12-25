@@ -500,6 +500,7 @@ impl LiveApp {
             .ok_or_else(|| "the app's folder is not under a state folder".to_owned())?;
         let vault = crate::vault::Vault::shared(state_dir).map_err(|e| e.to_string())?;
         setup.vault = Some(vault.for_app(&self.name));
+        let book = crate::ai::shared(state_dir).map_err(|e| e.to_string())?;
         let opened = app::open_host(
             setup,
             version.expires_at.as_deref(),
@@ -509,6 +510,7 @@ impl LiveApp {
             &sink,
             app::Extras {
                 admin: self.admin.clone(),
+                ai: Some(crate::ai::for_app(book, &self.name)),
                 inbox: self
                     .org
                     .as_ref()

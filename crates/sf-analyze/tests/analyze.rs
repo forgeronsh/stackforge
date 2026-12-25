@@ -382,7 +382,6 @@ fn what_no_host_serves_yet_is_refused_and_never_asked_for() {
             r#"import { app } from "@stackforge/sdk";
 export default app({
   id: "a.b", name: "A", modules: ["deals"],
-  permissions: { "ai.tokens": { level: "sensitive", why: "Sum up." } },
   connectors: { crm: { provider: "x" } },
   data: [{ domain: "a.customers", mode: "read", fields: ["name"], why: "Names." }],
 });
@@ -397,7 +396,6 @@ export const late = message({ name: "late", payload: z.object({}) }, { sms: () =
     ];
     let found = messages(&files, "SF1039");
     for what in [
-        "\"ai.tokens\"",
         "connectors",
         "`data`",
         "the sms channel",
@@ -409,7 +407,7 @@ export const late = message({ name: "late", payload: z.object({}) }, { sms: () =
             "{what}: {found:#?}"
         );
     }
-    assert_eq!(found.len(), 5, "{found:#?}");
+    assert_eq!(found.len(), 4, "{found:#?}");
     // Asking for the permission would not help.
     assert_eq!(messages(&files, "SF1020"), Vec::<String>::new());
 }
