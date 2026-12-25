@@ -16,11 +16,16 @@ import {
   type OutgoingMail,
 } from "@stackforge/host-core";
 
+import { mailAddress } from "./mail-address.ts";
+
 /** Sends an app's mail; the platform says how, a host without one keeps the mails. */
 export interface AppMailer {
   /** The address the app sends from, which no app can pass for the platform's. */
   sender(fromName: string | undefined): Mailbox;
-  send(mail: OutgoingMail): Promise<void>;
+  /** An address of the app where it receives mail; absent when the platform receives none. */
+  mailbox?(box: string): string;
+  /** Hands a mail over; the name the provider gives it, which its news come under. */
+  send(mail: OutgoingMail): Promise<string | null>;
 }
 
 /** How long after each failed try the next one comes, in minutes: about a day in all. */
@@ -44,6 +49,9 @@ const TABLES = [
   // What became of the mails, until the app's trace and its triggers know it.
   `CREATE TABLE IF NOT EXISTS sf_mail_news (seq INTEGER PRIMARY KEY AUTOINCREMENT,
     due INTEGER NOT NULL, mail TEXT NOT NULL, status TEXT NOT NULL, email TEXT, reason TEXT)`,
+  // The provider's name of each mail that left.
+  `CREATE TABLE IF NOT EXISTS sf_mail_sent (provider TEXT PRIMARY KEY, id TEXT NOT NULL,
+    at INTEGER NOT NULL)`,
 ];
 
 /**
@@ -147,6 +155,12 @@ export class MailQueue {
     return ids;
   }
 
+  /** The mail the provider goes on naming `provider`; null for one that did not leave from here. */
+  sentAs(provider: string): string | null {
+    const id = this.#rows("SELECT id FROM sf_mail_sent WHERE provider = ?", provider)[0]?.[0];
+    return id === undefined ? null : String(id);
+  }
+
   /** Keeps what became of a mail until `tellDue` hands it over. */
   keepNews(id: string, { status, email, reason }: MailNews): void {
     this.#sql.exec(
@@ -233,6 +247,7 @@ export class MailQueue {
       "DELETE FROM sf_mail_queue WHERE state NOT IN ('queued', 'held') AND created < ?",
       now - KEEP_MS,
     );
+    this.#sql.exec("DELETE FROM sf_mail_sent WHERE at < ?", now - KEEP_MS);
     const due = this.#rows(
       "SELECT id, attempts FROM sf_mail_queue WHERE state = 'queued' AND due <= ? ORDER BY due LIMIT ?",
       now,
@@ -254,8 +269,17 @@ export class MailQueue {
         const allowed = (boxes: Mailbox[]) =>
           boxes.filter((box) => !refused.has(box.email.toLowerCase()));
         const to = allowed(mail.to);
-        if (to.length > 0)
-          await mailer.send({ ...mail, to, cc: allowed(mail.cc), bcc: allowed(mail.bcc) });
+        const provider =
+          to.length === 0
+            ? null
+            : await mailer.send({ ...mail, to, cc: allowed(mail.cc), bcc: allowed(mail.bcc) });
+        if (provider !== null)
+          this.#sql.exec(
+            "INSERT OR REPLACE INTO sf_mail_sent (provider, id, at) VALUES (?, ?, ?)",
+            provider,
+            id,
+            Date.now(),
+          );
         // Told first: the news that follow, for the whole mail, leave these addresses as they are.
         for (const email of refused)
           this.keepNews(id, { status: "blocked", email, reason: MAIL_BLOCKED });
@@ -295,8 +319,9 @@ export class MailQueue {
 const line = (text: string) => text.replace(/[\r\n\0]+/g, " ");
 
 /**
- * An app's mail through Cloudflare's Email Service. The address is `<app>-<org>@<domain>` and
- * the name shown ends with the Organization's: a mail of an app never looks like Forgeron's own.
+ * An app's mail through Cloudflare's Email Service. The address is `<app>-<org>@<domain>`, the
+ * app by its name in addresses, and the name shown ends with the Organization's: a mail of an app
+ * never looks like Forgeron's own.
  */
 export function emailServiceMailer(
   email: SendEmail,
@@ -304,17 +329,17 @@ export function emailServiceMailer(
   org: string,
   app: string,
 ): AppMailer {
-  const local = `${app}-${org}`;
+  const label = `${app}-${org}`;
   const address = ({ email: to, name }: Mailbox) =>
     name === undefined ? to : { email: to, name: line(name) };
   return {
+    mailbox: (box) => mailAddress(box, label, domain),
     sender: (fromName) => ({
-      // The part before the @ holds 64 characters; an Organization's handle alone always fits.
-      email: `${local.length <= 64 ? local : org}@${domain}`,
+      email: mailAddress(null, label, domain),
       name: `${line(fromName ?? app)} (${org})`,
     }),
     send: async (mail) => {
-      await email.send({
+      const { messageId } = await email.send({
         from: { email: mail.from.email, name: mail.from.name ?? app },
         to: mail.to.map(address),
         ...(mail.cc.length === 0 ? {} : { cc: mail.cc.map(address) }),
@@ -338,6 +363,7 @@ export function emailServiceMailer(
               })),
             }),
       });
+      return messageId;
     },
   };
 }
