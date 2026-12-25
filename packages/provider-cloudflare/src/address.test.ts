@@ -34,6 +34,20 @@ describe("addresses", () => {
       });
   });
 
+  it("reads the public address of an app", () => {
+    const read = (host: string) => addressOf(`${host}.forgeron.run`, { domain: "forgeron.run" });
+    expect(read("help-public-moreau")).toEqual({ kind: "public", app: "help", org: "moreau" });
+    expect(read("help-public-moreau--lyon")).toEqual({
+      kind: "public",
+      app: "help",
+      org: "moreau--lyon",
+    });
+    // An Organization may have this very name.
+    expect(read("help-public")).toEqual({ kind: "app", app: "help", org: "public" });
+    expect(read("help-public-x-y")).toBeNull();
+    expect(read("public-moreau")).toEqual({ kind: "app", app: "public", org: "moreau" });
+  });
+
   it("reads an instance of an Organization, after two hyphens", () => {
     const read = (host: string) => addressOf(`${host}.forgeron.run`, { domain: "forgeron.run" });
     expect(read("moreau--lyon")).toEqual({ kind: "org", org: "moreau--lyon" });

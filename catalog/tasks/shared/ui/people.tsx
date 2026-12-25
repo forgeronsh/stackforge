@@ -34,7 +34,8 @@ export function peopleOf(
     list,
     find: (id) => (id ? byId.get(id) : undefined),
     // Someone who left, or a list still loading.
-    name: (id) => (id ? (byId.get(id)?.name ?? "Someone") : "Nobody"),
+    name: (id) =>
+      id ? (byId.get(id)?.name ?? (id.startsWith("mch_") ? "A program" : "Someone")) : "Nobody",
   };
 }
 

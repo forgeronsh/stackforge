@@ -15,6 +15,7 @@ use crate::acme::CertEvent;
 use crate::backup::{BackupConfig, BackupEvent, Backups};
 use crate::dev::DevEvent;
 use crate::door::{Certs, Tls};
+use crate::mail_server::ReceiveConfig;
 use crate::revoke::RevocationEvent;
 use crate::serve::{AppMetrics, IntegrityWatch, ServeEvent, metrics_text};
 use crate::smtp::{MailEvent, MailQueue, SmtpConfig};
@@ -30,6 +31,8 @@ pub struct ServerConfig {
     pub plain_listen: Option<SocketAddr>,
     /// The operator's mail provider; `None` keeps mails as files, for a trial.
     pub mail: Option<SmtpConfig>,
+    /// Where the apps receive mails; `None`: they receive none.
+    pub receive: Option<ReceiveConfig>,
     /// Where `/metrics` and `/healthz` answer: this machine or a private network only.
     pub metrics_listen: Option<SocketAddr>,
     /// The program that confines each app (`stackforge`, for its `sandbox` command): its own

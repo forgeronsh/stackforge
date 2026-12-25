@@ -101,6 +101,12 @@ export interface ApprovalOptions {
   within?: Duration;
   /** Lets who started the workflow answer too. */
   self?: boolean;
+  /**
+   * A yes is signed with the person's passkey: they give it on the sign-in address of the
+   * Organization (`signAt` of `approvals.list`), where no code of the app runs. In development
+   * nobody signs: `approvals.answer` takes the yes.
+   */
+  sign?: boolean;
 }
 
 export interface Approved {

@@ -19,14 +19,26 @@ export {
 } from "./ai.ts";
 export { AUDIT_CHECKPOINT_FORMAT, AuditCheckpoint, AuditEvent } from "./audit.ts";
 export {
+  PersonAsk,
+  PersonAskReply,
   QueueDelivery,
   QueueDeliveryReply,
   RunAdvance,
   RunAdvanceReply,
+  RunReplay,
+  RunReplayReply,
   ScheduleFire,
   ScheduleFireReply,
   callbackPaths,
 } from "./callbacks.ts";
+export {
+  Connection,
+  ConnectionAuth,
+  connectionAuthKinds,
+  OAuthClient,
+  oauthProviders,
+  type OAuthProvider,
+} from "./connection.ts";
 export { CallContext, HostCall, HostReply, parseResult } from "./envelope.ts";
 export { HostError, HostErrorKind, hostError, hostErrors } from "./errors.ts";
 export { hostApiBasePath, hostEnv } from "./http.ts";
@@ -44,6 +56,7 @@ export {
   type OpResult,
 } from "./ops.ts";
 export { QuotaName, QuotaView, quotaWindows } from "./quotas.ts";
+export { GivenSetting, SettingName, SettingSubject } from "./settings.ts";
 export {
   RecordingExchange,
   RecordingHeader,
@@ -67,4 +80,12 @@ export {
   TELEMETRY_LIMITS,
   TelemetryBatch,
 } from "./telemetry.ts";
-export { Base64, Metadata, ResourceName, SecretName, SqlValue, Timestamp } from "./values.ts";
+export {
+  Base64,
+  Metadata,
+  ResourceName,
+  SecretName,
+  SqlParam,
+  SqlValue,
+  Timestamp,
+} from "./values.ts";

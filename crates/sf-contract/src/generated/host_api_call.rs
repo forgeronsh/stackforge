@@ -221,6 +221,12 @@ pub enum HostCallOp {
     ScheduleCancel,
     #[serde(rename = "secret.get")]
     SecretGet,
+    #[serde(rename = "connector.fetch")]
+    ConnectorFetch,
+    #[serde(rename = "connector.query")]
+    ConnectorQuery,
+    #[serde(rename = "connector.status")]
+    ConnectorStatus,
     #[serde(rename = "step.get")]
     StepGet,
     #[serde(rename = "step.put")]
@@ -231,14 +237,34 @@ pub enum HostCallOp {
     EmailSend,
     #[serde(rename = "email.get")]
     EmailGet,
+    #[serde(rename = "email.address")]
+    EmailAddress,
     #[serde(rename = "notification.send")]
     NotificationSend,
+    #[serde(rename = "chat.send")]
+    ChatSend,
+    #[serde(rename = "sms.send")]
+    SmsSend,
+    #[serde(rename = "sms.get")]
+    SmsGet,
     #[serde(rename = "http.fetch")]
     HttpFetch,
     #[serde(rename = "people.get")]
     PeopleGet,
     #[serde(rename = "people.search")]
     PeopleSearch,
+    #[serde(rename = "guests.invite")]
+    GuestsInvite,
+    #[serde(rename = "guests.get")]
+    GuestsGet,
+    #[serde(rename = "guests.list")]
+    GuestsList,
+    #[serde(rename = "guests.remove")]
+    GuestsRemove,
+    #[serde(rename = "guests.link")]
+    GuestsLink,
+    #[serde(rename = "guests.unlink")]
+    GuestsUnlink,
     #[serde(rename = "bridge.call")]
     BridgeCall,
     #[serde(rename = "teams.list")]
@@ -249,8 +275,12 @@ pub enum HostCallOp {
     PersonPreferencesPut,
     #[serde(rename = "audit.record")]
     AuditRecord,
+    #[serde(rename = "webhook.send")]
+    WebhookSend,
     #[serde(rename = "rate.take")]
     RateTake,
+    #[serde(rename = "settings.read")]
+    SettingsRead,
     #[serde(rename = "telemetry.write")]
     TelemetryWrite,
     #[serde(rename = "ai.generate")]
@@ -301,6 +331,26 @@ pub enum HostCallOp {
     AdminSecretsSet,
     #[serde(rename = "admin.secrets.delete")]
     AdminSecretsDelete,
+    #[serde(rename = "admin.connectors.list")]
+    AdminConnectorsList,
+    #[serde(rename = "admin.connectors.set")]
+    AdminConnectorsSet,
+    #[serde(rename = "admin.connectors.connect")]
+    AdminConnectorsConnect,
+    #[serde(rename = "admin.connectors.delete")]
+    AdminConnectorsDelete,
+    #[serde(rename = "admin.oauth.list")]
+    AdminOauthList,
+    #[serde(rename = "admin.oauth.set")]
+    AdminOauthSet,
+    #[serde(rename = "admin.oauth.delete")]
+    AdminOauthDelete,
+    #[serde(rename = "admin.agents.list")]
+    AdminAgentsList,
+    #[serde(rename = "admin.agents.create")]
+    AdminAgentsCreate,
+    #[serde(rename = "admin.agents.delete")]
+    AdminAgentsDelete,
     #[serde(rename = "admin.audit.search")]
     AdminAuditSearch,
     #[serde(rename = "admin.logs.search")]
@@ -321,6 +371,10 @@ pub enum HostCallOp {
     AdminQuotasGet,
     #[serde(rename = "admin.quotas.set")]
     AdminQuotasSet,
+    #[serde(rename = "admin.embeds.get")]
+    AdminEmbedsGet,
+    #[serde(rename = "admin.embeds.set")]
+    AdminEmbedsSet,
     #[serde(rename = "admin.mail.blocked")]
     AdminMailBlocked,
     #[serde(rename = "admin.mail.unblock")]
@@ -370,21 +424,36 @@ impl ::std::fmt::Display for HostCallOp {
             Self::ScheduleAt => f.write_str("schedule.at"),
             Self::ScheduleCancel => f.write_str("schedule.cancel"),
             Self::SecretGet => f.write_str("secret.get"),
+            Self::ConnectorFetch => f.write_str("connector.fetch"),
+            Self::ConnectorQuery => f.write_str("connector.query"),
+            Self::ConnectorStatus => f.write_str("connector.status"),
             Self::StepGet => f.write_str("step.get"),
             Self::StepPut => f.write_str("step.put"),
             Self::RealtimePublish => f.write_str("realtime.publish"),
             Self::EmailSend => f.write_str("email.send"),
             Self::EmailGet => f.write_str("email.get"),
+            Self::EmailAddress => f.write_str("email.address"),
             Self::NotificationSend => f.write_str("notification.send"),
+            Self::ChatSend => f.write_str("chat.send"),
+            Self::SmsSend => f.write_str("sms.send"),
+            Self::SmsGet => f.write_str("sms.get"),
             Self::HttpFetch => f.write_str("http.fetch"),
             Self::PeopleGet => f.write_str("people.get"),
             Self::PeopleSearch => f.write_str("people.search"),
+            Self::GuestsInvite => f.write_str("guests.invite"),
+            Self::GuestsGet => f.write_str("guests.get"),
+            Self::GuestsList => f.write_str("guests.list"),
+            Self::GuestsRemove => f.write_str("guests.remove"),
+            Self::GuestsLink => f.write_str("guests.link"),
+            Self::GuestsUnlink => f.write_str("guests.unlink"),
             Self::BridgeCall => f.write_str("bridge.call"),
             Self::TeamsList => f.write_str("teams.list"),
             Self::PersonPreferencesGet => f.write_str("person.preferences.get"),
             Self::PersonPreferencesPut => f.write_str("person.preferences.put"),
             Self::AuditRecord => f.write_str("audit.record"),
+            Self::WebhookSend => f.write_str("webhook.send"),
             Self::RateTake => f.write_str("rate.take"),
+            Self::SettingsRead => f.write_str("settings.read"),
             Self::TelemetryWrite => f.write_str("telemetry.write"),
             Self::AiGenerate => f.write_str("ai.generate"),
             Self::AiModels => f.write_str("ai.models"),
@@ -410,6 +479,16 @@ impl ::std::fmt::Display for HostCallOp {
             Self::AdminSecretsList => f.write_str("admin.secrets.list"),
             Self::AdminSecretsSet => f.write_str("admin.secrets.set"),
             Self::AdminSecretsDelete => f.write_str("admin.secrets.delete"),
+            Self::AdminConnectorsList => f.write_str("admin.connectors.list"),
+            Self::AdminConnectorsSet => f.write_str("admin.connectors.set"),
+            Self::AdminConnectorsConnect => f.write_str("admin.connectors.connect"),
+            Self::AdminConnectorsDelete => f.write_str("admin.connectors.delete"),
+            Self::AdminOauthList => f.write_str("admin.oauth.list"),
+            Self::AdminOauthSet => f.write_str("admin.oauth.set"),
+            Self::AdminOauthDelete => f.write_str("admin.oauth.delete"),
+            Self::AdminAgentsList => f.write_str("admin.agents.list"),
+            Self::AdminAgentsCreate => f.write_str("admin.agents.create"),
+            Self::AdminAgentsDelete => f.write_str("admin.agents.delete"),
             Self::AdminAuditSearch => f.write_str("admin.audit.search"),
             Self::AdminLogsSearch => f.write_str("admin.logs.search"),
             Self::AdminLogsRun => f.write_str("admin.logs.run"),
@@ -420,6 +499,8 @@ impl ::std::fmt::Display for HostCallOp {
             Self::AdminAiUsage => f.write_str("admin.ai.usage"),
             Self::AdminQuotasGet => f.write_str("admin.quotas.get"),
             Self::AdminQuotasSet => f.write_str("admin.quotas.set"),
+            Self::AdminEmbedsGet => f.write_str("admin.embeds.get"),
+            Self::AdminEmbedsSet => f.write_str("admin.embeds.set"),
             Self::AdminMailBlocked => f.write_str("admin.mail.blocked"),
             Self::AdminMailUnblock => f.write_str("admin.mail.unblock"),
         }
@@ -456,21 +537,36 @@ impl ::std::str::FromStr for HostCallOp {
             "schedule.at" => Ok(Self::ScheduleAt),
             "schedule.cancel" => Ok(Self::ScheduleCancel),
             "secret.get" => Ok(Self::SecretGet),
+            "connector.fetch" => Ok(Self::ConnectorFetch),
+            "connector.query" => Ok(Self::ConnectorQuery),
+            "connector.status" => Ok(Self::ConnectorStatus),
             "step.get" => Ok(Self::StepGet),
             "step.put" => Ok(Self::StepPut),
             "realtime.publish" => Ok(Self::RealtimePublish),
             "email.send" => Ok(Self::EmailSend),
             "email.get" => Ok(Self::EmailGet),
+            "email.address" => Ok(Self::EmailAddress),
             "notification.send" => Ok(Self::NotificationSend),
+            "chat.send" => Ok(Self::ChatSend),
+            "sms.send" => Ok(Self::SmsSend),
+            "sms.get" => Ok(Self::SmsGet),
             "http.fetch" => Ok(Self::HttpFetch),
             "people.get" => Ok(Self::PeopleGet),
             "people.search" => Ok(Self::PeopleSearch),
+            "guests.invite" => Ok(Self::GuestsInvite),
+            "guests.get" => Ok(Self::GuestsGet),
+            "guests.list" => Ok(Self::GuestsList),
+            "guests.remove" => Ok(Self::GuestsRemove),
+            "guests.link" => Ok(Self::GuestsLink),
+            "guests.unlink" => Ok(Self::GuestsUnlink),
             "bridge.call" => Ok(Self::BridgeCall),
             "teams.list" => Ok(Self::TeamsList),
             "person.preferences.get" => Ok(Self::PersonPreferencesGet),
             "person.preferences.put" => Ok(Self::PersonPreferencesPut),
             "audit.record" => Ok(Self::AuditRecord),
+            "webhook.send" => Ok(Self::WebhookSend),
             "rate.take" => Ok(Self::RateTake),
+            "settings.read" => Ok(Self::SettingsRead),
             "telemetry.write" => Ok(Self::TelemetryWrite),
             "ai.generate" => Ok(Self::AiGenerate),
             "ai.models" => Ok(Self::AiModels),
@@ -496,6 +592,16 @@ impl ::std::str::FromStr for HostCallOp {
             "admin.secrets.list" => Ok(Self::AdminSecretsList),
             "admin.secrets.set" => Ok(Self::AdminSecretsSet),
             "admin.secrets.delete" => Ok(Self::AdminSecretsDelete),
+            "admin.connectors.list" => Ok(Self::AdminConnectorsList),
+            "admin.connectors.set" => Ok(Self::AdminConnectorsSet),
+            "admin.connectors.connect" => Ok(Self::AdminConnectorsConnect),
+            "admin.connectors.delete" => Ok(Self::AdminConnectorsDelete),
+            "admin.oauth.list" => Ok(Self::AdminOauthList),
+            "admin.oauth.set" => Ok(Self::AdminOauthSet),
+            "admin.oauth.delete" => Ok(Self::AdminOauthDelete),
+            "admin.agents.list" => Ok(Self::AdminAgentsList),
+            "admin.agents.create" => Ok(Self::AdminAgentsCreate),
+            "admin.agents.delete" => Ok(Self::AdminAgentsDelete),
             "admin.audit.search" => Ok(Self::AdminAuditSearch),
             "admin.logs.search" => Ok(Self::AdminLogsSearch),
             "admin.logs.run" => Ok(Self::AdminLogsRun),
@@ -506,6 +612,8 @@ impl ::std::str::FromStr for HostCallOp {
             "admin.ai.usage" => Ok(Self::AdminAiUsage),
             "admin.quotas.get" => Ok(Self::AdminQuotasGet),
             "admin.quotas.set" => Ok(Self::AdminQuotasSet),
+            "admin.embeds.get" => Ok(Self::AdminEmbedsGet),
+            "admin.embeds.set" => Ok(Self::AdminEmbedsSet),
             "admin.mail.blocked" => Ok(Self::AdminMailBlocked),
             "admin.mail.unblock" => Ok(Self::AdminMailUnblock),
             _ => Err("invalid value".into()),

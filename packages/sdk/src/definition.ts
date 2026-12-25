@@ -27,6 +27,8 @@ export type DefinitionKind =
   | "table"
   | "entity"
   | "value_object"
+  | "setting"
+  | "flag"
   | "policy"
   | "service"
   | "public_api"
