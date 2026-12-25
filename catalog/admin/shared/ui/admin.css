@@ -26,6 +26,7 @@
 }
 .ad-name {
   display: inline-flex;
+  vertical-align: middle;
   align-items: center;
   gap: 9px;
   min-width: 0;
@@ -584,9 +585,6 @@ li.ad-cant [data-slot="icon"],
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--ink-2);
-}
-.ad-table th .ad-name {
-  vertical-align: middle;
 }
 .ad-role em {
   font-style: normal;

@@ -32,7 +32,7 @@ import {
 } from "../../../../shared/ui/patterns.tsx";
 import { Administration, Page, useChange, useHere } from "../../../../shared/ui/shell.tsx";
 import type { setTeamMember } from "../../actions/set-team-member.action.ts";
-import { Invite } from "../invite.tsx";
+import { Invite } from "../../../../shared/ui/invite.tsx";
 import { InvitationPanel, MemberPanel } from "../member-panel.tsx";
 
 /** A line of the list: a person, or an invitation nobody answered yet. */

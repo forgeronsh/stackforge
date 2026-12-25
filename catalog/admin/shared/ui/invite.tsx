@@ -7,10 +7,10 @@ import { Field, Textarea } from "@stackforge/ui/form";
 import { SelectMenu } from "@stackforge/ui/overlays";
 import { useState } from "react";
 
-import { ADMIN_TEAM, appsOf, plural } from "../../../shared/ui/org.ts";
-import { Mark } from "../../../shared/ui/parts.tsx";
-import { failure, useChange, useHere } from "../../../shared/ui/shell.tsx";
-import type { inviteMember } from "../actions/invite-member.action.ts";
+import { ADMIN_TEAM, appsOf, plural } from "./org.ts";
+import { Mark } from "./parts.tsx";
+import { failure, useChange, useHere } from "./shell.tsx";
+import type { inviteMember } from "../../modules/people/index.ts";
 
 export const ROLES = [
   { value: "admin", label: "Admin" },

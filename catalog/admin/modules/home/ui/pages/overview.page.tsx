@@ -27,7 +27,7 @@ import { permissionWords } from "../../../../shared/ui/permission-words.ts";
 import { Administration, Page, useHere } from "../../../../shared/ui/shell.tsx";
 import type { getOverview } from "../../../apps/index.ts";
 import type { searchAudit } from "../../../audit/index.ts";
-import { Invite } from "../../../people/ui/invite.tsx";
+import { Invite } from "../../../../shared/ui/invite.tsx";
 
 const DAY_MS = 86_400_000;
 /** An invitation that ends this soon is worth a word. */

@@ -33,7 +33,7 @@ import { useChange, useHere } from "../../../shared/ui/shell.tsx";
 import type { searchAudit } from "../../audit/index.ts";
 import type { setMemberDisabled } from "../actions/set-member-disabled.action.ts";
 import type { setTeamMember } from "../actions/set-team-member.action.ts";
-import { ROLES } from "./invite.tsx";
+import { ROLES } from "../../../shared/ui/invite.tsx";
 
 /** Why a person opens an app: "Like everyone", "From Sales", "Like everyone, and from Sales". */
 function because(org: Org, list: Way[]): string {
