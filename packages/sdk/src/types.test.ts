@@ -29,11 +29,39 @@ const notes = table("typed_notes", {
   relations: { deal: one("typed_deals", { by: "dealId" }) },
 });
 
+const people = table(
+  "typed_people",
+  {
+    row: z.object({ id: z.string(), name: z.string(), pay: z.number().nullable() }),
+    relations: { reports: many("typed_reviews", { by: "personId" }) },
+  },
+  {
+    read: ({ person }) =>
+      person.has("hr") || { OR: [{ id: person.id }, { reports: { some: {} } }] },
+    fields: { pay: { read: ({ person }) => ({ id: person.id }) } },
+  },
+);
+const reviews = table(
+  "typed_reviews",
+  {
+    row: z.object({ id: z.string(), personId: z.string() }),
+    relations: { person: one("typed_people", { by: "personId" }) },
+  },
+  { read: ({ person }) => ({ person: { id: person.id } }) },
+);
+const Row = z.object({ id: z.string(), pay: z.number().nullable() });
+// @ts-expect-error no such field
+table("typed_wrong", { row: Row }, { read: () => ({ salary: 1 }) });
+// @ts-expect-error a number is not compared with a text
+table("typed_wrong", { row: Row }, { read: () => ({ pay: { gte: "1" } }) });
+
 declare module "./context.ts" {
   interface AppTables {
     typed_companies: typeof companies;
     typed_deals: typeof deals;
     typed_notes: typeof notes;
+    typed_people: typeof people;
+    typed_reviews: typeof reviews;
   }
 }
 
@@ -42,6 +70,7 @@ async function code({
   typed_deals: deals,
   typed_companies: companies,
   typed_notes: notes,
+  typed_reviews: reviews,
   other,
 }: Context) {
   const [plain] = await deals.list({ where: { amount: { gte: 10 }, tags: { has: "a" } } });
@@ -85,6 +114,10 @@ async function code({
   await deals.patch("d", { amount: "x" });
   // @ts-expect-error a missing field
   await companies.insert({ id: "c", name: "x" });
+
+  const [review] = await reviews.list({ with: { person: true } });
+  // @ts-expect-error the person may be closed to the reader
+  void review!.person.name;
 
   // A table the file does not name yet, or a service: as before.
   await other.whatever.list({ anything: 1 });
