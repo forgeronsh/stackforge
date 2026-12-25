@@ -24,6 +24,7 @@ serde_json.workspace = true
 sf-contract.workspace = true
 sf-core.workspace = true
 sf-image.workspace = true
+sf-pdf.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
 unicode-normalization.workspace = true

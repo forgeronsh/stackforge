@@ -35,6 +35,7 @@ import { sha256 } from "./digest.ts";
 import { checkFile, fileOp, putFile } from "./file-ops.ts";
 import { Failure } from "./failure.ts";
 import { typeOfName, type FileLimits, type FileStore } from "./files.ts";
+import type { DocumentAsk, DocumentFiles, DocumentRefusal } from "./documents/engine.ts";
 import type { Picture, PictureAsk, PictureRefusal } from "./images/engine.ts";
 import type { Guests } from "./guests.ts";
 import {
@@ -261,6 +262,8 @@ export interface HostDeps {
     file: { resource: string; key: string; size: number; read(): Promise<Uint8Array> },
     ask: PictureAsk,
   ): Promise<Picture | PictureRefusal>;
+  /** Writes a PDF (`blob.pdf`). Absent: this host writes none. */
+  document?(ask: DocumentAsk, files: DocumentFiles): Promise<Uint8Array | DocumentRefusal>;
   /** Where the files (`blob.*`) are kept; absent, `state` keeps them in its SQLite. */
   files?: FileStore;
   databases: DatabaseAccess;
@@ -459,6 +462,7 @@ const writes = new Set([
   "kv.delete",
   "blob.put",
   "blob.resize",
+  "blob.pdf",
   "blob.delete",
   "blob.upload",
   "blob.upload_part",
@@ -1655,6 +1659,8 @@ export class Host {
         return this.#putFile(resource, a);
       case "blob.resize":
         return this.#resize(resource, a);
+      case "blob.pdf":
+        return this.#writePdf(resource, a);
       case "blob.delete":
         this.#deps.quotas.filesChanged();
         return fileOp(this.files, this.#setup.files, op, name, a);
@@ -1745,6 +1751,53 @@ export class Host {
       metadata: a.metadata,
     });
     return { object, width, height };
+  }
+
+  async #writePdf({ name }: Resource, a: Record<string, unknown>): Promise<unknown> {
+    const { document, quotas, now } = this.#deps;
+    if (document === undefined)
+      throw new Failure(hostError("unavailable", "This host writes no PDF."));
+    const { to, metadata, images, fonts, ...asked } = a as Omit<DocumentAsk, "at"> & {
+      to: string;
+      metadata?: unknown;
+      images: string[];
+      fonts: string[];
+    };
+    const contentType = "application/pdf";
+    // What the app declared, before the work: a type it does not accept is never written.
+    checkFile(this.#setup.files, 0, contentType);
+    let left: number = limits.document_files_bytes;
+    const read = async (keys: string[]) => {
+      const files: DocumentFiles["images"] = [];
+      for (const key of keys) {
+        const found = await this.files.head(name, key);
+        if (found === null)
+          throw new Failure(
+            hostError("precondition_failed", `The blob \`${key}\` does not exist.`),
+          );
+        left -= found.size;
+        if (left < 0)
+          throw new Failure(
+            hostError(
+              "too_large",
+              `The images and the fonts of a document hold ${limits.document_files_bytes} bytes at most.`,
+            ),
+          );
+        files.push([key, (await this.files.get(name, key))?.body ?? new Uint8Array()]);
+      }
+      return files;
+    };
+    const at = Math.floor(Date.parse(now()) / 1000);
+    const files = { images: await read(images), fonts: await read(fonts) };
+    const pdf = await document({ ...asked, at }, files);
+    if ("refused" in pdf) throw new Failure(hostError(pdf.refused, pdf.message));
+    checkFile(this.#setup.files, pdf.length, contentType);
+    await quotas.files(pdf.length, () => this.fileBytes());
+    const { object } = await putFile(this.files, this.#setup.files, name, to, pdf, {
+      content_type: contentType,
+      metadata,
+    });
+    return { object };
   }
 
   /** Refuses files a compute left: the size and type the app declared, and the room it has. */

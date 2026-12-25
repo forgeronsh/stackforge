@@ -187,6 +187,8 @@ pub struct HostOps {
     pub blob_head: HostOpsBlobHead,
     #[serde(rename = "blob.list")]
     pub blob_list: HostOpsBlobList,
+    #[serde(rename = "blob.pdf")]
+    pub blob_pdf: HostOpsBlobPdf,
     #[serde(rename = "blob.put")]
     pub blob_put: HostOpsBlobPut,
     #[serde(rename = "blob.resize")]
@@ -16645,6 +16647,1228 @@ impl ::std::str::FromStr for HostOpsBlobListResultObjectsItemMetadataValue {
     }
 }
 impl<'de> ::serde::Deserialize<'de> for HostOpsBlobListResultObjectsItemMetadataValue {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsBlobPdf`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsBlobPdf {
+    pub args: HostOpsBlobPdfArgs,
+    pub result: HostOpsBlobPdfResult,
+}
+#[doc = "`HostOpsBlobPdfArgs`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsBlobPdfArgs {
+    #[serde(default)]
+    pub archive: bool,
+    #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+    pub attachments: ::std::vec::Vec<HostOpsBlobPdfArgsAttachmentsItem>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub author: ::std::option::Option<HostOpsBlobPdfArgsAuthor>,
+    #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+    pub fonts: ::std::vec::Vec<HostOpsBlobPdfArgsFontsItem>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub footer: ::std::option::Option<HostOpsBlobPdfArgsFooter>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub header: ::std::option::Option<HostOpsBlobPdfArgsHeader>,
+    pub html: HostOpsBlobPdfArgsHtml,
+    #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+    pub images: ::std::vec::Vec<HostOpsBlobPdfArgsImagesItem>,
+    #[serde(default)]
+    pub landscape: bool,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub language: ::std::option::Option<HostOpsBlobPdfArgsLanguage>,
+    #[serde(default = "defaults::host_ops_blob_pdf_args_margin")]
+    pub margin: f64,
+    #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
+    pub metadata:
+        ::std::collections::HashMap<HostOpsBlobPdfArgsMetadataKey, HostOpsBlobPdfArgsMetadataValue>,
+    #[serde(default = "defaults::host_ops_blob_pdf_args_size")]
+    pub size: HostOpsBlobPdfArgsSize,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub title: ::std::option::Option<HostOpsBlobPdfArgsTitle>,
+    pub to: HostOpsBlobPdfArgsTo,
+}
+#[doc = "`HostOpsBlobPdfArgsAttachmentsItem`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsBlobPdfArgsAttachmentsItem {
+    pub content: HostOpsBlobPdfArgsAttachmentsItemContent,
+    pub content_type: HostOpsBlobPdfArgsAttachmentsItemContentType,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub description: ::std::option::Option<HostOpsBlobPdfArgsAttachmentsItemDescription>,
+    pub name: HostOpsBlobPdfArgsAttachmentsItemName,
+    #[serde(default = "defaults::host_ops_blob_pdf_args_attachments_item_relationship")]
+    pub relationship: HostOpsBlobPdfArgsAttachmentsItemRelationship,
+}
+#[doc = "`HostOpsBlobPdfArgsAttachmentsItemContent`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsBlobPdfArgsAttachmentsItemContent(::std::string::String);
+impl ::std::ops::Deref for HostOpsBlobPdfArgsAttachmentsItemContent {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsBlobPdfArgsAttachmentsItemContent> for ::std::string::String {
+    fn from(value: HostOpsBlobPdfArgsAttachmentsItemContent) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsBlobPdfArgsAttachmentsItemContent {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 4194304usize {
+            return Err("longer than 4194304 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsBlobPdfArgsAttachmentsItemContent {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsBlobPdfArgsAttachmentsItemContent {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsBlobPdfArgsAttachmentsItemContent {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsBlobPdfArgsAttachmentsItemContent {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsBlobPdfArgsAttachmentsItemContentType`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsBlobPdfArgsAttachmentsItemContentType(::std::string::String);
+impl ::std::ops::Deref for HostOpsBlobPdfArgsAttachmentsItemContentType {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsBlobPdfArgsAttachmentsItemContentType> for ::std::string::String {
+    fn from(value: HostOpsBlobPdfArgsAttachmentsItemContentType) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsBlobPdfArgsAttachmentsItemContentType {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 255usize {
+            return Err("longer than 255 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostOpsBlobPdfArgsAttachmentsItemContentType
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsBlobPdfArgsAttachmentsItemContentType {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsBlobPdfArgsAttachmentsItemContentType {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsBlobPdfArgsAttachmentsItemContentType {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsBlobPdfArgsAttachmentsItemDescription`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsBlobPdfArgsAttachmentsItemDescription(::std::string::String);
+impl ::std::ops::Deref for HostOpsBlobPdfArgsAttachmentsItemDescription {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsBlobPdfArgsAttachmentsItemDescription> for ::std::string::String {
+    fn from(value: HostOpsBlobPdfArgsAttachmentsItemDescription) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsBlobPdfArgsAttachmentsItemDescription {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 500usize {
+            return Err("longer than 500 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostOpsBlobPdfArgsAttachmentsItemDescription
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsBlobPdfArgsAttachmentsItemDescription {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsBlobPdfArgsAttachmentsItemDescription {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsBlobPdfArgsAttachmentsItemDescription {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsBlobPdfArgsAttachmentsItemName`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsBlobPdfArgsAttachmentsItemName(::std::string::String);
+impl ::std::ops::Deref for HostOpsBlobPdfArgsAttachmentsItemName {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsBlobPdfArgsAttachmentsItemName> for ::std::string::String {
+    fn from(value: HostOpsBlobPdfArgsAttachmentsItemName) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsBlobPdfArgsAttachmentsItemName {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 255usize {
+            return Err("longer than 255 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsBlobPdfArgsAttachmentsItemName {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsBlobPdfArgsAttachmentsItemName {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsBlobPdfArgsAttachmentsItemName {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsBlobPdfArgsAttachmentsItemName {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsBlobPdfArgsAttachmentsItemRelationship`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum HostOpsBlobPdfArgsAttachmentsItemRelationship {
+    #[serde(rename = "source")]
+    Source,
+    #[serde(rename = "data")]
+    Data,
+    #[serde(rename = "alternative")]
+    Alternative,
+    #[serde(rename = "supplement")]
+    #[default]
+    Supplement,
+}
+impl ::std::convert::TryFrom<&str> for HostOpsBlobPdfArgsAttachmentsItemRelationship {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostOpsBlobPdfArgsAttachmentsItemRelationship
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for HostOpsBlobPdfArgsAttachmentsItemRelationship {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Source => f.write_str("source"),
+            Self::Data => f.write_str("data"),
+            Self::Alternative => f.write_str("alternative"),
+            Self::Supplement => f.write_str("supplement"),
+        }
+    }
+}
+impl ::std::str::FromStr for HostOpsBlobPdfArgsAttachmentsItemRelationship {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "source" => Ok(Self::Source),
+            "data" => Ok(Self::Data),
+            "alternative" => Ok(Self::Alternative),
+            "supplement" => Ok(Self::Supplement),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+#[doc = "`HostOpsBlobPdfArgsAuthor`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsBlobPdfArgsAuthor(::std::string::String);
+impl ::std::ops::Deref for HostOpsBlobPdfArgsAuthor {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsBlobPdfArgsAuthor> for ::std::string::String {
+    fn from(value: HostOpsBlobPdfArgsAuthor) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsBlobPdfArgsAuthor {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 500usize {
+            return Err("longer than 500 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsBlobPdfArgsAuthor {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsBlobPdfArgsAuthor {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsBlobPdfArgsAuthor {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsBlobPdfArgsAuthor {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsBlobPdfArgsFontsItem`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsBlobPdfArgsFontsItem(::std::string::String);
+impl ::std::ops::Deref for HostOpsBlobPdfArgsFontsItem {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsBlobPdfArgsFontsItem> for ::std::string::String {
+    fn from(value: HostOpsBlobPdfArgsFontsItem) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsBlobPdfArgsFontsItem {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 1024usize {
+            return Err("longer than 1024 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsBlobPdfArgsFontsItem {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsBlobPdfArgsFontsItem {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsBlobPdfArgsFontsItem {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsBlobPdfArgsFontsItem {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsBlobPdfArgsFooter`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsBlobPdfArgsFooter(::std::string::String);
+impl ::std::ops::Deref for HostOpsBlobPdfArgsFooter {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsBlobPdfArgsFooter> for ::std::string::String {
+    fn from(value: HostOpsBlobPdfArgsFooter) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsBlobPdfArgsFooter {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 65536usize {
+            return Err("longer than 65536 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsBlobPdfArgsFooter {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsBlobPdfArgsFooter {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsBlobPdfArgsFooter {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsBlobPdfArgsFooter {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsBlobPdfArgsHeader`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsBlobPdfArgsHeader(::std::string::String);
+impl ::std::ops::Deref for HostOpsBlobPdfArgsHeader {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsBlobPdfArgsHeader> for ::std::string::String {
+    fn from(value: HostOpsBlobPdfArgsHeader) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsBlobPdfArgsHeader {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 65536usize {
+            return Err("longer than 65536 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsBlobPdfArgsHeader {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsBlobPdfArgsHeader {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsBlobPdfArgsHeader {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsBlobPdfArgsHeader {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsBlobPdfArgsHtml`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsBlobPdfArgsHtml(::std::string::String);
+impl ::std::ops::Deref for HostOpsBlobPdfArgsHtml {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsBlobPdfArgsHtml> for ::std::string::String {
+    fn from(value: HostOpsBlobPdfArgsHtml) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsBlobPdfArgsHtml {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 4194304usize {
+            return Err("longer than 4194304 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsBlobPdfArgsHtml {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsBlobPdfArgsHtml {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsBlobPdfArgsHtml {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsBlobPdfArgsHtml {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsBlobPdfArgsImagesItem`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsBlobPdfArgsImagesItem(::std::string::String);
+impl ::std::ops::Deref for HostOpsBlobPdfArgsImagesItem {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsBlobPdfArgsImagesItem> for ::std::string::String {
+    fn from(value: HostOpsBlobPdfArgsImagesItem) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsBlobPdfArgsImagesItem {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 1024usize {
+            return Err("longer than 1024 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsBlobPdfArgsImagesItem {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsBlobPdfArgsImagesItem {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsBlobPdfArgsImagesItem {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsBlobPdfArgsImagesItem {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsBlobPdfArgsLanguage`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsBlobPdfArgsLanguage(::std::string::String);
+impl ::std::ops::Deref for HostOpsBlobPdfArgsLanguage {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsBlobPdfArgsLanguage> for ::std::string::String {
+    fn from(value: HostOpsBlobPdfArgsLanguage) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsBlobPdfArgsLanguage {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 35usize {
+            return Err("longer than 35 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsBlobPdfArgsLanguage {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsBlobPdfArgsLanguage {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsBlobPdfArgsLanguage {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsBlobPdfArgsLanguage {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsBlobPdfArgsMetadataKey`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsBlobPdfArgsMetadataKey(::std::string::String);
+impl ::std::ops::Deref for HostOpsBlobPdfArgsMetadataKey {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsBlobPdfArgsMetadataKey> for ::std::string::String {
+    fn from(value: HostOpsBlobPdfArgsMetadataKey) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsBlobPdfArgsMetadataKey {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 128usize {
+            return Err("longer than 128 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsBlobPdfArgsMetadataKey {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsBlobPdfArgsMetadataKey {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsBlobPdfArgsMetadataKey {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsBlobPdfArgsMetadataKey {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsBlobPdfArgsMetadataValue`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsBlobPdfArgsMetadataValue(::std::string::String);
+impl ::std::ops::Deref for HostOpsBlobPdfArgsMetadataValue {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsBlobPdfArgsMetadataValue> for ::std::string::String {
+    fn from(value: HostOpsBlobPdfArgsMetadataValue) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsBlobPdfArgsMetadataValue {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 1024usize {
+            return Err("longer than 1024 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsBlobPdfArgsMetadataValue {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsBlobPdfArgsMetadataValue {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsBlobPdfArgsMetadataValue {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsBlobPdfArgsMetadataValue {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsBlobPdfArgsSize`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum HostOpsBlobPdfArgsSize {
+    A3,
+    #[default]
+    A4,
+    A5,
+    Letter,
+}
+impl ::std::convert::TryFrom<&str> for HostOpsBlobPdfArgsSize {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsBlobPdfArgsSize {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for HostOpsBlobPdfArgsSize {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::A3 => f.write_str("A3"),
+            Self::A4 => f.write_str("A4"),
+            Self::A5 => f.write_str("A5"),
+            Self::Letter => f.write_str("Letter"),
+        }
+    }
+}
+impl ::std::str::FromStr for HostOpsBlobPdfArgsSize {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "A3" => Ok(Self::A3),
+            "A4" => Ok(Self::A4),
+            "A5" => Ok(Self::A5),
+            "Letter" => Ok(Self::Letter),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+#[doc = "`HostOpsBlobPdfArgsTitle`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsBlobPdfArgsTitle(::std::string::String);
+impl ::std::ops::Deref for HostOpsBlobPdfArgsTitle {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsBlobPdfArgsTitle> for ::std::string::String {
+    fn from(value: HostOpsBlobPdfArgsTitle) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsBlobPdfArgsTitle {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 500usize {
+            return Err("longer than 500 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsBlobPdfArgsTitle {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsBlobPdfArgsTitle {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsBlobPdfArgsTitle {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsBlobPdfArgsTitle {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsBlobPdfArgsTo`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsBlobPdfArgsTo(::std::string::String);
+impl ::std::ops::Deref for HostOpsBlobPdfArgsTo {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsBlobPdfArgsTo> for ::std::string::String {
+    fn from(value: HostOpsBlobPdfArgsTo) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsBlobPdfArgsTo {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 1024usize {
+            return Err("longer than 1024 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsBlobPdfArgsTo {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsBlobPdfArgsTo {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsBlobPdfArgsTo {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsBlobPdfArgsTo {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsBlobPdfResult`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsBlobPdfResult {
+    pub object: HostOpsBlobPdfResultObject,
+}
+#[doc = "`HostOpsBlobPdfResultObject`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsBlobPdfResultObject {
+    #[serde(deserialize_with = "::std::option::Option::deserialize")]
+    pub content_type: ::std::option::Option<::std::string::String>,
+    pub etag: ::std::string::String,
+    pub key: HostOpsBlobPdfResultObjectKey,
+    pub metadata: ::std::collections::HashMap<
+        HostOpsBlobPdfResultObjectMetadataKey,
+        HostOpsBlobPdfResultObjectMetadataValue,
+    >,
+    pub size: i64,
+    pub uploaded_at: ::chrono::DateTime<::chrono::offset::Utc>,
+}
+#[doc = "`HostOpsBlobPdfResultObjectKey`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsBlobPdfResultObjectKey(::std::string::String);
+impl ::std::ops::Deref for HostOpsBlobPdfResultObjectKey {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsBlobPdfResultObjectKey> for ::std::string::String {
+    fn from(value: HostOpsBlobPdfResultObjectKey) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsBlobPdfResultObjectKey {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 1024usize {
+            return Err("longer than 1024 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsBlobPdfResultObjectKey {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsBlobPdfResultObjectKey {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsBlobPdfResultObjectKey {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsBlobPdfResultObjectKey {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsBlobPdfResultObjectMetadataKey`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsBlobPdfResultObjectMetadataKey(::std::string::String);
+impl ::std::ops::Deref for HostOpsBlobPdfResultObjectMetadataKey {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsBlobPdfResultObjectMetadataKey> for ::std::string::String {
+    fn from(value: HostOpsBlobPdfResultObjectMetadataKey) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsBlobPdfResultObjectMetadataKey {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 128usize {
+            return Err("longer than 128 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsBlobPdfResultObjectMetadataKey {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsBlobPdfResultObjectMetadataKey {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsBlobPdfResultObjectMetadataKey {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsBlobPdfResultObjectMetadataKey {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsBlobPdfResultObjectMetadataValue`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsBlobPdfResultObjectMetadataValue(::std::string::String);
+impl ::std::ops::Deref for HostOpsBlobPdfResultObjectMetadataValue {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsBlobPdfResultObjectMetadataValue> for ::std::string::String {
+    fn from(value: HostOpsBlobPdfResultObjectMetadataValue) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsBlobPdfResultObjectMetadataValue {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 1024usize {
+            return Err("longer than 1024 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsBlobPdfResultObjectMetadataValue {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsBlobPdfResultObjectMetadataValue {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsBlobPdfResultObjectMetadataValue {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsBlobPdfResultObjectMetadataValue {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
         D: ::serde::Deserializer<'de>,
@@ -36389,6 +37613,16 @@ pub mod defaults {
     }
     pub(super) fn host_ops_admin_metrics_get_args_step() -> super::HostOpsAdminMetricsGetArgsStep {
         super::HostOpsAdminMetricsGetArgsStep::Hour
+    }
+    pub(super) fn host_ops_blob_pdf_args_margin() -> f64 {
+        15_f64
+    }
+    pub(super) fn host_ops_blob_pdf_args_size() -> super::HostOpsBlobPdfArgsSize {
+        super::HostOpsBlobPdfArgsSize::A4
+    }
+    pub(super) fn host_ops_blob_pdf_args_attachments_item_relationship()
+    -> super::HostOpsBlobPdfArgsAttachmentsItemRelationship {
+        super::HostOpsBlobPdfArgsAttachmentsItemRelationship::Supplement
     }
     pub(super) fn host_ops_blob_resize_args_fit() -> super::HostOpsBlobResizeArgsFit {
         super::HostOpsBlobResizeArgsFit::Inside

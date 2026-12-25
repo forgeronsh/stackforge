@@ -19,6 +19,7 @@
     "crates/sf-serve/src/codemode-runner.mjs",
     "crates/sf-serve/src/push-*.js",
     "packages/host-core/src/images/module.ts",
+    "packages/host-core/src/documents/module.ts",
     "packages/provider-cloudflare/src/kit-css.ts",
     "packages/provider-cloudflare/src/console-css.ts"
   ]

@@ -10,7 +10,7 @@
       "entry": ["src/components/forgeron/*.{ts,tsx}", "src/components/forgeron/**/*.{ts,tsx}"]
     },
     "packages/host-core": {
-      "entry": ["src/images/worker.ts"]
+      "entry": ["src/images/worker.ts", "src/documents/worker.ts"]
     },
     "packages/contracts": {
       "entry": ["scripts/*.ts"]

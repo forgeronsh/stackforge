@@ -8,6 +8,7 @@
     ".": "./src/index.ts",
     "./worker": "./src/worker.ts",
     "./testing": "./src/testing.ts",
+    "./documents": "./src/documents.ts",
     "./pages": "./src/pages/index.ts",
     "./views": "./src/views/index.ts",
     "./mobile": "./src/mobile.ts",

@@ -19,6 +19,9 @@ export const LAYERS: Readonly<Record<string, Layer>> = {
   // Pictures: bytes in, bytes out, for the host and for the module the cloud runs.
   "sf-image": "contract",
   "sf-image-wasm": "host-intention",
+  // PDFs, the same way.
+  "sf-pdf": "contract",
+  "sf-pdf-wasm": "host-intention",
   // The boxes of compute(): Docker, and what a job leaves in its folder.
   "sf-compute": "host-intention",
   "sf-term": "cli-intention",
