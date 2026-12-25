@@ -453,6 +453,7 @@ describe("backups of an Organization", () => {
     const sent = await org("invite", "zoe@globex.test", [], ann);
     expect(sent).toMatchObject({ email: "zoe@globex.test" });
     await org("chooseMail", ann, { app: null, message: null, mail: "never" });
+    await org("choosePush", ann, { app: null, message: null, push: "off" });
     const { key } = (await org("backup")) as { key: string };
 
     const mails = [{ app: "", message: "", mail: "never" }];
@@ -462,6 +463,8 @@ describe("backups of an Organization", () => {
         email: "ann@globex.test",
         teams: expect.arrayContaining(["admin"]),
         mails,
+        pushes: [{ app: "", message: "", push: "off" }],
+        devices: [],
       },
       apps: { "local.hello": { about: {}, mentions: { greetings: [expect.any(String)] } } },
       unable: [],
@@ -524,6 +527,7 @@ describe("backups of an Organization", () => {
     expect(await org("restoreBackup", key, { withoutBackup: true })).toMatchObject({ ok: true });
     expect(await org("person", ann)).toBeNull();
     expect(await org("mailChoices", ann)).toMatchObject({ choices: [] });
+    expect(await org("pushChoices", ann)).toMatchObject({ choices: [] });
     const { databases } = (await appHost("exportData")) as {
       databases: { main: { rows: Record<string, unknown> } };
     };

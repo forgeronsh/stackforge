@@ -53,6 +53,10 @@ export function memberCopy(storage: DurableObjectStorage, id: string): Record<st
       "SELECT app, title, body, link, created, read FROM notification WHERE person = ? ORDER BY id",
     ),
     mails: of("SELECT app, message, mail FROM message_mail WHERE person = ? ORDER BY app, message"),
+    pushes: of(
+      "SELECT app, message, push FROM message_push WHERE person = ? ORDER BY app, message",
+    ),
+    devices: of("SELECT label, created FROM device WHERE person = ? ORDER BY created"),
     settings: of(
       "SELECT app, name, value, updated FROM app_setting WHERE subject = 'person:' || ? ORDER BY app, name",
     ),
@@ -66,8 +70,9 @@ export function memberCopy(storage: DurableObjectStorage, id: string): Record<st
 
 /**
  * Erases a person from the Organization itself, in one transaction of the caller: who they are,
- * their phone, teams, sessions, passkeys, connections, secrets, settings, notifications and mail choices. What they made for the
- * others (an invitation, a machine) stays, made by a former member.
+ * their phone, teams, sessions, devices, passkeys, connections, secrets, settings, notifications,
+ * mail and push choices. What they made for the others (an invitation, a machine) stays, made by a
+ * former member.
  */
 export function forgetMember(storage: DurableObjectStorage, id: string): void {
   const [member] = rows(storage, "SELECT email FROM person WHERE id = ?", id);
@@ -75,7 +80,7 @@ export function forgetMember(storage: DurableObjectStorage, id: string): void {
     for (const table of ["invitation", "sign_in_code", "sign_in_rate", "sf_mail_blocked"])
       storage.sql.exec(`DELETE FROM ${table} WHERE email = ?`, member["email"]);
   storage.sql.exec("DELETE FROM sign_in_rate WHERE email = ?", `phone:${id}`);
-  for (const table of ["sf_vault", "sf_mcp_log", "message_mail"])
+  for (const table of ["sf_vault", "sf_mcp_log", "message_mail", "message_push"])
     storage.sql.exec(`DELETE FROM ${table} WHERE person = ?`, id);
   storage.sql.exec("DELETE FROM app_setting WHERE subject = ?", `person:${id}`);
   for (const [table, column] of [

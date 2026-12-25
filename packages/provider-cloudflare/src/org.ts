@@ -137,6 +137,14 @@ import type {
   RestorePoint,
 } from "./hosts.ts";
 import { chatSecret, type ChatLogLine } from "./chat-queue.ts";
+import {
+  postPush,
+  PUSH_SCHEMA,
+  PushQueue,
+  type Device,
+  type PushPost,
+  type PushSender,
+} from "./push-queue.ts";
 import { askProvider, sendSms, type SmsAsk, type SmsLogLine, type SmsRoute } from "./sms-queue.ts";
 import { durableSql } from "./sql.ts";
 import type {
@@ -221,6 +229,9 @@ import {
   type Subject,
   chatTool,
   maskedNumber,
+  newPushKey,
+  type PushKey,
+  type PushTarget,
   smsAccount,
   type SmsAccount,
   type ChatTool,
@@ -308,6 +319,10 @@ const SCHEMA = [
   // for what an admin imposes, `app` for every app, `message` for every message of the app.
   `CREATE TABLE IF NOT EXISTS message_mail (person TEXT NOT NULL, app TEXT NOT NULL,
     message TEXT NOT NULL, mail TEXT NOT NULL, PRIMARY KEY (person, app, message))`,
+  // Whether the devices of a person show the pushes of a message: `on` or `off`, chosen alike.
+  `CREATE TABLE IF NOT EXISTS message_push (person TEXT NOT NULL, app TEXT NOT NULL,
+    message TEXT NOT NULL, push TEXT NOT NULL, PRIMARY KEY (person, app, message))`,
+  ...PUSH_SCHEMA,
   // The Marketplace: the Forgeron apps a member asked an admin to install.
   `CREATE TABLE IF NOT EXISTS sf_app_request (app TEXT NOT NULL, person TEXT NOT NULL
     REFERENCES person(id) ON DELETE CASCADE, note TEXT NOT NULL, requested INTEGER NOT NULL,
@@ -368,6 +383,7 @@ const APP_TABLES = [
 const APP_LEFTOVERS = [
   "notification",
   "message_mail",
+  "message_push",
   "sf_app_request",
   "sf_app_pause",
   "machine_access",
@@ -379,7 +395,7 @@ const DAY_MS = 86_400_000;
 
 /** How soon a host that did not hear of its pause is told again. */
 const PAUSE_RETRY_MS = 60_000;
-/** Where the time of the next backup waits while the alarm rings for a pause. */
+/** Where the time of the next backup waits while the alarm rings for a pause or a push. */
 const BACKUP_DUE = "backup_due";
 
 /** A handshake code lives 30 seconds and is used once (C10). */
@@ -714,14 +730,20 @@ export type PhoneRefusal =
   | "not_sent"
   | "wrong_code";
 
-/** What was chosen for the mails of the messages, and the messages known here. */
-interface MailChoices {
+/** What a person or an admin chooses for the messages of the apps. */
+interface ChoiceKinds {
+  mail: MailChoice;
+  push: "on" | "off";
+}
+
+/** What was chosen for the mails or the pushes of the messages, and the messages known here. */
+interface MessageChoices<Kind extends keyof ChoiceKinds> {
   choices: {
     /** Null for every app. */
     app: string | null;
     /** Null for every message of the app. */
     message: string | null;
-    mail: MailChoice;
+    choice: ChoiceKinds[Kind];
     /** By an admin, over what the person chose. */
     imposed: boolean;
   }[];
@@ -791,9 +813,13 @@ const DIRECTORY = new Set([
   "sf_mail_sender",
   "notification",
   "message_mail",
+  // The devices are not here: like the sessions they were added in, a restore ends them.
+  "message_push",
 ]);
 /** The keys of the AI sources in the Vault: an app's id has no colon. */
 const AI_LABEL = "sf:ai";
+/** The Vault's label of the key that signs the pushes. */
+const PUSH_LABEL = "sf:push";
 /** The Vault's label of the secrets that sign the webhooks sent, by id. */
 const WEBHOOK_LABEL = "sf:webhooks";
 /** The Vault's label of the secret of the company's sign-in. */
@@ -915,10 +941,12 @@ export interface AppFacts {
 
 export class OrgHostObject extends DurableObject<OrgBindings> {
   readonly #agents: AgentSockets;
+  readonly #pushes: PushQueue;
 
   constructor(ctx: DurableObjectState, env: OrgBindings) {
     super(ctx, env);
     this.#agents = new AgentSockets(ctx);
+    this.#pushes = new PushQueue(ctx.storage.sql);
     this.#init();
   }
 
@@ -941,6 +969,8 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     }
     if (!this.#rows("PRAGMA table_info(notification)").some((column) => column[1] === "message"))
       ctx.storage.sql.exec("ALTER TABLE notification ADD COLUMN message TEXT");
+    if (!this.#rows("PRAGMA table_info(notification)").some((column) => column[1] === "pushed"))
+      ctx.storage.sql.exec("ALTER TABLE notification ADD COLUMN pushed INTEGER");
     if (!this.#rows("PRAGMA table_info(person)").some((column) => column[1] === "phone"))
       ctx.storage.sql.exec("ALTER TABLE person ADD COLUMN phone TEXT");
     for (const team of BUILT_IN_TEAMS) {
@@ -2029,20 +2059,20 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
           next === null ? null : JSON.stringify(next),
         );
       }
-      if (failed) await this.#pauseAgainSoon();
+      if (failed) await this.#ringBy(Date.now() + PAUSE_RETRY_MS);
     });
     this.#pausing = run.catch(() => undefined);
     return run;
   }
 
-  /** Rings in a minute for {@link #syncPauses}, and keeps the time of the backup it moves. */
-  async #pauseAgainSoon(): Promise<void> {
+  /** Rings at `time` or before, for a pause or a push, and keeps the time of the backup it moves. */
+  async #ringBy(time: number): Promise<void> {
     const { storage } = this.ctx;
-    const soon = Date.now() + PAUSE_RETRY_MS;
     const at = await storage.getAlarm();
-    if (at !== null && at <= soon) return;
-    await storage.put(BACKUP_DUE, at);
-    await storage.setAlarm(soon);
+    if (at !== null && at <= time) return;
+    // It may have been moved already: the alarm it finds is not the backup's then.
+    if ((await storage.get(BACKUP_DUE)) === undefined) await storage.put(BACKUP_DUE, at);
+    await storage.setAlarm(time);
   }
 
   /** The pause of an app; `null` when there is no such app. */
@@ -2748,6 +2778,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     if (id === undefined) return;
     this.ctx.storage.sql.exec("UPDATE org_session SET revoked = 1 WHERE id = ?", id);
     this.ctx.storage.sql.exec("DELETE FROM app_session WHERE org_session = ?", id);
+    this.#pushes.signedOut(String(id));
   }
 
   /** Ends every session of a person: removed, disabled, or "sign out everywhere". */
@@ -2758,6 +2789,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       person,
     );
     this.ctx.storage.sql.exec("UPDATE org_session SET revoked = 1 WHERE person = ?", person);
+    this.ctx.storage.sql.exec("DELETE FROM device WHERE person = ?", person);
   }
 
   /** The Organization session of a token, checked and touched; or why it does not hold. */
@@ -3048,8 +3080,11 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       "INSERT OR REPLACE INTO sf_org_config (k, v) VALUES ('organization', ?)",
       JSON.stringify(config),
     );
-    if (this.backupStore() !== null && (await this.ctx.storage.getAlarm()) === null)
-      await this.ctx.storage.setAlarm(nextBackupAt(placeOf(config).storage, Date.now()));
+    if (this.backupStore() === null) return;
+    const { storage } = this.ctx;
+    const next = nextBackupAt(placeOf(config).storage, Date.now());
+    if ((await storage.getAlarm()) === null) await storage.setAlarm(next);
+    else if ((await storage.get(BACKUP_DUE)) === null) await storage.put(BACKUP_DUE, next);
   }
 
   /** Whether only Official and Partner versions install here. */
@@ -3658,7 +3693,13 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         JSON.stringify(settings),
       );
       this.#flagRestored(live);
-      for (const table of ["app_session", "handshake_code", "org_session", "sf_challenge"])
+      for (const table of [
+        "app_session",
+        "handshake_code",
+        "org_session",
+        "sf_challenge",
+        "device",
+      ])
         this.ctx.storage.sql.exec(`DELETE FROM ${table}`);
     });
     for (const [app, data] of apps)
@@ -3752,8 +3793,21 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     });
   }
 
-  /** The nightly backup; on failure, another try in an hour. */
+  /** The pushes that wait, then the nightly backup. */
   override async alarm(): Promise<void> {
+    await this.#sendPushes();
+    await this.#nightly();
+    await this.#ringForPushes();
+  }
+
+  /** Rings when the next push is due. */
+  async #ringForPushes(): Promise<void> {
+    const due = this.#pushes.nextDue();
+    if (due !== null) await this.#ringBy(due);
+  }
+
+  /** The nightly backup; on failure, another try in an hour. */
+  async #nightly(): Promise<void> {
     const { storage } = this.ctx;
     const due = await storage.get<number | null>(BACKUP_DUE);
     if (due !== undefined) await storage.delete(BACKUP_DUE);
@@ -3775,6 +3829,8 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       console.error("backup failed", error instanceof Error ? error.message : error);
       next = Date.now() + 3_600_000;
     }
+    // A push that came meanwhile rings after this, with this time kept.
+    await storage.delete(BACKUP_DUE);
     await storage.setAlarm(next);
     await this.#syncPauses();
   }
@@ -4661,7 +4717,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     const from = this.apps().some((a) => a.app === "forgeron.admin") ? "forgeron.admin" : app;
     for (const person of this.people())
       if (!person.disabled && person.teams.includes(ADMIN_TEAM))
-        this.notify(from, {
+        void this.notify(from, {
           person: person.id,
           title: `The app ${row.slug} is close to its limit`,
           body: `${quotaText(name, used)} so far, and it may use ${quotaText(name, limit)}.`,
@@ -5007,10 +5063,10 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
   }
 
   /** Leaves a notification of `app` in a person's inbox, and forgets the oldest past the bound. */
-  notify(app: string, n: OutgoingNotification): string {
+  async notify(app: string, n: OutgoingNotification): Promise<string> {
     const id = this.#rows(
-      `INSERT INTO notification (person, app, tag, title, body, link, created, message)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+      `INSERT INTO notification (person, app, tag, title, body, link, created, message, pushed)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
       n.person,
       app,
       n.tag,
@@ -5019,13 +5075,117 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       n.link,
       nowSeconds(),
       n.message ?? null,
+      n.push === undefined ? null : 1,
     )[0]?.[0];
     this.#rows(
       `DELETE FROM notification WHERE person = ?1 AND id <= (SELECT id FROM notification
        WHERE person = ?1 ORDER BY id DESC LIMIT 1 OFFSET ${INBOX_KEPT})`,
       n.person,
     );
+    if (n.push !== undefined) {
+      this.#pushes.queue(n.person, Number(id), n.push);
+      await this.#ringForPushes();
+    }
     return String(id);
+  }
+
+  /** The way to the push services of the browsers. */
+  protected pushPost(): PushPost {
+    return postPush;
+  }
+
+  async #pushKey(): Promise<PushKey> {
+    const read = () => this.secretValue(PUSH_LABEL, "key", null);
+    let kept = await read();
+    if (kept === undefined)
+      // Two pages may ask at once: a browser is bound to the key it was given.
+      await this.ctx.blockConcurrencyWhile(async () => {
+        kept = await read();
+        if (kept !== undefined) return;
+        kept = JSON.stringify(await newPushKey());
+        await this.setSecret(PUSH_LABEL, "", "key", kept, "");
+      });
+    return JSON.parse(kept!) as PushKey;
+  }
+
+  /** The key a browser subscribes with (`applicationServerKey`), made the first time. */
+  async pushPublicKey(): Promise<string> {
+    return (await this.#pushKey()).public;
+  }
+
+  /** Sends the pushes that are due; nothing here stops the backup. */
+  async #sendPushes(): Promise<void> {
+    const due = this.#pushes.nextDue();
+    if (due === null || due > Date.now()) return;
+    try {
+      await this.#pushes.sendDue(await this.#pushSender());
+    } catch (error) {
+      console.error(JSON.stringify({ push: "stopped", error: String(error) }));
+      this.#pushes.postpone();
+    }
+  }
+
+  async #pushSender(): Promise<PushSender> {
+    const domains = domainsOf(this.env);
+    if (domains === null) throw new Error("The Organizations have no domain here.");
+    const names = new Map<string, Map<string, string>>();
+    return {
+      post: this.pushPost(),
+      key: await this.#pushKey(),
+      origin: orgOrigin(this.#place().address, domains.domain),
+      appName: (person, app) => {
+        let opens = names.get(person);
+        if (opens === undefined) {
+          const active = this.person(person)?.disabled === false;
+          const apps = active ? this.launcherOf(person).apps : [];
+          opens = new Map(apps.map((a) => [a.app, a.name]));
+          names.set(person, opens);
+        }
+        return opens.get(app) ?? null;
+      },
+      off: (person, app, message) => this.#chosen("push", person, app, message) === "off",
+    };
+  }
+
+  /** Adds the browser of this session, for its person; null when nobody is signed in. */
+  addDevice(orgToken: string, label: string, target: PushTarget): string | null {
+    const org = this.#orgSession("token_sha256", sha256(orgToken));
+    return typeof org === "string" ? null : this.#pushes.add(org.person, org.id, label, target);
+  }
+
+  /** A browser that was added signs in anew: it is this session's, or nobody's. */
+  deviceSignedIn(id: string, orgToken: string): void {
+    const org = this.#orgSession("token_sha256", sha256(orgToken));
+    if (typeof org !== "string") this.#pushes.signedIn(id, org.person, org.id);
+  }
+
+  devicesOf(person: string): Device[] {
+    return this.#pushes.list(person);
+  }
+
+  /** Removes a device of the person, or hides what the pushes say on it; false when not theirs. */
+  changeDevice(person: string, id: string, change: "delete" | "hide" | "show"): boolean {
+    return change === "delete"
+      ? this.#pushes.remove(person, id)
+      : this.#pushes.hide(person, id, change === "hide");
+  }
+
+  /**
+   * What a push opens: the app and the link of its notification, which is read then. Null when it
+   * is gone, or not for the person of this session.
+   */
+  openPush(orgToken: string, id: number): { app: InstalledApp; link: string | null } | null {
+    const org = this.#orgSession("token_sha256", sha256(orgToken));
+    if (typeof org === "string") return null;
+    const row = this.#rows(
+      "SELECT app, link FROM notification WHERE id = ? AND person = ?",
+      id,
+      org.person,
+    )[0];
+    const app = this.launcherOf(org.person).apps.find((a) => a.app === row?.[0]);
+    if (row === undefined || app === undefined) return null;
+    this.markRead(org.person, id);
+    return { app, link: row[1] as string | null };
   }
 
   /** What was chosen for the mail of a message, and whether the person saw its notification. */
@@ -5034,14 +5194,6 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     person: string,
     { id, tag }: { id: string; tag: string | null },
   ): MessageNotice {
-    // What an admin imposes comes first, then the closest choice of the person.
-    const chosen = this.#rows(
-      `SELECT mail FROM message_mail WHERE person IN ('', ?1) AND app IN ('', ?2)
-       AND message IN ('', ?3) ORDER BY person <> '', message = '', app = '' LIMIT 1`,
-      person,
-      app,
-      tag ?? "",
-    )[0]?.[0];
     const read = this.#rows(
       `SELECT 1 FROM notification WHERE person = ? AND app = ? AND message = ?
        AND read IS NOT NULL`,
@@ -5049,37 +5201,68 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       app,
       id,
     );
-    return { mail: (chosen as MailChoice | undefined) ?? "wait", read: read.length > 0 };
+    return { mail: this.#chosen("mail", person, app, tag) ?? "wait", read: read.length > 0 };
+  }
+
+  /** What an admin imposes comes first, then the closest choice of the person. */
+  #chosen<Kind extends keyof ChoiceKinds>(
+    kind: Kind,
+    person: string,
+    app: string,
+    message: string | null,
+  ): ChoiceKinds[Kind] | undefined {
+    return this.#rows(
+      `SELECT ${kind} FROM message_${kind} WHERE person IN ('', ?1) AND app IN ('', ?2)
+       AND message IN ('', ?3) ORDER BY person <> '', message = '', app = '' LIMIT 1`,
+      person,
+      app,
+      message ?? "",
+    )[0]?.[0] as ChoiceKinds[Kind] | undefined;
   }
 
   /**
-   * What was chosen for the mails of the messages: by the admins alone (`null`), or by them and
-   * by this person, with the messages this person had lately.
+   * What was chosen for the mails or the pushes of the messages: by the admins alone (`null`), or
+   * by them and by this person, with the messages this person had lately.
    */
-  mailChoices(person: string | null): MailChoices {
+  #choices<Kind extends keyof ChoiceKinds>(
+    kind: Kind,
+    person: string | null,
+  ): MessageChoices<Kind> {
     const slugs = new Map(this.apps().map((a) => [a.app, a.slug]));
     const opens =
       person === null ? null : new Set(this.launcherOf(person).apps.map(({ app }) => app));
     const shown = (app: string) => app === "" || (slugs.has(app) && opens?.has(app) !== false);
     const choices = this.#rows(
-      "SELECT person, app, message, mail FROM message_mail WHERE person IN ('', ?) ORDER BY 1, 2, 3",
+      `SELECT person, app, message, ${kind} FROM message_${kind} WHERE person IN ('', ?)
+       ORDER BY 1, 2, 3`,
       person ?? "",
     )
       .filter(([, app]) => shown(String(app)))
-      .map(([who, app, message, mail]) => ({
+      .map(([who, app, message, choice]) => ({
         app: slugs.get(String(app)) ?? null,
         message: message === "" ? null : String(message),
-        mail: mail as MailChoice,
+        choice: choice as ChoiceKinds[Kind],
         imposed: who === "",
       }));
     const messages = this.#rows(
-      `SELECT DISTINCT app, tag FROM notification WHERE tag IS NOT NULL AND message IS NOT NULL
+      `SELECT DISTINCT app, tag FROM notification
+       WHERE tag IS NOT NULL AND ${kind === "mail" ? "message" : "pushed"} IS NOT NULL
        AND (?1 IS NULL OR person = ?1) ORDER BY 1, 2`,
       person,
     )
       .filter(([app]) => shown(String(app)))
       .map(([app, message]) => ({ app: slugs.get(String(app))!, message: String(message) }));
     return { choices, messages };
+  }
+
+  mailChoices(person: string | null) {
+    const { choices, messages } = this.#choices("mail", person);
+    return { choices: choices.map(({ choice: mail, ...rest }) => ({ ...rest, mail })), messages };
+  }
+
+  pushChoices(person: string | null) {
+    const { choices, messages } = this.#choices("push", person);
+    return { choices: choices.map(({ choice: push, ...rest }) => ({ ...rest, push })), messages };
   }
 
   /**
@@ -5089,19 +5272,39 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
    */
   chooseMail(
     person: string | null,
-    { app, message, mail }: { app: string | null; message: string | null; mail: MailChoice | null },
+    { mail, ...of }: { app: string | null; message: string | null; mail: MailChoice | null },
+  ): boolean {
+    return this.#choose("mail", person, of, mail);
+  }
+
+  /** The same, for whether the devices show the pushes of a message. */
+  choosePush(
+    person: string | null,
+    { push, ...of }: { app: string | null; message: string | null; push: "on" | "off" | null },
+  ): boolean {
+    return this.#choose("push", person, of, push);
+  }
+
+  #choose<Kind extends keyof ChoiceKinds>(
+    kind: Kind,
+    person: string | null,
+    { app, message }: { app: string | null; message: string | null },
+    choice: ChoiceKinds[Kind] | null,
   ): boolean {
     const apps = person === null ? this.apps() : this.launcherOf(person).apps;
     const id = app === null ? "" : apps.find((a) => a.app === app || a.slug === app)?.app;
     if (id === undefined || (app === null && message !== null)) return false;
     const key = [person ?? "", id, message ?? ""];
-    if (mail === null)
-      this.#rows("DELETE FROM message_mail WHERE person = ? AND app = ? AND message = ?", ...key);
+    if (choice === null)
+      this.#rows(
+        `DELETE FROM message_${kind} WHERE person = ? AND app = ? AND message = ?`,
+        ...key,
+      );
     else
       this.#rows(
-        "INSERT OR REPLACE INTO message_mail (person, app, message, mail) VALUES (?, ?, ?, ?)",
+        `INSERT OR REPLACE INTO message_${kind} (person, app, message, ${kind}) VALUES (?, ?, ?, ?)`,
         ...key,
-        mail,
+        choice,
       );
     return true;
   }

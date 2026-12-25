@@ -7,7 +7,17 @@
  * A passkey belongs to this address alone (its relying party id is the sign-in host), so an
  * app's page, which runs code the Organization did not write, can never use one.
  */
-import { COMPANY_PATH, CONNECTED_PATH } from "@stackforge/host-core";
+import {
+  COMPANY_PATH,
+  CONNECTED_PATH,
+  deviceLabel,
+  isPushTarget,
+  PUSH_DEVICES_PATH,
+  PUSH_MANIFEST_PATH,
+  PUSH_PATH,
+  PUSH_WORKER,
+  PUSH_WORKER_PATH,
+} from "@stackforge/host-core";
 
 import { FORGERON_ICON, ORG_ICON_PATH } from "./icon.ts";
 import {
@@ -38,6 +48,8 @@ import {
   type Opened,
   type OrgHostObject,
 } from "./org.ts";
+import { addressOfApp } from "./hub.ts";
+import { PUSH_OPEN, pushGonePage, pushManifest, pushPage } from "./push-page.tsx";
 import {
   approvalGonePage,
   approvalPage,
@@ -150,6 +162,10 @@ const COMPANY_REFUSED: Record<CompanyRefusal | "expired" | "denied", string> = {
 
 const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,255}$/;
 
+/** The browser that was added for the pushes, to follow who signs in on it. */
+const DEVICE_COOKIE = "__Host-sf_device";
+const DEVICE_SECONDS = 400 * 86_400;
+
 const orgCookie = (token: string, expires: number) =>
   `${ORG_COOKIE}=${token}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${Math.max(
     0,
@@ -201,6 +217,13 @@ export async function signIn(
   const token = cookie(request, ORG_COOKIE);
   const path = url.pathname;
 
+  /** The session just opened, and the browser with it, when it shows somebody's pushes. */
+  const sessionCookie = async (opened: Opened) => {
+    const device = cookie(request, DEVICE_COOKIE);
+    if (device !== undefined) await host.deviceSignedIn(device, opened.token);
+    return orgCookie(opened.token, opened.expires);
+  };
+
   // Sign in with Forgeron is offered where the platform has accounts and the admin left it on.
   const ways = async () => {
     const { forgeron, company } = await host.signInMethods();
@@ -208,10 +231,10 @@ export async function signIn(
   };
 
   /** The person comes back signed in: on to where they were going. */
-  const signedIn = (from: keyof typeof FLOW_COOKIE, opened: Opened, go: Continue) => {
+  const signedIn = async (from: keyof typeof FLOW_COOKIE, opened: Opened, go: Continue) => {
     const headers = new Headers(NO_STORE);
     headers.append("set-cookie", flowCookie(from, null));
-    headers.append("set-cookie", orgCookie(opened.token, opened.expires));
+    headers.append("set-cookie", await sessionCookie(opened));
     headers.set("location", continueUrl(go));
     return new Response(null, { status: 302, headers });
   };
@@ -328,6 +351,47 @@ export async function signIn(
       if (signed.passkeys === 0) return page(offerPasskeyPage(signed.name, here, nonce), nonce);
       return page(approvalPage(approval, nonce), nonce);
     }
+    if (path === PUSH_WORKER_PATH)
+      return new Response(PUSH_WORKER, {
+        headers: {
+          "cache-control": "no-cache",
+          "content-type": "text/javascript; charset=utf-8",
+          "x-content-type-options": "nosniff",
+        },
+      });
+    if (path === PUSH_MANIFEST_PATH)
+      return Response.json(pushManifest(org), {
+        headers: { "content-type": "application/manifest+json", "cache-control": "no-cache" },
+      });
+    const opens = PUSH_OPEN.exec(path)?.[1];
+    if (path === PUSH_PATH || opens !== undefined) {
+      const here: Continue = { app: null, return: `${path}${url.search}` };
+      if (token === undefined || (await host.whoIs(token, party.rpId)) === null)
+        return page(signInPage(org, here, nonce, undefined, await ways()), nonce);
+      if (opens !== undefined) {
+        const found = await host.openPush(token, Number(opens));
+        if (found === null) return page(pushGonePage(nonce), nonce);
+        const { app, link } = found;
+        // An app gives a path of its own; only the host names another address.
+        const at = link?.startsWith("https://")
+          ? link
+          : `${addressOfApp(app, org, door.domain)}${(link ?? "/").slice(1)}`;
+        return redirect(at, NO_STORE);
+      }
+      const from = continueOf(url.searchParams.get("app"), url.searchParams.get("return"));
+      const app = from.app === null ? null : await host.appAt(from.app);
+      const back = app && {
+        url: `${addressOfApp(app, org, door.domain)}${(from.return.split("#")[0] ?? "/").slice(1)}`,
+        name: app.slug,
+      };
+      const answer = await page(pushPage(org, await host.pushPublicKey(), back, nonce), nonce);
+      const policy = answer.headers.get("content-security-policy") ?? "";
+      answer.headers.set(
+        "content-security-policy",
+        `${policy}; worker-src 'self'; manifest-src 'self'`,
+      );
+      return answer;
+    }
     if (path !== "/") return json(404, "NOT_FOUND", "Nothing here.");
     const go = continueOf(url.searchParams.get("app"), url.searchParams.get("return"));
     const who = token === undefined ? null : await host.whoIs(token, party.rpId);
@@ -391,7 +455,7 @@ export async function signIn(
       const opened = await host.signInWithCode(email, text(form.get("code")));
       if (!opened.ok)
         return page(codePage(email, go, nonce, "This code is wrong or too old."), nonce);
-      const set = { "set-cookie": orgCookie(opened.token, opened.expires) };
+      const set = { "set-cookie": await sessionCookie(opened) };
       const who = await host.whoIs(opened.token, party.rpId);
       // Signed in by mail without a passkey: one is offered before going on.
       if (who !== null && who.passkeys === 0)
@@ -418,7 +482,7 @@ export async function signIn(
         );
       const opened = await host.acceptInvitation(invited, found.email, name);
       if (!opened.ok) return page(inviteGonePage(nonce), nonce);
-      const set = { "set-cookie": orgCookie(opened.token, opened.expires) };
+      const set = { "set-cookie": await sessionCookie(opened) };
       return page(offerPasskeyPage(name, { app: null, return: "/" }, nonce), nonce, set);
     }
     case "/passkey/sign-in/options":
@@ -433,7 +497,7 @@ export async function signIn(
       if (!opened.ok) return Response.json(opened, { status: 401, headers: NO_STORE });
       return Response.json(
         { ok: true, next: continueUrl(go) },
-        { headers: { ...NO_STORE, "set-cookie": orgCookie(opened.token, opened.expires) } },
+        { headers: { ...NO_STORE, "set-cookie": await sessionCookie(opened) } },
       );
     }
     case "/passkey/register/options": {
@@ -465,6 +529,24 @@ export async function signIn(
       const { credential } = await readJson(request);
       const signed = await host.signApproval(token, credential as AssertionResponse, party);
       return Response.json(signed, { status: signed.ok ? 200 : 403, headers: NO_STORE });
+    }
+    case PUSH_DEVICES_PATH: {
+      const { endpoint, p256dh, auth } = await readJson(request);
+      const target = { endpoint: text(endpoint), p256dh: text(p256dh), auth: text(auth) };
+      if (!(await isPushTarget(target)))
+        return json(400, "BAD_REQUEST", "This browser gave no address to send to.", NO_STORE);
+      const label = deviceLabel(request.headers.get("user-agent") ?? "");
+      const id = token === undefined ? null : await host.addDevice(token, label, target);
+      if (id === null) return json(401, "UNAUTHENTICATED", "Sign in first.", NO_STORE);
+      return Response.json(
+        { ok: true, id },
+        {
+          headers: {
+            ...NO_STORE,
+            "set-cookie": `${DEVICE_COOKIE}=${id}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${DEVICE_SECONDS}`,
+          },
+        },
+      );
     }
     case "/sign-out":
       if (token !== undefined) await host.endSession({ token });

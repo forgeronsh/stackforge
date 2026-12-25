@@ -12,6 +12,12 @@
 //! - `GET /_sf/notifications/mail`: when the mails that go with the notifications leave, as the
 //!   person and the admins chose. `POST /_sf/notifications/mail/<wait|now|never|default>
 //!   [?app=<app>[&message=<message>]]` chooses it for them, for an app or one of its messages.
+//! - `GET /_sf/notifications/devices`: the browsers that show their pushes, added on the sign-in
+//!   site (`GET /_sf/notifications/add-device?return=<path>` leads there and back).
+//!   `POST /_sf/notifications/devices/<id>/<delete|hide|show>` removes one, or hides what the
+//!   pushes say on it. `GET /_sf/notifications/push` and `POST
+//!   /_sf/notifications/push/<on|off|default>[?app=…[&message=…]]` are for the pushes what `mail`
+//!   is for the mails.
 //! - `GET /_sf/notifications[?before=<id>]`: the person's inbox across the apps they may open,
 //!   newest first, 50 a page, with the number of unread ones (`notification.send`).
 //!   `POST /_sf/notifications/<id>/read` and `POST /_sf/notifications/read-all` mark them read,
@@ -39,7 +45,7 @@ use axum::response::IntoResponse;
 use serde_json::{Value, json};
 use sf_core::host::{ErrorKind, HostError};
 use sf_host::MailChoice;
-use sf_members::SessionInfo;
+use sf_members::{SessionInfo, Told};
 
 use crate::accounts::Accounts;
 use crate::sign_in::{MEMBERS_FILE, Org, SIGN_OUT_PATH};
@@ -51,6 +57,9 @@ pub const ACCOUNT_PATH: &str = "/_sf/account";
 const NOTIFICATIONS_PATH: &str = "/_sf/notifications";
 const NOTIFICATIONS_PREFIX: &str = "/_sf/notifications/";
 const MAIL_PATH: &str = "/_sf/notifications/mail";
+const PUSH_CHOICE_PATH: &str = "/_sf/notifications/push";
+const DEVICES_PATH: &str = "/_sf/notifications/devices";
+const ADD_DEVICE_PATH: &str = "/_sf/notifications/add-device";
 const ICONS_PREFIX: &str = "/_sf/icons/";
 /// The largest icon the front serves.
 const ICON_BYTES: u64 = 256 * 1024;
@@ -324,12 +333,17 @@ impl sf_host::Inbox for AppInbox {
             link: n.link.as_deref(),
             tag: n.tag.as_deref(),
             message: n.message.as_deref(),
+            pushed: n.push.is_some(),
         };
-        self.org
+        let id = self
+            .org
             .members()
             .notify(&notice, crate::sign_in::now())
-            .map(|id| id.to_string())
-            .map_err(|e| inbox_failed(&e))
+            .map_err(|e| inbox_failed(&e))?;
+        if let Some(push) = &n.push {
+            crate::push::queue(&self.org, &n.person, id, push).map_err(|e| inbox_failed(&e))?;
+        }
+        Ok(id.to_string())
     }
 
     fn notice(
@@ -359,8 +373,13 @@ fn inbox_failed(error: &sf_members::MemberError) -> HostError {
     )
 }
 
-/// When the mails of the messages leave, as a person or an admin writes it.
-const MAIL_CHOICES: [&str; 3] = ["wait", "now", "never"];
+/// What a person or an admin may choose: the path of it, and its words.
+const fn choices_of(what: Told) -> (&'static str, &'static [&'static str]) {
+    match what {
+        Told::Mail => ("mail", &["wait", "now", "never"]),
+        Told::Push => ("push", &["on", "off"]),
+    }
+}
 
 /// Whether an app can name a message so (the tag of its notifications).
 #[must_use]
@@ -372,28 +391,29 @@ pub fn is_message(name: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "_.-".contains(c))
 }
 
-/// What was chosen for the mails of the messages, by the admins and by `person`, and the messages
-/// known here; `shown` says which apps to name.
-fn mail_choices(
+/// What was chosen for the mails or the pushes of the messages, by the admins and by `person`, and
+/// the messages known here; `shown` says which apps to name.
+fn message_choices(
     members: &sf_members::Members,
+    what: Told,
     person: Option<&str>,
     shown: impl Fn(&str) -> bool,
 ) -> Result<Value, sf_members::MemberError> {
     let choices: Vec<Value> = members
-        .mail_rules(person)?
+        .message_rules(what, person)?
         .into_iter()
         .filter(|rule| rule.app.as_deref().is_none_or(&shown))
         .map(|rule| {
             json!({
                 "app": rule.app,
                 "message": rule.message,
-                "mail": rule.mail,
+                (choices_of(what).0): rule.choice,
                 "imposed": rule.imposed,
             })
         })
         .collect();
     let messages: Vec<Value> = members
-        .messages_told(person)?
+        .messages_told(what, person)?
         .into_iter()
         .filter(|(app, _)| shown(app))
         .map(|(app, message)| json!({ "app": app, "message": message }))
@@ -426,14 +446,20 @@ pub fn imposed_mail(
         sf_core::access::SessionPolicy::default(),
     )?;
     if let Some(Imposed { app, message, mail }) = change {
-        members.choose_mail(None, app, message, mail)?;
+        members.choose(Told::Mail, None, (app, message), mail)?;
     }
-    mail_choices(&members, None, |_| true)
+    message_choices(&members, Told::Mail, None, |_| true)
 }
 
-/// `POST /_sf/notifications/mail/<choice>[?app=<app>[&message=<message>]]`: the person chooses
-/// when the mails of their messages leave.
-fn choose_mail(org: &Org, person: &str, choice: &str, query: Option<&str>) -> Response<Body> {
+/// `POST /_sf/notifications/<mail|push>/<choice>[?app=<app>[&message=<message>]]`: the person
+/// chooses when the mails of their messages leave, or whether their devices show them.
+fn choose(
+    org: &Org,
+    person: &str,
+    what: Told,
+    choice: &str,
+    query: Option<&str>,
+) -> Response<Body> {
     let given = |name: &str| {
         query
             .unwrap_or_default()
@@ -441,14 +467,18 @@ fn choose_mail(org: &Org, person: &str, choice: &str, query: Option<&str>) -> Re
             .find_map(|p| p.strip_prefix(name)?.strip_prefix('='))
     };
     let (app, message) = (given("app"), given("message"));
-    let mail = MAIL_CHOICES.into_iter().find(|known| *known == choice);
-    let known = (mail.is_some() || choice == "default")
+    let chosen = choices_of(what).1.iter().find(|known| **known == choice);
+    let known = (chosen.is_some() || choice == "default")
         && app.map_or(message.is_none(), |app| org.opens(person, app))
         && message.is_none_or(is_message);
     if !known {
         return not_found();
     }
-    match org.members().choose_mail(Some(person), app, message, mail) {
+    let chosen = chosen.copied();
+    match org
+        .members()
+        .choose(what, Some(person), (app, message), chosen)
+    {
         Ok(()) => reply(StatusCode::OK, &json!({ "ok": true })),
         Err(_) => failed(),
     }
@@ -664,7 +694,14 @@ pub(crate) fn answer(
             .inbox_json(&info.person, before)
             .map_or_else(|_| failed(), |inbox| reply(StatusCode::OK, &inbox));
     }
-    if path == MAIL_PATH && (method == Method::GET || method == Method::HEAD) {
+    let listed = match path {
+        MAIL_PATH => Some(Told::Mail),
+        PUSH_CHOICE_PATH => Some(Told::Push),
+        _ => None,
+    };
+    if let Some(what) = listed
+        && (method == Method::GET || method == Method::HEAD)
+    {
         let opens = |label: &str| org.opens(&info.person, label);
         // Asked before the members are locked: the choices ask it for each app.
         let open: Vec<String> = org
@@ -672,26 +709,59 @@ pub(crate) fn answer(
             .into_keys()
             .filter(|label| opens(label))
             .collect();
-        return mail_choices(&org.members(), Some(&info.person), |label| {
+        return message_choices(&org.members(), what, Some(&info.person), |label| {
             open.iter().any(|known| known == label)
         })
         .map_or_else(|_| failed(), |found| reply(StatusCode::OK, &found));
+    }
+    if path == DEVICES_PATH && (method == Method::GET || method == Method::HEAD) {
+        return org.members().devices_of(&info.person).map_or_else(
+            |_| failed(),
+            |devices| {
+                let devices: Vec<Value> = devices
+                    .into_iter()
+                    .map(|d| json!({ "id": d.id, "label": d.label, "hidden": d.hidden, "created": d.created }))
+                    .collect();
+                reply(StatusCode::OK, &json!({ "devices": devices }))
+            },
+        );
+    }
+    if path == ADD_DEVICE_PATH && method == Method::GET {
+        let query = crate::sign_in::parse_form(request.uri().query().unwrap_or_default());
+        let back = crate::sign_in::safe_return(query.get("return").map(String::as_str));
+        return crate::sign_in::redirect(&crate::push_page::add_address(org, app, &back), None);
     }
     if let Some(rest) = path.strip_prefix(NOTIFICATIONS_PREFIX) {
         let one = rest
             .strip_suffix("/read")
             .and_then(|id| id.parse::<i64>().ok());
-        let choice = rest.strip_prefix("mail/");
-        if method != Method::POST || (one.is_none() && choice.is_none() && rest != "read-all") {
+        let choice = [Told::Mail, Told::Push].into_iter().find_map(|what| {
+            let choice = rest.strip_prefix(choices_of(what).0)?.strip_prefix('/')?;
+            Some((what, choice))
+        });
+        let device = rest
+            .strip_prefix("devices/")
+            .and_then(|rest| rest.split_once('/'));
+        let known = one.is_some() || choice.is_some() || device.is_some() || rest == "read-all";
+        if method != Method::POST || !known {
             return not_found();
         }
         if !request.headers().contains_key(REQUEST_HEADER) {
             return not_from_a_page();
         }
-        if let Some(choice) = choice {
-            return choose_mail(org, &info.person, choice, request.uri().query());
+        if let Some((what, choice)) = choice {
+            return choose(org, &info.person, what, choice, request.uri().query());
         }
-        return match org.members().mark_read(&info.person, one, now) {
+        let members = org.members();
+        let changed = match device {
+            Some((id, "delete")) => members.remove_device(&info.person, id),
+            Some((id, word @ ("hide" | "show"))) => {
+                members.hide_device(&info.person, id, word == "hide")
+            }
+            Some(_) => Ok(false),
+            None => members.mark_read(&info.person, one, now),
+        };
+        return match changed {
             Ok(true) => reply(StatusCode::OK, &json!({ "ok": true })),
             Ok(false) => not_found(),
             Err(_) => failed(),

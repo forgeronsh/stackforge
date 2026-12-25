@@ -955,6 +955,11 @@ impl Server {
         }
         beside.push(tokio::spawn(Arc::clone(&chat).run()));
         beside.push(tokio::spawn(Arc::clone(&sms).run()));
+        if let Some(org) = &org {
+            let push_sink = Arc::clone(&sink);
+            let warn = move |text| push_sink(ServeEvent::Server(ServerEvent::Warning(text)));
+            beside.push(tokio::spawn(crate::push::run(Arc::clone(org), warn)));
+        }
         if let Some((listener, receive)) = mail_listener {
             let (names, hosts) = (known.mcp.clone(), known.mcp.clone());
             let mail_sink = Arc::clone(&sink);
