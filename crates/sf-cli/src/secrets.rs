@@ -3,7 +3,7 @@
 //! their account. A value is read from stdin, never from the command line (it would stay in the
 //! shell's history), and never printed back.
 
-use std::io::Read as _;
+use std::io::{IsTerminal as _, Read as _};
 use std::path::{Path, PathBuf};
 
 use serde_json::json;
@@ -17,7 +17,7 @@ use crate::codes;
 use crate::failure::Failure;
 
 /// Who the Vault's changes log names for a change made here.
-const BY: &str = "cli";
+pub(crate) const BY: &str = "cli";
 
 fn state(dir: Option<&Path>) -> PathBuf {
     dir.map_or_else(|| PathBuf::from(".stackforge/serve"), Path::to_path_buf)
@@ -28,7 +28,7 @@ fn open(dir: Option<&Path>) -> Result<Vault, Failure> {
     Vault::open(&dir).map_err(|e| vault_failure(&dir, &e))
 }
 
-fn vault_failure(dir: &Path, error: &VaultError) -> Failure {
+pub(crate) fn vault_failure(dir: &Path, error: &VaultError) -> Failure {
     Failure::new(
         Finding::error(codes::IO, format!("The Vault of {} failed: {error}", dir.display()))
             .help("the folder `stackforge serve --state` uses; its key is vault.key or STACKFORGE_VAULT_KEY"),
@@ -50,6 +50,28 @@ fn check_name(name: &str) -> Result<(), Failure> {
     }
 }
 
+/// A secret given on stdin, without the end of its line; `example` shows how to give one.
+pub(crate) fn value_on_stdin(example: &str) -> Result<String, Failure> {
+    let mut value = String::new();
+    // Typed at a terminal it would show, and wait for an end of file nobody thinks of.
+    if !std::io::stdin().is_terminal() {
+        std::io::stdin().read_to_string(&mut value).map_err(|e| {
+            Failure::new(Finding::error(
+                codes::IO,
+                format!("Cannot read the value on stdin: {e}"),
+            ))
+        })?;
+    }
+    let value = value.strip_suffix('\n').unwrap_or(&value);
+    let value = value.strip_suffix('\r').unwrap_or(value);
+    if value.is_empty() || value.len() > sf_core::host::limits::SECRET_BYTES {
+        return Err(Failure::new(
+            Finding::error(codes::USAGE, "Give the value on stdin, 16 KB at most.").help(example),
+        ));
+    }
+    Ok(value.to_owned())
+}
+
 pub fn set(term: &Term, args: &SecretsSetArgs) -> Result<Exit, Failure> {
     check_name(&args.name)?;
     term.header(
@@ -57,30 +79,15 @@ pub fn set(term: &Term, args: &SecretsSetArgs) -> Result<Exit, Failure> {
         &format!("{} {}", args.app, args.name),
         json!({ "app": args.app, "name": args.name, "person": args.person }),
     );
-    let mut value = String::new();
-    std::io::stdin().read_to_string(&mut value).map_err(|e| {
-        Failure::new(Finding::error(
-            codes::IO,
-            format!("Cannot read the value on stdin: {e}"),
-        ))
-    })?;
-    let value = value.strip_suffix('\n').unwrap_or(&value);
-    let value = value.strip_suffix('\r').unwrap_or(value);
-    if value.is_empty() || value.len() > sf_core::host::limits::SECRET_BYTES {
-        return Err(Failure::new(
-            Finding::error(codes::USAGE, "Give the value on stdin, 16 KB at most.")
-                .help("printf %s \"$KEY\" | stackforge secrets set notes NOTES_KEY"),
-        ));
-    }
+    let value = value_on_stdin("printf %s \"$KEY\" | stackforge secrets set notes NOTES_KEY")?;
     let vault = open(args.state.as_deref())?;
     let step = term.step("Seal", &format!("{} in the Vault", args.name));
     let at = vault
-        .set(&args.app, args.person.as_deref(), &args.name, value, BY)
+        .set(&args.app, args.person.as_deref(), &args.name, &value, BY)
         .map_err(|e| vault_failure(&state(args.state.as_deref()), &e))?;
     term.ok(step, "set; the app reads it at its next call");
     Ok(term.end(Exit::Done, json!({ "updated_at": at })))
 }
-
 pub fn rm(term: &Term, args: &SecretsRmArgs) -> Result<Exit, Failure> {
     check_name(&args.name)?;
     term.header(

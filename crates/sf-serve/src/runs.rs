@@ -57,11 +57,14 @@ impl HostRuns {
 }
 
 impl Runs for HostRuns {
-    fn admit(&self, person: Option<&str>) -> Result<(), Limited> {
+    fn admit(&self, actor: &Actor) -> Result<(), Limited> {
         let Some(host) = (self.host)() else {
             return Ok(());
         };
-        match tokio::task::block_in_place(|| host.take_request(person)) {
+        match tokio::task::block_in_place(|| match actor {
+            Actor::Anyone(visitor) | Actor::Guest(visitor) => host.take_visit(visitor),
+            _ => host.take_request(actor.member()),
+        }) {
             Err(error) if error.kind == ErrorKind::RateLimited => Err(Limited {
                 retry_after: error.retry_after.unwrap_or(1),
                 message: error.message,
@@ -71,12 +74,23 @@ impl Runs for HostRuns {
         }
     }
 
+    fn open(&self) -> Vec<String> {
+        let Some(host) = (self.host)() else {
+            return Vec::new();
+        };
+        tokio::task::block_in_place(|| host.open_to_anyone())
+    }
+
+    fn embeds(&self) -> Vec<String> {
+        let Some(host) = (self.host)() else {
+            return Vec::new();
+        };
+        tokio::task::block_in_place(|| host.embeds())
+    }
+
     fn begin(&self, handed: &Handed<'_>) -> Option<OnEnding> {
         let host = (self.host)()?;
-        let person = match handed.actor {
-            Actor::User(id) => Some(id.clone()),
-            _ => None,
-        };
+        let person = handed.actor.member().map(str::to_owned);
         let mut start = RunStart::request(handed.id, handed.path, person);
         if handed.by_bridge {
             start.kind = "bridge";

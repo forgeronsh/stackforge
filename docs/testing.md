@@ -42,6 +42,17 @@ expect(t.outbox.email).toHaveLength(1);
 - `t.runJob(trigger)`, `t.runSchedule(trigger, input)` and `t.runWebhook(trigger, { event, data })`
   run now a trigger of `on.cron`, `on.timer` or `on.webhook`. Its failure fails the test.
 
+## The address of the app
+
+`app.url("/orders/12")` gives an app the full address of one of its pages, in an action as in a job.
+It is the address of the members, also when a visitor or a guest asks. A test sets it with the option `domain`:
+
+```ts
+const t = testApp({ app, definitions: [orders], domain: "orders.example.com" });
+await t.run(orders.remind, { order: "12", days: 0 });
+expect(t.outbox.email[0].text).toContain("https://orders.example.com/orders/12");
+```
+
 ## A server that stops
 
 `t.crash(job, { afterStep: "charge" })` stops the app in the middle of the next run of a job, a
@@ -64,6 +75,7 @@ expect(t.http.calls).toHaveLength(1); // charged once
 - `down()` is an address that cannot be reached, `down("timeout")` one that answers too late.
 - The first address that fits decides. One that no address fits is refused, and the error names it.
 - `t.http.calls` holds what the app asked, `t.http.reply(address, answer)` changes an answer.
+- `webhooks` gives the addresses that receive its events: see [Webhooks your app sends](webhooks.md#try-it).
 
 ## Failures
 
@@ -110,8 +122,93 @@ export const returned = trigger(
 );
 ```
 
+An app that receives mail has the permission `email.receive` and an address in a trigger. `t.inbox`
+writes to it, or answers a mail of the app:
+
+```ts
+export const support = trigger(
+  { name: "support-mail", on: on.mail({ address: "support" }) },
+  async ({ data: mail }, { email, tickets }) => {
+    if (mail.thread) return tickets.addMessage(mail.thread, { text: mail.reply });
+    const ticket = await tickets.open({ from: mail.from.email, subject: mail.subject });
+    await email.reply(mail, { text: "We have it.", thread: ticket.id });
+  },
+);
+
+await t.inbox.receive({ to: "support", from: "lea@client.example", subject: "Down", text: "Help" });
+await t.inbox.reply(t.outbox.email[0], { text: "Still down" }); // comes back with the same `thread`
+```
+
+- `from` is anyone, `{ person: "lea" }` for a member, and `verified: false` is a forged sender.
+- `t.inbox.receive` gives what the sender's server is told: `{ accepted: true }`, or
+  `{ accepted: false, reason }` for a mail sent back.
+- `mail.reply` is the text without the conversation quoted under it. `mail.html` runs and loads
+  nothing. `mail.attachments` are files of the app, by their `key`, when `resources.blob` takes them.
+- `t.inbox.receive({ to: await email.address({ to: "support", thread: "project-7" }), ... })` writes
+  to the address of one subject.
+
 After a `bounce` or a `complain`, no mail leaves for that address any more: the next ones are
 `blocked`, for every app of the Organization, until an admin unblocks it.
+
+## Notifications and their mails
+
+`notify("lea", late, { … })` leaves the `in-app` text of a message in Léa's inbox at once. Its `email`
+text leaves 5 minutes later, only if she did not read the notification. A message without an `in-app`
+text sends its mail at once, and so does one whose app may not notify.
+
+```ts
+await t.run(remind, { invoice: "F-204" });
+expect(t.outbox["in-app"]).toHaveLength(1);
+expect(t.outbox.email).toHaveLength(0);
+await t.clock.advance("5m");
+expect(t.outbox.email).toHaveLength(1);
+```
+
+- `t.notifications.read("lea")` reads all she has: the mails that wait no longer leave.
+- `t.notifications.mail("lea", "never")` is what she chooses for herself: `wait`, `now` or `never`, for
+  the whole app or for one message (`t.notifications.mail("lea", "now", late)`).
+
+`stackforge dev` has no inbox: it keeps such a mail at once.
+
+## Chat channels
+
+A message with a `chat` text can go to a channel of Slack or Teams. The code gives the channel a name
+of its own; an admin connects that name to a real channel (`stackforge chat connect`).
+
+```ts
+export const late = message(
+  { name: "invoice.late", payload: z.object({ customer: z.string(), days: z.number() }) },
+  {
+    chat: (p) => ({
+      title: `${p.customer} is late`,
+      fields: { Late: `${p.days} days` },
+      link: { text: "See the invoice", path: "/invoices/7" },
+    }),
+  },
+);
+
+await notify({ channel: "sales" }, late, { customer: "Moreau", days: 12 });
+```
+
+A test and `stackforge dev` post nothing. `t.outbox.chat` holds what the app would have posted:
+
+```ts
+expect(t.outbox.chat[0]).toMatchObject({ channel: "sales", content: { title: "Moreau is late" } });
+```
+
+## Text messages
+
+`ctx.sms.send` writes to a number. A message with an `sms` text writes to a person of the Organization,
+and must be `urgent`: its text leaves 15 minutes after the notification, only if it is still unread.
+
+```ts
+await t.run(visits.remind, { visit: "v1" });
+expect(t.outbox.sms[0]).toMatchObject({ to: "+33612345678", text: "We come at 9.", parts: 1 });
+t.outbox.sms[0].deliver(); // or fail("no such number")
+```
+
+A provider bills a long text as several messages: `parts` says how many. One accent outside its alphabet
+(`ê`, `ç`) leaves room for 70 characters instead of 160. A test and `stackforge dev` send nothing.
 
 ## Realtime
 
@@ -131,6 +228,17 @@ A page has `messages`, `members` (who is present), `send(event, data)`, `presenc
 
 `t.secrets.set(name, value)` changes a secret while the app runs, and `t.secrets.unset(name)` removes
 it. A third argument, `{ person: "alice" }`, is for a secret that each person gives.
+
+## Machines
+
+`t.machine({ levels: ["read"] })` calls the app as a program with a key would: its own name, the
+levels you say, and no person. See [Machines](machines.md).
+
+```ts
+const robot = t.machine({ levels: ["read"] });
+expect(await robot.run(orders.list, {})).toHaveLength(2);
+await expect(robot.run(orders.pay, { order: "o1" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+```
 
 ## The same failures in `stackforge dev`
 
@@ -157,3 +265,22 @@ stackforge simulate webhook invoice-paid --data @invoice.json --id evt_1
 ```
 
 The same `--id` sent again starts nothing, as with the service.
+
+## A mail in `stackforge dev`
+
+`stackforge simulate mail` writes to an address of the app, as someone outside would. The app's
+answer is kept as an `.eml` file, like every mail it sends here: nothing leaves the computer.
+
+```sh
+stackforge simulate mail                     # the addresses of the app
+stackforge simulate mail support --from lea@client.example --subject Down --text "Nothing works"
+stackforge simulate mail support+paris --attach photo.jpg
+stackforge simulate mail support --file down.eml          # a real mail, saved by a mail program
+stackforge simulate mail --reply last --text "Still down" # answers a mail the app sent
+```
+
+A mail sent back says why. `--unverified` is a forged sender, and `--automatic` an absence message.
+
+`stackforge simulate bounce last` returns the last mail of the app, and `on.mailStatus` runs. It also
+takes the id of a mail, `--to` for one recipient, `--reason`, and `--complaint` for a mail called
+spam.

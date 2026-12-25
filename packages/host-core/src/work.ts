@@ -18,6 +18,7 @@ import {
   type OpArgs,
   type OpResult,
   type RunAdvance,
+  type RunReplayReply,
 } from "@stackforge/contracts/host-api";
 import type { z } from "zod";
 
@@ -29,11 +30,17 @@ import { WEBHOOK_BYTES } from "./webhooks.ts";
 export type Work = NonNullable<z.output<(typeof operations)["database.batch"]["args"]>["work"]>;
 export type Start = Omit<NonNullable<Work["start"]>[number], "kind"> & { kind: DueRun["kind"] };
 
+type Once = NonNullable<OpResult<"database.batch">["once"]>;
+
 /** A run handed to the app, as the callback `run.advance` carries it. */
 export type DueRun = RunAdvance["run"];
 export interface LeasedRun {
   run: DueRun;
   steps: RunAdvance["steps"];
+  /** The version of the app that had it last, as {@link WorkStore.ranBy} kept it. */
+  code: string | null;
+  /** What it waited for when it rested; `null` when it did not. The last of `steps` may be of them. */
+  rested: Extract<RunReplayReply, { state: "replayed" }>["next"] | null;
 }
 /** A person, with the teams they are in now. */
 export interface Member {
@@ -41,6 +48,22 @@ export interface Member {
   teams: readonly string[];
 }
 type Answers = OpResult<"approval.list">["approvals"][number]["answers"];
+
+/** Whether a version of the app follows the path a run took with another one. */
+export function follows({ rested }: LeasedRun, reply: RunReplayReply): boolean {
+  if (reply.state !== "replayed" || reply.unknown.length > 0) return false;
+  // Not at rest: it failed, and the new code may be what repairs it.
+  if (rested === null) return true;
+  const names = (waits: { name: string; kind: string }[]) =>
+    waits
+      .map(({ name, kind }) => `${kind} ${name}`)
+      .toSorted()
+      .join("\n");
+  return names(reply.next) === names(rested);
+}
+/** The steps a run had when it rested: without what came since. */
+export const stepsAtRest = ({ steps, rested }: LeasedRun) =>
+  steps.filter(({ name }) => rested?.some((wait) => wait.name === name) !== true);
 
 /** One attempt of a run. */
 export type Attempt = Pick<DueRun, "id" | "attempt">;
@@ -81,6 +104,10 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS _sf_answer (run TEXT NOT NULL, step TEXT NOT NULL,
     person TEXT NOT NULL, approved INTEGER NOT NULL, comment TEXT, at INTEGER NOT NULL,
     PRIMARY KEY (run, step, person))`,
+  // The actions asked with a key: who has them (`attempt`, null once done), and their answer.
+  `CREATE TABLE IF NOT EXISTS _sf_once (key TEXT PRIMARY KEY, digest TEXT NOT NULL, attempt TEXT,
+    result TEXT, until INTEGER NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS _sf_once_until ON _sf_once (until)`,
 ];
 /** Columns that came after the tables: an app installed before gets them here. */
 const ADDED = [
@@ -89,6 +116,11 @@ const ADDED = [
   ["_sf_run", "sequence", "TEXT"],
   // Who started it, as their ticket says: what they started, a run it starts is theirs too.
   ["_sf_run", "starter", "TEXT"],
+  // The version of the app that had it last: a new one takes it only when its code follows.
+  ["_sf_run", "code", "TEXT"],
+  // Whether a yes is signed, and what the person signed with their passkey, to check it later.
+  ["_sf_approval", "sign", "INTEGER NOT NULL DEFAULT 0"],
+  ["_sf_answer", "signature", "TEXT"],
   ["_sf_step", "kind", "TEXT NOT NULL DEFAULT 'run'"],
   ["_sf_step", "failed", "INTEGER NOT NULL DEFAULT 0"],
 ] as const;
@@ -100,6 +132,9 @@ const ADDED_INDEXES = [
 ];
 /** The runs that go on, and the workflows among them: what those two indexes hold. */
 const LIVE = "ended_at IS NULL";
+/** What a wait `w` is, as its step says it. */
+const WAIT_KIND = `CASE WHEN event IS NOT NULL THEN 'event' WHEN EXISTS (SELECT 1
+  FROM _sf_approval a WHERE a.run = w.run AND a.step = w.step) THEN 'approval' ELSE 'sleep' END`;
 
 const SECOND = 1000;
 const DAY = 86_400 * SECOND;
@@ -109,6 +144,11 @@ const DELAYS = [10, 30, 120, 600, 1800, 7200, 21_600, 54_000];
 const CRON_TRIES = 4;
 /** How long a run that ended stays readable: done, then failed. */
 const KEEP = { done: 7 * DAY, failed: 30 * DAY };
+
+/** How long an action asked with a key is held by an attempt that says nothing more. */
+const ONCE_HELD = 60 * SECOND;
+/** How long its answer is given again. */
+const ONCE_KEPT = DAY;
 
 const iso = (ms: number) => new Date(ms).toISOString().replace(".000Z", "Z");
 const parse = (cell: SqlCell | undefined) => JSON.parse(String(cell ?? "null")) as never;
@@ -170,7 +210,7 @@ export class WorkStore {
   }
 
   /** Saves the work of a batch, in the batch's own transaction. */
-  apply(work: Work, now: number, by: string | null = null): void {
+  apply(work: Work, now: number, by: string | null = null): Once | undefined {
     const { run, step, waits, park, end, cancel = [], start = [], signal = [] } = work;
     if (run !== undefined) this.#holds(run);
     else if (step !== undefined || waits !== undefined || park === true || end === true)
@@ -204,6 +244,44 @@ export class WorkStore {
         : scalar(this.#sql.exec("SELECT starter FROM _sf_run WHERE id = ?", [run.id])));
     this.start(start, now, from === null ? null : String(from));
     for (const { name, payload } of signal) this.#signal(name, payload, now);
+    return work.once === undefined ? undefined : this.#once(work.once, now);
+  }
+
+  /** Takes, keeps or gives back an action asked with a key. */
+  #once(
+    { do: what, key, attempt, digest = "", result }: NonNullable<Work["once"]>,
+    now: number,
+  ): Once | undefined {
+    if (what === "drop") {
+      this.#sql.exec("DELETE FROM _sf_once WHERE key = ? AND attempt = ?", [key, attempt]);
+      return undefined;
+    }
+    if (what === "keep") {
+      this.#sql.exec(
+        "UPDATE _sf_once SET attempt = NULL, result = ?, until = ? WHERE key = ? AND attempt = ?",
+        [result === undefined ? null : stepText(result), now + ONCE_KEPT, key, attempt],
+      );
+      if (this.#changes() === 0)
+        throw new Failure(
+          hostError("unavailable", "This took too long: another call with the same key took over."),
+        );
+      return undefined;
+    }
+    this.#sql.exec("DELETE FROM _sf_once WHERE until <= ?", [now]);
+    this.#sql.exec(
+      "INSERT OR IGNORE INTO _sf_once (key, digest, attempt, until) VALUES (?, ?, ?, ?)",
+      [key, digest, attempt, now + ONCE_HELD],
+    );
+    if (this.#changes() > 0) return { state: "new", digest };
+    const [first, holder, answer] = this.#sql.exec(
+      "SELECT digest, attempt, result FROM _sf_once WHERE key = ?",
+      [key],
+    ).rows[0]!;
+    return {
+      state: holder === null ? "done" : "running",
+      digest: String(first),
+      ...(answer === null ? {} : { result: parse(answer) }),
+    };
   }
 
   /** Refuses what an attempt sends once the run went on without it. */
@@ -272,15 +350,15 @@ export class WorkStore {
       at === undefined ? null : Date.parse(at),
     ]);
     if (approval !== undefined) {
-      const { title, show = {}, to, need = 1, self } = approval;
+      const { title, show = {}, to, need = 1, self, sign } = approval;
       const text = JSON.stringify(show);
       if (byteLength(text) > limits.queue_message_bytes)
         throw new Failure(
           hostError("too_large", `An approval shows at most ${limits.queue_message_bytes} bytes.`),
         );
       this.#sql.exec(
-        `INSERT INTO _sf_approval (run, step, title, show, who, need, self, asked_at, until, state)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open')`,
+        `INSERT INTO _sf_approval (run, step, title, show, who, need, self, asked_at, until, state, sign)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)`,
         [
           run,
           step,
@@ -291,6 +369,7 @@ export class WorkStore {
           self === true ? 1 : 0,
           now,
           at === undefined ? null : Date.parse(at),
+          sign === true ? 1 : 0,
         ],
       );
     }
@@ -364,14 +443,15 @@ export class WorkStore {
   #answersOf(run: string, step: string): Answers {
     return this.#sql
       .exec(
-        "SELECT person, approved, comment, at FROM _sf_answer WHERE run = ? AND step = ? ORDER BY at, rowid",
+        "SELECT person, approved, comment, at, signature FROM _sf_answer WHERE run = ? AND step = ? ORDER BY at, rowid",
         [run, step],
       )
-      .rows.map(([person, approved, comment, at]) => ({
+      .rows.map(([person, approved, comment, at, signature]) => ({
         person: String(person),
         approved: Number(approved) === 1,
         comment: comment === null ? null : String(comment),
         at: iso(Number(at)),
+        ...(signature === null ? {} : { signed: true as const }),
       }));
   }
 
@@ -379,7 +459,7 @@ export class WorkStore {
   approvals(by: Member): OpResult<"approval.list"> {
     const open = this.#sql.exec(
       `SELECT a.run, a.step, r.name, a.title, a.show, a.asked_at, a.until, a.need, a.who, a.self,
-         ${STARTER} FROM _sf_approval a JOIN _sf_run r ON r.id = a.run
+         ${STARTER}, a.sign FROM _sf_approval a JOIN _sf_run r ON r.id = a.run
        WHERE a.state = 'open' AND NOT EXISTS (SELECT 1 FROM _sf_answer
          WHERE run = a.run AND step = a.step AND person = ?) ORDER BY a.asked_at, a.rowid`,
       [by.person],
@@ -387,7 +467,7 @@ export class WorkStore {
     return {
       approvals: open
         .filter((row) => mayAnswer(by, row[8]!, row[9]!, row[10]!) === null)
-        .map(([run, step, name, title, show, asked, until, need]) => ({
+        .map(([run, step, name, title, show, asked, until, need, , , , sign]) => ({
           run: String(run),
           step: String(step),
           name: String(name),
@@ -397,18 +477,36 @@ export class WorkStore {
           until: until === null ? null : iso(Number(until)),
           need: Number(need),
           answers: this.#answersOf(String(run), String(step)),
+          ...(Number(sign) === 1 ? { sign: true as const } : {}),
         })),
     };
   }
 
-  /** What a person says to an approval. The last answer it needs wakes the run. */
+  /** Those of `among` who may answer an approval, by id. */
+  asked({ run, step, among }: { run: string; step: string; among: Member[] }): string[] {
+    const row = this.#sql.exec(
+      `SELECT a.who, a.self, ${STARTER} FROM _sf_approval a JOIN _sf_run r ON r.id = a.run
+       WHERE a.run = ? AND a.step = ? AND a.state = 'open'`,
+      [run, step],
+    ).rows[0];
+    if (row === undefined) return [];
+    return among
+      .filter((by) => mayAnswer(by, row[0]!, row[1]!, row[2]!) === null)
+      .map(({ person }) => person);
+  }
+
+  /**
+   * What a person says to an approval. The last answer it needs wakes the run. `signature`: what
+   * they signed with their passkey, checked by the host; `true` where nobody has to sign.
+   */
   answer(
     { run, step, approved, comment }: OpArgs<"approval.answer">,
     by: Member,
     now: number,
+    signature: string | boolean = false,
   ): OpResult<"approval.answer"> {
     const row = this.#sql.exec(
-      `SELECT a.state, a.until, a.need, a.who, a.self, ${STARTER}
+      `SELECT a.state, a.until, a.need, a.who, a.self, ${STARTER}, a.sign
        FROM _sf_approval a JOIN _sf_run r ON r.id = a.run WHERE a.run = ? AND a.step = ?`,
       [run, step],
     ).rows[0];
@@ -422,10 +520,25 @@ export class WorkStore {
     const [state, until, need] = row;
     if (state !== "open" || (until !== null && Number(until) <= now))
       throw new Failure(hostError("precondition_failed", "This approval is over."));
+    if (Number(row[6]) === 1 && approved && signature === false)
+      throw new Failure(
+        hostError(
+          "precondition_failed",
+          "A yes to this approval is signed with a passkey, at the `sign_at` it is listed with.",
+        ),
+      );
     this.#sql.exec(
-      `INSERT OR IGNORE INTO _sf_answer (run, step, person, approved, comment, at)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-      [run, step, by.person, approved ? 1 : 0, comment ?? null, now],
+      `INSERT OR IGNORE INTO _sf_answer (run, step, person, approved, comment, at, signature)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [
+        run,
+        step,
+        by.person,
+        approved ? 1 : 0,
+        comment ?? null,
+        now,
+        typeof signature === "string" ? signature : null,
+      ],
     );
     if (this.#changes() === 0)
       throw new Failure(hostError("precondition_failed", "This person has already answered."));
@@ -474,9 +587,7 @@ export class WorkStore {
     );
     this.#sql.exec(
       `INSERT INTO _sf_step (run, name, value, kind)
-       SELECT run, step, value, CASE WHEN event IS NOT NULL THEN 'event' WHEN EXISTS (SELECT 1
-           FROM _sf_approval a WHERE a.run = w.run AND a.step = w.step) THEN 'approval'
-         ELSE 'sleep' END
+       SELECT run, step, value, ${WAIT_KIND}
        FROM _sf_wait w WHERE run = ? AND given = 0 AND due IS NOT NULL ORDER BY due, rowid`,
       [run],
     );
@@ -558,19 +669,22 @@ export class WorkStore {
   lease(now: number): LeasedRun[] {
     const room = Math.max(0, PARALLEL_RUNS - this.running());
     const due = this.#sql.exec(
-      `SELECT id, kind, name, input, person, attempt, tries, due_at FROM _sf_run
+      `SELECT id, kind, name, input, person, attempt, tries, due_at, code, state FROM _sf_run
        WHERE wake <= ? ORDER BY wake, seq LIMIT ?`,
       [now, room],
     ).rows;
-    return due.map(([id, kind, name, input, person, last, tries, dueAt]) => {
+    return due.map(([id, kind, name, input, person, last, tries, dueAt, code, state]) => {
       // Grows even when the database goes back to an older copy: no number serves twice.
       const attempt = Math.max(Number(last) + 1, now);
       this.#sql.exec(
         "UPDATE _sf_run SET state = 'running', attempt = ?, tries = tries + 1, wake = NULL WHERE id = ?",
         [attempt, id ?? null],
       );
+      const rested = state === "waiting" ? this.#waitsOf(String(id)) : null;
       if (kind === "workflow") this.#give(String(id), now);
       return {
+        code: code === null ? null : String(code),
+        rested,
         run: {
           id: String(id),
           kind: String(kind) as DueRun["kind"],
@@ -593,6 +707,18 @@ export class WorkStore {
           })),
       };
     });
+  }
+
+  /** What a run at rest waits for. */
+  #waitsOf(run: string): NonNullable<LeasedRun["rested"]> {
+    return this.#sql
+      .exec(`SELECT w.step, ${WAIT_KIND} FROM _sf_wait w WHERE run = ? AND given = 0`, [run])
+      .rows.map(([name, kind]) => ({ name: String(name), kind: String(kind) as "sleep" }));
+  }
+
+  /** Keeps which version of the app has a run in hand. */
+  ranBy({ id, attempt }: Attempt, code: string): void {
+    this.#sql.exec("UPDATE _sf_run SET code = ? WHERE id = ? AND attempt = ?", [code, id, attempt]);
   }
 
   /** How many runs the app has in hand. */

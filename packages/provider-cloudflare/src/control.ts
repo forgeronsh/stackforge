@@ -26,6 +26,7 @@ import {
   readPlace,
   type Place,
 } from "./address.ts";
+import { mailCode } from "./mail-address.ts";
 import { r2BackupStore, type BackupStore } from "./backup.ts";
 import type { BuildObject } from "./builds.ts";
 import type { StoredIcon } from "./icon.ts";
@@ -74,6 +75,16 @@ import {
   type NewClearance,
 } from "./grants.ts";
 import { gzipTar } from "./tar.ts";
+import { domainsOf } from "./hosts.ts";
+import {
+  OwnDomains,
+  cloudflareHostnames,
+  publicDns,
+  type DomainView,
+  type Hostnames,
+  type Lookup,
+  type ServedDomain,
+} from "./own-domains.ts";
 
 /** The codes a refused seal of a bundle built elsewhere answers with. */
 const SEAL_CODES: Record<string, string> = {
@@ -102,6 +113,16 @@ export interface ControlBindings extends OrgBindings, Partial<AccountBindings> {
   SF_SEAL?: Service<SealService>;
   /** Where the system apps' sealed files are kept, and the files deploys send. */
   SF_BLOB_BUCKET?: R2Bucket;
+  /** The platform's domains, as the hosts have them (`domainsOf`). */
+  SF_DOMAIN?: string;
+  SF_CONSOLE_DOMAIN?: string;
+  SF_FORMER_DOMAINS?: string;
+  /**
+   * The Organizations' own domains: the id of SF_DOMAIN's zone, with Cloudflare for SaaS on, and
+   * a token (a secret) that may edit its certificates and nothing else. Absent, none is taken.
+   */
+  SF_DOMAINS_ZONE?: string;
+  SF_DOMAINS_TOKEN?: string;
 }
 
 /**
@@ -116,8 +137,20 @@ const SYSTEM_APPS = ["forgeron.hub", "forgeron.admin"] as const;
  * an Organization installs them (offered, ticked, when it is created, or from its Marketplace)
  * and an admin can remove them. `reconcile` keeps an installed one up to date. `ESSENTIALS` are the ones offered ticked at creation.
  */
-const BASE_APPS = ["forgeron.tasks"] as const;
-const ESSENTIALS: readonly string[] = ["forgeron.tasks"];
+const BASE_APPS = [
+  "forgeron.tasks",
+  "forgeron.knowledge",
+  "forgeron.people",
+  "forgeron.requests",
+  "forgeron.crm",
+  "forgeron.helpdesk",
+] as const;
+const ESSENTIALS: readonly string[] = [
+  "forgeron.tasks",
+  "forgeron.knowledge",
+  "forgeron.people",
+  "forgeron.requests",
+];
 
 /** What the Marketplace shows of a base app, read from its sealed manifest at release. */
 
@@ -151,6 +184,9 @@ const SEAL_MS = 55 * 60 * 1000;
 /** When the revocation list is read and sent again, and when after an Organization missed it. */
 const REFRESH_MS = 24 * 60 * 60 * 1000;
 const RETRY_MS = 60 * 60 * 1000;
+/** When the daily work is due, in the storage: the same alarm rings for the domains. */
+const DAILY = "daily_due";
+const SOONEST_MS = 30 * 1000;
 
 /** Reads what the Marketplace shows from the sealed manifest. */
 function aboutOf(files: Record<string, Uint8Array<ArrayBuffer>>): About {
@@ -187,6 +223,8 @@ export const RESERVED_HANDLES = new Set([
   "cloud",
   "console",
   "docs",
+  // The names of the Organizations' own domains point under it.
+  "domains",
   "help",
   "font",
   "hub",
@@ -281,6 +319,11 @@ export class ControlObject extends DurableObject<ControlBindings> {
     ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS instance (address TEXT PRIMARY KEY,
       organization TEXT NOT NULL, name TEXT NOT NULL, storage TEXT NOT NULL UNIQUE,
       created INTEGER NOT NULL, deleting INTEGER NOT NULL DEFAULT 0)`);
+    // The labels too long for the address of a mail, by what stands for them there.
+    ctx.storage.sql.exec(
+      "CREATE TABLE IF NOT EXISTS mail_label (code TEXT PRIMARY KEY, label TEXT NOT NULL)",
+    );
+    OwnDomains.create(ctx.storage.sql);
     // Forgeron's revocation list as last read from the Seal Worker, and which one each
     // Organization holds.
     ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS revocation_list (one INTEGER PRIMARY KEY
@@ -436,12 +479,44 @@ export class ControlObject extends DurableObject<ControlBindings> {
       if (await this.#sendRevocations(handle)) sent += 1;
       else waiting.push(handle);
     }
-    await this.ctx.storage.setAlarm(Date.now() + (waiting.length > 0 ? RETRY_MS : REFRESH_MS));
+    await this.#ring(Date.now() + (waiting.length > 0 ? RETRY_MS : REFRESH_MS));
     return { sent, waiting };
   }
 
-  /** Once a day (an hour after a failure): the list signed again, to every Organization. */
+  /**
+   * Sets the alarm at what comes first: the daily work, at `daily` from now on, or the next look
+   * at the Organizations' own domains.
+   */
+  async #ring(daily?: number): Promise<void> {
+    const { storage } = this.ctx;
+    // An alarm set before the two were told apart is the daily work's.
+    const due =
+      daily ?? (await storage.get<number>(DAILY)) ?? (await storage.getAlarm()) ?? undefined;
+    if (due !== undefined) await storage.put(DAILY, due);
+    const domains = this.#domains().next();
+    const times = [due, domains].filter((t) => t !== undefined && t !== null);
+    // Never at once: a look that fails must not ring without end.
+    if (times.length > 0)
+      await storage.setAlarm(Math.max(Math.min(...times), Date.now() + SOONEST_MS));
+  }
+
   override async alarm(): Promise<void> {
+    await this.#domains().watch();
+    // An alarm of a version that kept no time for the daily work is that work's.
+    const due = (await this.ctx.storage.get<number>(DAILY)) ?? 0;
+    if (due <= Date.now()) {
+      // Set first: work that fails is tried again in an hour.
+      await this.ctx.storage.put(DAILY, Date.now() + RETRY_MS);
+      await this.#daily();
+      // Without a list, nothing said when the next one is.
+      if (this.#revocationList() === null)
+        await this.ctx.storage.put(DAILY, Date.now() + REFRESH_MS);
+    }
+    await this.#ring();
+  }
+
+  /** Once a day (an hour after a failure): the list signed again, to every Organization. */
+  async #daily(): Promise<void> {
     await this.#refreshRevocations();
     await this.#spreadRevocations();
     // The approvals of Partners about to end are signed again.
@@ -1977,7 +2052,7 @@ export class ControlObject extends DurableObject<ControlBindings> {
   async reconcile(): Promise<Reconciled[]> {
     await this.#refreshRevocations();
     if (this.#revocationList() !== null && (await this.ctx.storage.getAlarm()) === null)
-      await this.ctx.storage.setAlarm(Date.now() + REFRESH_MS);
+      await this.#ring(Date.now() + REFRESH_MS);
     const done: Reconciled[] = [];
     for (const handle of this.#handles()) done.push(await this.reconcileOrganization(handle));
     return done;
@@ -2067,6 +2142,102 @@ export class ControlObject extends DurableObject<ControlBindings> {
       .toArray()[0];
     if (row === undefined) throw new Error(`There is no instance at ${address}.`);
     return { organization: read.organization, address, storage: String(row.storage) };
+  }
+
+  /** Notes the label a mail's address says by its code (mail-address.ts). */
+  noteMailLabel(label: string): void {
+    this.ctx.storage.sql.exec(
+      "INSERT OR IGNORE INTO mail_label (code, label) VALUES (?, ?)",
+      mailCode(label),
+      label,
+    );
+  }
+
+  // --- the Organizations' own domains ---
+
+  /** Cloudflare for SaaS on the platform's zone; the tests give their own. */
+  protected hostnames(): Hostnames | null {
+    const { SF_DOMAINS_ZONE: zone, SF_DOMAINS_TOKEN: token } = this.env;
+    return zone === undefined || token === undefined ? null : cloudflareHostnames(zone, token);
+  }
+
+  /** How the DNS is read; the tests give their own. */
+  protected dns(): Lookup {
+    return publicDns;
+  }
+
+  #ownDomains: OwnDomains | undefined;
+
+  #domains(): OwnDomains {
+    const platform = domainsOf(this.env);
+    this.#ownDomains ??= new OwnDomains(this.ctx.storage.sql, {
+      platform: platform ?? { domain: "" },
+      hostnames: platform === null ? null : this.hostnames(),
+      dns: this.dns(),
+      serve: async (address: string, domains: ServedDomain[]) => {
+        await this.#org(address).setDomains(domains);
+      },
+    });
+    return this.#ownDomains;
+  }
+
+  domains(address: string): DomainView[] {
+    return this.#domains().list(address);
+  }
+
+  /** Adds a domain to an app of the instance at `address`, and looks at it at once. */
+  async addDomain(
+    address: string,
+    app: string,
+    host: string,
+    by: string,
+  ): Promise<{ ok: true; domain: DomainView } | { ok: false; message: string }> {
+    const org = this.#org(address);
+    const found = (await org.apps()).find((a) => a.app === app || a.slug === app);
+    if (found === undefined) return { ok: false, message: `There is no app ${app} in ${address}.` };
+    if (((await org.appAt(found.slug))?.paths ?? []).length > 0)
+      return { ok: false, message: `${found.app} opens at the Organization's own address only.` };
+    const added = this.#domains().add(address, found.app, host);
+    if (!added.ok) return { ok: false, message: added.message };
+    if (added.added) await org.noteDomain(found.app, "domains.add", added.host, by);
+    const domain = await this.checkDomain(address, added.host);
+    return domain === null
+      ? { ok: false, message: `${added.host} was removed meanwhile.` }
+      : { ok: true, domain };
+  }
+
+  /** Looks at a domain now; `null` when the instance has no such one. */
+  async checkDomain(address: string, host: string): Promise<DomainView | null> {
+    const domain = await this.#domains().check(address, host);
+    await this.#ring();
+    return domain;
+  }
+
+  /** Has the app's other addresses lead to `host`. */
+  async setMainDomain(address: string, host: string, by: string): Promise<boolean> {
+    const set = await this.#domains().primary(address, host);
+    if (set !== null) await this.#org(address).noteDomain(set.app, "domains.primary", host, by);
+    return set !== null;
+  }
+
+  async removeDomain(address: string, host: string, by: string): Promise<boolean> {
+    const gone = await this.#domains().remove(address, host);
+    if (gone !== null) await this.#org(address).noteDomain(gone.app, "domains.remove", host, by);
+    return gone !== null;
+  }
+
+  /** The instance that answers at `host`, a name outside the platform's domains. */
+  domainAt(host: string): Place | null {
+    const address = this.#domains().at(host);
+    return address === null ? null : this.place(address);
+  }
+
+  /** The label behind a code; `null` when no app has it. */
+  mailLabel(code: string): string | null {
+    const row = this.ctx.storage.sql
+      .exec("SELECT label FROM mail_label WHERE code = ?", code)
+      .toArray()[0];
+    return row === undefined ? null : String(row["label"]);
   }
 
   /**
@@ -2359,6 +2530,7 @@ export class ControlObject extends DurableObject<ControlBindings> {
       return false;
     // As an Organization: it stops answering first, and its row stays until all is erased.
     sql.exec("UPDATE instance SET deleting = 1 WHERE address = ?", address);
+    await this.#domains().forget(address);
     await this.#org(address).destroy();
     sql.exec("DELETE FROM instance WHERE address = ?", address);
     sql.exec("DELETE FROM revocation_sent WHERE handle = ?", address);
@@ -2378,6 +2550,7 @@ export class ControlObject extends DurableObject<ControlBindings> {
       .exec("SELECT address FROM instance WHERE organization = ?", handle)
       .toArray();
     for (const { address } of others) await this.removeInstance(String(address));
+    await this.#domains().forget(handle);
     await this.#org(handle).destroy();
     this.#forget(handle);
     const publisher = organizationPublisher({ handle, owner });
