@@ -15,12 +15,14 @@ import {
   type AuditEvent,
   type HostReply,
   type OpName,
+  type OpResult,
   type RecordingHeader,
 } from "@stackforge/contracts/host-api";
 import type { ConsumedBridge } from "@stackforge/contracts/manifest";
 import type { Json } from "@stackforge/contracts/realtime";
 import type { z } from "zod";
 
+import type { AiService, Listener } from "./ai/index.ts";
 import { byteLength, fromBase64, toBase64 } from "./bytes.ts";
 import { canonicalJson } from "./canonical.ts";
 import type { AppDatabase } from "./database.ts";
@@ -222,6 +224,8 @@ export interface HostDeps {
    * connections it reached. Absent: nobody is connected to this host.
    */
   realtime?(channel: string, key: string | undefined, event: string, data: Json): number;
+  /** Serves the models of the Organization (`ai.*`). Absent: it has not set up AI. */
+  ai?: AiService | undefined;
   /** Makes an app's call outside (`http.fetch`), once checked. Absent: nothing is reachable. */
   outside?: Outside;
   /** The platform's own domains, which no app reaches through `http.fetch`. */
@@ -283,9 +287,11 @@ function seenOf(op: OpName, resource: unknown, input: unknown) {
   const target =
     op === "http.fetch"
       ? (url?.hostname ?? null)
-      : typeof resource === "string"
-        ? resource.slice(0, 128)
-        : null;
+      : op === "ai.generate"
+        ? String(args.model).slice(0, 128)
+        : typeof resource === "string"
+          ? resource.slice(0, 128)
+          : null;
   const statements = Array.isArray(args.statements) ? args.statements : [];
   const sql = op === "database.batch" ? (statements[0] as { sql?: unknown })?.sql : args.sql;
   const more = statements.length > 1 ? `(${statements.length} statements) ` : "";
@@ -334,8 +340,11 @@ export class Host {
     return this.#setup;
   }
 
-  /** Answers one call. Never throws for a refusal: every failure is a HostReply. */
-  async call(input: unknown): Promise<HostReply> {
+  /**
+   * Answers one call. Never throws for a refusal: every failure is a HostReply. `listener` hears
+   * what `ai.generate` gives before its reply.
+   */
+  async call(input: unknown, listener?: Listener): Promise<HostReply> {
     const op = readOp(input);
     // What the app says of itself, and its first hello, are not work it asks of the host.
     if (op === null || op === "telemetry.write" || op === "host.hello") return this.#answer(input);
@@ -343,7 +352,7 @@ export class Host {
     const at = telemetry.now();
     let error: string | null = "internal";
     try {
-      const reply = await this.#answer(input);
+      const reply = await this.#answer(input, listener);
       error = reply.ok ? null : reply.error.kind;
       return reply;
     } finally {
@@ -358,7 +367,7 @@ export class Host {
     }
   }
 
-  async #answer(input: unknown): Promise<HostReply> {
+  async #answer(input: unknown, listener?: Listener): Promise<HostReply> {
     const op = readOp(input);
     if (op === null) return fail("unknown_op", "The op is not part of host-api/1.");
     const parsed = HostCall.safeParse(input);
@@ -445,7 +454,9 @@ export class Host {
             ? "sending"
             : call.op === "http.fetch"
               ? "calling outside"
-              : "sensitive data";
+              : call.op.startsWith("ai.")
+                ? "AI"
+                : "sensitive data";
         return deny(
           fail("integrity_degraded", `This installation was modified: ${what} is paused.`),
           actor,
@@ -453,11 +464,14 @@ export class Host {
       }
       if (call.op.startsWith("admin.")) return this.#admin(call, actor, permission);
       if (call.op === "http.fetch") return this.#fetch(call, actor, permission);
+      if (call.op === "ai.generate") return this.#generate(call, actor, permission, listener);
       this.#record(call, "allow", null, actor, undefined, permission);
       const withTeams = this.#setup.grants.includes("directory.teams.read");
       if (call.op === "people.get") return this.#guard(call, () => this.#get(call.args, withTeams));
       if (call.op === "people.search")
         return this.#guard(call, () => this.#search(call.args, withTeams));
+      if (call.op === "ai.models")
+        return this.#guard(call, async () => ({ models: (await this.#deps.ai?.models()) ?? [] }));
       if (call.op === "teams.list") return this.#guard(call, () => this.#teams());
       if (call.op === "notification.send")
         return this.#guard(call, () => this.#notification(call.args));
@@ -870,6 +884,53 @@ export class Host {
         body,
       });
       return { status: reply.status, headers: reply.headers, body: toBase64(reply.body) };
+    });
+  }
+
+  /**
+   * A call to a model. Audited once it is over, with the model, the tokens and the cost: a deny
+   * when the Organization refused it (budget, unknown model), an allow once it left.
+   */
+  async #generate(
+    call: Call,
+    actor: Actor,
+    permission: string,
+    listener: Listener | undefined,
+  ): Promise<HostReply> {
+    const { key, ...args } = operations["ai.generate"].args.parse(call.args);
+    const { ai, state } = this.#deps;
+    const audited: Call = { ...call, resource: args.model };
+    const digest = key === undefined ? "" : sha256(canonicalJson(args));
+    const known = key === undefined ? null : state.aiAnswer(key);
+    if (known !== null) {
+      if (known.digest !== digest)
+        return fail("precondition_failed", "This key was used for another call to a model.");
+      const result = JSON.parse(known.result) as OpResult<"ai.generate">;
+      for (const part of result.message.content) {
+        if (part.type === "tool_call") listener?.emit(part);
+        else if (part.text !== "") listener?.emit({ type: part.type, text: part.text });
+      }
+      return ok({ ...result, repeated: true });
+    }
+    return this.#guard(audited, async () => {
+      let outcome;
+      try {
+        if (ai === undefined)
+          throw new Failure(
+            hostError("ai_not_configured", "The Organization has not set up AI yet."),
+          );
+        const person = actor.kind === "user" ? actor.id : null;
+        outcome = await ai.generate({ app: this.#setup.app.id, person, args }, listener);
+      } catch (error) {
+        if (Failure.is(error))
+          this.#record(audited, "deny", error.error.kind, actor, undefined, permission);
+        throw error;
+      }
+      const { answer, details } = outcome;
+      this.#record(audited, "allow", null, actor, undefined, permission, canonicalJson(details));
+      if (!answer.ok) throw new Failure(answer.error);
+      if (key !== undefined) state.rememberAiAnswer(key, digest, JSON.stringify(answer.result));
+      return answer.result;
     });
   }
 
