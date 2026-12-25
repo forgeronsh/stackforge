@@ -2,14 +2,17 @@
 //! the cloud runtime, so that an app behaves the same in dev, on a server and in Forgeron Cloud:
 //!
 //! 1. The runtime's own paths (`/api`, `/mcp`, `/cli`, `/__stackforge`) always go to the app.
-//! 2. A `GET` or `HEAD` that names a file of `assets/` gets the file (`/` and `dir/` get their
+//! 2. So does a `GET` or `HEAD` at the path of a `route()` of the app, as the build lists them
+//!    in `assets/_sf/routes.json` ([`crate::routes`]).
+//! 3. A `GET` or `HEAD` that names a file of `assets/` gets the file (`/` and `dir/` get their
 //!    `index.html`).
-//! 3. A page load (`Sec-Fetch-Mode: navigate`, or a `GET` that accepts HTML) gets `index.html`:
+//! 4. A page load (`Sec-Fetch-Mode: navigate`, or a `GET` that accepts HTML) gets `index.html`:
 //!    the pages are drawn in the browser, which reads the path itself.
-//! 4. Anything else goes to the app.
+//! 5. Anything else goes to the app.
 //!
 //! Files under `/_sf/pages/` have a hash in their name: cached for a year. Every other file is
 //! revalidated, with an `ETag` (the file's SHA-256), and a matching `If-None-Match` gets a 304.
+//! No page of another address may show an app's page in a frame.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -28,7 +31,7 @@ const REVALIDATE: &str = "no-cache";
 /// What answers a request.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Answer {
-    /// A file of `assets/`; `page` when it stands for a page path (rule 3).
+    /// A file of `assets/`; `page` when it stands for a page path (rule 4).
     File { path: PathBuf, page: bool },
     /// The app.
     App,
@@ -41,6 +44,9 @@ pub fn answer(assets: Option<&Path>, method: &Method, path: &str, headers: &Head
         return Answer::App;
     };
     if is_app_path(path) || (method != Method::GET && method != Method::HEAD) {
+        return Answer::App;
+    }
+    if crate::routes::answers(root, path) {
         return Answer::App;
     }
     if let Some(file) = file_for(root, path) {
@@ -148,6 +154,12 @@ pub async fn serve(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
     );
+    if kind.starts_with("text/html") {
+        h.insert(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static("frame-ancestors 'self'"),
+        );
+    }
     if status == StatusCode::OK && method == Method::HEAD {
         h.insert(header::CONTENT_LENGTH, HeaderValue::from(length));
     }
@@ -281,6 +293,19 @@ mod tests {
             answer(root, &get, "/apikeys", &nav),
             file("index.html", true)
         );
+        // the path of a route: the app, even for a page load
+        std::fs::write(
+            dir.path().join("_sf/routes.json"),
+            r#"["/notes.csv","/planning/:key.ics"]"#,
+        )
+        .unwrap();
+        for path in ["/notes.csv", "/planning/k1.ics"] {
+            assert_eq!(answer(root, &get, path, &nav), Answer::App, "{path}");
+        }
+        assert_eq!(
+            answer(root, &get, "/planning/k1", &nav),
+            file("index.html", true)
+        );
         // nothing hidden, nothing outside
         assert_eq!(answer(root, &get, "/.secret", &fetch), Answer::App);
         assert_eq!(answer(root, &get, "/../etc/passwd", &fetch), Answer::App);
@@ -345,6 +370,10 @@ mod tests {
             Some("reload()"),
         )
         .await;
+        assert_eq!(
+            page.headers()[header::CONTENT_SECURITY_POLICY],
+            "frame-ancestors 'self'"
+        );
         let body = page.into_body().collect().await.unwrap().to_bytes();
         assert_eq!(
             body.as_ref(),

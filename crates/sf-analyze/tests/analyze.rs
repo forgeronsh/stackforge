@@ -538,3 +538,45 @@ fn the_hello_example_of_the_sdk_reads_clean() {
     );
     assert!(analysis.manifest["actions"]["greetings.sayHello"].is_object());
 }
+
+#[test]
+fn a_route_is_in_the_manifest_and_told_when_it_is_wrong() {
+    let route = |options: &str| {
+        let app = r#"import { app } from "@stackforge/sdk";
+export default app({ id: "a.b", name: "A", modules: ["deals"] });
+"#;
+        let file = format!(
+            "import {{ route, z }} from \"@stackforge/sdk\";\nexport const file = route({{ {options} }}, () => new Response());\n"
+        );
+        [
+            ("app.ts".to_owned(), app.to_owned()),
+            ("modules/deals/routes/file.route.ts".to_owned(), file),
+        ]
+        .map(|(path, text)| SourceFile { path, text })
+    };
+    let analysis = analyze_sources(&route(
+        r#"name: "deals.file", description: "A file.", method: "GET", path: "/deals/:id.csv", access: "read", input: z.object({}), rateLimit: { per: "person", max: 5, window: "1h" }"#,
+    ))
+    .unwrap();
+    assert!(!analysis.has_errors(), "{:?}", codes(&analysis));
+    assert_eq!(
+        analysis.manifest["routes"],
+        json!({ "deals.file": {
+            "module": "deals",
+            "description": "A file.",
+            "method": "GET",
+            "path": "/deals/:id.csv",
+            "access": "read",
+            "input": "deals.file.input",
+            "rateLimit": { "per": "person", "max": 5, "window": "1h" },
+        } })
+    );
+    let wrong = analyze_sources(&route(
+        r#"name: "file", method: "GET", path: "/deals", access: "nobody""#,
+    ))
+    .unwrap();
+    let found = codes(&wrong);
+    for code in ["SF1010", "SF1015", "SF1027"] {
+        assert!(found.iter().any(|c| c == code), "{code}: {found:?}");
+    }
+}

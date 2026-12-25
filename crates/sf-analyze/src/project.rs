@@ -96,7 +96,9 @@ impl Decl<'_> {
     /// query name, the folder for the rest.
     fn module(&self) -> String {
         match (self.function, &self.name) {
-            ("action" | "query", Some(name)) => name.split('.').next().unwrap_or(name).to_owned(),
+            ("action" | "query" | "route", Some(name)) => {
+                name.split('.').next().unwrap_or(name).to_owned()
+            }
             _ => self.folder.clone(),
         }
     }
@@ -124,6 +126,14 @@ fn literal_fields(function: &str) -> &'static [&'static str] {
         "handler" => &["name", "event", "mode", "from"],
         "message" => &["name", "description"],
         "page" => &["name", "path", "title", "access"],
+        "route" => &[
+            "name",
+            "description",
+            "method",
+            "path",
+            "access",
+            "rateLimit",
+        ],
         "view" => &["name", "kind", "title", "description", "access"],
         "event" => &["name", "description"],
         "table" => &[
@@ -150,6 +160,7 @@ fn required_fields(function: &str) -> &'static [&'static str] {
         "handler" => &["name", "event"],
         "message" => &["name", "payload"],
         "page" => &["name", "path", "title", "access"],
+        "route" => &["name", "method", "path", "access"],
         "view" => &["name", "kind", "title", "description", "access"],
         "event" => &["name", "payload"],
         "table" => &["row"],
@@ -169,6 +180,7 @@ fn family_folder(function: &str) -> Option<&'static [&'static str]> {
         "workflow" => &["workflows/"],
         "handler" => &["handlers/"],
         "message" => &["messages/"],
+        "route" => &["routes/"],
         "page" => &["ui/pages/"],
         "view" => &["ui/views/"],
         "table" => &["data/tables/"],
@@ -188,6 +200,7 @@ fn skeleton_kind(function: &str) -> Option<&'static str> {
         "query" => "query",
         "job" => "job",
         "page" => "page",
+        "route" => "route",
         "view" => "view",
         "table" => "table",
         "entity" => "entity",
@@ -404,6 +417,7 @@ fn is_declaration_file(path: &str) -> bool {
         ".schedule.ts",
         ".workflow.ts",
         ".handler.ts",
+        ".route.ts",
         ".table.ts",
         ".page.tsx",
         ".message.tsx",
@@ -453,7 +467,9 @@ fn check_fields(decls: &[Decl<'_>], findings: &mut Vec<Finding>) {
                         findings.push(missing(d, key));
                     }
                 }
-                if matches!(d.function, "action" | "query") && o.get("description").is_none() {
+                if matches!(d.function, "action" | "query" | "route")
+                    && o.get("description").is_none()
+                {
                     findings.push(
                         Finding::new(
                             "SF1010",
@@ -632,7 +648,7 @@ fn check_names(decls: &[Decl<'_>], findings: &mut Vec<Finding>) {
     let mut others: HashMap<(&str, String), &Decl<'_>> = HashMap::new();
     for d in decls {
         let Some(name) = &d.name else { continue };
-        if matches!(d.function, "action" | "query") {
+        if matches!(d.function, "action" | "query" | "route") {
             let folder = &d.folder;
             if folder != "app" && !name.starts_with(&format!("{folder}.")) {
                 findings.push(
@@ -653,7 +669,7 @@ fn check_names(decls: &[Decl<'_>], findings: &mut Vec<Finding>) {
                         "SF1015",
                         d.path,
                         d.name_range,
-                        format!("`{name}` is already the name of another action or query"),
+                        format!("`{name}` is already the name of another action, query or route"),
                     )
                     .related(
                         first.path,
@@ -992,7 +1008,7 @@ fn unknown_level(path: &str, range: Range, level: &str) -> Finding {
 
 fn check_access(decls: &[Decl<'_>], levels: &HashSet<String>, findings: &mut Vec<Finding>) {
     for d in decls {
-        if !matches!(d.function, "action" | "query" | "page" | "view") {
+        if !matches!(d.function, "action" | "query" | "route" | "page" | "view") {
             continue;
         }
         if let Some(node) = d.field("access")
@@ -1564,6 +1580,7 @@ fn build_manifest(
 
     let mut actions = Map::new();
     let mut pages = Map::new();
+    let mut routes = Map::new();
     let mut views = Map::new();
     let mut tables = Map::new();
     let mut jobs = Map::new();
@@ -1642,6 +1659,17 @@ fn build_manifest(
                     p.insert("params".to_owned(), json!(sref(params, &name, "params", d)));
                 }
                 pages.insert(key_of(&name), Json::Object(p));
+            }
+            "route" => {
+                let mut r = Map::new();
+                r.insert("module".to_owned(), json!(d.module()));
+                for k in ["description", "method", "path", "access", "rateLimit"] {
+                    insert_opt(&mut r, k, d.field(k));
+                }
+                if let Some(input) = d.field("input") {
+                    r.insert("input".to_owned(), json!(sref(input, &name, "input", d)));
+                }
+                routes.insert(name, Json::Object(r));
             }
             "view" => {
                 let mut v = Map::new();
@@ -1817,7 +1845,7 @@ fn build_manifest(
     // provider's hash, which only the deployment knows (agreed with the build worker).
     let consumes = Map::new();
 
-    json!({
+    let mut manifest = json!({
         "format": MANIFEST_FORMAT,
         "app": info,
         "interfaces": interfaces,
@@ -1836,7 +1864,14 @@ fn build_manifest(
         "data": field("data").and_then(Node::to_json).unwrap_or(json!([])),
         "bridges": { "provides": provides, "consumes": consumes },
         "schemas": {},
-    })
+    });
+    // Said only by the apps that have some: a server of before knows nothing of them.
+    if let Some(manifest) = manifest.as_object_mut()
+        && !routes.is_empty()
+    {
+        manifest.insert("routes".to_owned(), Json::Object(routes));
+    }
+    manifest
 }
 
 fn capitalize(s: &str) -> String {

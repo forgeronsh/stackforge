@@ -189,6 +189,24 @@ async function fromDefinitions(
         params: refsOf(d)["params"],
       }),
     ),
+    ...(defs.some((d) => d.kind === "route")
+      ? {
+          routes: named(
+            "route",
+            (d) =>
+              optional({
+                module: d.module,
+                description: text(d.options["description"]) ?? d.name,
+                method: d.options["method"],
+                path: d.options["path"],
+                access: text(d.options["access"]) ?? "read",
+                input: refsOf(d)["input"],
+                rateLimit: d.options["rateLimit"],
+              }),
+            (d) => d.name,
+          ),
+        }
+      : {}),
     views: named("view", (d) =>
       optional({
         module: d.module,

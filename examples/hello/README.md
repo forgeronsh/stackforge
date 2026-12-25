@@ -8,6 +8,8 @@ the app that `stackforge create` copies and that the end-to-end test of the CLI 
 - `modules/greetings/ui/pages/home.page.tsx`: the page at `/`, a React component drawn in the
   browser. It calls the query and the action with `useQuery` and `useAction` of
   `@stackforge/sdk/pages`; the stylesheet it imports goes into the pages' stylesheet.
+- `modules/greetings/routes/export-greetings.route.ts`: a route, `/greetings.csv`, which answers with
+  a file.
 - `public/`: files served as they are (`/favicon.svg`).
 - `migrations/`: the SQL of the table, checked against it by `greetings.table.test.ts`.
 

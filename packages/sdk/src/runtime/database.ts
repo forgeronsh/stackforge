@@ -52,7 +52,8 @@ export class WriteConflict extends StackforgeError {
 }
 
 export class Writes {
-  readonly mode: "batch" | "forbid";
+  #mode: "batch" | "forbid";
+  #ended = false;
   readonly pending: Statement[] = [];
   /** The runs to start with the writes, and the timers that no longer have to run. */
   #start: NonNullable<Work["start"]> = [];
@@ -71,14 +72,31 @@ export class Writes {
 
   constructor(session: HostSession, mode: "batch" | "forbid", opening?: () => Statement) {
     this.#session = session;
-    this.mode = mode;
+    this.#mode = mode;
     this.#opening = opening;
   }
 
+  get mode(): "batch" | "forbid" {
+    return this.#mode;
+  }
+
+  /** The code gave its answer and its writes are saved: what still runs (a stream) only reads. */
+  end(): void {
+    this.#mode = "forbid";
+    this.#ended = true;
+  }
+
+  #refuse(): never {
+    throw new StackforgeError(
+      "FORBIDDEN",
+      this.#ended
+        ? "The response has left, and its writes with it: write through an action, `await call(action, input)`."
+        : "A query or a GET route reads only: write from an action.",
+    );
+  }
+
   add(statement: Statement): void {
-    if (this.mode === "forbid") {
-      throw new StackforgeError("FORBIDDEN", "A query reads only: write from an action.");
-    }
+    if (this.mode === "forbid") this.#refuse();
     if (this.pending.length === limits.batch_statements) {
       throw new StackforgeError(
         "TOO_LARGE",
@@ -97,8 +115,7 @@ export class Writes {
   }
 
   #starts(): void {
-    if (this.mode === "forbid")
-      throw new StackforgeError("FORBIDDEN", "A query starts nothing: do it from an action.");
+    if (this.mode === "forbid") this.#refuse();
   }
 
   /** Starts a run with the writes; says whether it takes the place of one that waits here. */

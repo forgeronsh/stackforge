@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { DigestSchema, OwnedIdSchema, SemverSchema, TextSchema } from "../common.ts";
+import { ROUTE_PATH } from "./route-path.ts";
 
 // C2, `stackforge.manifest/4`: what an app exposes and asks for. The build writes it with every
 // default resolved, so a reader never applies one: every collection is present, empty or not.
@@ -16,8 +17,10 @@ export const BUILT_IN_ACCESS_LEVELS = ["read", "write", "delete", "admin"] as co
 export const INTERFACES = ["web", "api", "mcp", "cli"] as const;
 export const MESSAGE_CHANNELS = ["in-app", "email", "sms", "chat"] as const;
 
-/** Paths of an app's pages that belong to the runtime. */
-export const RESERVED_PAGE_PATHS = ["/api", "/mcp", "/cli", "/_sf"] as const;
+/** Paths of an app that belong to the runtime. */
+export const RESERVED_PAGE_PATHS = ["/api", "/mcp", "/cli", "/_sf", "/__stackforge"] as const;
+
+export const ROUTE_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"] as const;
 
 const NameSchema = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/);
 
@@ -74,6 +77,15 @@ export const ModuleSchema = z
   .strictObject({ description: TextSchema.optional() })
   .meta({ id: "Module" });
 
+export const RateLimitSchema = z
+  .strictObject({
+    per: z.enum(["person", "app"]),
+    max: z.int().positive(),
+    /** A duration: 1m, 1h, 1d. */
+    window: z.string().regex(/^[1-9][0-9]*[smhd]$/),
+  })
+  .meta({ id: "RateLimit" });
+
 export const ActionSchema = z
   .strictObject({
     module: NameSchema,
@@ -88,18 +100,25 @@ export const ActionSchema = z
     interfaces: z.array(InterfaceSchema),
     /** Positional arguments of the CLI, in order, by input field name. */
     cliArgs: z.array(z.string().min(1)),
-    rateLimit: z
-      .strictObject({
-        per: z.enum(["person", "app"]),
-        max: z.int().positive(),
-        /** A duration: 1m, 1h, 1d. */
-        window: z.string().regex(/^[1-9][0-9]*[smhd]$/),
-      })
-      .optional(),
+    rateLimit: RateLimitSchema.optional(),
     /** Events this action may emit. */
     emits: z.array(EventNameSchema),
   })
   .meta({ id: "Action" });
+
+/** An address of the app that answers with a free HTTP response: a file, a feed, a stream. */
+export const RouteSchema = z
+  .strictObject({
+    module: NameSchema,
+    description: TextSchema,
+    method: z.enum(ROUTE_METHODS),
+    path: z.string().max(200).regex(ROUTE_PATH),
+    access: AccessLevelSchema,
+    /** The schema of its query string or of its body; absent, the code reads the request itself. */
+    input: SchemaRefSchema.optional(),
+    rateLimit: RateLimitSchema.optional(),
+  })
+  .meta({ id: "Route" });
 
 export const PageSchema = z
   .strictObject({
@@ -349,6 +368,8 @@ export const ManifestShapeSchema = z
     access: AccessSchema,
     actions: z.record(ActionNameSchema, ActionSchema),
     pages: z.record(NameSchema, PageSchema),
+    /** Only in the manifest of an app that has some. */
+    routes: z.record(ActionNameSchema, RouteSchema).optional(),
     /** Absent in a manifest written before views: none. */
     views: z.record(NameSchema, ViewSchema).default({}),
     tables: z.record(NameSchema, TableSchema),

@@ -15,6 +15,7 @@ pub mod assets;
 mod labels;
 pub mod live;
 pub mod realtime;
+pub mod routes;
 
 pub use labels::ByLabel;
 
@@ -269,6 +270,37 @@ fn strip_own_cookies(headers: &mut axum::http::HeaderMap) {
         && let Ok(value) = HeaderValue::from_str(&kept.join("; "))
     {
         headers.insert(header::COOKIE, value);
+    }
+}
+
+/// Keeps the cookies an app sets to its own address: no `Domain`, and none under the front's
+/// own names.
+fn own_cookies(headers: &mut axum::http::HeaderMap) {
+    let set: Vec<HeaderValue> = headers
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .filter(|line| {
+            let line = line.trim_start().to_ascii_lowercase();
+            !line.starts_with("__host-sf_")
+        })
+        .map(|line| {
+            let mut parts = line.split(';');
+            let pair = parts.next().unwrap_or_default();
+            let kept = parts.filter(|attribute| {
+                let name = attribute.split('=').next().unwrap_or_default();
+                !name.trim().eq_ignore_ascii_case("domain")
+            });
+            std::iter::once(pair)
+                .chain(kept)
+                .collect::<Vec<_>>()
+                .join(";")
+        })
+        .filter_map(|line| HeaderValue::from_str(&line).ok())
+        .collect();
+    headers.remove(header::SET_COOKIE);
+    for line in set {
+        headers.append(header::SET_COOKIE, line);
     }
 }
 
@@ -616,8 +648,9 @@ pub async fn forward(
         }
     };
     match send(&lease.socket, request).await {
-        Ok(response) => {
+        Ok(mut response) => {
             following.ended(response.status().as_u16(), None);
+            own_cookies(response.headers_mut());
             // The ticket and the lease live as long as the response: let go once its body is
             // dropped.
             let tickets = Arc::clone(&front.tickets);
@@ -781,6 +814,21 @@ mod tests {
         strip_own_cookies(&mut headers);
         let left: Vec<_> = headers.get_all(header::COOKIE).iter().collect();
         assert_eq!(left, vec![HeaderValue::from_static("a=1; b=2")]);
+    }
+
+    #[test]
+    fn an_app_sets_cookies_for_its_own_address_only() {
+        let mut headers = axum::http::HeaderMap::new();
+        for line in [
+            "theme=dark; Path=/; Domain=example.com; Secure",
+            "__Host-sf_session=forged; Path=/",
+            "a=1",
+        ] {
+            headers.append(header::SET_COOKIE, HeaderValue::from_static(line));
+        }
+        own_cookies(&mut headers);
+        let left: Vec<_> = headers.get_all(header::SET_COOKIE).iter().collect();
+        assert_eq!(left, ["theme=dark; Path=/; Secure", "a=1"]);
     }
 
     #[tokio::test]
