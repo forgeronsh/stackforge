@@ -57,6 +57,10 @@ pub use tickets::{
 };
 pub use work::{Attempt, LeasedRun, PARALLEL_RUNS, WaitingTimer};
 
+/// The run that sends what an action or a step asked to send (`SEND_RUN` of the contract): no
+/// handler has this name, and the app declares no queue for it.
+const SEND_RUN: &str = "_sf.send";
+
 /// The database that keeps the runs of the app: the runtime gives every app one of this name.
 pub const WORK_DATABASE: &str = "main";
 
@@ -1442,6 +1446,9 @@ impl Host {
         let starts = work.get("start").and_then(Value::as_array);
         for run in starts.into_iter().flatten() {
             let text = |key: &str| run.get(key).and_then(Value::as_str).unwrap_or_default();
+            if text("kind") == "event" && text("name") == SEND_RUN {
+                continue;
+            }
             // The events of an app wait in its queue, which is one for all its handlers.
             let (needs, called) = match text("kind") {
                 "timer" => (ResourceKind::Schedule, text("name")),

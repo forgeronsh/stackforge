@@ -64,7 +64,7 @@ export function milliseconds(duration: Duration): number {
 
 /** Another try may pass; any other code is an answer, the same each time. */
 const PASSING = new Set<ErrorCode>(["INTERNAL", "UNAVAILABLE", "RATE_LIMITED"]);
-const isFinal = (error: unknown) =>
+export const isFinal = (error: unknown) =>
   isStackforgeError(error) && !(error instanceof WriteConflict) && !PASSING.has(error.code);
 
 const failureOf = (error: unknown): Json =>
