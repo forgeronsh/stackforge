@@ -99,6 +99,17 @@
             "$ref": "#/$defs/Job"
           }
         },
+        "webhooks": {
+          "default": {},
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/Webhook"
+          }
+        },
         "events": {
           "$ref": "#/$defs/Events"
         },
@@ -570,6 +581,82 @@
         "module",
         "cron",
         "timezone"
+      ],
+      "additionalProperties": false
+    },
+    "Webhook": {
+      "type": "object",
+      "properties": {
+        "module": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,39}$"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "provider": {
+          "type": "string",
+          "enum": [
+            "standard",
+            "stripe",
+            "github",
+            "slack",
+            "shopify",
+            "microsoft-graph",
+            "hmac"
+          ]
+        },
+        "secret": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9_]{0,63}$"
+        },
+        "events": {
+          "minItems": 1,
+          "maxItems": 100,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "signature": {
+          "type": "object",
+          "properties": {
+            "header": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,99}$"
+            },
+            "encoding": {
+              "type": "string",
+              "enum": [
+                "hex",
+                "base64"
+              ]
+            },
+            "prefix": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40
+            },
+            "id": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,99}$"
+            }
+          },
+          "required": [
+            "header",
+            "encoding"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "module",
+        "provider",
+        "secret"
       ],
       "additionalProperties": false
     },

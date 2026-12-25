@@ -133,6 +133,13 @@ export {
   type DefinitionInfo,
   type DefinitionKind,
 } from "./definition.ts";
+export {
+  on,
+  trigger,
+  type WebhookDefinition,
+  type WebhookDelivery,
+  type WebhookSource,
+} from "./trigger.ts";
 export { entity, vo, type Named } from "./domain.ts";
 export {
   ERROR_CODES,

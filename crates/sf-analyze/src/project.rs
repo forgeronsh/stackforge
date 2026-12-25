@@ -122,6 +122,15 @@ fn literal_fields(function: &str) -> &'static [&'static str] {
         "schedule" => &["name", "description"],
         "workflow" => &["name", "description", "waitsFor"],
         "handler" => &["name", "event", "mode", "from"],
+        "webhook" => &[
+            "name",
+            "description",
+            "provider",
+            "secret",
+            "events",
+            "signature",
+        ],
+        "trigger" => &["name", "description"],
         "message" => &["name", "description"],
         "page" => &["name", "path", "title", "access"],
         "view" => &["name", "kind", "title", "description", "access"],
@@ -148,6 +157,8 @@ fn required_fields(function: &str) -> &'static [&'static str] {
         "job" => &["name", "cron"],
         "schedule" | "workflow" => &["name", "input"],
         "handler" => &["name", "event"],
+        "webhook" => &["name", "secret"],
+        "trigger" => &["name", "on"],
         "message" => &["name", "payload"],
         "page" => &["name", "path", "title", "access"],
         "view" => &["name", "kind", "title", "description", "access"],
@@ -165,9 +176,10 @@ fn family_folder(function: &str) -> Option<&'static [&'static str]> {
     Some(match function {
         "action" => &["actions/"],
         "query" => &["queries/"],
-        "job" | "schedule" => &["jobs/"],
+        "job" | "schedule" => &["triggers/", "jobs/"],
+        "handler" => &["triggers/", "handlers/"],
+        "webhook" | "trigger" => &["triggers/"],
         "workflow" => &["workflows/"],
-        "handler" => &["handlers/"],
         "message" => &["messages/"],
         "page" => &["ui/pages/"],
         "view" => &["ui/views/"],
@@ -194,6 +206,7 @@ fn skeleton_kind(function: &str) -> Option<&'static str> {
         "vo" => "value_object",
         "event" => "event",
         "schedule" => "schedule",
+        "webhook" => "webhook",
         "workflow" => "workflow",
         "bridge" => "bridge",
         _ => return None,
@@ -404,6 +417,7 @@ fn is_declaration_file(path: &str) -> bool {
         ".schedule.ts",
         ".workflow.ts",
         ".handler.ts",
+        ".trigger.ts",
         ".table.ts",
         ".page.tsx",
         ".message.tsx",
@@ -447,6 +461,19 @@ fn check_fields(decls: &[Decl<'_>], findings: &mut Vec<Finding>) {
                     {
                         findings.push(not_literal(d, bad, key));
                     }
+                }
+                if d.function == "trigger"
+                    && let Some(on) = o.get("on")
+                {
+                    findings.push(
+                        Finding::new(
+                            "SF1013",
+                            d.path,
+                            on.range,
+                            "trigger() must say in place what starts it".to_owned(),
+                        )
+                        .help("write `on: on.cron(...)`, `on.event(...)`, `on.timer(...)` or `on.webhook(...)`, with plain values"),
+                    );
                 }
                 for key in required_fields(d.function) {
                     if o.get(key).is_none() {
@@ -1110,6 +1137,14 @@ fn check_permissions(app: Option<&Decl<'_>>, decls: &[Decl<'_>], findings: &mut 
                     format!("{}()", d.function),
                 ));
             }
+            "webhook" => {
+                uses.push((
+                    "webhooks.receive",
+                    d.path,
+                    d.name_range,
+                    "on.webhook()".to_owned(),
+                ));
+            }
             _ => {}
         }
         for u in &d.call.context {
@@ -1567,6 +1602,7 @@ fn build_manifest(
     let mut views = Map::new();
     let mut tables = Map::new();
     let mut jobs = Map::new();
+    let mut webhooks = Map::new();
     let mut emits = Map::new();
     let mut handlers = Map::new();
     let mut messages = Map::new();
@@ -1688,6 +1724,20 @@ fn build_manifest(
                 );
                 insert_opt(&mut j, "description", d.field("description"));
                 jobs.insert(name, Json::Object(j));
+            }
+            "webhook" => {
+                let mut w = Map::new();
+                w.insert("module".to_owned(), json!(d.folder));
+                let provider = match (d.field("provider"), d.field("signature")) {
+                    (Some(node), _) => node.to_json().unwrap_or(Json::Null),
+                    (None, Some(_)) => json!("hmac"),
+                    (None, None) => json!("standard"),
+                };
+                w.insert("provider".to_owned(), provider);
+                for k in ["description", "secret", "events", "signature"] {
+                    insert_opt(&mut w, k, d.field(k));
+                }
+                webhooks.insert(name, Json::Object(w));
             }
             "schedule" => {
                 let mut s = Map::new();
@@ -1828,6 +1878,7 @@ fn build_manifest(
         "views": views,
         "tables": tables,
         "jobs": jobs,
+        "webhooks": webhooks,
         "events": { "emits": emits, "handlers": handlers },
         "messages": messages,
         "resources": resources,

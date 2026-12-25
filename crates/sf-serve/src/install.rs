@@ -271,6 +271,7 @@ impl LiveApp {
                     Arc::clone(&self.bridges) as Arc<dyn sf_host::Bridges>,
                 )),
                 mailer: crate::serve::mailer(self.mail.as_ref(), &self.name),
+                webhooks: bundle.webhooks.clone(),
                 faults: None,
             },
         )
@@ -529,8 +530,12 @@ pub(crate) fn boot(b: &Ground, spec: &AppConfig) -> Result<(Arc<LiveApp>, Arc<Fr
         files: b.org.is_some().then(|| {
             let live = Arc::clone(&live);
             Arc::new(crate::files::HostFiles::new(move || live.current_host()))
-                as Arc<dyn sf_front::Files>
+                as Arc<dyn sf_front::OwnRight>
         }),
+        hooks: Some(Arc::new(crate::hooks::HostHooks::new({
+            let live = Arc::clone(&live);
+            move || live.current_host()
+        }))),
         runs: Some(Arc::new(crate::runs::HostRuns::new({
             let live = Arc::clone(&live);
             move || live.current_host()

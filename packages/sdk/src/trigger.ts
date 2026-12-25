@@ -1,0 +1,150 @@
+import type { WebhookSchema, WEBHOOK_PROVIDERS } from "@stackforge/contracts/manifest";
+import type { z } from "zod";
+
+import type { Context, JobRun } from "./context.ts";
+import {
+  handler,
+  job,
+  schedule,
+  type HandlerDefinition,
+  type JobDefinition,
+  type ScheduleDefinition,
+} from "./declarations.ts";
+import { brand, type Branded } from "./definition.ts";
+
+type Signature = NonNullable<z.input<typeof WebhookSchema>["signature"]>;
+type WebhookProvider = (typeof WEBHOOK_PROVIDERS)[number];
+
+export interface WebhookSource {
+  /**
+   * The service that sends it, which says how it signs. Without one: Standard Webhooks, or the
+   * `signature` given.
+   */
+  provider?: Exclude<WebhookProvider, "hmac">;
+  /** The secret it signs with, one of `secrets` in app.ts. */
+  secret: string;
+  /** The events wanted, in the service's words: `invoice.paid`, `issues`. By default, all. */
+  events?: string[];
+  /** For a service not known here: where it puts the HMAC-SHA256 of the body. */
+  signature?: Signature;
+}
+
+/** What a webhook brought, its signature checked. */
+export interface WebhookDelivery {
+  /** The service's own id of the delivery, when it gives one. */
+  id: string | null;
+  /** What happened: `invoice.paid`, `issues.opened`. */
+  event: string | null;
+  /** What was sent: parse what you read of it with a schema. */
+  data: any;
+  run: JobRun;
+}
+
+export type WebhookDefinition = Branded & {
+  readonly name: string;
+  readonly options: Readonly<WebhookSource & { name: string; description?: string }>;
+  readonly run: (delivery: WebhookDelivery, ctx: Context) => Promise<void> | void;
+};
+
+interface CronTrigger {
+  readonly source: "cron";
+  readonly cron: string;
+  readonly timezone: string;
+}
+interface EventTrigger {
+  readonly source: "event";
+  readonly event: string;
+  readonly mode: "sync" | "queue";
+}
+interface TimerTrigger<I extends z.ZodType> {
+  readonly source: "timer";
+  readonly input: I;
+}
+interface WebhookTrigger extends WebhookSource {
+  readonly source: "webhook";
+}
+
+/** What starts a trigger. */
+export const on = {
+  /** A date that comes back, in five fields: `on.cron("0 8 * * 1", { timezone: "Europe/Paris" })`. */
+  cron: (cron: string, options: { timezone?: string } = {}): CronTrigger => ({
+    source: "cron",
+    cron,
+    timezone: options.timezone ?? "UTC",
+  }),
+  /**
+   * An event of the app. `queue` (the default): after the action that emits it succeeded, and
+   * again later when it fails. `sync`: inside the action, saved with it or not at all.
+   */
+  event: (event: string, options: { mode?: "sync" | "queue" } = {}): EventTrigger => ({
+    source: "event",
+    event,
+    mode: options.mode ?? "queue",
+  }),
+  /** A date code sets: `await timers.set(followUp, clock.addDays(3), { dealId })`. */
+  timer: <I extends z.ZodType>(options: { input: I }): TimerTrigger<I> => ({
+    source: "timer",
+    input: options.input,
+  }),
+  /**
+   * What another service posts at `/_sf/hooks/<name>` of the app. Stackforge checks who sent it,
+   * answers the service, keeps the delivery and runs the code, again later when it fails.
+   */
+  webhook: (options: WebhookSource): WebhookTrigger => ({ source: "webhook", ...options }),
+};
+
+export interface TriggerOptions<On> {
+  /** Lowercase and dashes: `invoice-paid`. */
+  name: string;
+  description?: string;
+  on: On;
+}
+
+/**
+ * Code that something else than a person starts. A trigger that fails runs again, for about a
+ * day: write it so that running twice does no harm. A cron or a timer needs `jobs.background` in
+ * app.ts, a webhook `webhooks.receive`.
+ */
+export function trigger(
+  options: TriggerOptions<CronTrigger>,
+  run: JobDefinition["run"],
+): JobDefinition;
+export function trigger(
+  options: TriggerOptions<EventTrigger>,
+  run: HandlerDefinition["run"],
+): HandlerDefinition;
+export function trigger<I extends z.ZodType>(
+  options: TriggerOptions<TimerTrigger<I>>,
+  run: ScheduleDefinition<I>["run"],
+): ScheduleDefinition<I>;
+export function trigger(
+  options: TriggerOptions<WebhookTrigger>,
+  run: WebhookDefinition["run"],
+): WebhookDefinition;
+export function trigger(
+  {
+    on: from,
+    ...named
+  }: TriggerOptions<CronTrigger | EventTrigger | TimerTrigger<z.ZodType> | WebhookTrigger>,
+  run: (...args: any[]) => Promise<void> | void,
+): Branded {
+  switch (from.source) {
+    case "cron":
+      return job({ ...named, cron: from.cron, timezone: from.timezone }, run);
+    case "event":
+      return handler({ ...named, event: from.event, mode: from.mode }, run);
+    case "timer":
+      return schedule({ ...named, input: from.input }, run);
+    case "webhook": {
+      const { source: _, ...webhook } = from;
+      const provider = webhook.signature === undefined ? "standard" : "hmac";
+      const options = Object.freeze({ provider, ...named, ...webhook });
+      return brand(Object.freeze({ name: named.name, options, run }), {
+        kind: "webhook",
+        name: named.name,
+        options,
+        schemas: {},
+      });
+    }
+  }
+}

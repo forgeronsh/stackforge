@@ -33,6 +33,7 @@ pub const SDK_FUNCTIONS: &[&str] = &[
     "schedule",
     "workflow",
     "handler",
+    "trigger",
     "message",
     "page",
     "view",
@@ -139,6 +140,7 @@ pub fn parse_file(path: &str, text: &str) -> ParsedFile {
     // Imports first: they say which local names are SDK functions.
     let mut sdk_names: HashMap<String, String> = HashMap::new();
     let mut sdk_namespaces: HashSet<String> = HashSet::new();
+    let mut sdk_sources: HashSet<String> = HashSet::new();
     for stmt in &program.body {
         if let Statement::ImportDeclaration(decl) = stmt {
             let source = js_string(decl.source.value);
@@ -165,6 +167,9 @@ pub fn parse_file(path: &str, text: &str) -> ParsedFile {
                     match &imported {
                         Imported::Named(name) if SDK_FUNCTIONS.contains(&name.as_str()) => {
                             sdk_names.insert(local.clone(), name.clone());
+                        }
+                        Imported::Named(name) if name == "on" => {
+                            sdk_sources.insert(local.clone());
                         }
                         Imported::Namespace => {
                             sdk_namespaces.insert(local.clone());
@@ -195,6 +200,7 @@ pub fn parse_file(path: &str, text: &str) -> ParsedFile {
     let sdk = Sdk {
         names: sdk_names,
         namespaces: sdk_namespaces,
+        sources: sdk_sources,
     };
 
     // Literal constants of the file, which a declaration may name (`name: NAME`).
@@ -341,9 +347,24 @@ pub fn parse_file(path: &str, text: &str) -> ParsedFile {
 struct Sdk {
     names: HashMap<String, String>,
     namespaces: HashSet<String>,
+    /// The local names of `on`, whose calls say what starts a trigger.
+    sources: HashSet<String>,
 }
 
 impl Sdk {
+    /// Whether an expression is the `on` of the SDK.
+    fn is_on(&self, expr: &Expression<'_>) -> bool {
+        match expr.get_inner_expression() {
+            Expression::Identifier(id) => self.sources.contains(id.name.as_str()),
+            Expression::StaticMemberExpression(m) => {
+                m.property.name.as_str() == "on"
+                    && matches!(m.object.get_inner_expression(),
+                        Expression::Identifier(ns) if self.namespaces.contains(ns.name.as_str()))
+            }
+            _ => false,
+        }
+    }
+
     /// The SDK function a call calls, if it calls one.
     fn function(&self, call: &CallExpression<'_>) -> Option<String> {
         match call.callee.get_inner_expression() {
@@ -358,6 +379,64 @@ impl Sdk {
             _ => None,
         }
     }
+}
+
+/// What a `trigger()` amounts to, by its source: `on.cron(...)` a job, `on.timer(...)` a schedule,
+/// `on.event(...)` a handler, `on.webhook(...)` a webhook, with the fields the source gives.
+/// `None` when `on` is not one of these calls, written in place.
+fn trigger_source(
+    sdk: &Sdk,
+    trigger: &CallExpression<'_>,
+    constants: &Constants,
+) -> Option<(&'static str, Vec<(String, Node)>)> {
+    let options = trigger.arguments.first()?.as_expression()?;
+    let Expression::ObjectExpression(options) = options.get_inner_expression() else {
+        return None;
+    };
+    let on = options
+        .properties
+        .iter()
+        .find_map(|property| match property {
+            oxc_ast::ast::ObjectPropertyKind::ObjectProperty(p)
+                if p.key.is_specific_static_name("on") =>
+            {
+                Some(p.value.get_inner_expression())
+            }
+            _ => None,
+        })?;
+    let Expression::CallExpression(source) = on else {
+        return None;
+    };
+    let Expression::StaticMemberExpression(callee) = source.callee.get_inner_expression() else {
+        return None;
+    };
+    if !sdk.is_on(&callee.object) {
+        return None;
+    }
+    let (function, first) = match callee.property.name.as_str() {
+        "cron" => ("job", Some("cron")),
+        "event" => ("handler", Some("event")),
+        "timer" => ("schedule", None),
+        "webhook" => ("webhook", None),
+        _ => return None,
+    };
+    let mut args = source
+        .arguments
+        .iter()
+        .map(|a| a.as_expression().map(|e| read(e, constants)));
+    let mut fields = Vec::new();
+    if let Some(first) = first {
+        fields.push((first.to_owned(), args.next()??));
+    }
+    match args.next() {
+        None => {}
+        Some(Some(Node {
+            value: Value::Object(more),
+            ..
+        })) => fields.extend(more),
+        Some(_) => return None,
+    }
+    Some((function, fields))
 }
 
 struct Walker<'s> {
@@ -378,13 +457,13 @@ struct Walker<'s> {
 impl<'a> Visit<'a> for Walker<'_> {
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
         let range = Range::from(it.span);
-        if let Some(function) = self.sdk.function(it) {
+        if let Some(mut function) = self.sdk.function(it) {
             let placement = match self.top.get(&range) {
                 Some(p) => p.clone(),
                 None if self.depth > 0 => Placement::Nested,
                 None => Placement::Wrapped,
             };
-            let args = it
+            let mut args: Vec<Node> = it
                 .arguments
                 .iter()
                 .map(|a| match a {
@@ -401,6 +480,17 @@ impl<'a> Visit<'a> for Walker<'_> {
                     },
                 })
                 .collect();
+            if function == "trigger"
+                && let Some((is, fields)) = trigger_source(self.sdk, it, self.constants)
+                && let Some(Node {
+                    value: Value::Object(options),
+                    ..
+                }) = args.first_mut()
+            {
+                is.clone_into(&mut function);
+                options.retain(|(key, _)| key != "on");
+                options.extend(fields);
+            }
             let context = it
                 .arguments
                 .iter()

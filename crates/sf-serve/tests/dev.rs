@@ -202,6 +202,31 @@ fn runs_an_app_end_to_end() {
     assert_eq!(detail["calls"][0]["op"], "secret.get", "{detail}");
     assert!(!detail.to_string().contains("local-value"), "{detail}");
 
+    // What another service posts reaches the app once its host knows who sent it.
+    let post = |name: &str, state: &str| {
+        let sent = json!({ "value": [{ "clientState": state, "id": "from outside" }] });
+        request(&url, "POST", &format!("/_sf/hooks/{name}"), Some(&sent))
+    };
+    assert_eq!(post("mail-moved", "a guess").0, 401);
+    assert_eq!(post("nothing", "local-value").0, 404);
+    assert_eq!(post("no-secret", "local-value").0, 503);
+    assert_eq!(
+        request(
+            &url,
+            "POST",
+            "/_sf/hooks/mail-moved?validationToken=a%20b",
+            None
+        ),
+        (200, "a b".to_owned())
+    );
+    assert_eq!(
+        post("mail-moved", "local-value"),
+        (200, "Received.".to_owned())
+    );
+    eventually("the webhook", || {
+        get_json(&url, "/notes") == json!([[1, "first"], [2, "from outside"]])
+    });
+
     // A reload restarts the app on the new bundle and keeps the data.
     std::fs::write(
         bundle.join("migrations/20261217100000_tags.sql"),
@@ -213,7 +238,10 @@ fn runs_an_app_end_to_end() {
         count(&|e| matches!(e, DevEvent::Migrated { name, .. } if name == "20261217100000_tags")),
         1
     );
-    assert_eq!(get_json(&url, "/notes"), json!([[1, "first"]]));
+    assert_eq!(
+        get_json(&url, "/notes"),
+        json!([[1, "first"], [2, "from outside"]])
+    );
 
     // Without the app's token, the host answers before reading the body.
     let socket = std::fs::read_dir(root.join(".stackforge/dev/run"))
