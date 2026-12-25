@@ -196,15 +196,21 @@ function resourcesOf(manifest: Record<string, unknown>): {
     resources.push({ kind: "realtime", name });
   const connectors: ConnectorDeclaration[] = [];
   for (const [name, value] of Object.entries(objectOr(manifest.connectors))) {
-    const { type, why, mode, scopes } = objectOr(value);
+    const { type, why, mode, scopes, write } = objectOr(value);
     const delegated = mode === "delegated";
-    resources.push({ kind: "connector", name, ...(delegated ? { scope: "person" as const } : {}) });
+    resources.push({
+      kind: "connector",
+      name,
+      ...(delegated ? { scope: "person" as const } : {}),
+      ...(write === true ? { write } : {}),
+    });
     connectors.push({
       name,
       type: String(type),
       why: typeof why === "string" ? why : "",
       mode: delegated ? "delegated" : "application",
       scopes: Array.isArray(scopes) ? scopes.map(String) : [],
+      ...(write === true ? { write } : {}),
     });
   }
   const crons: CronJob[] = [];

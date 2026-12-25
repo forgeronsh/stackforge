@@ -79,6 +79,7 @@ import {
   type BridgeCall,
   type CronFire,
   type CronJob,
+  Databases,
   type DatabaseRoom,
   type DatabaseAccess,
   type FileInfo,
@@ -142,6 +143,7 @@ import { backUpFiles, restoreFiles, r2FileStore, type BackedUpFile } from "./fil
 import { PROOF_MAX, Proofs, type ProofGiven } from "./proof.ts";
 import { CLOUD_QUOTAS, UNLIMITED_APPS } from "./quotas.ts";
 import { MailQueue, isMailTable, type AppMailer } from "./mail-queue.ts";
+import { socketTo } from "./sockets.ts";
 import { durableSql } from "./sql.ts";
 
 /** The bindings the platform worker gives its hosts. */
@@ -845,6 +847,8 @@ function recipientsOf(input: unknown): string[] {
 const JOB_TICKET_SECONDS = 300;
 /** How long the app has to answer one of its jobs: as long as the job's ticket lives. */
 const CALLBACK_MS = JOB_TICKET_SECONDS * 1000;
+/** How long a connection to a database stays open for the next statement: it keeps the host awake. */
+const IDLE_DATABASE_MS = 10_000;
 /** How long the ticket of one request lasts. A stream that goes on is extended (`extendTicket`). */
 const REQUEST_TICKET_SECONDS = 300;
 
@@ -1389,6 +1393,15 @@ export class AppHostObject extends DurableObject<HostBindings> {
    */
   protected outside(): Outside {
     return outsideFetch((url, init) => fetch(url, { ...init, cache: "no-store" }));
+  }
+
+  /** The connections to the databases of its connectors. */
+  #databases: Databases | undefined;
+
+  /** How the app's statements reach its databases. The tests answer them with a recording. */
+  protected database(): HostDeps["database"] {
+    this.#databases ??= new Databases(socketTo, IDLE_DATABASE_MS);
+    return (query) => this.#databases!.query(query);
   }
 
   /** How a call to a model leaves, from this host. The tests answer it themselves. */
@@ -2496,6 +2509,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
           }),
       ...(bridge === undefined ? {} : { bridge }),
       outside: this.outside(),
+      database: this.database(),
       ownDomains: ownDomainsOf(this.env),
       // The app's message to the pages that joined the channel.
       realtime: (channel, key, event, data) => this.#hub().publish(channel, key, event, data),

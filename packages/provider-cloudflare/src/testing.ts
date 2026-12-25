@@ -28,6 +28,8 @@ export interface WorkerdOptions {
   entrypoints?: Record<string, string>;
   /** Service bindings to an HTTP server of this computer (`127.0.0.1:<port>`). */
   servers?: Record<string, string>;
+  /** Lets the worker reach this computer, and trust the certificates of this authority (PEM). */
+  authority?: string;
   compatibilityDate?: string;
 }
 
@@ -101,6 +103,11 @@ const config :Workerd.Config = (
           `(name = ${capnp(`server-${name}`)}, external = (address = ${capnp(address)}, http = ())),`,
       )
       .join("\n    ")}
+    ${
+      options.authority === undefined
+        ? ""
+        : `(name = "internet", network = (allow = ["public", "private"], tlsOptions = (trustedCertificates = [${capnp(options.authority)}]))),`
+    }
   ],
   sockets = [(name = "http", address = "127.0.0.1:${port}", http = (), service = "main")],
 );

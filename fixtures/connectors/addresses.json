@@ -49,6 +49,33 @@
     { "url": "https://erp.example.com/?key=1", "accepted": false },
     { "url": "https://erp.example.com/api/..%2f", "accepted": false },
     { "url": "ftp://erp.example.com", "accepted": false },
-    { "url": "erp.example.com", "accepted": false }
+    { "url": "erp.example.com", "accepted": false },
+    { "type": "postgres", "url": "postgres://db.example.com/sales", "accepted": true },
+    { "type": "postgres", "url": "postgresql://db.example.com:6432/sales", "accepted": true },
+    { "type": "mysql", "url": "mysql://db.example.com/shop", "accepted": true },
+    { "type": "mysql", "url": "postgres://db.example.com/sales", "accepted": false },
+    { "type": "postgres", "url": "https://db.example.com/sales", "accepted": false },
+    { "type": "http", "url": "postgres://db.example.com/sales", "accepted": false },
+    { "type": "postgres", "url": "postgres://me:pw@db.example.com/sales", "accepted": false },
+    { "type": "postgres", "url": "postgres://10.0.0.8/sales", "accepted": false },
+    { "type": "postgres", "url": "postgres://localhost/sales", "accepted": false },
+    { "type": "postgres", "url": "postgres://db.internal/sales", "accepted": false },
+    { "type": "postgres", "url": "postgres://2130706433/sales", "accepted": false }
+  ],
+  "databases": [
+    {
+      "url": "postgres://DB.example.com/sales",
+      "address": { "engine": "postgres", "host": "db.example.com", "port": 5432, "database": "sales" }
+    },
+    {
+      "url": "MySQL://db.example.com:443/my%20shop",
+      "address": { "engine": "mysql", "host": "db.example.com", "port": 443, "database": "my shop" }
+    },
+    { "url": "postgres://db.example.com", "address": null },
+    { "url": "postgres://db.example.com/", "address": null },
+    { "url": "postgres://db.example.com/a/b", "address": null },
+    { "url": "postgres://db.example.com/a?sslmode=disable", "address": null },
+    { "url": "postgres://db.example.com/%zz", "address": null },
+    { "url": "redis://db.example.com/0", "address": null }
   ]
 }

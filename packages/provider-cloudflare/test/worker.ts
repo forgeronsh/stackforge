@@ -6,6 +6,7 @@ import type { RecordingHeader } from "@stackforge/contracts/host-api";
 
 import {
   recordedBridge,
+  recordedDatabase,
   recordedOutside,
   type HostDeps,
   type Outside,
@@ -49,6 +50,10 @@ export class AppHostObject extends BaseAppHost {
 
   protected override outside(): Outside {
     return recordedOutside(this.#standIns().outside);
+  }
+
+  protected override database(): HostDeps["database"] {
+    return recordedDatabase;
   }
 
   protected override bridges(): HostDeps["bridge"] {

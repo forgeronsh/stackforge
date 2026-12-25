@@ -1,6 +1,12 @@
-import type { Connector, ConnectorInit, ConnectorStatus } from "../context.ts";
+import type {
+  Connector,
+  ConnectorInit,
+  ConnectorStatus,
+  SqlConnector,
+  SqlInput,
+} from "../context.ts";
 import { StackforgeError } from "../errors.ts";
-import { toBase64, type HostSession } from "./host.ts";
+import { fromBase64, toBase64, type HostSession } from "./host.ts";
 import { responseOf, unlessAborted, type HostAnswer } from "./http.ts";
 
 /*
@@ -41,21 +47,63 @@ async function connectorFetch(
   return responseOf(await unlessAborted(call, request.signal), path, false);
 }
 
+interface HostRows {
+  columns: string[];
+  rows: unknown[][];
+  affected: number;
+  inserted: number | string | null;
+}
+
+/** A value of a statement, in the form the host takes. */
+export function sqlParam(value: SqlInput | undefined): unknown {
+  if (value === undefined || value === null) return null;
+  if (typeof value === "bigint") return value.toString();
+  if (value instanceof Date) return { $date: value.toISOString() };
+  if (value instanceof Uint8Array) return { $blob: toBase64(value) };
+  return typeof value === "object" ? { $json: value } : value;
+}
+
+const statement = (
+  session: HostSession,
+  name: string,
+  sql: string,
+  params: readonly SqlInput[] = [],
+): Promise<HostRows> =>
+  session.call<HostRows>("connector.query", name, { sql, params: params.map(sqlParam) });
+
+/** A row as an object; bytes come out of the form the host gives them. */
+const rowOf = (columns: readonly string[], values: readonly unknown[]) =>
+  Object.fromEntries(
+    columns.map((column, i) => {
+      const value = values[i];
+      const bytes = (value as { $blob?: unknown } | null)?.$blob;
+      return [column, typeof bytes === "string" ? fromBase64(bytes) : value];
+    }),
+  );
+
 export const connectorsOf = (
   session: HostSession,
   names: readonly string[],
-): Record<string, Connector> =>
+): Record<string, Connector & SqlConnector> =>
   Object.fromEntries(
     names.map((name) => [
       name,
       {
         fetch: (path, init) => connectorFetch(session, name, path, init),
+        query: async <Row>(sql: string, params?: readonly SqlInput[]) => {
+          const { columns, rows } = await statement(session, name, sql, params);
+          return rows.map((values) => rowOf(columns, values) as Row);
+        },
+        execute: async (sql, params) => {
+          const { affected, inserted } = await statement(session, name, sql, params);
+          return { affected, insertId: inserted };
+        },
         status: async () => {
           const { connect, ...status } = await session.call<
             Omit<ConnectorStatus, "connectUrl"> & { connect: string | null }
           >("connector.status", name, {});
           return { ...status, connectUrl: connect };
         },
-      } satisfies Connector,
+      } satisfies Connector & SqlConnector,
     ]),
   );

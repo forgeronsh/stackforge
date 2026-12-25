@@ -1,14 +1,18 @@
 import { expect, test } from "vitest";
 
 import fixtures from "../../../fixtures/connectors/addresses.json" with { type: "json" };
-import { connectionAddress, refusedConnection, withProof } from "./connectors.ts";
+import { connectionAddress, databaseAddress, refusedConnection, withProof } from "./connectors.ts";
 
 test.each(fixtures.addresses)("$path under $base", ({ base, path, url }) => {
   expect(connectionAddress(new URL(base), path)?.href ?? null).toBe(url);
 });
 
-test.each(fixtures.bases)("an admin connects to $url: $accepted", ({ url, accepted }) => {
-  expect(refusedConnection(url, { development: false }) === null).toBe(accepted);
+test.each(fixtures.bases)("an admin connects to $url: $accepted", ({ type, url, accepted }) => {
+  expect(refusedConnection(url, { development: false }, type) === null).toBe(accepted);
+});
+
+test.each(fixtures.databases)("where $url leads", ({ url, address }) => {
+  expect(databaseAddress(url)).toEqual(address);
 });
 
 test("a development host reaches its own machine, no host its own platform", () => {

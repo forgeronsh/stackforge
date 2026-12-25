@@ -58,13 +58,15 @@ export interface AppOptions {
       /**
        * `http`: an API at an address an admin gives, with its key. `google`, `microsoft`:
        * an account there. `oauth2`: an account at another service, whose addresses an admin
-       * gives.
+       * gives. `postgres`, `mysql`: a database, with the name and the password an admin gives.
        */
-      type: "http" | "google" | "microsoft" | "oauth2";
+      type: "http" | "google" | "microsoft" | "oauth2" | "postgres" | "mysql";
       /** `application`: one account for the app, connected by an admin. `delegated`: each person's own. */
       mode: "delegated" | "application";
       /** What the app may do with the account, in the service's own words. */
       scopes?: string[];
+      /** For a database: its statements may change something. Without it, they only read. */
+      write?: boolean;
       why: string;
     }
   >;

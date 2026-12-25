@@ -317,6 +317,10 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
             ok(len(args, "headers") <= 100)?;
             ok(text("body").is_none() || !matches!(text("method"), None | Some("GET" | "HEAD")))
         }
+        "connector.query" => {
+            typed::<ops::HostOpsConnectorQueryArgs>(args)?;
+            ok(len(args, "params") <= limits::CONNECTOR_PARAMS)
+        }
         "connector.status" => typed::<ops::HostOpsConnectorStatusArgs>(args),
         "people.get" => {
             typed::<ops::HostOpsPeopleGetArgs>(args)?;

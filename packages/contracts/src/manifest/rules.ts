@@ -317,16 +317,25 @@ export function manifestIssues(manifest: Manifest): Issue[] {
   }
 
   for (const [name, connector] of Object.entries(manifest.connectors)) {
-    if (connector.type !== "http") {
+    const database = connector.type === "postgres" || connector.type === "mysql";
+    if (connector.write !== undefined && !database)
+      add(["connectors", name, "write"], `Only a database takes "write".`);
+    if (connector.type !== "http" && !database) {
       // Some OAuth 2.0 services give the same rights to every client, and have no scopes.
       if (connector.type !== "oauth2" && connector.scopes.length === 0)
         add(["connectors", name, "scopes"], `"${connector.type}" needs scopes.`);
       continue;
     }
     if (connector.scopes.length > 0)
-      add(["connectors", name, "scopes"], `An "http" connector takes no scopes.`);
+      add(
+        ["connectors", name, "scopes"],
+        `A connector of type "${connector.type}" takes no scopes.`,
+      );
     if (connector.mode !== "application")
-      add(["connectors", name, "mode"], `An "http" connector is set once, by an admin.`);
+      add(
+        ["connectors", name, "mode"],
+        `A connector of type "${connector.type}" is set once, by an admin.`,
+      );
   }
 
   const dataSeen = new Set<string>();

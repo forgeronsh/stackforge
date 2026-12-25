@@ -944,6 +944,7 @@ mod tests {
                             name: "erp".to_owned(),
                             kind: "http".to_owned(),
                             why: "Reads the orders.".to_owned(),
+                            write: false,
                             per_person: false,
                             scopes: Vec::new(),
                         }],

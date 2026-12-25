@@ -21,7 +21,15 @@ import {
   RunPage,
   TelemetryBatch,
 } from "./telemetry.ts";
-import { Base64, Metadata, ResourceName, SecretName, SqlValue, Timestamp } from "./values.ts";
+import {
+  Base64,
+  Metadata,
+  ResourceName,
+  SecretName,
+  SqlParam,
+  SqlValue,
+  Timestamp,
+} from "./values.ts";
 
 /*
  * The operations of host-api/1, wave 1 of C3: database, kv, blob, queue, schedule, secret.
@@ -93,6 +101,10 @@ export const limits = {
   realtime_message_bytes: 32_768,
   /** http.fetch: the body sent, and the body received, each. */
   http_body_bytes: 8_388_608,
+  /** connector.query: the values of a statement, the rows it gives, the time it takes. */
+  connector_params: 1000,
+  connector_rows: 10_000,
+  connector_statement_ms: 25_000,
 } as const;
 
 const Statement = z.strictObject({
@@ -927,6 +939,31 @@ export const operations = {
     result: CallAnswer,
   },
   /**
+   * One statement on the database a connector leads to (`postgres`, `mysql`), with its values
+   * apart. It reads only, unless the connector declares `write`. What the database refuses is
+   * `sql_error`, `constraint_failed` or `forbidden_statement`; an answer past `connector_rows` or
+   * `http_body_bytes` is `too_large`, never cut. Audited with the connector's name alone.
+   */
+  "connector.query": {
+    kind: "connector",
+    args: z.strictObject({
+      sql: z.string().min(1).max(limits.sql_bytes),
+      params: z.array(SqlParam).max(limits.connector_params),
+    }),
+    result: z.strictObject({
+      columns: z.array(z.string()),
+      /**
+       * The values of each row, in the order of the columns. A whole number JavaScript does not
+       * hold exactly and a decimal are text, bytes are `{ $blob }`, an instant is ISO 8601 with a `Z`.
+       */
+      rows: z.array(z.array(z.json())),
+      /** The rows it read or changed. */
+      affected: z.number().int().nonnegative(),
+      /** The number MySQL gave the first row inserted. */
+      inserted: z.union([z.number(), z.string()]).nullable(),
+    }),
+  },
+  /**
    * Whether a call through the connector has an account to use: the app's, or for a connector
    * each person connects (`delegated`) the account of the ticket's person.
    */
@@ -1526,6 +1563,8 @@ export const operations = {
           url: z.string().nullable(),
           auth: z.enum(connectionAuthKinds).nullable(),
           mode: z.enum(["application", "delegated"]),
+          /** For a database: whether the app may change what is in it. */
+          write: z.boolean(),
           /** The account an admin connected for the whole app, when its service tells it. */
           account: z.string().nullable(),
           updated_at: Timestamp.nullable(),

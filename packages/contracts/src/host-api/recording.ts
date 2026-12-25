@@ -65,6 +65,8 @@ export const RecordingHeader = z.strictObject({
        * connector: `person` when each person connects an account of their own.
        */
       scope: z.enum(["app", "person"]).optional(),
+      /** For a connector to a database: its statements may change something. */
+      write: z.boolean().optional(),
     }),
   ),
   /** Signed agreements of the organization, by data domain (Enclave). */

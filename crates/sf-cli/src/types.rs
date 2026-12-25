@@ -56,7 +56,13 @@ fn render(skeleton: &Value) -> String {
         .and_then(Value::as_object)
         .into_iter()
         .flatten()
-        .map(|(name, _)| format!("    {}: Connector;\n", key(name)))
+        .map(|(name, connector)| {
+            let kind = match text(connector, "type").as_deref() {
+                Some("postgres" | "mysql") => "SqlConnector",
+                _ => "Connector",
+            };
+            format!("    {}: {kind};\n", key(name))
+        })
         .collect();
     let body = if connectors.is_empty() {
         body
@@ -102,9 +108,13 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("add") && !text.contains("AppConnectors"));
-        let text = render(&json!({ "manifest": { "connectors": { "erp": {} } } }));
+        let text = render(
+            &json!({ "manifest": { "connectors": { "erp": {}, "old": { "type": "mysql" } } } }),
+        );
         assert!(
-            text.contains("  interface AppConnectors {\n    erp: Connector;\n  }"),
+            text.contains(
+                "  interface AppConnectors {\n    erp: Connector;\n    old: SqlConnector;\n  }"
+            ),
             "{text}"
         );
     }

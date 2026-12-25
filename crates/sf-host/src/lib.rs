@@ -53,7 +53,8 @@ pub use audit::{
 };
 pub use clock::Clock;
 pub use connectors::{
-    ClientAuth, ConnectedAccount, Connection, ConnectionAuth, connection_key, refused_connection,
+    ClientAuth, ConnectedAccount, Connection, ConnectionAuth, DatabaseAddress, DatabaseQuery,
+    connection_key, is_database, refused_connection, split_login,
 };
 pub use database::{Migration, MigrationError};
 pub use disk::{Incoming, IncomingPart, StoredFile};
@@ -143,6 +144,8 @@ pub struct Resource {
     /// For a secret: each person gives their own value (`resources.personSecrets`), read with
     /// that person's ticket.
     pub per_person: bool,
+    /// For a connector to a database: its statements may change something.
+    pub write: bool,
 }
 
 impl Resource {
@@ -157,6 +160,7 @@ impl Resource {
             history: HistoryRules::new(),
             files: None,
             per_person: false,
+            write: false,
         }
     }
 
@@ -1677,9 +1681,10 @@ impl Host {
             );
             return self.deny(call, actor, None, error);
         }
-        let Some((base, connection)) =
-            connection.and_then(|c| connectors::base(&c.url).map(|base| (base, c)))
-        else {
+        let reachable = |c: &Connection| {
+            connectors::base(&c.url).is_some() || connectors::database(&c.url).is_some()
+        };
+        let Some(connection) = connection.filter(reachable) else {
             let why = match person {
                 None => format!(
                     "The connector `{name}` is not connected yet: an admin does it in Administration."
@@ -1690,6 +1695,29 @@ impl Host {
             };
             return Err(HostError::new(ErrorKind::NotConnected, why));
         };
+        let opens = |host: &str| self.outside.as_ref().is_some_and(|o| o.opens(host));
+        let development = integrity == Integrity::Development;
+        let base = match (connectors::base(&connection.url), call.op.as_str()) {
+            (None, "connector.query") => {
+                let address = connectors::database(&connection.url);
+                let address = address.ok_or_else(|| internal("the address was read before"))?;
+                if let Some(why) = connectors::refused_database(&address, development, opens) {
+                    return self.deny(call, actor, None, refuse(why));
+                }
+                return self.statement(call, actor, permission, resource, &connection, &address);
+            }
+            (Some(base), op) if op != "connector.query" => base,
+            (leads, _) => {
+                let (what, how) = match leads {
+                    Some(_) => ("an API", "fetch"),
+                    None => ("a database", "query"),
+                };
+                return Err(HostError::new(
+                    ErrorKind::MalformedCall,
+                    format!("The connector `{name}` leads to {what}: call it with {how}."),
+                ));
+            }
+        };
         let path = call.args.get("path").and_then(Value::as_str);
         let hosts = connection.account.as_ref().map(|a| a.hosts.as_slice());
         let Some(url) =
@@ -1698,8 +1726,7 @@ impl Host {
             let why = format!("This path leads outside the connector `{name}`.");
             return self.deny(call, actor, None, refuse(why));
         };
-        let opens = |host: &str| self.outside.as_ref().is_some_and(|o| o.opens(host));
-        if let Some(why) = connectors::refused(&url, integrity == Integrity::Development, opens) {
+        if let Some(why) = connectors::refused(&url, development, opens) {
             return self.deny(call, actor, None, refuse(why));
         }
         let send = |auth: &ConnectionAuth| {
@@ -1726,6 +1753,47 @@ impl Host {
             }) if auth != connection.auth => send(&auth),
             _ => Ok(reply),
         }
+    }
+
+    /// One statement on a database, audited like any call outside.
+    fn statement(
+        &self,
+        call: &check::Call,
+        actor: &Actor,
+        permission: &str,
+        resource: &Resource,
+        connection: &Connection,
+        address: &DatabaseAddress,
+    ) -> OpResult {
+        for value in connection.auth.hidden() {
+            self.telemetry.hide(&value);
+        }
+        let (user, password) = match &connection.auth {
+            ConnectionAuth::Basic { username, password } => (username.as_str(), password.as_str()),
+            _ => ("", ""),
+        };
+        let params = call.args.get("params").and_then(Value::as_array);
+        let query = DatabaseQuery {
+            address,
+            user,
+            password,
+            write: resource.write,
+            sql: call
+                .args
+                .get("sql")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+            params: params.map(Vec::as_slice).unwrap_or_default(),
+        };
+        self.take("http_calls", 1)?;
+        self.record(call, "allow", None, actor, None, Some(permission));
+        self.simulated(call, || match &self.outside {
+            Some(outside) => outside.query(&query),
+            None => Err(HostError::new(
+                ErrorKind::Unavailable,
+                "This host does not reach databases.",
+            )),
+        })
     }
 
     /// A call to a model. Audited once it is over, with the model, the tokens and the cost: a

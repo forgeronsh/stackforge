@@ -1,0 +1,20 @@
+[package]
+name = "sf-sql"
+version = "0.0.0"
+description = "A client for the databases an Organization already has: the wire protocols of PostgreSQL and MySQL."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64.workspace = true
+md-5.workspace = true
+ring.workspace = true
+rustls.workspace = true
+serde_json.workspace = true
+sf-core.workspace = true
+unicode-normalization.workspace = true
+
+[lints]
+workspace = true

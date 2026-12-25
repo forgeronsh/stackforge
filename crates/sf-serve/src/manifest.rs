@@ -89,9 +89,16 @@ pub struct ConnectorDecl {
     pub per_person: bool,
     /// What the app asks to do with an account.
     pub scopes: Vec<String>,
+    /// For a database: its statements may change something.
+    pub write: bool,
 }
 
 impl ConnectorDecl {
+    /// Whether an admin gives its whole connection: an address, and what proves who calls.
+    pub(crate) fn is_given_whole(&self) -> bool {
+        self.kind == "http" || sf_host::is_database(&self.kind)
+    }
+
     /// Whether the host knows its service: an admin gives a client for the Organization only.
     pub(crate) fn is_provider(&self) -> bool {
         sf_host::oauth::OAUTH_PROVIDERS.contains(&self.kind.as_str())
@@ -113,6 +120,7 @@ fn connector_decls(manifest: &Value) -> Vec<ConnectorDecl> {
                 kind: text("type"),
                 why: text("why"),
                 per_person: text("mode") == "delegated",
+                write: decl.get("write") == Some(&Value::Bool(true)),
                 scopes: decl
                     .get("scopes")
                     .and_then(Value::as_array)
@@ -321,6 +329,7 @@ impl AppBundle {
         for connector in &connectors {
             let mut resource = Resource::new(ResourceKind::Connector, connector.name.clone());
             resource.per_person = connector.per_person;
+            resource.write = connector.write;
             resources.push(resource);
         }
         let mut crons = Vec::new();

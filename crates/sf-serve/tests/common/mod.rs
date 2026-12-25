@@ -11,11 +11,11 @@ use base64::engine::general_purpose::STANDARD;
 
 use serde_json::{Value, json};
 use sf_ai::{AiBook, Gateway, Keys, NotReached, Provider, ProviderReply, WireRequest};
-use sf_core::host::{Actor, ErrorKind, HostError, OpResult, ResourceKind};
+use sf_core::host::{Actor, ErrorKind, HostError, OpResult, ResourceKind, canonical_json};
 use sf_host::{
-    BridgeRequest, Bridges, Clock, Connection, Connections, Consumed, Directory, FixedSecrets,
-    Host, Integrity, Mailbox, Migration, Outside, OutsideReply, OutsideRequest, People, Person,
-    PersonKind, Resource, Setup, Storage, TicketBook, Vault,
+    BridgeRequest, Bridges, Clock, Connection, Connections, Consumed, DatabaseQuery, Directory,
+    FixedSecrets, Host, Integrity, Mailbox, Migration, Outside, OutsideReply, OutsideRequest,
+    People, Person, PersonKind, Resource, Setup, Storage, TicketBook, Vault,
 };
 use sf_jobs::Jobs;
 
@@ -33,6 +33,7 @@ pub fn host_for(header: &Value) -> Host {
             resource.data_domain = r["data_domain"].as_str().map(str::to_owned);
             resource.read_only = r["data_mode"].as_str() == Some("read");
             resource.per_person = r["scope"].as_str() == Some("person");
+            resource.write = r["write"].as_bool() == Some(true);
             resource.migrations = r["migrations"]
                 .as_array()
                 .map(|m| {
@@ -197,6 +198,30 @@ impl Connections for RecordedConnections {
 struct RecordedOutside(Value);
 
 impl Outside for RecordedOutside {
+    /// One row, which says what was received (`recordedDatabase` of host-core).
+    fn query(&self, query: &DatabaseQuery<'_>) -> OpResult {
+        let address = query.address;
+        let engine = sf_sql::Engine::of(address.engine).unwrap();
+        sf_sql::check(engine, query.sql, query.write)?;
+        let received = canonical_json(&json!({
+            "engine": address.engine,
+            "host": address.host,
+            "port": address.port,
+            "database": address.database,
+            "user": query.user,
+            "password": query.password,
+            "write": query.write,
+            "sql": query.sql,
+            "params": query.params,
+        }));
+        Ok(json!({
+            "columns": ["received"],
+            "rows": [[received]],
+            "affected": 1,
+            "inserted": null,
+        }))
+    }
+
     fn call(&self, request: &OutsideRequest) -> Result<OutsideReply, HostError> {
         let fails = |kind| Err(HostError::new(kind, "The address did not answer."));
         let headers = |list: &Value| -> Vec<(String, String)> {

@@ -18,6 +18,21 @@ export const SqlValue = z.union([
 ]);
 export type SqlValue = z.infer<typeof SqlValue>;
 
+/**
+ * A value bound to a statement of an outside database. `$json`: a JSON column, or a list where
+ * PostgreSQL expects an array. `$date`: an instant, which each database writes its own way.
+ */
+export const SqlParam = z.union([
+  z.null(),
+  z.number(),
+  z.string(),
+  z.boolean(),
+  z.strictObject({ $json: z.json() }),
+  z.strictObject({ $date: z.iso.datetime() }),
+  z.strictObject({ $blob: Base64 }),
+]);
+export type SqlParam = z.infer<typeof SqlParam>;
+
 /** A resource name as the manifest declares it: lowercase, digits, `_` and `-`. */
 export const ResourceName = z.string().regex(/^[a-z][a-z0-9_-]{0,62}$/);
 
