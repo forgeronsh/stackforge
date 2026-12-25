@@ -721,7 +721,7 @@ function recipientsOf(input: unknown): string[] {
 const JOB_TICKET_SECONDS = 300;
 /** How long the app has to answer one of its jobs: as long as the job's ticket lives. */
 const CALLBACK_MS = JOB_TICKET_SECONDS * 1000;
-/** How long the ticket of one request lasts: the request is over long before. */
+/** How long the ticket of one request lasts. A stream that goes on is extended (`extendTicket`). */
 const REQUEST_TICKET_SECONDS = 300;
 
 /** Who a ticket stands for (C9): a person through their session, or a job run. */
@@ -1568,7 +1568,39 @@ export class AppHostObject extends DurableObject<HostBindings> {
       this.#open() && actor.kind === "user" ? this.#quotas?.request(actor.person) : undefined;
     if (refused) return { refused };
     if (run !== undefined) this.#telemetry.open(run);
-    return this.#issue(actor, requestId, REQUEST_TICKET_SECONDS);
+    return this.#issue(actor, requestId, this.requestTicketSeconds());
+  }
+
+  /** The tests make it short. */
+  protected requestTicketSeconds(): number {
+    return REQUEST_TICKET_SECONDS;
+  }
+
+  /**
+   * Gives a request whose answer is still being sent as long again: the front door asks, once it
+   * read again that the person is signed in and kept their levels.
+   */
+  extendTicket(requestId: string): void {
+    const sql = this.ctx.storage.sql;
+    const now = Math.floor(Date.now() / 1000);
+    sql.exec(
+      "CREATE TABLE IF NOT EXISTS sf_open_request (id TEXT PRIMARY KEY, until INT NOT NULL)",
+    );
+    sql.exec("DELETE FROM sf_open_request WHERE until <= ?", now);
+    sql.exec(
+      "INSERT OR REPLACE INTO sf_open_request (id, until) VALUES (?, ?)",
+      requestId.slice(0, 128),
+      now + this.requestTicketSeconds(),
+    );
+  }
+
+  /** Until when `extendTicket` let a request go on; 0 when it did not. */
+  #extendedUntil(requestId: string): number {
+    const sql = this.ctx.storage.sql;
+    const known = "SELECT 1 FROM sqlite_master WHERE name = 'sf_open_request'";
+    if (Array.from(sql.exec(known).raw()).length === 0) return 0;
+    const [row] = sql.exec("SELECT until FROM sf_open_request WHERE id = ?", requestId).raw();
+    return Number(row?.[0] ?? 0);
   }
 
   /** The end of a run the front door handed to the app, `ms` after it started. */
@@ -1679,6 +1711,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
     const checked = await verifyTicket(ticket, await this.#ticketKey(), {
       app,
       now: Math.floor(Date.now() / 1000),
+      extended: (claims) => this.#extendedUntil(claims.rid),
     });
     if (!checked.ok) return undefined;
     const actor = checked.claims.actor;

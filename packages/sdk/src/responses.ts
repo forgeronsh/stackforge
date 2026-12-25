@@ -63,7 +63,7 @@ const oneLine = (text: string) => text.replace(/[\r\n\0]+/g, " ");
  */
 export function sse(
   produce: (send: Send, signal: AbortSignal) => Promise<void>,
-  init: { headers?: HeadersInit } = {},
+  init: { headers?: Headers | Record<string, string> } = {},
 ): Response {
   const body = streamed(async (write, signal) => {
     const beat = setInterval(() => void write(": \n\n").catch(() => undefined), KEEP_ALIVE_MS);
@@ -137,11 +137,12 @@ export function csv<Row extends object>(
     }
     if (piece !== "") await write(piece);
   });
+  const exact = encodeURIComponent(filename).replaceAll("'", "%27");
   const plain = filename.replace(/[^\w. -]/g, "_");
   return new Response(body, {
     headers: {
       "content-type": "text/csv; charset=utf-8",
-      "content-disposition": `attachment; filename="${plain}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
+      "content-disposition": `attachment; filename="${plain}"; filename*=UTF-8''${exact}`,
     },
   });
 }

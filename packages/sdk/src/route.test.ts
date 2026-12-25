@@ -56,7 +56,7 @@ const exported = route(
   },
   ({ input }, ctx) =>
     csv((ctx as any).deals.each({ where: { cents: { gte: input.min } }, orderBy: { id: "asc" } }), {
-      filename: "affaires d'été.csv",
+      filename: "Zoé's list.csv",
       columns: { title: "Deal", cents: "Amount" },
     }),
 );
@@ -133,7 +133,7 @@ describe("route()", () => {
     const all = await t.fetch("/deals.csv?min=-10");
     expect(all.headers.get("content-type")).toBe("text/csv; charset=utf-8");
     expect(all.headers.get("content-disposition")).toBe(
-      "attachment; filename=\"affaires d__t_.csv\"; filename*=UTF-8''affaires%20d'%C3%A9t%C3%A9.csv",
+      "attachment; filename=\"Zo__s list.csv\"; filename*=UTF-8''Zo%C3%A9%27s%20list.csv",
     );
     expect(all.headers.get("cache-control")).toBe("no-store");
     expect(await all.text()).toBe('Deal,Amount\r\n\'=1+1,-5\r\n"Say ""hi"", all",10\r\n');

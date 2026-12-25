@@ -13,6 +13,7 @@
 
 pub mod assets;
 mod labels;
+mod lasting;
 pub mod live;
 pub mod realtime;
 pub mod routes;
@@ -468,7 +469,13 @@ async fn handle(State(front): State<Arc<Front>>, request: Request) -> Response<B
             true,
         )
     } else if let Some(Admission::Pass { actor, header }) = admission {
-        (forward(&front, request, actor, header, None).await, false)
+        // An action answers at once; a route may stream for as long as it wants.
+        let allowed = (!assets::is_app_path(&path))
+            .then(|| lasting::still_allowed(&front, &request, &actor, header.as_deref()));
+        (
+            forward_while(&front, request, actor, header, None, allowed).await,
+            false,
+        )
     } else {
         (status_page(StatusCode::NOT_FOUND, "Not found."), false)
     };
@@ -581,6 +588,18 @@ pub async fn forward(
     actor_header: Option<String>,
     request_id: Option<&str>,
 ) -> Response<Body> {
+    forward_while(front, request, actor, actor_header, request_id, None).await
+}
+
+/// [`forward`], for an answer that may last: while it is sent, `allowed` is asked again.
+async fn forward_while(
+    front: &Front,
+    request: Request,
+    actor: Actor,
+    actor_header: Option<String>,
+    request_id: Option<&str>,
+    allowed: Option<lasting::Allowed>,
+) -> Response<Body> {
     let (mut parts, body) = request.into_parts();
     if front.gate.is_some() {
         strip_own_cookies(&mut parts.headers);
@@ -654,12 +673,27 @@ pub async fn forward(
             // The ticket and the lease live as long as the response: let go once its body is
             // dropped.
             let tickets = Arc::clone(&front.tickets);
+            let lasts = !response.headers().contains_key(header::CONTENT_LENGTH);
+            let lasting = allowed
+                .filter(|_| lasts)
+                .map(|allowed| (allowed, Arc::clone(&tickets), ticket.clone()));
             let guard = (Revoke { tickets, ticket }, lease.guard);
             response.map(move |incoming| {
-                Body::new(incoming.map_frame(move |frame| {
+                let body = incoming.map_frame(move |frame| {
                     let _keep = &guard;
                     frame
-                }))
+                });
+                let Some((allowed, tickets, ticket)) = lasting else {
+                    return Body::new(body);
+                };
+                let every = lasting::AGAIN_EVERY;
+                Body::new(lasting::Lasting {
+                    body,
+                    allowed,
+                    again: tokio::time::interval_at(tokio::time::Instant::now() + every, every),
+                    tickets,
+                    ticket,
+                })
             })
         }
         Err(error) => {

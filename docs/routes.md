@@ -48,8 +48,9 @@ through an action, with `ctx.call`:
   });
 ```
 
-A person's rights last a few minutes: after five in Forgeron Cloud and fifteen on your own server, the
-stream may go on sending but no longer reads or writes data. For longer work, use `workflow()`.
+A stream lasts as long as its reader stays. Every few minutes their session is read again: it is cut
+when they signed out, or lost an access level they had. For work that must end even when nobody
+reads, use `workflow()`.
 
 ## Tests
 

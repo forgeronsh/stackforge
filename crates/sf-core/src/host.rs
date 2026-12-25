@@ -583,6 +583,8 @@ pub trait TicketIssuer: Send + Sync {
     fn issue(&self, actor: Actor) -> Option<String>;
     /// Forgets a ticket once its request or job is over.
     fn revoke(&self, ticket: &str);
+    /// Gives a ticket as long again, for a request whose answer is still being sent.
+    fn extend(&self, _ticket: &str) {}
 }
 
 /// JSON with sorted keys and no spaces: enough of JCS (RFC 8785) for audit hashes of plain data,
