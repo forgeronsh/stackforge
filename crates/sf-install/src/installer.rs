@@ -39,6 +39,11 @@ pub trait Runtime {
     /// # Errors
     /// A sentence for the person, when a migration fails or the version cannot start.
     fn resume(&mut self, release: &Path, version: &Release) -> Result<Vec<String>, String>;
+
+    /// The versions, by digest, that work not over yet still needs: they are not cleared away.
+    fn in_use(&self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// A restore point, taken just before the first migration a version brought.
@@ -691,7 +696,7 @@ impl Installer {
                 {
                     self.state.pending = None;
                 }
-                self.prune();
+                self.prune(&runtime.in_use());
                 self.save()?;
                 self.log(
                     now,
@@ -736,15 +741,18 @@ impl Installer {
         }
     }
 
-    /// Keeps the live version and the newest kept ones, [`KEPT_RELEASES`] in all; the others
-    /// leave with their restore points.
-    fn prune(&mut self) {
+    /// Keeps the live version and the newest kept ones, [`KEPT_RELEASES`] in all, and those of
+    /// `in_use`; the others leave with their restore points.
+    fn prune(&mut self, in_use: &[String]) {
         let keep = KEPT_RELEASES.saturating_sub(1);
         if self.state.kept.len() <= keep {
             return;
         }
-        let dropped = self.state.kept.split_off(keep);
-        for release in dropped {
+        for release in self.state.kept.split_off(keep) {
+            if in_use.contains(&release.digest) {
+                self.state.kept.push(release);
+                continue;
+            }
             let _removed = fs::remove_dir_all(self.release_dir(&release));
             let _removed = fs::remove_dir_all(self.point_dir(&release));
         }
@@ -830,16 +838,18 @@ impl Installer {
     }
 
     /// What `next`, a revocation list just taken, takes down of the live version that `held`, the
-    /// one before, did not. The version keeps serving; the history says why it was revoked.
+    /// one before, did not. `stopped`: it brings a stop order against the live version, told even
+    /// when that was revoked already. The history says why it was revoked.
     pub fn flag_revoked(
         &self,
         held: &[Revocation],
         next: &[Revocation],
+        stopped: bool,
         now: DateTime<Utc>,
     ) -> Option<(String, Revocation)> {
         let live = self.state.current.as_ref()?;
         let entry = revocation_of(live, next)?;
-        if revocation_of(live, held).is_some() {
+        if !stopped && revocation_of(live, held).is_some() {
             return None;
         }
         self.log(
@@ -854,6 +864,13 @@ impl Installer {
             }),
         );
         Some((live.version.clone(), entry.clone()))
+    }
+
+    /// Keeps in the history that someone paused the live version, or let it run again.
+    pub fn note_pause(&self, action: &str, about: Value, now: DateTime<Utc>) {
+        if let Some(live) = &self.state.current {
+            self.log(now, action, &live.version, about);
+        }
     }
 
     /// The history, oldest first.

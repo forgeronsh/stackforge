@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import type { CustomValues, RowPage, Where } from "./context.ts";
+import type { CustomValues, FieldFilter, Person, RowPage, Where } from "./context.ts";
 import { brand, type Branded } from "./definition.ts";
 import { elementOf, shapeOf, storageOf, typeOf, unwrap } from "./runtime/codec.ts";
 
@@ -100,6 +100,49 @@ type Relations = Record<string, Relation>;
 
 type Trash = { readonly days: number } | undefined;
 
+/** Which rows a rule opens: a filter, whose relations are written as in any `where`. */
+export type RightsFilter<Row, Rel = unknown> = {
+  [F in Exclude<keyof Row, "custom"> & string]?: FieldFilter<Row[F]>;
+} & { createdBy?: FieldFilter<string | null> } & {
+  [R in Exclude<keyof Rel, keyof Row>]?: Record<string, unknown> | null;
+} & {
+  AND?: readonly RightsFilter<Row, Rel>[];
+  OR?: readonly RightsFilter<Row, Rel>[];
+  NOT?: RightsFilter<Row, Rel>;
+};
+
+/** All rows (`true`), none (`false`), or those of a filter. */
+export type Right<Row, Rel = unknown> = (who: {
+  person: Person;
+}) => boolean | RightsFilter<Row, Rel>;
+
+/**
+ * Who reads and writes which rows of a table, and which of their fields. The framework applies it
+ * to every read and write of the table that code makes for a person, relations, counts, sorts and
+ * searches included: a query that forgets to filter shows nothing more. A job of the app has no
+ * person, and is not held by it. The rules themselves look at every row.
+ */
+export interface TableRights<Row = any, Rel = any> {
+  /** A row that is not read is as if it did not exist. */
+  read: Right<Row, Rel>;
+  /**
+   * Which rows are changed, among those read; by default, all of them. The row must still answer
+   * once it is changed: nobody gives a row a value that takes it out of their hands.
+   */
+  write?: Right<Row, Rel>;
+  /** What a new row must answer; by default, `write`. */
+  insert?: Right<Row, Rel>;
+  /** By default, `write`. */
+  delete?: Right<Row, Rel>;
+  /**
+   * The fields that not everyone who reads the row may read, or change (by default, whoever reads
+   * them). They are nullable: null is what the others find, in the row, a filter, a sort or a sum.
+   */
+  fields?: {
+    [F in keyof Row & string]?: { read?: Right<Row, Rel>; write?: Right<Row, Rel> };
+  };
+}
+
 export interface TableOptions<
   S extends RowSchema,
   Rel extends Relations = Relations,
@@ -138,6 +181,19 @@ export interface TableOptions<
    */
   customFields?: C;
   /**
+   * What code run for somebody who is no member may do here; without it, nothing. `insert` lets
+   * it add rows. `read` is the filter that every read goes through, whatever the code asks, and
+   * `columns` the only fields it gives, `id` with them: `{ public: { read: { published: true },
+   * columns: ["title"] } }`.
+   */
+  outside?: {
+    public: {
+      insert?: true;
+      read?: Where<z.output<S>>;
+      columns?: (keyof z.output<S> & string)[];
+    };
+  };
+  /**
    * Keeps what each write changes, before and after, with who made it and in which action:
    * `true`, or `{ except: ["draft"], days: 730 }`. It is kept a year without `days`. The database
    * writes it down itself, so raw SQL (`db`) and cascades are in it too. Read it with `history`,
@@ -146,10 +202,20 @@ export interface TableOptions<
   history?: true | { except?: (keyof z.output<S> & string)[]; days?: number };
 }
 
+/** `outside` of a table, as the runtime reads it. */
+interface Outside {
+  readonly public: {
+    readonly insert?: true;
+    readonly read?: unknown;
+    readonly columns?: readonly string[];
+  };
+}
+
 export type TableDefinition<
   S extends RowSchema = RowSchema,
   Rel extends Relations = Relations,
   T extends Trash = Trash,
+  G extends TableRights | undefined = TableRights | undefined,
 > = Branded & {
   readonly name: string;
   readonly row: S;
@@ -159,7 +225,9 @@ export type TableDefinition<
   readonly trash: T;
   readonly search: Readonly<Record<string, number>>;
   readonly customFields: boolean;
+  readonly outside: Outside | undefined;
   readonly history: { readonly except: readonly string[]; readonly days: number } | undefined;
+  readonly rights: G;
   /**
    * The schema of a filter on these fields, for the input of a query: a page, Claude or a saved
    * view then sends what `where` takes. `input: z.object({ filter: deals.filter(["stage"]) })`.
@@ -180,7 +248,8 @@ export type TableDefinition<
 
 /**
  * `export const deals = table("deals", { description, row: Deal, indexes: [["stage"]] })`, and
- * `unique: [["reference"]]` for what no two rows may share.
+ * `unique: [["reference"]]` for what no two rows may share. After the options, `rights` says who
+ * reads and writes which rows: `{ read: ({ person }) => person.has("admin") || { ownerId: person.id } }`.
  */
 export function table<
   S extends RowSchema,
@@ -190,8 +259,22 @@ export function table<
 >(
   name: string,
   options: TableOptions<S, Rel, T, C>,
-): TableDefinition<C extends true ? Extract<WithCustom<S>, RowSchema> : S, Rel, T>;
-export function table(name: string, options: TableOptions<RowSchema>): TableDefinition {
+): TableDefinition<C extends true ? Extract<WithCustom<S>, RowSchema> : S, Rel, T, undefined>;
+export function table<
+  S extends RowSchema,
+  Rel extends Relations = {},
+  T extends Trash = undefined,
+  C extends true | undefined = undefined,
+>(
+  name: string,
+  options: TableOptions<S, Rel, T, C>,
+  rights: TableRights<z.output<S>, Rel>,
+): TableDefinition<C extends true ? Extract<WithCustom<S>, RowSchema> : S, Rel, T, TableRights>;
+export function table(
+  name: string,
+  options: TableOptions<RowSchema>,
+  rights?: TableRights,
+): TableDefinition {
   const { row: given, ...literal } = options;
   const customFields = options.customFields === true;
   const row = customFields ? withCustom(name, given) : given;
@@ -210,6 +293,15 @@ export function table(name: string, options: TableOptions<RowSchema>): TableDefi
   }
   if (history !== undefined && !(Number.isInteger(history.days) && history.days >= 1))
     throw new TypeError(`The history of \`${name}\` is kept a whole number of days, 1 or more.`);
+  const outside = options.outside as Outside | undefined;
+  if ((outside?.public.read === undefined) !== (outside?.public.columns === undefined))
+    throw new TypeError(
+      `What \`${name}\` opens outside is \`read\` with \`columns\`, never one alone.`,
+    );
+  for (const column of outside?.public.columns ?? [])
+    if (!Object.hasOwn(shapeOf(row) ?? {}, column))
+      throw new TypeError(`\`${name}\` opens \`${column}\` outside, which it does not have.`);
+  if (rights !== undefined) checkRights(name, row, search, rights);
   const schemas = {
     filter: (fields: readonly string[]) => filterSchema(name, row, fields, customFields) as never,
     pageOf: (loaded?: Record<string, z.ZodType>) =>
@@ -228,7 +320,9 @@ export function table(name: string, options: TableOptions<RowSchema>): TableDefi
       trash,
       search,
       customFields,
+      outside,
       history,
+      rights,
       ...schemas,
     }),
     {
@@ -238,6 +332,24 @@ export function table(name: string, options: TableOptions<RowSchema>): TableDefi
       schemas: { row },
     },
   );
+}
+
+function checkRights(
+  name: string,
+  row: RowSchema,
+  search: Readonly<Record<string, number>>,
+  rights: TableRights,
+): void {
+  const shape = shapeOf(row) ?? {};
+  for (const field of Object.keys(rights.fields ?? {})) {
+    const wrong = (why: string) =>
+      new TypeError(`The rights of \`${name}\` on its field \`${field}\`: ${why}`);
+    if (!Object.hasOwn(shape, field)) throw wrong("the table does not have it.");
+    if (!unwrap(shape[field]!).nullable)
+      throw wrong("make it nullable, since those who may not read it find null.");
+    if (Object.hasOwn(search, field))
+      throw wrong("take it out of `search`, where a word found would tell what it holds.");
+  }
 }
 
 function withCustom(name: string, row: RowSchema): RowSchema {

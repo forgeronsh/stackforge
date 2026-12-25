@@ -48,11 +48,16 @@ const STALE = { no: 0, changed: 1, uploads: 2 } as const;
 /** Files sent to a signed address do not pass by the host: they are counted again after this. */
 const UPLOADS_MS = 10 * 60_000;
 
+/** What one network may ask in a minute at a public address. */
+const VISITOR_REQUESTS = 120;
+
 /** The requests of one second. */
 interface Second {
   /** When (seconds) they have all left the minute. */
   until: number;
   all: number;
+  /** Of them, those of visitors of a public address. */
+  visitors: number;
   people: Map<string, number>;
 }
 
@@ -112,17 +117,28 @@ export class Quotas {
 
   // --- by minute ---
 
-  /** Counts one request of `person`, or says why it is refused. */
-  request(person: string): HostError | null {
+  /**
+   * Counts one request of `person`, or says why it is refused. Visitors nobody signed in take half
+   * of what the app may serve at most: the members keep the rest, whoever floods its public address.
+   */
+  request(person: string, visitor = false): HostError | null {
     const now = this.#options.now();
     this.#minute = this.#minute.filter((s) => s.until * 1000 > now);
     const checks = [
       ["requests_per_person", (s: Second) => s.people.get(person) ?? 0],
+      ["requests", (s: Second) => (visitor ? s.visitors : s.all)],
       ["requests", (s: Second) => s.all],
     ] as const;
-    for (const [name, count] of checks) {
-      const limit = this.limit(name);
-      if (limit === null) continue;
+    for (const [i, [name, count]] of checks.entries()) {
+      const whole = this.limit(name);
+      if (whole === null) continue;
+      const limit = !visitor
+        ? whole
+        : name === "requests_per_person"
+          ? Math.min(whole, VISITOR_REQUESTS)
+          : i === 1
+            ? Math.ceil(whole / 2)
+            : whole;
       let used = this.#minute.reduce((sum, s) => sum + count(s), 0);
       if (used < limit) {
         this.#nearly(name, used + 1);
@@ -141,10 +157,11 @@ export class Quotas {
     const until = Math.floor(now / 1000) + 61;
     let last = this.#minute.at(-1);
     if (last?.until !== until) {
-      last = { until, all: 0, people: new Map() };
+      last = { until, all: 0, visitors: 0, people: new Map() };
       this.#minute.push(last);
     }
     last.all += 1;
+    if (visitor) last.visitors += 1;
     last.people.set(person, (last.people.get(person) ?? 0) + 1);
     return null;
   }

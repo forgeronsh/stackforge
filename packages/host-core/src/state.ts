@@ -3,6 +3,7 @@
  * trace of mails), in SQLite tables of the host, never in a database the app can query.
  */
 import {
+  AI_LIMITS,
   hostError,
   limits,
   type MailStatus,
@@ -59,7 +60,12 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS sf_rate (key TEXT NOT NULL, until INTEGER NOT NULL,
     calls INTEGER NOT NULL, PRIMARY KEY (key, until))`,
   `CREATE INDEX IF NOT EXISTS sf_rate_until ON sf_rate (until)`,
+  // The answers of `ai.generate` that a key asks for again; `until` in ms.
+  `CREATE TABLE IF NOT EXISTS sf_ai_answer (key TEXT PRIMARY KEY, digest TEXT NOT NULL,
+    result TEXT NOT NULL, until INTEGER NOT NULL)`,
 ];
+
+const AI_ANSWER_BYTES = 1_900_000;
 
 const bytesOf = (cell: SqlCell): Uint8Array =>
   cell instanceof Uint8Array ? cell : new Uint8Array();
@@ -933,5 +939,23 @@ export class HostState {
 
   clearRate(key: string): void {
     this.#sql.exec("DELETE FROM sf_rate WHERE key = ?", [key]);
+  }
+
+  // --- answers of a model, by the key of the call ---
+
+  aiAnswer(key: string): { digest: string; result: string } | null {
+    this.#sql.exec("DELETE FROM sf_ai_answer WHERE until <= ?", [Date.parse(this.#clock.now())]);
+    const row = this.#sql.exec("SELECT digest, result FROM sf_ai_answer WHERE key = ?", [key])
+      .rows[0];
+    return row === undefined ? null : { digest: String(row[0]), result: String(row[1]) };
+  }
+
+  /** One too large for a row (2 MB at most) is not kept: the call would be paid again. */
+  rememberAiAnswer(key: string, digest: string, result: string): void {
+    if (byteLength(result) > AI_ANSWER_BYTES) return;
+    this.#sql.exec(
+      "INSERT OR REPLACE INTO sf_ai_answer (key, digest, result, until) VALUES (?, ?, ?, ?)",
+      [key, digest, result, Date.parse(this.#clock.now()) + AI_LIMITS.key_seconds * 1000],
+    );
   }
 }

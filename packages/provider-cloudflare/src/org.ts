@@ -17,7 +17,6 @@ import {
   revokedSet,
   stolenSince,
   type Revocation,
-  type Revocations,
   type TrustEnvelope,
   type TrustRoot,
 } from "@stackforge/contracts/trust";
@@ -29,17 +28,26 @@ import {
 import {
   InstallError,
   Installer,
+  RESUME_HOURS,
   acceptRevocations,
   emptyInstallState,
   networkTargets,
+  neverPaused,
   parseRelease,
+  pauseOf,
+  pauseText,
   revocationOf,
   sealedBuildRule,
   shownLevel,
+  staleRefusal,
+  stopsOf,
+  type AppPause,
+  type HeldRevocations,
   type HistoryEntry,
   type InstallRuntime,
   type InstallState,
   type Outcome,
+  type OwnPause,
   type Release,
   type SealPolicy,
   type SecretDeclaration,
@@ -83,7 +91,22 @@ import { keepCode } from "./code.ts";
 import { openSecret, sealSecret, vaultKey } from "./vault.ts";
 import { dumpTables, loadTables, type TableDump } from "./dump.ts";
 import { domainsOf } from "./hosts.ts";
-import type { AppData, AppHostObject, BridgeRoute, HostBindings, RestorePoint } from "./hosts.ts";
+import type {
+  AiSpent,
+  AppData,
+  AppHostObject,
+  BridgeRoute,
+  HostBindings,
+  Outcome as HostOutcome,
+  RestorePoint,
+} from "./hosts.ts";
+import { durableSql } from "./sql.ts";
+import type {
+  AiModelInfo,
+  AiSettings,
+  AiSettingsPatch,
+  AiUsageReport,
+} from "@stackforge/contracts/host-api";
 import type { ListedPerson, MarketplaceApp, OutgoingNotification } from "@stackforge/host-core";
 import {
   ALGORITHMS,
@@ -114,6 +137,10 @@ import {
   toBase64Url,
   touchSession,
   ulid,
+  AiBook,
+  Failure,
+  type AiRequest,
+  type AiReservation,
   type Assurance,
   type Decision,
   type Grant,
@@ -172,6 +199,9 @@ const SCHEMA = [
   // an older one.
   `CREATE TABLE IF NOT EXISTS sf_revocations (one INTEGER PRIMARY KEY CHECK (one = 1),
     sequence INTEGER NOT NULL, list TEXT NOT NULL, received TEXT NOT NULL)`,
+  // What an owner said of an app's pause, and what its host was last told. Not in a backup: a
+  // restore neither pauses an app nor lets one run again.
+  `CREATE TABLE IF NOT EXISTS sf_app_pause (app TEXT PRIMARY KEY, own TEXT NOT NULL, told TEXT)`,
   // The admins still to be told of a revocation. Gone once the mail left.
   `CREATE TABLE IF NOT EXISTS sf_revoked_notice (app TEXT NOT NULL, version TEXT NOT NULL,
     reason TEXT NOT NULL, PRIMARY KEY (app, version, reason))`,
@@ -208,6 +238,11 @@ const SCHEMA = [
     at INTEGER NOT NULL, person TEXT NOT NULL, session TEXT NOT NULL, op TEXT NOT NULL,
     detail TEXT NOT NULL)`,
 ];
+
+/** How soon a host that did not hear of its pause is told again. */
+const PAUSE_RETRY_MS = 60_000;
+/** Where the time of the next backup waits while the alarm rings for a pause. */
+const BACKUP_DUE = "backup_due";
 
 /** A handshake code lives 30 seconds and is used once (C10). */
 const HANDOFF_SECONDS = 30;
@@ -305,6 +340,27 @@ export interface InstalledApp {
    * a Clearance's): `/` for the hub. Every other app has only its own address.
    */
   paths: string[];
+  /** What the live version opens to anyone (`public.expose`), as its admin approved it. */
+  open: string[];
+  /** Why it is paused, when it is: nothing of it answers, its data stays. */
+  paused?: AppPause;
+}
+
+/** What an App Host was told of a pause, to say again only what changed. */
+interface ToldPause {
+  since: string;
+  message: string;
+  by: AppPause["by"];
+  digest: string | null;
+}
+
+/** An app's pause, as its owner reads it. */
+export interface PauseView {
+  paused: AppPause | null;
+  /** Until when it runs in spite of Forgeron's order. */
+  resumedUntil: string | null;
+  /** The mails that wait since a pause of Forgeron, for the owner to send or drop. */
+  heldMails: number;
 }
 
 /** One person secret of an app, as the person's account shows it (never its value). */
@@ -378,10 +434,15 @@ function expired(state: InstallState | null): boolean {
 
 /** The `system.address` paths of a live version's permissions. */
 function addressPaths(state: unknown): string[] {
+  return targetsOf(state, "system.address").filter((t) => ADDRESS_PATH.test(t));
+}
+
+/** What the live version names in the `targets` of a permission. */
+function targetsOf(state: unknown, permission: string): string[] {
   const current = (state as InstallState | null)?.current;
-  const request = current?.permissions["system.address"] as { targets?: unknown } | undefined;
+  const request = current?.permissions[permission] as { targets?: unknown } | undefined;
   const targets = Array.isArray(request?.targets) ? (request.targets as unknown[]) : [];
-  return targets.filter((t): t is string => typeof t === "string" && ADDRESS_PATH.test(t));
+  return targets.filter((t): t is string => typeof t === "string");
 }
 
 /** What the Organization trusts, and who it is: set by Forgeron Cloud's control plane. */
@@ -422,6 +483,8 @@ export interface RevokedVersion {
   app: string;
   version: string;
   reason: string;
+  /** Set when Forgeron paused it: it does not serve any more. */
+  paused?: boolean;
 }
 
 /** How an install request ended. */
@@ -469,8 +532,12 @@ const DIRECTORY = new Set([
   "sf_account_link",
   "sf_app_request",
   "sf_vault",
+  // What was spent is not here: like the audit, a restore never rewinds it.
+  "sf_ai_setting",
   "notification",
 ]);
+/** The keys of the AI sources in the Vault: an app's id has no colon. */
+const AI_LABEL = "sf:ai";
 const backedUp = (table: string) => DIRECTORY.has(table);
 /** A restore keeps the install history as it is: like the audit, it is never rewound. */
 const restored = (table: string) => DIRECTORY.has(table) && table !== "sf_install_history";
@@ -1201,12 +1268,186 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
 
   #installed(row: unknown[]): InstalledApp {
     const state = row[3] === null ? null : (JSON.parse(String(row[3])) as InstallState);
+    const app = String(row[0]);
+    const pause = this.#pauseNow(app, state?.current ?? null);
+    const paused = pause?.active === true ? { paused: pause.pause } : {};
     return {
-      app: String(row[0]),
+      app,
       slug: String(row[1]),
-      digest: row[2] === null || expired(state) ? null : String(row[2]),
+      digest: row[2] === null || expired(state) || pause?.active === true ? null : String(row[2]),
       paths: addressPaths(state),
+      open: targetsOf(state, "public.expose"),
+      ...paused,
     };
+  }
+
+  // --- pauses (C9) ---
+
+  #ownPause(app: string): OwnPause {
+    const row = this.#rows("SELECT own FROM sf_app_pause WHERE app = ?", app)[0];
+    return row === undefined ? {} : (JSON.parse(String(row[0])) as OwnPause);
+  }
+
+  /** Forgeron's orders against what is live of `app`. */
+  #stops(app: string, live: Release | null) {
+    const orders = this.revocations()?.orders ?? [];
+    return orders.length === 0 ? [] : stopsOf(app, live, orders, this.#organization().root);
+  }
+
+  #pauseNow(app: string, live: Release | null) {
+    return pauseOf(this.#stops(app, live), this.#ownPause(app), rfc3339(Date.now()));
+  }
+
+  /** Whether one of these bundles is what serves `app` here. */
+  runsOneOf(app: string, digests: string[]): boolean {
+    return digests.includes(this.installState(app)?.current?.digest ?? "");
+  }
+
+  /** Why a workflow may not go on with a version it started on; `null` when it may. */
+  goneVersion(app: string, digest: string): string | null {
+    const kept = this.installState(app)?.kept.find((release) => release.digest === digest);
+    if (kept !== undefined)
+      return staleRefusal(kept, this.#policy(), rfc3339(Date.now()))?.message ?? null;
+    // Too old to be listed: only its own revocation is known.
+    const entry = revocationOf({ digest, sealedBy: [] }, this.revocations()?.entries ?? []);
+    return entry === null ? null : `This version was revoked: ${entry.reason}.`;
+  }
+
+  #pausing: Promise<unknown> = Promise.resolve();
+
+  /**
+   * Tells each app's host whether it is paused, when that changed since it was last told; the
+   * alarm tries again the ones that did not answer. The front door does not wait for it.
+   */
+  #syncPauses(): Promise<void> {
+    const run = this.#pausing.then(async () => {
+      if (!this.configured()) return;
+      let failed = false;
+      for (const row of this.#rows(
+        `SELECT i.app, i.state, p.told FROM sf_install i LEFT JOIN sf_app_pause p ON p.app = i.app`,
+      )) {
+        const app = String(row[0]);
+        const live = (JSON.parse(String(row[1])) as InstallState).current;
+        const now = this.#pauseNow(app, live);
+        const told = row[2] == null ? null : (JSON.parse(String(row[2])) as ToldPause);
+        const next: ToldPause | null =
+          now === null
+            ? null
+            : {
+                since: now.pause.since,
+                message: pauseText(now.pause, live?.about?.name ?? app),
+                by: now.pause.by,
+                digest: live?.digest ?? null,
+              };
+        if (JSON.stringify(next) === JSON.stringify(told)) continue;
+        // The mails of a version Forgeron stopped do not leave because another one took its
+        // place: an owner looks at them first.
+        const replaced = told?.by === "forgeron" && told.digest !== (live?.digest ?? null);
+        try {
+          await this.#appHost(this.#place().storage, app).pause(
+            next === null ? null : { since: next.since, message: next.message },
+            replaced ? "hold" : "send",
+          );
+        } catch (error) {
+          failed = true;
+          console.error(JSON.stringify({ pause: "not told", app, error: String(error) }));
+          continue;
+        }
+        this.ctx.storage.sql.exec(
+          `INSERT INTO sf_app_pause (app, own, told) VALUES (?, '{}', ?)
+           ON CONFLICT (app) DO UPDATE SET told = excluded.told`,
+          app,
+          next === null ? null : JSON.stringify(next),
+        );
+      }
+      if (failed) await this.#pauseAgainSoon();
+    });
+    this.#pausing = run.catch(() => undefined);
+    return run;
+  }
+
+  /** Rings in a minute for {@link #syncPauses}, and keeps the time of the backup it moves. */
+  async #pauseAgainSoon(): Promise<void> {
+    const { storage } = this.ctx;
+    const soon = Date.now() + PAUSE_RETRY_MS;
+    const at = await storage.getAlarm();
+    if (at !== null && at <= soon) return;
+    await storage.put(BACKUP_DUE, at);
+    await storage.setAlarm(soon);
+  }
+
+  /** The pause of an app; `null` when there is no such app. */
+  async appPause(app: string): Promise<PauseView | null> {
+    const state = this.installState(app);
+    if (state === null) return null;
+    const now = this.#pauseNow(app, state.current);
+    const { heldMails } = await this.#appHost(this.#place().storage, app).pauseFacts();
+    return {
+      paused: now?.active === true ? now.pause : null,
+      resumedUntil: now?.active === false ? now.pause.since : null,
+      heldMails,
+    };
+  }
+
+  /**
+   * An owner pauses an app of theirs, or lets it run again. In spite of a stop order of Forgeron
+   * it runs {@link RESUME_HOURS} hours, to move off the version, and never for malware.
+   */
+  async setAppPause(
+    app: string,
+    given: { paused: boolean; message: string | null },
+    by: string,
+  ): Promise<PauseView | null | { refused: string }> {
+    const live = this.installState(app)?.current ?? null;
+    if (live === null) return null;
+    if (neverPaused(app)) return { refused: `${app} is never paused.` };
+    const own = this.#ownPause(app);
+    const at = rfc3339(Date.now());
+    const stops = this.#stops(app, live);
+    if (given.paused) own.paused = { message: given.message, at };
+    else {
+      const harmful = stops.find((o) => o.reason === "malware");
+      if (harmful !== undefined)
+        return {
+          refused: `Forgeron stopped ${live.version} because it does harm: go to another version${
+            harmful.safeVersion === undefined ? "" : `, such as ${harmful.safeVersion}`
+          }.`,
+        };
+      if (stops.length > 0 && given.message === null)
+        return {
+          refused: "Say why it must run in spite of Forgeron's order: its history keeps it.",
+        };
+      const until = rfc3339(Date.now() + RESUME_HOURS * 3_600_000);
+      delete own.paused;
+      own.resumed = Object.fromEntries(stops.map((o) => [o.id, until]));
+    }
+    this.ctx.storage.sql.exec(
+      `INSERT INTO sf_app_pause (app, own) VALUES (?, ?)
+       ON CONFLICT (app) DO UPDATE SET own = excluded.own`,
+      app,
+      JSON.stringify(own),
+    );
+    const { version, digest } = live;
+    this.#history(app, [
+      {
+        at,
+        action: given.paused ? "paused" : "resumed",
+        version,
+        digest,
+        by,
+        reason: given.message,
+        ...(given.paused || stops.length === 0 ? {} : { until: own.resumed?.[stops[0]!.id] }),
+      },
+    ]);
+    await this.#syncPauses();
+    return this.appPause(app);
+  }
+
+  /** The mails held since a pause leave, or are dropped; `null` when there is no such app. */
+  async settleHeldMails(app: string, how: "send" | "drop"): Promise<PauseView | null> {
+    if (this.installState(app) === null) return null;
+    await this.#appHost(this.#place().storage, app).settleHeldMails(how);
+    return this.appPause(app);
   }
 
   /**
@@ -1789,10 +2030,18 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
   }
 
   /** Forgeron's revocation list as this Organization holds it, `null` before the first one. */
-  revocations(): Revocations | null {
-    const row = this.#rows("SELECT list FROM sf_revocations")[0];
-    return row ? (JSON.parse(String(row[0])) as Revocations) : null;
+  revocations(): HeldRevocations | null {
+    // Every request asks for it: the list is read again only when another one came.
+    const sequence = this.#rows("SELECT sequence FROM sf_revocations")[0]?.[0];
+    if (sequence === undefined) return null;
+    if (this.#list?.sequence !== sequence) {
+      const row = this.#rows("SELECT list FROM sf_revocations")[0];
+      this.#list = row === undefined ? null : (JSON.parse(String(row[0])) as HeldRevocations);
+    }
+    return this.#list;
   }
+
+  #list: HeldRevocations | null = null;
 
   /**
    * Takes Forgeron's revocation list, signed by its revocation key, when it is newer than the one
@@ -1807,6 +2056,8 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     | { ok: false; code: string; message: string }
   > {
     const received = await this.#takeRevocations(envelope);
+    // Even when the list is not newer: a host may still have to hear of the last one.
+    await this.#syncPauses();
     if (received.ok) await this.#tellRevoked();
     return received;
   }
@@ -1821,7 +2072,13 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       const held = this.revocations();
       const now = rfc3339(Date.now());
       const { root } = this.#organization();
-      const accepted = await acceptRevocations(envelope, root, held?.sequence ?? 0, now);
+      const accepted = await acceptRevocations(
+        envelope,
+        root,
+        held?.sequence ?? 0,
+        now,
+        held?.orders,
+      );
       if (!accepted.ok) {
         const { code, message } = accepted;
         return { ok: false as const, code, message };
@@ -1839,7 +2096,10 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
           const live = (JSON.parse(String(text)) as InstallState).current;
           const entry = live === null ? null : revocationOf(live, list.entries);
           if (live === null || entry === null) continue;
-          if (revocationOf(live, held?.entries ?? []) !== null) continue;
+          const newlyStopped =
+            stopsOf(String(app), live, list.orders ?? [], root).length > 0 &&
+            stopsOf(String(app), live, held?.orders ?? [], root).length === 0;
+          if (!newlyStopped && revocationOf(live, held?.entries ?? []) !== null) continue;
           flagged.push({ app: String(app), version: live.version, reason: entry.reason });
           this.reactToRevocation(String(app), live, entry, now);
         }
@@ -1849,9 +2109,9 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
   }
 
   /**
-   * What becomes of a version in service when Forgeron revokes something it stands on: it keeps
-   * serving, flagged with the reason in Administration and in its history, and its admins are
-   * mailed. The one place to change to make some reasons do more.
+   * What becomes of a version in service when Forgeron revokes something it stands on: it is
+   * flagged with the reason in Administration and in its history, and its admins are mailed. It
+   * keeps serving, unless a stop order names it (`#pauseNow`).
    */
   protected reactToRevocation(app: string, live: Release, entry: Revocation, at: string): void {
     const { kind, subject, reason } = entry;
@@ -1865,6 +2125,12 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     );
   }
 
+  /** Whether what is live of `app` waits, stopped by Forgeron. */
+  #stoppedByForgeron(app: string): boolean {
+    const pause = this.#pauseNow(app, this.installState(app)?.current ?? null);
+    return pause?.active === true && pause.pause.by === "forgeron";
+  }
+
   /** Mails the admins what was revoked since the last mail that left. */
   async #tellRevoked(): Promise<void> {
     const waiting = this.#rows(
@@ -1873,6 +2139,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       app: String(app),
       version: String(version),
       reason: String(reason),
+      ...(this.#stoppedByForgeron(String(app)) ? { paused: true } : {}),
     }));
     const admins = this.people().filter((p) => !p.disabled && p.teams.includes("admin"));
     if (waiting.length === 0 || admins.length === 0) return;
@@ -2287,6 +2554,11 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     });
     for (const [app, data] of apps)
       await this.#appHost(org, app).importFiles(data, { org, app, parts });
+    // The hosts of the apps erased just now hold no pause any more.
+    for (const [app] of this.#rows("SELECT app FROM sf_app_pause"))
+      if (!(String(app) in backup.apps))
+        this.ctx.storage.sql.exec("UPDATE sf_app_pause SET told = NULL WHERE app = ?", app);
+    await this.#syncPauses();
     await this.#tellRevoked();
     return { ok: true, apps: apps.length, before };
   }
@@ -2368,6 +2640,14 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
 
   /** The nightly backup; on failure, another try in an hour. */
   override async alarm(): Promise<void> {
+    const { storage } = this.ctx;
+    const due = await storage.get<number | null>(BACKUP_DUE);
+    if (due !== undefined) await storage.delete(BACKUP_DUE);
+    // It rang for a pause alone: the backup keeps its time.
+    if (due === null || (due !== undefined && due > Date.now())) {
+      if (due !== null) await storage.setAlarm(due);
+      return this.#syncPauses();
+    }
     let next: number;
     try {
       const { org } = this.#backups();
@@ -2377,7 +2657,8 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       console.error("backup failed", error instanceof Error ? error.message : error);
       next = Date.now() + 3_600_000;
     }
-    await this.ctx.storage.setAlarm(next);
+    await storage.setAlarm(next);
+    await this.#syncPauses();
   }
 
   #organization(): OrganizationConfig {
@@ -2394,7 +2675,10 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     app: string,
     step: (installer: Installer, now: string) => Promise<Outcome | void>,
   ): Promise<InstallResult> {
-    return this.#alone(() => this.#installingAlone(app, step));
+    const result = await this.#alone(() => this.#installingAlone(app, step));
+    // Another version is live: what paused the last one may not hold any more.
+    if (result.ok) await this.#syncPauses();
+    return result;
   }
 
   #installingAlone(
@@ -2551,6 +2835,13 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     )[0];
     const state = row?.[0] == null ? null : (JSON.parse(String(row[0])) as InstallState);
     const live = expired(state) ? null : (state?.current ?? null);
+    const pause = this.#pauseNow(consumed.app, live);
+    if (pause?.active === true)
+      return {
+        ok: false,
+        kind: "unavailable",
+        message: pauseText(pause.pause, live?.about?.name ?? consumed.app),
+      };
     const provides =
       live === null || row?.[1] == null
         ? undefined
@@ -2744,6 +3035,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         secretsSet: (a) => this.secretsSet(a, ""),
         setSecret: (a, n, v, b) => this.setSecret(a, "", n, v, b),
         deleteSecret: (a, n) => this.deleteSecret(a, "", n),
+        ai: (by) => this.#ai(by),
         isActive: (id) => this.person(id)?.disabled === false,
         marketplace: () => ({
           catalog: () => this.marketplaceCatalog(),
@@ -3075,6 +3367,58 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     } catch {
       return undefined;
     }
+  }
+
+  /**
+   * The Organization's AI: its settings and counts here, the keys of its sources in the Vault
+   * under a label no app can have. `by`: who writes a key.
+   */
+  #ai(by = ""): AiBook {
+    return new AiBook(
+      durableSql(this.ctx.storage),
+      {
+        known: () => [...this.secretsSet(AI_LABEL, "").keys()],
+        open: (source) => this.secretValue(AI_LABEL, source, null),
+        set: async (source, key) => void (await this.setSecret(AI_LABEL, "", source, key, by)),
+        delete: (source) => void this.deleteSecret(AI_LABEL, "", source),
+      },
+      { now: () => new Date().toISOString(), id: () => crypto.randomUUID(), anyAddress: false },
+    );
+  }
+
+  /** What its owner reads and sets with `stackforge ai`. */
+  aiOverview(month?: string): { settings: AiSettings; usage: AiUsageReport } {
+    const book = this.#ai();
+    return { settings: book.view(), usage: book.usage(month) };
+  }
+
+  /** Null once done, or why not. */
+  async setAi(patch: AiSettingsPatch, by: string): Promise<{ message: string } | null> {
+    try {
+      await this.#ai(by).set(patch);
+      return null;
+    } catch (error) {
+      if (error instanceof Failure) return { message: error.error.message };
+      throw error;
+    }
+  }
+
+  aiModels(): AiModelInfo[] {
+    return this.#ai().models();
+  }
+
+  /** Counts a call of an app before it leaves, or says why it may not (a throw loses its code). */
+  async aiReserve(request: AiRequest): Promise<HostOutcome<AiReservation>> {
+    try {
+      return { ok: true, result: await this.#ai().reserve(request) };
+    } catch (error) {
+      if (error instanceof Failure) return { ok: false, error: error.error };
+      throw error;
+    }
+  }
+
+  aiSettle(id: string, real: AiSpent): void {
+    this.#ai().settle(id, real);
   }
 
   /** Leaves a notification of `app` in a person's inbox, and forgets the oldest past the bound. */

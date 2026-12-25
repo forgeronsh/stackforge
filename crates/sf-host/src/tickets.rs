@@ -201,7 +201,9 @@ impl SignedTickets {
         seconds: i64,
     ) -> Result<String, IssueError> {
         let max = match actor {
-            TicketClaimsActor::User { .. } => USER_TICKET_SECONDS,
+            TicketClaimsActor::User { .. } | TicketClaimsActor::Anyone { .. } => {
+                USER_TICKET_SECONDS
+            }
             TicketClaimsActor::Job { .. } => JOB_TICKET_SECONDS,
         };
         let iat = self.now();
@@ -320,6 +322,7 @@ impl SignedTickets {
                 "assurance": { "method": "company", "at": now },
             }),
             Actor::Job(name) => serde_json::json!({ "kind": "job", "name": name, "run": rid }),
+            Actor::Anyone(id) => serde_json::json!({ "kind": "anyone", "id": id }),
             Actor::None => return None,
         };
         let seconds = match actor {
@@ -348,6 +351,7 @@ impl Tickets for SignedTickets {
         Some(match claims.actor {
             TicketClaimsActor::User { person, .. } => Actor::User(person.to_string()),
             TicketClaimsActor::Job { name, .. } => Actor::Job(name.to_string()),
+            TicketClaimsActor::Anyone { id } => Actor::Anyone(id.to_string()),
         })
     }
 }
@@ -468,6 +472,9 @@ mod tests {
         assert_eq!(claims.exp - claims.iat, USER_TICKET_SECONDS);
         assert_eq!(tickets.issue(Actor::User("local-developer".into())), None);
         assert_eq!(tickets.issue(Actor::None), None);
+        let visitor = Actor::Anyone("v_0123456789abcdef".into());
+        let ticket = tickets.issue(visitor.clone()).unwrap();
+        assert_eq!(tickets.resolve(&ticket), Some(visitor));
         let job = tickets.issue(Actor::Job("queue:main".into())).unwrap();
         let claims = tickets.verify(&job).unwrap();
         assert_eq!(claims.exp - claims.iat, JOB_TICKET_SECONDS);

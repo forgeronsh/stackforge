@@ -3,12 +3,18 @@
  * signs a ticket for the person (C9, `sft1`, a few minutes), the app gets host-api/1 as a
  * capability bound to that ticket, and the request goes in with the platform's headers only.
  */
+import type { HostError } from "@stackforge/contracts/host-api";
 import { runOfPath, type RunEnd, type RunStart } from "@stackforge/host-core";
 
-import { actorHeader, instanceHeader } from "./actor.ts";
+import { actorHeader, instanceHeader, visitorHeader } from "./actor.ts";
 import type { AppCode, AppHostObject, BridgeTarget, CapabilityProps } from "./hosts.ts";
 import { euStub } from "./jurisdiction.ts";
 import type { ResolvedPerson } from "./org.ts";
+
+/** Whoever asks at the public address of an app: the network address they ask from. */
+interface Visitor {
+  visitor: string;
+}
 
 export interface Dispatch {
   request: Request;
@@ -22,7 +28,7 @@ export interface Dispatch {
   /** The app's code; read while the ticket is signed, since the two are independent. */
   code: AppCode | Promise<AppCode>;
   /** Who is asking, as the Org Host resolved their session for this app. */
-  person: ResolvedPerson;
+  person: ResolvedPerson | Visitor;
   /** Reads the session again, for an answer that is still being sent; null once it ended. */
   again?(): Promise<ResolvedPerson | null>;
   /** How often it is read again, in ms: before the ticket ends. */
@@ -33,17 +39,26 @@ export interface Dispatch {
   run?: Pick<RunStart, "kind" | "name">;
 }
 
+/** When a caller of a paused app may try again: a pause lasts until somebody acts. */
+export const PAUSED_RETRY_SECONDS = 3600;
+
 /** The ticket of a request lives five minutes: the session is read again a minute before. */
 const AGAIN_EVERY_MS = 240_000;
 
 /**
  * An answer that may outlive its ticket (a stream of a route): while it is being sent, the
  * person's session and levels are read again and the ticket extended. It stops when they signed
- * out or lost a level they had when they asked.
+ * out or lost a level they had when they asked, or when the app is paused.
  */
 function lasting(response: Response, d: Dispatch, requestId: string): Response {
-  const { again } = d;
-  if (again === undefined || response.body === null || response.headers.has("content-length"))
+  const { again, person: asked } = d;
+  // The answer to a visitor ends with its ticket: nothing says that they are still there.
+  if (
+    again === undefined ||
+    "visitor" in asked ||
+    response.body === null ||
+    response.headers.has("content-length")
+  )
     return response;
   const { readable, writable } = new IdentityTransformStream();
   const stop = new AbortController();
@@ -51,10 +66,11 @@ function lasting(response: Response, d: Dispatch, requestId: string): Response {
     d.later(
       again()
         .then(async (person) => {
-          const same = person?.id === d.person.id && person.session === d.person.session;
-          if (same && d.person.levels.every((level) => person.levels.includes(level)))
-            await d.host.extendTicket(requestId);
-          else stop.abort(new Error("The session of this request ended."));
+          const same = person?.id === asked.id && person.session === asked.session;
+          const kept = same && asked.levels.every((level) => person.levels.includes(level));
+          if (!kept) stop.abort(new Error("The session of this request ended."));
+          else if (!(await d.host.extendTicket(requestId)))
+            stop.abort(new Error("The app was paused."));
         })
         // The hosts did not answer: the ticket ends by itself, unless the next read succeeds.
         .catch(() => undefined),
@@ -70,6 +86,27 @@ function lasting(response: Response, d: Dispatch, requestId: string): Response {
   return new Response(readable, response);
 }
 
+/** The ticket of a request, and what the app is told of who asks. */
+async function ticketFor(
+  { host, person: p }: Dispatch,
+  requestId: string,
+  run: RunStart,
+): Promise<{ ticket: string; actor: string } | { refused: HostError }> {
+  if ("visitor" in p) {
+    const issued = await host.issueVisitorTicket(p.visitor, requestId, run);
+    return "refused" in issued
+      ? issued
+      : { ticket: issued.ticket, actor: visitorHeader(issued.id) };
+  }
+  const { id: person, session, levels: access, assurance } = p;
+  const issued = await host.issueRequestTicket(
+    { kind: "user", person, session, access, assurance },
+    requestId,
+    run,
+  );
+  return typeof issued === "string" ? { ticket: issued, actor: actorHeader(p) } : issued;
+}
+
 /** Headers only the platform may set: whatever a client sends under these names is dropped. */
 const PLATFORM_HEADERS = [
   "x-stackforge-actor",
@@ -77,6 +114,16 @@ const PLATFORM_HEADERS = [
   "x-stackforge-request-id",
   "x-stackforge-ticket",
 ];
+
+/** What a call to a paused app hears: to come back later, and why. */
+export const pausedAnswer = (message: string): Response =>
+  Response.json(
+    { ok: false, error: { code: "UNAVAILABLE", message } },
+    {
+      status: 503,
+      headers: { "retry-after": String(PAUSED_RETRY_SECONDS), "cache-control": "no-store" },
+    },
+  );
 
 export async function dispatch(d: Dispatch): Promise<Response> {
   const requestId = crypto.randomUUID();
@@ -86,25 +133,12 @@ export async function dispatch(d: Dispatch): Promise<Response> {
     ...(d.run ?? runOfPath(path)),
     id: requestId,
     path: path.slice(0, 512),
-    person: p.id,
+    person: "visitor" in p ? null : p.id,
   };
-  let issued: Awaited<ReturnType<AppHostObject["issueRequestTicket"]>>;
+  let issued: { ticket: string; actor: string } | { refused: HostError };
   let code: AppCode;
   try {
-    [issued, code] = await Promise.all([
-      d.host.issueRequestTicket(
-        {
-          kind: "user",
-          person: p.id,
-          session: p.session,
-          access: p.levels,
-          assurance: p.assurance,
-        },
-        requestId,
-        run,
-      ),
-      d.code,
-    ]);
+    [issued, code] = await Promise.all([ticketFor(d, requestId, run), d.code]);
   } catch (error) {
     // The app is not installed on this host (yet, or any more), or the host failed: say which.
     console.error(
@@ -121,8 +155,9 @@ export async function dispatch(d: Dispatch): Promise<Response> {
       { status: 503 },
     );
   }
-  if (typeof issued !== "string") {
-    const { message, retry_after: wait = 1 } = issued.refused;
+  if ("refused" in issued) {
+    const { kind, message, retry_after: wait = 1 } = issued.refused;
+    if (kind === "unavailable") return pausedAnswer(message);
     console.warn(
       JSON.stringify({ source: "platform", event: "app.limited", host: d.hostName, requestId }),
     );
@@ -131,11 +166,11 @@ export async function dispatch(d: Dispatch): Promise<Response> {
       { status: 429, headers: { "retry-after": String(wait) } },
     );
   }
-  const ticket = issued;
+  const { ticket, actor } = issued;
   const headers = new Headers(d.request.headers);
   for (const name of PLATFORM_HEADERS) headers.delete(name);
   headers.set("x-stackforge-request-id", requestId);
-  headers.set("x-stackforge-actor", actorHeader(p));
+  headers.set("x-stackforge-actor", actor);
   for (const [name, value] of Object.entries(instanceHeader(d.address))) headers.set(name, value);
   const host = d.capability({ host: d.hostName, ticket });
   const started = Date.now();

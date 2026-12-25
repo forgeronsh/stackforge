@@ -15,7 +15,14 @@ const valid = jsonCases("manifest/valid");
 
 describe("manifest", () => {
   it("has the reference manifests", () => {
-    expect(valid.map(([name]) => name)).toEqual(["crm", "invoices", "notes", "routes", "views"]);
+    expect(valid.map(([name]) => name)).toEqual([
+      "crm",
+      "invoices",
+      "notes",
+      "public",
+      "routes",
+      "views",
+    ]);
   });
 
   it.each(valid)("accepts %s", async (_, value) => {
@@ -36,6 +43,10 @@ describe("manifest", () => {
     "mail-without-permission": 'needs the permission "email.receive"',
     "mcp-without-permission": '"mcp.expose"',
     "network-without-targets": "needs targets",
+    "outside-read-without-columns": '"read" and "columns" go together',
+    "public-target-missing": "lists what the app opens, no more and no less",
+    "public-without-permission": 'needs the permission "public.expose"',
+    "public-without-rate-limit": 'give it a "rateLimit"',
     "reserved-page-path": "reserved path",
     "reserved-route-path": "reserved path",
     "route-hides-page": 'hides the page "detail"',

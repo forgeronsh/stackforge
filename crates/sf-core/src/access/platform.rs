@@ -222,6 +222,9 @@ pub fn admin_op_permission(op: &str) -> Option<&'static str> {
         "admin.secrets.list" | "admin.logs.search" | "admin.logs.run" | "admin.metrics.get"
         | "admin.errors.list" | "admin.quotas.get" | "admin.mail.blocked" => "apps.read",
         "admin.quotas.set" | "admin.mail.unblock" => "apps.write",
+        "admin.ai.get" => "settings.read",
+        "admin.ai.set" => "settings.write",
+        "admin.ai.usage" => "usage.read",
         "admin.secrets.set" | "admin.secrets.delete" => "apps.secrets",
         _ => return None,
     })

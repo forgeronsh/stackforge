@@ -6,8 +6,10 @@
  * Organization session and answers with a one-time code; the app's address trades it for its
  * cookie. The app never sees a cookie of the platform, nor a header it did not get from here.
  */
+import { RESERVED_PAGE_PATHS } from "@stackforge/contracts/manifest";
 import { REALTIME_PATH } from "@stackforge/contracts/realtime";
 import { WEBHOOK_BYTES, WEBHOOKS_PATH } from "@stackforge/host-core";
+import { pauseText } from "@stackforge/host-core/install";
 
 import { addressOf, consoleOrigin, mainPlace, orgOrigin, type Place } from "./address.ts";
 import { REALTIME_PERSON_HEADER } from "./realtime.ts";
@@ -15,13 +17,14 @@ import { serveAsset, type AssetReader } from "./assets.ts";
 import { ORG_ICON_PATH, iconResponse } from "./icon.ts";
 import { hubAnswer, isHubPath } from "./hub.ts";
 import { isMcpPath, mcpService } from "./mcp.ts";
-import { dispatch } from "./dispatch.ts";
+import { PAUSED_RETRY_SECONDS, dispatch, pausedAnswer } from "./dispatch.ts";
 import type { AppCode, AppHostObject, CapabilityProps } from "./hosts.ts";
 import {
   appCookie,
   cookie,
   NO_STORE,
   fromOwnPages,
+  html,
   json,
   ownCookies,
   redirect,
@@ -31,6 +34,7 @@ import {
 import { accountService, type AccountDoor } from "./account.ts";
 import type { ControlObject } from "./control.ts";
 import type { InstalledApp, Resolution } from "./org.ts";
+import { pausedPage } from "./sign-in-page.tsx";
 import { signIn, type SignInDoor } from "./sign-in.ts";
 import { FILE_URL_PATH, openFileUrl, serveFileUrl } from "./file-url.ts";
 
@@ -176,6 +180,7 @@ export async function frontDoor(request: Request, door: Door): Promise<Response>
     }
     return signIn(request, url, door, place);
   }
+  if (address.kind === "public") return publicApp(request, url, door, place, address.app);
   const routed = await org.routeApp(address.app, request.headers.get("cookie"));
   const installed = routed.installed;
   if (!installed) return json(404, "NOT_FOUND", "No such app in this Organization.");
@@ -250,6 +255,71 @@ function signInPath(url: URL): boolean {
   return url.pathname === "/" && url.searchParams.has("app");
 }
 
+/** What a visitor may send at most. */
+const VISITOR_BYTES = 1 << 20;
+
+/** The apps read a moment ago for a public address: no visitor makes the Org Host work. */
+const opened = new Map<string, { installed: InstalledApp | null; until: number }>();
+
+async function openedApp(door: Door, place: Place, slug: string): Promise<InstalledApp | null> {
+  const key = `${place.storage}/${slug}`;
+  const now = Date.now();
+  const known = opened.get(key);
+  if (known !== undefined && known.until > now) return known.installed;
+  const found = await door.orgHost(place.storage).appAt(slug);
+  const live = found !== null && (found.digest !== null || found.paused !== undefined);
+  const installed = live && found.open.length > 0 ? found : null;
+  if (opened.size > 1000) opened.clear();
+  opened.set(key, { installed, until: now + LISTED_FOR_MS });
+  return installed;
+}
+
+/**
+ * A request at the public address of an app, for whoever asks: no session is read, and no cookie
+ * of the platform is ever set there, so another site's page gains nothing by calling it. Only
+ * what the live version opens answers; the app checks it too, by who the ticket is for.
+ */
+async function publicApp(
+  request: Request,
+  url: URL,
+  door: Door,
+  place: Place,
+  slug: string,
+): Promise<Response> {
+  const nothing = () => json(404, "NOT_FOUND", "Nothing is open at this address.", NO_STORE);
+  const installed = await openedApp(door, place, slug);
+  if (installed === null) return nothing();
+  const { pathname } = url;
+  const reserved = RESERVED_PAGE_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
+  if (reserved && !installed.open.some((name) => pathname === `/api/${name}`)) return nothing();
+  if (installed.paused !== undefined) return pausedAnswer("This app is paused: try again later.");
+  let body: Uint8Array | null = null;
+  if (request.body !== null) {
+    body = await bodyUpTo(request, VISITOR_BYTES);
+    if (body.length > VISITOR_BYTES)
+      return json(413, "TOO_LARGE", "A visitor sends 1 MiB at most.", NO_STORE);
+  }
+  const hostName = `${place.storage}/${installed.app}`;
+  return ownCookies(
+    await dispatch({
+      request: new Request(url, {
+        method: request.method,
+        headers: withoutPlatformCookies(request),
+        body: body as Uint8Array<ArrayBuffer> | null,
+        redirect: "manual",
+      }),
+      host: door.appHost(hostName),
+      hostName,
+      address: place.address,
+      capability: door.capability,
+      code: door.code(place.storage, installed.app, installed.digest),
+      // Cloudflare writes it, whatever the client sent; without it, all are one visitor.
+      person: { visitor: request.headers.get("cf-connecting-ip") ?? "" },
+      later: door.later,
+    }),
+  );
+}
+
 /**
  * A request to an installed app: at its own address, or at the Organization's under `base`
  * (`""` at the root, `/admin`). The app sees its own paths, the base taken off; on the
@@ -296,6 +366,11 @@ async function app(
       "set-cookie": `${sessionCookie}=${traded.token}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${maxAge}`,
     });
   }
+
+  // Paused, it answers nothing: without a session, only that.
+  const { paused } = installed;
+  const open = url.pathname.startsWith(FILE_URL_PATH) || url.pathname.startsWith(WEBHOOKS_PATH);
+  if (paused !== undefined && open) return pausedAnswer("This app is paused: try again later.");
 
   // An address `blob.url` signed carries its own right: no session, just the token.
   if (url.pathname.startsWith(FILE_URL_PATH) && door.files !== undefined) {
@@ -360,6 +435,15 @@ async function app(
   // Before anything acts for the person.
   if (!fromOwnPages(request, full))
     return json(403, "FORBIDDEN", "Send this from the app's own pages.");
+
+  if (paused !== undefined && !isHubPath(url.pathname)) {
+    const text = pauseText(paused, installed.app);
+    if (!(request.headers.get("accept") ?? "").includes("text/html")) return pausedAnswer(text);
+    const nonce = crypto.randomUUID().replaceAll("-", "");
+    return html(pausedPage(text, paused.since, place.address, nonce), nonce, {
+      "retry-after": String(PAUSED_RETRY_SECONDS),
+    });
+  }
 
   // The app's realtime: the socket goes to its App Host, with who it is for (M03).
   if (url.pathname === REALTIME_PATH) {

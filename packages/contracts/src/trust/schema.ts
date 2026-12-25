@@ -18,6 +18,8 @@ export const CLEARANCE_FORMAT = "stackforge.clearance/1";
 export const CLEARANCE_2_FORMAT = "stackforge.clearance/2";
 export const PARTNER_APPROVAL_FORMAT = "stackforge.partner-approval/1";
 export const REVOCATIONS_FORMAT = "stackforge.revocations/1";
+export const STOP_ORDER_FORMAT = "stackforge.stop-order/1";
+export const STOP_LIFT_FORMAT = "stackforge.stop-lift/1";
 export const RUNTIME_RELEASE_FORMAT = "stackforge.runtime-release/2";
 export const INTEGRITY_REPORT_FORMAT = "stackforge.integrity-report/1";
 export const INTEGRITY_VERDICT_FORMAT = "stackforge.integrity-verdict/1";
@@ -28,6 +30,8 @@ export const TRUST_PAYLOAD_TYPES = {
   clearance: "application/vnd.stackforge.clearance+json",
   "partner-approval": "application/vnd.stackforge.partner-approval+json",
   revocations: "application/vnd.stackforge.revocations+json",
+  "stop-order": "application/vnd.stackforge.stop-order+json",
+  "stop-lift": "application/vnd.stackforge.stop-lift+json",
   "runtime-release": "application/vnd.stackforge.runtime-release+json",
   "integrity-report": "application/vnd.stackforge.integrity-report+json",
   "integrity-verdict": "application/vnd.stackforge.integrity-verdict+json",
@@ -52,6 +56,7 @@ export const ServiceKeyIdSchema = idOf("sk").meta({ id: "ServiceKeyId" });
 export const CountersignIdSchema = idOf("cs").meta({ id: "CountersignId" });
 export const ClearanceIdSchema = idOf("clr").meta({ id: "ClearanceId" });
 export const PartnerApprovalIdSchema = idOf("pap").meta({ id: "PartnerApprovalId" });
+export const StopOrderIdSchema = idOf("stop").meta({ id: "StopOrderId" });
 export const SubmissionIdSchema = idOf("sub").meta({ id: "SubmissionId" });
 export const InstanceIdSchema = idOf("inst").meta({ id: "InstanceId" });
 
@@ -414,6 +419,42 @@ export const RevocationSchema = z
   .meta({ id: "Revocation" });
 
 /**
+ * Forgeron pauses versions of one app that do harm, wherever they are in service: its pages, jobs,
+ * webhooks and mails stop, its data stays. Unlike a revocation, which only keeps a version from
+ * installing, it takes a running app away from its people, so it needs two signatures, by the
+ * `revocation` and the `review` keys ({@link verifyStop}), and names each version by its digest:
+ * never a whole app or publisher.
+ */
+export const StopOrderSchema = z
+  .strictObject({
+    format: z.literal(STOP_ORDER_FORMAT),
+    id: StopOrderIdSchema,
+    app: OwnedIdSchema,
+    versions: z
+      .array(z.strictObject({ version: SemverSchema, digest: DigestSchema }))
+      .min(1)
+      .max(100),
+    /** `malware`, a version signed with a stolen key, or a flaw that is being exploited. */
+    reason: z.enum(["malware", "key-compromise", "vulnerability"]),
+    /** What happened, for the people of the app. */
+    message: z.string().min(1).max(500),
+    /** A version known to be safe, to go to. */
+    safeVersion: SemverSchema.optional(),
+    issuedAt: TimeSchema,
+  })
+  .meta({ id: "StopOrder", description: "Forgeron pauses dangerous versions of one app" });
+
+/** The end of a stop order, signed by the same two keys: its versions may run again. */
+export const StopLiftSchema = z
+  .strictObject({
+    format: z.literal(STOP_LIFT_FORMAT),
+    order: StopOrderIdSchema,
+    message: z.string().min(1).max(500).optional(),
+    issuedAt: TimeSchema,
+  })
+  .meta({ id: "StopLift", description: "Forgeron ends a stop order" });
+
+/**
  * The revocation list: a TUF target, signed by the revocation key. `sequence` only goes up. A
  * runtime that cannot get a list newer than `nextUpdate` plus 30 days shows the Integrity banner;
  * it never deletes data or blocks export.
@@ -425,6 +466,14 @@ export const RevocationsSchema = z
     issuedAt: TimeSchema,
     nextUpdate: TimeSchema,
     entries: z.array(RevocationSchema).max(100_000),
+    /**
+     * The stop orders and their lifts, each in its own envelope with its own two signatures. A
+     * server keeps an order until it sees its lift: one that leaves this list still holds.
+     */
+    stops: z
+      .array(z.strictObject({ order: TrustEnvelopeSchema, lift: TrustEnvelopeSchema.optional() }))
+      .max(1000)
+      .optional(),
   })
   .meta({ id: "Revocations", description: "What Forgeron revoked, signed and numbered" });
 
@@ -461,6 +510,13 @@ const JobActorSchema = z.strictObject({
   onBehalfOf: idOf("per").optional(),
 });
 
+/** Whoever asks at the public address of an app: nobody signed in, so nobody is named. */
+const AnyoneActorSchema = z.strictObject({
+  kind: z.literal("anyone"),
+  /** Made by the host from the network address and the day, which it does not say. */
+  id: z.string().regex(/^v_[0-9a-f]{16}$/),
+});
+
 /**
  * The claims inside a ticket. The host front issues it for each request, job run or delivery;
  * the app copies it as `ctx.ticket`; the host checks the MAC, the expiry and that `app` is the
@@ -473,7 +529,7 @@ export const TicketClaimsSchema = z
     host: z.string().min(1).max(64),
     app: OwnedIdSchema,
     rid: z.string().min(1).max(128),
-    actor: z.discriminatedUnion("kind", [UserActorSchema, JobActorSchema]),
+    actor: z.discriminatedUnion("kind", [UserActorSchema, JobActorSchema, AnyoneActorSchema]),
     /** Seconds since the epoch. */
     iat: z.int().min(0),
     exp: z.int().min(0),
@@ -611,6 +667,8 @@ export type Clearance = z.infer<typeof ClearanceSchema>;
 export type PartnerApproval = z.infer<typeof PartnerApprovalSchema>;
 export type Revocation = z.infer<typeof RevocationSchema>;
 export type Revocations = z.infer<typeof RevocationsSchema>;
+export type StopOrder = z.infer<typeof StopOrderSchema>;
+export type StopLift = z.infer<typeof StopLiftSchema>;
 export type TicketClaims = z.infer<typeof TicketClaimsSchema>;
 export type RuntimeRelease = z.infer<typeof RuntimeReleaseSchema>;
 export type IntegrityReport = z.infer<typeof IntegrityReportSchema>;

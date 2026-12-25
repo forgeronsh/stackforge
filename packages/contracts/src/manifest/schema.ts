@@ -79,12 +79,19 @@ export const ModuleSchema = z
 
 export const RateLimitSchema = z
   .strictObject({
-    per: z.enum(["person", "app"]),
+    /** `caller` is whoever calls: a person, or a visitor nobody signed in. */
+    per: z.enum(["person", "caller", "app"]),
     max: z.int().positive(),
     /** A duration: 1m, 1h, 1d. */
     window: z.string().regex(/^[1-9][0-9]*[smhd]$/),
   })
   .meta({ id: "RateLimit" });
+
+/** Who may come in besides the members. Said only when it is somebody: absent, members only. */
+export const AudienceSchema = z.enum(["public"]).meta({ id: "Audience" });
+
+/** Why the code reads and writes past `outside` of the tables, for somebody who is no member. */
+const AsAppSchema = TextSchema.optional();
 
 export const ActionSchema = z
   .strictObject({
@@ -93,6 +100,8 @@ export const ActionSchema = z
     /** read: served on GET, never changes data. write: POST, and the framework asks for tests. */
     effect: z.enum(["read", "write"]),
     access: AccessLevelSchema,
+    audience: AudienceSchema.optional(),
+    asApp: AsAppSchema,
     input: SchemaRefSchema,
     output: SchemaRefSchema.optional(),
     /** Ask the person to confirm before it runs (web, CLI, MCP clients that can). */
@@ -114,6 +123,8 @@ export const RouteSchema = z
     method: z.enum(ROUTE_METHODS),
     path: z.string().max(200).regex(ROUTE_PATH),
     access: AccessLevelSchema,
+    audience: AudienceSchema.optional(),
+    asApp: AsAppSchema,
     /** The schema of its query string or of its body; absent, the code reads the request itself. */
     input: SchemaRefSchema.optional(),
     rateLimit: RateLimitSchema.optional(),
@@ -126,6 +137,7 @@ export const PageSchema = z
     title: z.string().min(1).max(80),
     path: z.string().regex(/^\/[A-Za-z0-9._~:@/-]*$/),
     access: AccessLevelSchema,
+    audience: AudienceSchema.optional(),
     params: SchemaRefSchema.optional(),
   })
   .meta({ id: "Page" });
@@ -163,6 +175,17 @@ export const TableSchema = z
       .strictObject({
         except: z.array(z.string().min(1)).optional(),
         days: z.int().min(1).max(36_500).optional(),
+      })
+      .optional(),
+    /** What the code reaches when it runs for somebody who is no member; absent: nothing. */
+    outside: z
+      .strictObject({
+        public: z.strictObject({
+          insert: z.literal(true).optional(),
+          /** The filter every read goes through, and the only columns it gives. */
+          read: z.record(z.string(), z.unknown()).optional(),
+          columns: z.array(z.string().min(1)).min(1).optional(),
+        }),
       })
       .optional(),
   })

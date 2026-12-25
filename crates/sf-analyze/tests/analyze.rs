@@ -382,7 +382,6 @@ fn what_no_host_serves_yet_is_refused_and_never_asked_for() {
             r#"import { app } from "@stackforge/sdk";
 export default app({
   id: "a.b", name: "A", modules: ["deals"],
-  permissions: { "ai.tokens": { level: "sensitive", why: "Sum up." } },
   connectors: { crm: { provider: "x" } },
   data: [{ domain: "a.customers", mode: "read", fields: ["name"], why: "Names." }],
 });
@@ -409,7 +408,6 @@ export const late = message({ name: "late", payload: z.object({}) }, { sms: () =
     ];
     let found = messages(&files, "SF1039");
     for what in [
-        "\"ai.tokens\"",
         "connectors",
         "`data`",
         "(`moved`)",
@@ -423,7 +421,7 @@ export const late = message({ name: "late", payload: z.object({}) }, { sms: () =
             "{what}: {found:#?}"
         );
     }
-    assert_eq!(found.len(), 7, "{found:#?}");
+    assert_eq!(found.len(), 6, "{found:#?}");
     // Asking for the permission would not help.
     assert_eq!(messages(&files, "SF1020"), Vec::<String>::new());
 }
@@ -620,6 +618,52 @@ export default app({ id: "a.b", name: "A", modules: ["deals"] });
     for code in ["SF1010", "SF1015", "SF1027"] {
         assert!(found.iter().any(|c| c == code), "{code}: {found:?}");
     }
+}
+
+#[test]
+fn what_is_open_to_anyone_is_in_the_manifest_and_not_served_yet() {
+    let files = [
+        (
+            "app.ts",
+            r#"import { app } from "@stackforge/sdk";
+export default app({ id: "a.b", name: "A", modules: ["site"], permissions: { "public.expose": { level: "sensitive", why: "Visitors write." } } });
+"#,
+        ),
+        (
+            "modules/site/actions/send.action.ts",
+            r#"import { action, z } from "@stackforge/sdk";
+export const send = action({ name: "site.send", description: "Sends.", access: "read", audience: "public", asApp: "Count.", input: z.object({}), rateLimit: { per: "caller", max: 5, window: "1h" } }, () => {});
+"#,
+        ),
+        (
+            "modules/site/data/tables/posts.table.ts",
+            r#"import { table, z } from "@stackforge/sdk";
+export const posts = table("posts", { row: z.object({ id: z.string(), title: z.string() }), outside: { public: { insert: true, read: { title: "x", id: "y" }, columns: ["title"] } } });
+"#,
+        ),
+    ];
+    let analysis = analyze_sources(&files.map(|(path, text)| SourceFile {
+        path: path.to_owned(),
+        text: text.to_owned(),
+    }))
+    .unwrap();
+    assert!(codes(&analysis).iter().any(|c| c == "SF1039"));
+    let send = &analysis.manifest["actions"]["site.send"];
+    assert_eq!(send["audience"], "public");
+    assert_eq!(send["asApp"], "Count.");
+    assert_eq!(
+        analysis.manifest["tables"]["posts"]["outside"],
+        json!({ "public": { "insert": true, "read": { "id": "y", "title": "x" }, "columns": ["title"] } })
+    );
+    assert_eq!(
+        analysis.manifest["permissions"]["public.expose"]["targets"],
+        json!([
+            "posts.title",
+            "posts:add",
+            r#"posts?{"id":"y","title":"x"}"#,
+            "site.send"
+        ])
+    );
 }
 
 #[test]

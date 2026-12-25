@@ -119,6 +119,8 @@ fn literal_fields(function: &str) -> &'static [&'static str] {
             "cliArgs",
             "rateLimit",
             "emits",
+            "audience",
+            "asApp",
         ],
         "importer" => &["name", "description", "access", "into", "match"],
         "exporter" => &["name", "description", "access", "from", "filter", "columns"],
@@ -146,7 +148,7 @@ fn literal_fields(function: &str) -> &'static [&'static str] {
         ],
         "trigger" => &["name", "description"],
         "message" => &["name", "description"],
-        "page" => &["name", "path", "title", "access"],
+        "page" => &["name", "path", "title", "access", "audience"],
         "route" => &[
             "name",
             "description",
@@ -154,6 +156,8 @@ fn literal_fields(function: &str) -> &'static [&'static str] {
             "path",
             "access",
             "rateLimit",
+            "audience",
+            "asApp",
         ],
         "view" => &["name", "kind", "title", "description", "access"],
         "event" => &["name", "description"],
@@ -164,6 +168,7 @@ fn literal_fields(function: &str) -> &'static [&'static str] {
             "trash",
             "history",
             "customFields",
+            "outside",
         ],
         "module" => &["name", "uses", "description"],
         "bridge" => &["major", "provides"],
@@ -1134,7 +1139,9 @@ fn check_permissions(app: Option<&Decl<'_>>, decls: &[Decl<'_>], findings: &mut 
             );
         }
         let targets = request.get("targets").and_then(Node::as_array);
-        if catalog::needs_targets(id) && targets.is_none_or(<[Node]>::is_empty) {
+        // What `public.expose` reaches is what the app opens: the manifest lists it.
+        let takes_targets = catalog::needs_targets(id) && id != "public.expose";
+        if takes_targets && targets.is_none_or(<[Node]>::is_empty) {
             findings.push(Finding::new(
                 "SF1026",
                 app.path,
@@ -1142,7 +1149,7 @@ fn check_permissions(app: Option<&Decl<'_>>, decls: &[Decl<'_>], findings: &mut 
                 format!("\"{id}\" needs targets: the hosts or paths it reaches"),
             ));
         }
-        if !catalog::needs_targets(id) && request.get("targets").is_some() {
+        if !takes_targets && request.get("targets").is_some() {
             findings.push(Finding::new(
                 "SF1026",
                 app.path,
@@ -1329,9 +1336,75 @@ fn check_not_ready(app: Option<&Decl<'_>>, decls: &[Decl<'_>], findings: &mut Ve
                     }
                 }
             }
+            // Its first users are the doors of the public address, which come next.
+            "action" | "query" | "route" | "page" => {
+                if let Some(node) = d.field("audience")
+                    && node.as_str() != Some("members")
+                {
+                    findings.push(not_ready(
+                        d.path,
+                        node.range,
+                        "`audience: \"public\"`",
+                        "remove `audience`: the members reach it with their access level",
+                    ));
+                }
+            }
             _ => {}
         }
     }
+}
+
+/// What the app opens to anyone: `openTargets` of the contracts, which the build compares with.
+fn open_targets(
+    actions: &Map<String, Json>,
+    routes: &Map<String, Json>,
+    pages: &Map<String, Json>,
+    tables: &Map<String, Json>,
+) -> BTreeSet<String> {
+    let open = |(_, it): &(&String, &Json)| it.get("audience").is_some();
+    let mut targets: BTreeSet<String> = actions
+        .iter()
+        .chain(routes)
+        .filter(open)
+        .map(|(name, _)| name.clone())
+        .collect();
+    targets.extend(
+        pages
+            .iter()
+            .filter(open)
+            .filter_map(|(_, page)| page.get("path").and_then(Json::as_str).map(str::to_owned)),
+    );
+    for (name, table) in tables {
+        let Some(public) = table.pointer("/outside/public") else {
+            continue;
+        };
+        if public.get("insert").is_some() {
+            targets.insert(format!("{name}:add"));
+        }
+        if let Some(filter) = public.get("read") {
+            targets.insert(format!("{name}?{filter}"));
+        }
+        for column in public
+            .get("columns")
+            .and_then(Json::as_array)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(column) = column.as_str() {
+                targets.insert(format!("{name}.{column}"));
+            }
+        }
+    }
+    targets
+}
+
+/// Who may come in besides the members, said only when it is somebody.
+fn insert_openness(out: &mut Map<String, Json>, d: &Decl<'_>) {
+    let audience = d.field("audience");
+    if audience.and_then(Node::as_str) != Some("members") {
+        insert_opt(out, "audience", audience);
+    }
+    insert_opt(out, "asApp", d.field("asApp"));
 }
 
 /// The seconds of a window as `rateLimit` writes it (`30s`, `10m`, `1h`, `1d`).
@@ -1360,7 +1433,7 @@ fn check_rate_limits(decls: &[Decl<'_>], findings: &mut Vec<Finding>) {
         let json = |key: &str| limit.get(key).and_then(Node::to_json);
         let per = matches!(
             limit.get("per").and_then(Node::as_str),
-            Some("person" | "app")
+            Some("person" | "caller" | "app")
         );
         let max = json("max")
             .and_then(|m| m.as_f64())
@@ -1704,6 +1777,7 @@ fn build_manifest(
                     }),
                 );
                 insert_opt(&mut a, "access", d.field("access"));
+                insert_openness(&mut a, d);
                 if matches!(d.function, "importer" | "exporter") {
                     // The SDK gives both schemas, and the work behind the action is a workflow.
                     for field in ["input", "output"] {
@@ -1761,6 +1835,7 @@ fn build_manifest(
                 for k in ["title", "path", "access"] {
                     insert_opt(&mut p, k, d.field(k));
                 }
+                insert_openness(&mut p, d);
                 if let Some(params) = d.field("params") {
                     p.insert("params".to_owned(), json!(sref(params, &name, "params", d)));
                 }
@@ -1772,6 +1847,7 @@ fn build_manifest(
                 for k in ["description", "method", "path", "access", "rateLimit"] {
                     insert_opt(&mut r, k, d.field(k));
                 }
+                insert_openness(&mut r, d);
                 if let Some(input) = d.field("input") {
                     r.insert("input".to_owned(), json!(sref(input, &name, "input", d)));
                 }
@@ -1798,6 +1874,7 @@ fn build_manifest(
                 }
                 insert_opt(&mut t, "trash", d.field("trash"));
                 insert_opt(&mut t, "customFields", d.field("customFields"));
+                insert_opt(&mut t, "outside", d.field("outside"));
                 match d.field("history").and_then(Node::to_json) {
                     // `history: true` is the history with nothing to say about it.
                     Some(Json::Bool(true)) => {
@@ -2010,6 +2087,18 @@ fn build_manifest(
     // provider's hash, which only the deployment knows (agreed with the build worker).
     let consumes = Map::new();
 
+    let mut permissions = field("permissions")
+        .and_then(Node::to_json)
+        .unwrap_or(json!({}));
+    // The app says why, the build lists what: the admin reads both.
+    if let Some(exposed) = permissions
+        .get_mut("public.expose")
+        .and_then(Json::as_object_mut)
+    {
+        let targets = open_targets(&actions, &routes, &pages, &tables);
+        exposed.insert("targets".to_owned(), json!(targets));
+    }
+
     let mut manifest = json!({
         "format": MANIFEST_FORMAT,
         "app": info,
@@ -2026,7 +2115,7 @@ fn build_manifest(
         "events": { "emits": emits, "handlers": handlers },
         "messages": messages,
         "resources": resources,
-        "permissions": field("permissions").and_then(Node::to_json).unwrap_or(json!({})),
+        "permissions": permissions,
         "connectors": field("connectors").and_then(Node::to_json).unwrap_or(json!({})),
         "data": field("data").and_then(Node::to_json).unwrap_or(json!([])),
         "bridges": { "provides": provides, "consumes": consumes },

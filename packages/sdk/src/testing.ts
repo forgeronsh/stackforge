@@ -52,6 +52,7 @@ import {
   type MailAnswer,
 } from "@stackforge/host-core";
 import { hostError } from "@stackforge/contracts/host-api";
+import type { AiScript } from "@stackforge/testing";
 import { HostSession, MAIN, type HostTransport } from "./runtime/host.ts";
 import { opening } from "./runtime/history.ts";
 import { tableSql } from "./runtime/migrations.ts";
@@ -59,6 +60,8 @@ import { Registry, type Source } from "./runtime/registry.ts";
 import { refusal } from "./runtime/routes.ts";
 import { TestClock, type Span } from "./testing/clock.ts";
 import { TestPages, type TestPage } from "./testing/pages.ts";
+
+export { script, type AiScript, type Scripted } from "@stackforge/testing";
 
 export interface TestAppOptions {
   /** The default export of app.ts. */
@@ -112,6 +115,8 @@ export interface TestAppOptions {
   http?: Record<string, Answer | readonly Answer[]>;
   /** What answers the addresses `http` does not list. */
   fetch?: (url: string, init: RequestInit) => Response | Promise<Response>;
+  /** What the models answer (`script`); without it the Organization has no AI set up. */
+  ai?: AiScript;
   /**
    * What the app may use, to see what it does at the limit (`{ http_calls: 2 }`): past it, a call
    * is refused as the platform refuses it. Absent, nothing is limited.
@@ -213,6 +218,8 @@ export interface TestApp {
   ): Promise<Screen>;
   /** The same app, as another person: `app.as({ profile: "sales" })`. */
   as(person: TestPerson): TestApp;
+  /** The same app, as a visitor of its public address, whom nobody signed in. */
+  anyone(): TestApp;
   /**
    * A valid row from the table's schema, with `values` on top, written straight to the database.
    * A row it must point at (`one`) is made too, unless `values` names it.
@@ -385,7 +392,7 @@ const personAddress = (id: string) =>
 
 /** HostFake answers synchronously; host-api/1 clients await. */
 function fakeTransport(host: HostFake): HostTransport {
-  return { call: async (call) => host.call(call) };
+  return { call: async (call) => host.call(call), stream: async (call) => host.stream(call) };
 }
 
 /**
@@ -571,6 +578,7 @@ export function testApp(options: TestAppOptions): TestApp {
         addresses.set(url, grant);
         return url;
       },
+      ...(options.ai === undefined ? {} : { ai: options.ai.service }),
       outside: world.outside,
       realtime: pages.publish,
       secret: (name, person) =>
@@ -766,7 +774,9 @@ export function testApp(options: TestAppOptions): TestApp {
   const make = (person: Caller["person"]): TestApp => {
     // Each call carries a ticket for its person, as the front door gives one per request.
     const ticket =
-      person.kind === "none" ? undefined : host.ticket({ kind: person.kind, id: person.id });
+      person.kind === "none" || person.kind === "anyone"
+        ? undefined
+        : host.ticket({ kind: person.kind, id: person.id });
     const caller = (): Caller => ({
       person,
       requestId: requestOf("req"),
@@ -809,6 +819,7 @@ export function testApp(options: TestAppOptions): TestApp {
           (who.profile === undefined ? registry.levels : registry.profileLevels(who.profile));
         return make({ kind: "user", id: who.id ?? `p_${who.profile ?? "other"}`, levels });
       },
+      anyone: () => make({ kind: "anyone", id: "visitor_test", levels: [] }),
       seed: async (table, values = {}) => {
         const definition = tableOf(table as string | TableDefinition);
         const session = new HostSession(transport, SEED);

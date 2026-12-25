@@ -14,7 +14,7 @@ import { addedColumns, type TableDefinition } from "../data.ts";
 import { StackforgeError } from "../errors.ts";
 import { decode, decodeRow, encode } from "./codec.ts";
 import { select, type Writes } from "./database.ts";
-import { Columns, invalid, quote, type Sql, type Tables } from "./columns.ts";
+import { Columns, closed, invalid, quote, type Sql, type Tables } from "./columns.ts";
 import {
   afterSql,
   condition,
@@ -27,6 +27,7 @@ import {
 import { sqlParam } from "./host.ts";
 import { customsOf, fieldsOf } from "./fields.ts";
 import { entries, revert } from "./history.ts";
+import { Keeper, type Hold, type Rights } from "./rights.ts";
 import { bury, deletion, empty, unbury } from "./trash.ts";
 import { loads, type Loads } from "./load.ts";
 import { excerptOf } from "./excerpt.ts";
@@ -47,14 +48,22 @@ export function tableRepo(
   tables: Tables,
   writes: Writes,
   stamp: () => { now: string; by: string },
+  /** Those of the person; without, the app reads and writes everything. */
+  rights?: Rights,
+  /** What every read goes through, on the columns of the whole table (`outside`). */
+  only?: { filter: unknown; table: TableDefinition },
 ): TableRepo<any> {
   const customs = customsOf(writes);
-  const columns = new Columns(definition, tables, definition.name, 0, customs);
+  const columns = new Columns(definition, tables, definition.name, 0, customs, rights);
+  const keeper =
+    rights === undefined || definition.rights === undefined
+      ? undefined
+      : new Keeper(columns, writes, rights);
   const { customFields } = definition;
   const anyCustom = [...tables.values()].some((table) => table.customFields);
   /** A filter or a sort on custom fields needs their definitions, read before. */
   const ready = async (options: unknown) => {
-    if (anyCustom && mentions(options)) await customs.load();
+    if (anyCustom && (mentions(options) || mentions(only?.filter))) await customs.load();
   };
   const { shape } = columns;
   const { name } = definition;
@@ -63,6 +72,10 @@ export function tableRepo(
   const added = addedColumns(definition);
   const own = Object.keys(shape).filter((f) => !added.includes(f));
   const everyColumn = [...own, "createdAt", "updatedAt", "createdBy"];
+  /** What a read gives of each row: its columns, null where a field is not the person's to read. */
+  const cells = [...own, ...added].some((c) => rights?.field(columns, c) !== undefined)
+    ? [...own, ...added].map((c) => `${columns.sql(c)} AS ${quote(c)}`).join(", ")
+    : `${t}.*`;
 
   const read = (raw: Record<string, unknown>) => {
     const decoded = decodeRow(raw, row);
@@ -92,6 +105,7 @@ export function tableRepo(
   };
   /** The conditions of a read: the filter, and which side of the trash. */
   const conditions = (filter: unknown, trash: InTrash | undefined): Sql[] => {
+    if (trash !== undefined && only !== undefined) throw closed(name, "`trash`");
     if (trash !== undefined) {
       needsTrash("`trash`");
       if (trash !== "only" && trash !== "with")
@@ -104,8 +118,11 @@ export function tableRepo(
           ? [`${columns.sql("deletedAt")} IS NOT NULL`]
           : [];
     return [
+      ...(only === undefined
+        ? []
+        : [condition(new Columns(only.table, tables, name, 0, customs), only.filter)]),
       ...(filter === undefined ? [] : [condition(columns, filter)]),
-      ...side.map((sql) => ({ sql, params: [] })),
+      ...[...side, ...columns.readable()].map((sql) => ({ sql, params: [] })),
     ];
   };
   const where = (filter: unknown, trash?: InTrash, more: Sql[] = []): Sql => {
@@ -189,6 +206,26 @@ export function tableRepo(
   };
   const insertion = `INSERT INTO ${t} (${everyColumn.map(quote).join(", ")}) VALUES (${everyColumn.map(() => "?").join(", ")})`;
 
+  const untouched = (v: { stored: SqlValue[] }, hold: Hold | undefined): Set<string> => {
+    if (hold === undefined) return new Set();
+    if (!hold.write) throw keeper!.refused("change this row");
+    return keeper!.untouched(hold, Object.fromEntries(own.map((f, i) => [f, v.stored[i]!])));
+  };
+  /**
+   * The fields whose past is not the person's to read. That of a row deleted for good is only for
+   * whoever reads every row and every field, as nothing is left to tell whose it was.
+   */
+  const unread = async (id: string): Promise<string[]> => {
+    if (keeper === undefined) return [];
+    const hold = await keeper.hold(id);
+    if (hold?.read === true)
+      return Object.entries(hold.fields).flatMap(([field, { read: seen }]) =>
+        seen ? [] : [field],
+      );
+    if (hold === undefined && columns.readable().length === 0 && cells === `${t}.*`) return [];
+    throw new StackforgeError("NOT_FOUND", `No row \`${id}\` in \`${name}\`.`);
+  };
+
   const page = async (options: RowPageOptions<Row> = {}) => {
     await ready(options);
     const keys: SortKey[] = sortKeys(columns, options.orderBy);
@@ -212,7 +249,7 @@ export function tableRepo(
     const related = loads(columns, options.with);
     const rows = await select(
       writes,
-      `SELECT ${t}.*${extra.join("")}${related.sql} FROM ${t}` +
+      `SELECT ${cells}${extra.join("")}${related.sql} FROM ${t}` +
         `${w.sql}${orderSql(keys)} LIMIT ${limit + 1}`,
       [...related.params, ...w.params],
     );
@@ -241,7 +278,7 @@ export function tableRepo(
       await ready(options);
       const related = loads(columns, options?.with);
       const w = where(undefined, options?.trash, [withId(id)]);
-      const rows = await select(writes, `SELECT ${t}.*${related.sql} FROM ${t}${w.sql} LIMIT 1`, [
+      const rows = await select(writes, `SELECT ${cells}${related.sql} FROM ${t}${w.sql} LIMIT 1`, [
         ...related.params,
         ...w.params,
       ]);
@@ -258,7 +295,7 @@ export function tableRepo(
           : count("limit", options.limit, 0, Number.MAX_SAFE_INTEGER);
       const rows = await select(
         writes,
-        `SELECT ${t}.*${related.sql} FROM ${t}${w.sql}${order} LIMIT ${limit}`,
+        `SELECT ${cells}${related.sql} FROM ${t}${w.sql}${order} LIMIT ${limit}`,
         [...related.params, ...w.params],
       );
       if (options.limit === undefined && rows.length > LIST_CAP) {
@@ -311,7 +348,7 @@ export function tableRepo(
       const related = loads(columns, options.with);
       const rows = await select(
         writes,
-        `SELECT ${t}.*${related.sql} FROM ${t} WHERE ${columns.sql("id")} IN (SELECT value FROM json_each(?))`,
+        `SELECT ${cells}${related.sql} FROM ${t} WHERE ${columns.sql("id")} IN (SELECT value FROM json_each(?))`,
         [...related.params, JSON.stringify(found.hits.map((hit) => hit.id))],
       );
       const byId = new Map(rows.map((raw) => [raw.id, raw]));
@@ -392,40 +429,60 @@ export function tableRepo(
     },
     async insert(input) {
       const { v } = await whole(input, false);
+      const mark = writes.pending.length;
       writes.add({ sql: insertion, params: v.all });
+      await keeper?.written([v.parsed.id], "insert", mark);
       return v.parsed as never;
     },
     async insertMany(inputs) {
-      const given = inputs as { custom?: Record<string, CustomValue | null> }[];
+      const mark = writes.pending.length;
+      const customOf = (i: number) =>
+        (inputs[i] as { custom?: Record<string, CustomValue | null> }).custom ?? {};
       if (customFields)
         await customs.check(
           name,
-          given.map((input) => input.custom ?? {}),
+          inputs.map((_, i) => customOf(i)),
         );
       const all = inputs.map((input, i) =>
-        values(customFields ? { ...input, custom: filled(given[i]!.custom ?? {}) } : input),
+        values(customFields ? { ...input, custom: filled(customOf(i)) } : input),
       );
       // One JSON parameter for hundreds of rows: a statement binds 100 values at most.
-      const cells = everyColumn.map((_, i) => `value ->> ${i}`).join(", ");
+      const given = everyColumn.map((_, i) => `value ->> ${i}`).join(", ");
       for (const rows of chunks(all.map((v) => JSON.stringify(v.all))))
         writes.add({
-          sql: `INSERT INTO ${t} (${everyColumn.map(quote).join(", ")}) SELECT ${cells} FROM json_each(?)`,
+          sql: `INSERT INTO ${t} (${everyColumn.map(quote).join(", ")}) SELECT ${given} FROM json_each(?)`,
           params: [`[${rows.join()}]`],
         });
+      await keeper?.written(
+        all.map((v) => v.parsed.id),
+        "insert",
+        mark,
+      );
       return all.map((v) => v.parsed) as never;
     },
     async update(input) {
+      const hold = await keeper?.hold((input as Row).id);
+      // As for a row that is not there: nothing changes.
+      if (keeper !== undefined && hold?.read !== true) return values(input).parsed as never;
       const { v, kept } = await whole(input, true);
-      const set = own.filter((c) => c !== "id" && !(kept && c === "custom"));
+      const left = untouched(v, hold);
+      const set = own.filter((c) => c !== "id" && !(kept && c === "custom") && !left.has(c));
+      const mark = writes.pending.length;
       const w = where(undefined, undefined, [withId(v.parsed.id)]);
       writes.add({
         sql: `UPDATE ${t} SET ${[...set, "updatedAt"].map((c) => `${quote(c)} = ?`).join(", ")}${w.sql}`,
         params: [...set.map((c) => v.stored[own.indexOf(c)] ?? null), stamp().now, ...w.params],
       });
+      await keeper?.written([v.parsed.id], "write", mark);
       return v.parsed as never;
     },
     async patch(id, set) {
       const current = await this.get(id);
+      const hold = await keeper?.hold(id);
+      if (hold?.write === false) throw keeper!.refused("change this row");
+      for (const [field, { write }] of Object.entries(hold?.fields ?? {}))
+        if (!write && (set as Record<string, unknown>)[field] !== undefined)
+          throw keeper!.refused(`change its field \`${field}\``);
       const custom = customFields ? set.custom : undefined;
       const before = (current as unknown as { custom: CustomValues }).custom;
       if (custom !== undefined) await customs.check(name, [custom], before);
@@ -436,11 +493,14 @@ export function tableRepo(
         ...defined(set as Record<string, unknown>),
         ...(custom === undefined ? {} : { custom: filled({ ...before, ...custom }) }),
       });
-      if (change.params.length > 1)
+      if (change.params.length > 1) {
+        const mark = writes.pending.length;
         writes.add({
           sql: `UPDATE ${t} SET ${change.sql} WHERE "id" = ?`,
           params: [...change.params, id],
         });
+        await keeper?.written([id], "write", mark);
+      }
       return next as never;
     },
     async updateMany({ where: filter, set }) {
@@ -449,23 +509,48 @@ export function tableRepo(
       const w = chosen("updateMany", filter);
       const change = changes(set as Record<string, unknown>);
       const matched = await this.count(filter);
-      if (matched > 0 && change.params.length > 1)
+      if (matched > 0 && change.params.length > 1) {
+        const named = Object.keys(defined(set as Record<string, unknown>));
+        const guarded = Object.keys(definition.rights?.fields ?? {});
+        await keeper?.all(
+          w,
+          "write",
+          named.filter((f) => guarded.includes(f)),
+        );
+        const ids = (await keeper?.chosen(w)) ?? [];
+        const mark = writes.pending.length;
         writes.add({
           sql: `UPDATE ${t} SET ${change.sql}${w.sql}`,
           params: [...change.params, ...w.params],
         });
+        await keeper?.written(ids, "write", mark);
+      }
       return matched;
     },
     async save(input) {
+      const hold = await keeper?.hold((input as Row).id);
+      if (hold?.write === false) throw keeper!.refused("change this row");
       const { v, kept } = await whole(input, true);
-      const set = [...own.filter((c) => c !== "id" && !(kept && c === "custom")), "updatedAt"];
+      const left = untouched(v, hold);
+      const set = [
+        ...own.filter((c) => c !== "id" && !(kept && c === "custom") && !left.has(c)),
+        "updatedAt",
+      ];
+      const mark = writes.pending.length;
       writes.add({
         sql: `${insertion} ON CONFLICT ("id") DO UPDATE SET ${set.map((c) => `${quote(c)} = excluded.${quote(c)}`).join(", ")}`,
         params: v.all,
       });
+      await keeper?.written([v.parsed.id], hold === undefined ? "insert" : "write", mark);
       return v.parsed as never;
     },
     async delete(id, options) {
+      if (keeper !== undefined) {
+        const hold = await keeper.hold(id);
+        // As for a row that is not there: nothing to delete.
+        if (hold?.read !== true) return;
+        if (!hold.delete) throw keeper.refused("delete this row");
+      }
       if (definition.trash === undefined || options?.forever === true)
         writes.add({ sql: `DELETE FROM ${t} WHERE "id" = ?`, params: [id] });
       else {
@@ -478,6 +563,7 @@ export function tableRepo(
       const w = chosen("deleteMany", filter);
       const matched = await this.count(filter);
       if (matched === 0) return 0;
+      await keeper?.all(w, "delete");
       if (definition.trash === undefined || forever === true)
         writes.add({ sql: `DELETE FROM ${t}${w.sql}`, params: w.params });
       else await bury(definition, tables, writes, stamp(), w);
@@ -485,23 +571,50 @@ export function tableRepo(
     },
     async restore(id) {
       needsTrash("restore");
+      const hold = await keeper?.hold(id);
+      if (keeper !== undefined && hold?.read !== true)
+        throw new StackforgeError("NOT_FOUND", `No row \`${id}\` in the trash of \`${name}\`.`);
+      if (hold?.delete === false) throw keeper!.refused("restore this row");
       await unbury(definition, tables, writes, id);
       return this.get(id) as never;
     },
     async history(id, options = {}) {
-      return entries(columns, writes, id, {
+      const closed = await unread(id);
+      const found = await entries(columns, writes, id, {
         limit: count("limit", options.limit ?? PAGE, 1, LIST_CAP),
         before: options.before,
-      }) as never;
+      });
+      for (const { changes } of found)
+        for (const field of closed) delete (changes as Record<string, unknown>)[field];
+      return found as never;
     },
     async revert(id, { to }) {
+      const closed = await unread(id);
+      const hold = await keeper?.hold(id);
+      const others = Object.values(hold?.fields ?? {}).some((f) => !f.write);
+      if (hold?.write === false || others || closed.length > 0)
+        throw keeper!.refused("put this row back as it was");
+      const mark = writes.pending.length;
       await revert(columns, writes, id, to, stamp());
+      await keeper?.written([id], hold === undefined ? "insert" : "write", mark);
       return this.get(id) as never;
+    },
+    async rights(ids) {
+      const holds = await keeper?.holds(ids);
+      const all = { write: true, delete: true, fields: {} };
+      if (holds === undefined) return Object.fromEntries(ids.map((id) => [id, all]));
+      return Object.fromEntries(
+        [...holds].flatMap(([id, hold]) =>
+          hold.read ? [[id, { write: hold.write, delete: hold.delete, fields: hold.fields }]] : [],
+        ),
+      );
     },
     async emptyTrash(filter) {
       needsTrash("emptyTrash");
       await ready(filter);
-      const matching = filter === undefined ? { sql: "1", params: [] } : condition(columns, filter);
+      const asked = filter === undefined ? { sql: "1", params: [] } : condition(columns, filter);
+      const mine = [...columns.readable(), rights?.rule(columns, "delete") ?? "1"];
+      const matching = { ...asked, sql: `${asked.sql} AND ${mine.join(" AND ")}` };
       return empty(definition, tables, writes, matching, (ids) => {
         writes.add(deletion(name, ids));
         return Promise.resolve(ids.length);

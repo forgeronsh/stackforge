@@ -80,6 +80,14 @@ pub mod integrity_verdict;
 /// C2, the manifest (`stackforge.manifest/4`).
 #[path = "generated/manifest.rs"]
 pub mod manifest;
+/// C9, Forgeron pauses dangerous versions of one app (`stackforge.stop-order/1`).
+#[path = "generated/stop_order.rs"]
+pub mod stop_order;
+
+/// C9, Forgeron ends a stop order (`stackforge.stop-lift/1`).
+#[path = "generated/stop_lift.rs"]
+pub mod stop_lift;
+
 /// C9, Forgeron approves an app of a verified partner (`stackforge.partner-approval/1`).
 #[path = "generated/partner_approval.rs"]
 pub mod partner_approval;

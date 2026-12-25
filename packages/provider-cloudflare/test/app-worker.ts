@@ -81,6 +81,8 @@ interface Env extends HostBindings {
   /** Only where a test keeps the public log of seals (with `SF_LOG_KEY`). */
   SF_LOG?: DurableObjectNamespace<LogObject>;
   APP: string;
+  /** The same app after an update: the code of the digest `next`. */
+  APP_NEXT?: string;
   LOADER: Parameters<typeof loadedCode>[0];
   /** Only where a test waits for the ticket of a request to end. */
   SF_TICKET_SECONDS?: string;
@@ -88,9 +90,9 @@ interface Env extends HostBindings {
   SF_OPERATOR_TOKEN?: string;
 }
 
-const codeOf = (env: Env): AppCode =>
-  loadedCode(env.LOADER, "app@test", async () => {
-    const app = JSON.parse(env.APP) as WorkerModules;
+const codeOf = (env: Env, digest: string | null = null): AppCode =>
+  loadedCode(env.LOADER, digest === "next" ? "app@next" : "app@test", async () => {
+    const app = JSON.parse((digest === "next" ? env.APP_NEXT : null) ?? env.APP) as WorkerModules;
     // Behind the platform's own modules, as a kept version runs.
     return withPlatformModules(app.mainModule, app);
   });
@@ -210,9 +212,16 @@ export class OrgHostObject extends BaseOrgHost {
    * install of a sealed version with its Clearance would (`system.address`).
    */
   openAtForTest(app: string, paths: string[]): void {
-    const current = {
-      permissions: { "system.address": { level: "system", targets: paths }, "mcp.expose": {} },
-    };
+    this.#live(app, { "system.address": { level: "system", targets: paths }, "mcp.expose": {} });
+  }
+
+  /** Makes `app` live as a version whose admin approved that it opens `targets` to anyone. */
+  openToAnyoneForTest(app: string, targets: string[]): void {
+    this.#live(app, { "public.expose": { level: "sensitive", targets } });
+  }
+
+  #live(app: string, permissions: Record<string, unknown>): void {
+    const current = { permissions };
     this.ctx.storage.sql.exec(
       "INSERT OR REPLACE INTO sf_app_code (app, digest) VALUES (?, ?)",
       app,
@@ -343,8 +352,8 @@ export class AppHostObject extends BaseAppHost {
     return ns === undefined ? null : ns.get(ns.idFromName("backups"));
   }
 
-  protected override appCode(): AppCode {
-    return codeOf(this.env as Env);
+  protected override appCode(digest = this.codeDigest()): AppCode {
+    return codeOf(this.env as Env, digest);
   }
 
   protected override requestTicketSeconds(): number {
@@ -464,9 +473,16 @@ export default {
     const host = env.SF_APP_HOST.get(env.SF_APP_HOST.idFromName(hostName));
     if (url.pathname === "/__test/open") {
       const body = (await request.json()) as RecordingHeader &
-        Pick<AppHostConfig, "crons" | "webhooks" | "mail">;
-      const { crons, webhooks, mail } = body;
-      await host.configure({ ...configFromHeader(body), name: hostName, crons, webhooks, mail });
+        Pick<AppHostConfig, "crons" | "webhooks" | "mail" | "digest">;
+      const { crons, webhooks, mail, digest } = body;
+      await host.configure({
+        ...configFromHeader(body),
+        name: hostName,
+        crons,
+        webhooks,
+        mail,
+        ...(digest === undefined ? {} : { digest }),
+      });
       return Response.json({ ok: true });
     }
     if (url.pathname === "/__test/mail-news") {
@@ -550,7 +566,11 @@ export default {
     if (url.pathname === "/__test/app-host") {
       const { method, args } = (await request.json()) as { method: string; args: unknown[] };
       const target = host as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>;
-      return Response.json({ result: (await target[method]?.(...args)) ?? null });
+      const result = await target[method]?.(...args);
+      // A streamed answer is read whole: its lines, as text.
+      if (result instanceof ReadableStream)
+        return Response.json({ result: await new Response(result).text() });
+      return Response.json({ result: result ?? null });
     }
     if (url.pathname === "/__test/bucket") {
       // The bytes the bucket holds for a key, base64: what a reader of the bucket would see.

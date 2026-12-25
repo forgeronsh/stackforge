@@ -18,6 +18,13 @@ export {
 } from "./app.ts";
 export type {
   AggregateOptions,
+  Ai,
+  AiAsk,
+  AiCallOptions,
+  AiContent,
+  AiReply,
+  AiStream,
+  AiUsage,
   AppTables,
   Audit,
   BaseContext,
@@ -72,6 +79,7 @@ export type {
   RowPage,
   RelatedOptions,
   RowChange,
+  RowRights,
   RowPageOptions,
   RunState,
   SearchOptions,
@@ -92,8 +100,11 @@ export {
   table,
   type OnDelete,
   type Relation,
+  type Right,
+  type RightsFilter,
   type TableDefinition,
   type TableOptions,
+  type TableRights,
 } from "./data.ts";
 export {
   CHANNEL_PERMISSIONS,
@@ -158,7 +169,13 @@ export {
   isStackforgeError,
   type ErrorCode,
 } from "./errors.ts";
-export { action, query, type OperationDefinition, type OperationOptions } from "./operations.ts";
+export {
+  action,
+  query,
+  type Audience,
+  type OperationDefinition,
+  type OperationOptions,
+} from "./operations.ts";
 export { csv, sse, type CsvOptions, type Send } from "./responses.ts";
 export {
   route,

@@ -286,6 +286,24 @@ describe("stackforge deploy against Forgeron Cloud", () => {
       expect((await lea.call("GET", `${base}/errors`)).body).toEqual({ errors: [] });
     }
     expect((await lea.call("GET", "/v1/orgs/moreau/apps/gone/logs")).status).toBe(404);
+    // The Organization's AI: its owner gives a key, which nobody reads again.
+    const ai = "/v1/orgs/moreau/ai";
+    const given = await lea.call("POST", ai, {
+      enabled: true,
+      sources: [{ id: "claude", api: "anthropic", key: "k-fake" }],
+      models: [{ name: "fast", source: "claude", model: "claude-haiku-5-5" }],
+    });
+    expect(given).toMatchObject({
+      status: 200,
+      body: { settings: { sources: [{ id: "claude", key_set: true }] }, usage: { by_app: [] } },
+    });
+    expect(JSON.stringify(given.body)).not.toContain("k-fake");
+    const lost = { models: [{ name: "fast", source: "gone", model: "x" }] };
+    expect((await lea.call("POST", ai, lost)).status).toBe(409);
+    const wrong = await lea.call("POST", ai, { sources: [{ id: "A b", api: "x", key: "k-fake" }] });
+    expect(wrong.status).toBe(400);
+    expect(JSON.stringify(wrong.body)).not.toContain("k-fake");
+    expect((await lea.call("GET", `${ai}?month=x`)).status).toBe(400);
     // What it may use: the owner sets less than the platform gives, never more.
     const quotas = "/v1/orgs/moreau/apps/notes/quotas";
     const limitOf = async (reply: Promise<{ body: unknown }>) =>
@@ -374,6 +392,7 @@ describe("stackforge deploy against Forgeron Cloud", () => {
     expect((await eve.call("GET", "/v1/orgs/moreau/apps/lea.notes")).status).toBe(403);
     expect((await eve.call("GET", "/v1/orgs/moreau/apps/lea.notes/logs")).status).toBe(403);
     expect((await eve.call("GET", "/v1/orgs/moreau/apps/lea.notes/quotas")).status).toBe(403);
+    expect((await eve.call("GET", "/v1/orgs/moreau/ai")).status).toBe(403);
 
     const bytes = new TextEncoder().encode("hello");
     const lie = await eve.call("PUT", `/v1/blobs/${sha256("other")}`, bytes);
@@ -535,6 +554,122 @@ describe("stackforge deploy against Forgeron Cloud", () => {
         restore: "none",
       }),
     ).toMatchObject({ status: 409, body: { state: "failed", error: { code: "SF6005" } } });
+  });
+
+  it("pauses a dangerous version until another one is live, or its order is lifted", async () => {
+    const lea = devs.get("lea")!;
+    const operator = async (path: string, body: unknown) =>
+      (
+        await at(`${ACCOUNT}/v1/operator/${path}`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${OPERATOR}`, "content-type": "application/json" },
+          body: JSON.stringify(body),
+        })
+      ).json() as Promise<Record<string, unknown>>;
+    const pause = (body?: unknown) =>
+      lea.call(body === undefined ? "GET" : "POST", "/v1/orgs/moreau/apps/lea.notes/pause", body);
+    const { result } = await org("installState", "lea.notes");
+    const { digest, version } = (result as { current: { digest: string; version: string } })
+      .current;
+    // A member signed in to the app.
+    const sam = String((await org("addPerson", { email: "sam@moreau.test" })).result);
+    await org("addToTeam", sam, "admin");
+    const { token } = (await org("startSession", sam, "passkey")).result as { token: string };
+    const app = "https://notes-moreau.forgeron.test";
+    const handed = await at("https://moreau.forgeron.test/?app=notes&return=/", {
+      cookie: `__Host-sf_org=${token}`,
+    });
+    const traded = await at(handed.headers.get("location") ?? "");
+    const cookie = (traded.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+    const open = (accept = "text/html") => at(`${app}/`, { cookie, headers: { accept } });
+    expect((await open()).status).not.toBe(503);
+
+    const order = {
+      app: "lea.notes",
+      versions: [{ version, digest }],
+      reason: "vulnerability",
+      message: "Anyone can read the notes.",
+    };
+    // The operator first hears who it stops, and signs with that count.
+    const counted = { ok: true, signed: false, running: ["moreau"] };
+    expect(await operator("stops/add", order)).toEqual(counted);
+    expect(await operator("stops/add", { ...order, confirm: 3 })).toMatchObject({
+      ok: false,
+      reason: "count_changed",
+    });
+    expect(await operator("stops/add", { ...order, reason: "policy", confirm: 1 })).toEqual({
+      ok: false,
+      reason: "malformed",
+    });
+    expect((await open()).status).not.toBe(503);
+    await worker.fetch("/__test/mail");
+    const signed = await operator("stops/add", { ...order, confirm: 1 });
+    expect(signed).toMatchObject({ ok: true, signed: true, waiting: [] });
+
+    const page = await open();
+    expect(page.status).toBe(503);
+    expect(await page.text()).toContain("Anyone can read the notes.");
+    const call = await open("application/json");
+    expect([call.status, call.headers.get("retry-after")]).toEqual([503, "3600"]);
+    // Without a session, a caller learns only that it is paused.
+    const hook = await at(`${app}/_sf/hooks/x`, { method: "POST", body: "{}" });
+    expect(hook.status).toBe(503);
+    expect(await hook.text()).not.toContain("notes.");
+    expect(
+      ((await (await worker.fetch("/__test/mail")).json()) as { text: string }[]).map(
+        (m) => JSON.parse(m.text) as unknown,
+      ),
+    ).toContainEqual([{ app: "lea.notes", version, reason: "vulnerability", paused: true }]);
+    expect((await pause()).body).toMatchObject({
+      paused: { by: "forgeron", reason: "vulnerability", order: signed.order },
+      resumedUntil: null,
+    });
+
+    // Its owner may run it 72 hours more, and says why.
+    expect(await pause({ paused: false })).toMatchObject({ status: 409 });
+    const resumed = await pause({ paused: false, message: "Closing the month." });
+    expect(resumed).toMatchObject({ status: 200, body: { paused: null } });
+    const left = Date.parse(String(resumed.body.resumedUntil)) - Date.now();
+    expect(Math.round(left / 3_600_000)).toBe(72);
+    expect((await open()).status).not.toBe(503);
+
+    // Their own pause is theirs to end; Forgeron's order still holds behind it.
+    await pause({ paused: true, message: "Moving off it." });
+    expect((await open()).status).toBe(503);
+    await pause({ paused: false, message: "Again." });
+
+    // For malware nobody but another version ends it.
+    const harmful = await operator("stops/add", { ...order, reason: "malware", confirm: 1 });
+    expect(await pause({ paused: false, message: "Please." })).toMatchObject({ status: 409 });
+    expect((await open()).status).toBe(503);
+    expect(await operator("stops/lift", { order: "stop_01JF0000000000000000000000" })).toEqual({
+      ok: false,
+      reason: "unknown_order",
+    });
+    expect((await deploy(lea, "1.4.0")).sealed.body).toMatchObject({ state: "live" });
+    expect((await open()).status).not.toBe(503);
+    const back = () =>
+      lea.call("POST", "/v1/orgs/moreau/apps/lea.notes/rollbacks", {
+        to: version,
+        restore: "none",
+      });
+    expect(await back()).toMatchObject({ status: 409, body: { error: { code: "SF6005" } } });
+    // Nor does a workflow it started go on with it.
+    const gone = async () => (await org("goneVersion", "lea.notes", digest)).result;
+    expect(await gone()).toContain("revoked");
+
+    // Lifted, both orders let it come back.
+    for (const { order: id } of [signed, harmful])
+      expect(await operator("stops/lift", { order: id })).toMatchObject({ ok: true, waiting: [] });
+    expect(await gone()).toBeNull();
+    expect(await back()).toMatchObject({ status: 201, body: { state: "live" } });
+    expect((await open()).status).not.toBe(503);
+    await deploy(lea, "1.4.1");
+
+    const { result: history } = await org("installHistory", "lea.notes");
+    expect(history).toContainEqual(
+      expect.objectContaining({ action: "resumed", reason: "Closing the month." }),
+    );
   });
 
   it("takes a bundle built on the workstation as a development version only", async () => {

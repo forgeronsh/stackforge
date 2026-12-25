@@ -20,6 +20,8 @@ import {
   type HostError,
   type HostReply,
   type RecordingHeader,
+  RunReplayReply,
+  type AiModelInfo,
 } from "@stackforge/contracts/host-api";
 import {
   importTicketKey,
@@ -29,6 +31,13 @@ import {
 } from "@stackforge/contracts/trust";
 import type { Webhook } from "@stackforge/contracts/manifest";
 import {
+  aiGateway,
+  aiLines,
+  type AiRequest,
+  type AiReservation,
+  type AiService,
+  type GatewayOptions,
+  recordedAi,
   AppDatabase,
   dropSearch,
   isSearchTable,
@@ -82,7 +91,9 @@ import {
   TELEMETRY_TABLES,
   Telemetry,
   type QuotaLimits,
+  follows,
   runOfPath,
+  stepsAtRest,
   type RunEnd,
   type RunStart,
   withLegacyFiles,
@@ -114,7 +125,7 @@ import {
   type TableDump,
 } from "./dump.ts";
 import { BackupParts, type BackupStore, type SavedTables } from "./backup.ts";
-import { appOrigin, consoleDomainOf, defaultAddress, type Domains } from "./address.ts";
+import { appOrigin, consoleDomainOf, defaultAddress, networkOf, type Domains } from "./address.ts";
 import { FILE_URL_PATH, signFileUrl, type UploadAnswer } from "./file-url.ts";
 import { backUpFiles, restoreFiles, r2FileStore, type BackedUpFile } from "./files.ts";
 import { CLOUD_QUOTAS, UNLIMITED_APPS } from "./quotas.ts";
@@ -158,10 +169,16 @@ interface DirectoryHost extends DurableObject {
     people: Record<string, ListedPerson>;
     teams: Record<string, { name: string }>;
   }>;
+  /** Why a version of the app may not run any more (revoked since, or expired); else `null`. */
+  goneVersion(app: string, digest: string): Promise<string | null>;
   /** An Administration op for a person, asked by the host of the app `caller`. */
   admin(op: string, args: unknown, by: string, caller: string): Promise<AdminReply>;
   /** A value of the Organization's Vault for the app: its own, or a person's. */
   secretValue(app: string, name: string, person: string | null): Promise<string | undefined>;
+  /** The models of the Organization's AI, and what a call may spend there (its book). */
+  aiModels(): Promise<AiModelInfo[]>;
+  aiReserve(request: AiRequest): Promise<Outcome<AiReservation>>;
+  aiSettle(id: string, real: AiSpent): Promise<void>;
   /** Leaves a notification of the app in a person's inbox; returns its id. */
   notify(app: string, notification: OutgoingNotification): Promise<string>;
   /** Tells the admins that an app has used most of a quota. */
@@ -177,6 +194,9 @@ interface DirectoryHost extends DurableObject {
     session: { session: string; assurance: Assurance } | null,
   ): Promise<BridgeRoute>;
 }
+
+/** What a call to a model really used. */
+export type AiSpent = { input: number; output: number; cached: number; cost: number };
 
 /** How long an App Host keeps the directory it read, in milliseconds. */
 const DIRECTORY_TTL = 30_000;
@@ -223,6 +243,8 @@ export interface AppHostConfig {
   teams?: Record<string, { name: string }>;
   /** The realtime channels of the manifest (`resources.realtime`), by name. */
   realtime?: Record<string, RealtimeChannelRule>;
+  /** A recording's AI (the conformance suite): an Organization's host asks its Org Host instead. */
+  ai?: RecordingHeader["ai"];
   /** The most the app may use; absent, what the platform allows every app. */
   quotas?: QuotaLimits;
 }
@@ -250,6 +272,7 @@ export function configFromHeader(header: RecordingHeader): AppHostConfig {
     personSecrets: header.person_secrets,
     people: header.people,
     teams: header.teams,
+    ...(header.ai === undefined ? {} : { ai: header.ai }),
     quotas: header.quotas,
   };
 }
@@ -266,7 +289,8 @@ export interface AppData {
 /**
  * The host's tables a backup keeps: the audit is never rewound, tickets and the counts of rate
  * limits are short-lived, a mail that waits to leave would leave again after a restore, and a file
- * half sent is not a file. Logs, counters and quotas say what happens here: a restore changes none.
+ * half sent is not a file. Logs, counters, quotas and a pause say what happens here: a restore
+ * changes none.
  */
 const backedUp = (table: string) =>
   table !== "sf_audit" &&
@@ -276,6 +300,7 @@ const backedUp = (table: string) =>
   table !== "sf_rt_joined" &&
   !(TELEMETRY_TABLES as readonly string[]).includes(table) &&
   !isMailTable(table) &&
+  table !== "sf_paused" &&
   !isUploadTable(table);
 
 /** Of which backup an export or a restore is part. */
@@ -292,7 +317,7 @@ const EXPORT_LEASE = 20_000;
 const PREPARED = 0;
 const READS = /^\s*(select|explain)\b/i;
 
-type Outcome<T> = { ok: true; result: T } | { ok: false; error: HostError };
+export type Outcome<T> = { ok: true; result: T } | { ok: false; error: HostError };
 
 /** Where a database can go back to (see {@link DatabaseObject.restorePoint}). */
 export type RestorePoint = { kind: "bookmark"; bookmark: string } | { kind: "copy"; id: number };
@@ -410,6 +435,12 @@ export class DatabaseObject extends DurableObject<HostBindings> {
     });
     this.ctx.storage.transactionSync(() => this.#runs().start(runs, timeOf(from)));
     await this.#arm(from);
+  }
+
+  /** Which version of the app has a run in hand. */
+  async ranBy(run: Attempt, code: string): Promise<void> {
+    await this.#writable();
+    this.#runs().ranBy(run, code);
   }
 
   /** Keeps the delivery of a webhook as a run; one with the id of another is not started again. */
@@ -723,7 +754,10 @@ export class DatabaseObject extends DurableObject<HostBindings> {
 
 const timeOf = (from: DatabaseCaller) =>
   from.now === undefined ? Date.now() : Date.parse(from.now);
-const attemptOf = ({ run }: LeasedRun): Attempt => ({ id: run.id, attempt: run.attempt });
+const attemptOf = ({ run }: Pick<LeasedRun, "run">): Attempt => ({
+  id: run.id,
+  attempt: run.attempt,
+});
 
 /** The App Host the alarm of a database wakes: of this database alone, never in a backup. */
 const ALARM_HOST =
@@ -739,10 +773,15 @@ const AUDIT = `CREATE TABLE IF NOT EXISTS sf_audit (seq INTEGER PRIMARY KEY, has
   event TEXT NOT NULL)`;
 const MAIL = `CREATE TABLE IF NOT EXISTS sf_outbox (id TEXT PRIMARY KEY, message TEXT NOT NULL)`;
 
+/** Set while the Organization's host pauses this app (`AppHostObject.pause`). */
+const PAUSED = `CREATE TABLE IF NOT EXISTS sf_paused (one INTEGER PRIMARY KEY CHECK (one = 1),
+  since TEXT NOT NULL, message TEXT NOT NULL)`;
+
 /** Where a timer or a cron is handed to the app (contract C4). */
 const SCHEDULE_CALLBACK = "https://app.internal/__stackforge/host/schedule";
 const QUEUE_CALLBACK = "https://app.internal/__stackforge/host/queue";
 const RUN_CALLBACK = "https://app.internal/__stackforge/host/run";
+const REPLAY_CALLBACK = "https://app.internal/__stackforge/host/replay";
 /** Messages handed to the app in one wake: the alarm rings again at once for the rest. */
 const MESSAGES = 20;
 /** The calls after which the alarm may have to ring sooner. */
@@ -813,7 +852,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
 
   constructor(ctx: DurableObjectState, env: HostBindings) {
     super(ctx, env);
-    for (const statement of [CONFIG, TICKETS, AUDIT, MAIL, JOINED_TABLE])
+    for (const statement of [CONFIG, TICKETS, AUDIT, MAIL, JOINED_TABLE, PAUSED])
       ctx.storage.sql.exec(statement);
     this.#mails = new MailQueue(ctx.storage.sql);
     this.#telemetry = new Telemetry({
@@ -849,7 +888,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
     if (url.pathname !== REALTIME_PATH || request.headers.get("upgrade") !== "websocket")
       return new Response("Not found.", { status: 404 });
     const person = personOf(request);
-    if (person === null || !this.#open())
+    if (person === null || !this.#open() || this.#paused() !== null)
       return new Response("This app is not available.", { status: 503 });
     await this.#refreshDirectory();
     const listed = this.#directory?.people[person.id] ?? this.#config?.people?.[person.id];
@@ -861,6 +900,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
   }
 
   override async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
+    if (this.#paused() !== null) return this.#closeSockets();
     const sockets = this.#sockets();
     const peer = sockets.of(ws);
     if (peer === null) return ws.close(1008, "Unknown socket.");
@@ -899,7 +939,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
     where: { ch: string; key?: string },
   ): Promise<boolean> {
     const config = this.#open() ? this.#config : null;
-    const code = this.appCode();
+    const code = this.#liveCode();
     if (config?.name === undefined || code === null) return false;
     const requestId = crypto.randomUUID();
     const ticket = await this.#issue(
@@ -1188,7 +1228,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
     // A late call finds an app that was never configured, not an error.
-    for (const statement of [CONFIG, TICKETS, AUDIT, MAIL, JOINED_TABLE])
+    for (const statement of [CONFIG, TICKETS, AUDIT, MAIL, JOINED_TABLE, PAUSED])
       this.ctx.storage.sql.exec(statement);
     this.#mails = new MailQueue(this.ctx.storage.sql);
     this.#host = null;
@@ -1212,8 +1252,82 @@ export class AppHostObject extends DurableObject<HostBindings> {
    * The code of the app, for its timers and crons. The platform worker's subclass says where it
    * is (a namespace script, or modules by digest); without it nothing is handed over.
    */
-  protected appCode(): AppCode | null {
+  protected appCode(_digest: string | null = this.codeDigest()): AppCode | null {
     return null;
+  }
+
+  /** The app's code, for what runs without a request; `null` while it is paused too. */
+  #liveCode(): AppCode | null {
+    return this.#paused() === null ? this.appCode() : null;
+  }
+
+  /** Why the app is paused now, as its callers are told; `null` when it runs. */
+  #paused(): HostError | null {
+    const row = Array.from(this.ctx.storage.sql.exec("SELECT since, message FROM sf_paused").raw());
+    const [since, message] = row[0] ?? [];
+    return since === undefined || Date.parse(String(since)) > Date.now()
+      ? null
+      : hostError("unavailable", String(message));
+  }
+
+  /** Whether the app is paused, and the mails that wait for an admin. */
+  pauseFacts(): { paused: boolean; heldMails: number } {
+    return { paused: this.#paused() !== null, heldMails: this.#mails.held() };
+  }
+
+  /**
+   * Pauses the app from `since` on (an owner may have been given time), or lets it run again
+   * (`null`): it answers nothing, no job, webhook or mail leaves, its calls to the host are
+   * refused and its data stays as it is. Back in service, its messages, timers and workflows go on
+   * within its quotas, and the crons missed meanwhile are skipped. `mails` says what becomes of
+   * those that waited: `hold` keeps them until {@link settleHeldMails}.
+   */
+  async pause(
+    paused: { since: string; message: string } | null,
+    mails: "send" | "hold",
+  ): Promise<void> {
+    const before = this.#paused();
+    const { sql } = this.ctx.storage;
+    if (paused === null) sql.exec("DELETE FROM sf_paused");
+    else
+      sql.exec(
+        "INSERT OR REPLACE INTO sf_paused (one, since, message) VALUES (1, ?, ?)",
+        paused.since,
+        paused.message,
+      );
+    const now = this.#paused();
+    const host = this.#open();
+    if (now !== null) this.#closeSockets();
+    if (before !== null && mails === "hold") this.#mails.hold();
+    if ((before === null) !== (now === null)) {
+      const nobody = { kind: "none", id: null } as const;
+      host?.note(now === null ? "app.resume" : "app.pause", null, nobody);
+      const crons = this.#config?.crons ?? [];
+      const missed = now === null ? (this.#state?.dueCrons(this.#now(), crons) ?? []) : [];
+      this.#state?.cronsFired(missed, this.#now(), crons);
+      for (const { name } of missed) host?.note("schedule.skipped", name, nobody);
+    }
+    await this.#arm();
+  }
+
+  /** The mails held since a pause leave now, or are dropped. How many there were. */
+  async settleHeldMails(how: "send" | "drop"): Promise<number> {
+    this.#open();
+    const ids = this.#mails.settleHeld(how);
+    if (how === "drop") {
+      for (const id of ids) this.#mails.keepNews(id, { status: "failed", reason: "dropped" });
+      await this.#tellMails();
+    }
+    await this.#arm();
+    return ids.length;
+  }
+
+  /** Pages of a paused app hear nothing more. */
+  #closeSockets(): void {
+    for (const ws of this.ctx.getWebSockets()) {
+      this.#sockets().forget(ws);
+      ws.close(1013, "This app is paused.");
+    }
   }
 
   /**
@@ -1241,6 +1355,32 @@ export class AppHostObject extends DurableObject<HostBindings> {
     return outsideFetch((url, init) => fetch(url, { ...init, cache: "no-store" }));
   }
 
+  /** How a call to a model leaves, from this host. The tests answer it themselves. */
+  protected provider(): GatewayOptions["send"] {
+    return (url, init) => fetch(url, init);
+  }
+
+  /** The app's AI: the Organization's Org Host has the settings, the keys and the counts. */
+  #ai(config: AppHostConfig, clock: Parameters<typeof recordedAi>[2]): AiService | undefined {
+    if (config.ai !== undefined) return recordedAi(durableSql(this.ctx.storage), config.ai, clock);
+    const org = this.#orgOf(config);
+    const ns = this.env.SF_ORG_HOST;
+    if (org === null || ns === undefined) return undefined;
+    const app = config.slug ?? defaultAddress(config.setup.app.id);
+    return aiGateway(
+      {
+        models: () => euStub(ns, org).aiModels(),
+        reserve: async (request) => {
+          const outcome = await euStub(ns, org).aiReserve({ ...request, app });
+          if (!outcome.ok) throw new Failure(outcome.error);
+          return outcome.result;
+        },
+        settle: (id, real) => euStub(ns, org).aiSettle(id, real),
+      },
+      { send: this.provider() },
+    );
+  }
+
   /** Who runs the app's bridge calls: its Organization's other apps, when it has one. */
   protected bridges(): HostDeps["bridge"] {
     const org = this.#config === null ? null : this.#orgOf(this.#config);
@@ -1262,7 +1402,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
    */
   async #sendMails(): Promise<void> {
     const mailer = this.#open() ? this.#mailer() : null;
-    if (mailer === null || this.#config?.now !== undefined) return;
+    if (mailer === null || this.#config?.now !== undefined || this.#paused() !== null) return;
     await this.#mails.sendDue(
       mailer,
       async (emails) => (await this.#mailList()?.blockedMail(emails)) ?? [],
@@ -1368,7 +1508,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
     const state = this.#open() ? this.#state : null;
     const quotas = this.#quotas;
     const config = this.#config;
-    const code = this.appCode();
+    const code = this.#liveCode();
     if (config?.name !== undefined && state && quotas && code) {
       // To the millisecond: a timer set for 10:00:00.250 is due when the alarm rings then.
       const now = config.now ?? new Date().toISOString();
@@ -1439,8 +1579,14 @@ export class AppHostObject extends DurableObject<HostBindings> {
    * go on, which also keeps this host awake for them.
    */
   async drive(leased: LeasedRun[]): Promise<Driven | null> {
+    // Paused: nothing starts, and what was in hand is not taken for lost.
+    if (this.#paused() !== null)
+      return {
+        held: this.#held,
+        later: { runs: leased.map(attemptOf), wake: Date.now() + NO_CODE_WAIT },
+      };
     const name = this.#open() ? this.#config?.name : undefined;
-    const code = this.appCode();
+    const code = this.#liveCode();
     const quotas = this.#quotas;
     if (name === undefined || code === null || quotas === null) return null;
     const room = quotas.jobsLeft();
@@ -1468,6 +1614,8 @@ export class AppHostObject extends DurableObject<HostBindings> {
    */
   async webhook(name: string, delivery: Delivery): Promise<{ status: number; text: string }> {
     const config = this.#open() ? this.#config : null;
+    const paused = this.#paused();
+    if (paused !== null) return { status: 503, text: "This app is paused: try again later." };
     const webhooks = new Map(Object.entries(config?.webhooks ?? {}));
     const webhook = webhooks.get(name);
     if (config === null || webhook === undefined)
@@ -1482,22 +1630,27 @@ export class AppHostObject extends DurableObject<HostBindings> {
   }
 
   /** One attempt of a run: the app does it, the database keeps what became of it. */
-  async #advance(host: string, code: AppCode, { run, steps }: LeasedRun): Promise<void> {
+  async #advance(host: string, live: AppCode, leased: LeasedRun): Promise<void> {
+    const { run, steps } = leased;
+    const code = run.kind === "workflow" ? await this.#versionFor(host, live, leased) : live;
     const requestId = crypto.randomUUID();
     const end = this.#begin({
       id: requestId,
       kind: run.kind === "event" ? "queue" : run.kind,
       name: run.name,
     });
-    const answer = await this.#callBack(host, code, RUN_CALLBACK, {
-      requestId,
-      actor: { kind: "job", name: run.name, run: run.id },
-      body: { type: "run.advance", run, steps },
-    });
+    const answer =
+      typeof code === "string"
+        ? { status: 503, reply: null, error: { type: "VersionGone", message: code } }
+        : await this.#callBack(host, code, RUN_CALLBACK, {
+            requestId,
+            actor: { kind: "job", name: run.name, run: run.id },
+            body: { type: "run.advance", run, steps },
+          });
     let outcome: RunOutcome;
     // An app built before runs knows its crons by their own callback.
     if (answer.status === 404 && run.kind === "cron")
-      outcome = await this.#legacyCron(host, code, run);
+      outcome = await this.#legacyCron(host, live, run);
     else {
       const reply = answer.reply as { state?: unknown; error?: unknown } | null;
       const error =
@@ -1508,14 +1661,50 @@ export class AppHostObject extends DurableObject<HostBindings> {
     }
     end({ ok: outcome.ok, ...(answer.error === undefined ? {} : { error: answer.error }) });
     try {
-      await this.#database(WORK_DATABASE).finishRun(
-        attemptOf({ run, steps }),
-        outcome,
-        this.#caller(),
-      );
+      // Cut by a pause, which is not its fault: it is tried again once the app runs.
+      if (!outcome.ok && this.#paused() !== null)
+        return await this.#database(WORK_DATABASE).releaseRuns(
+          [attemptOf(leased)],
+          Date.now() + NO_CODE_WAIT,
+        );
+      await this.#database(WORK_DATABASE).finishRun(attemptOf(leased), outcome, this.#caller());
     } catch {
       // No longer in hand here: the database takes the run back at its next ring.
     }
+  }
+
+  /**
+   * The version of the app a workflow goes on with: the live one if its code takes the same path
+   * to where the run stands, else the one that had it. Every version stays in the code store. In
+   * words, why the one it needs may not run any more.
+   */
+  async #versionFor(host: string, live: AppCode, leased: LeasedRun): Promise<AppCode | string> {
+    const digest = this.codeDigest();
+    const { run, code: last } = leased;
+    if (digest === null || last === digest) return live;
+    if (last !== null) {
+      const { reply } = await this.#callBack(host, live, REPLAY_CALLBACK, {
+        requestId: crypto.randomUUID(),
+        actor: { kind: "job", name: run.name, run: run.id },
+        body: { type: "run.replay", run, steps: stepsAtRest(leased) },
+      });
+      const answer = RunReplayReply.safeParse(reply);
+      const older = this.appCode(last);
+      if (older !== null && !(answer.success && follows(leased, answer.data)))
+        return (await this.#goneVersion(last)) ?? older;
+    }
+    await this.#database(WORK_DATABASE)
+      .ranBy(attemptOf(leased), digest)
+      // Not kept: the next attempt looks again.
+      .catch(() => {});
+    return live;
+  }
+
+  async #goneVersion(digest: string): Promise<string | null> {
+    const [config, ns] = [this.#config, this.env.SF_ORG_HOST];
+    const org = config === null ? null : this.#orgOf(config);
+    if (config === null || ns === undefined || org === null) return null;
+    return euStub(ns, org).goneVersion(config.setup.app.id, digest);
   }
 
   async #legacyCron(host: string, code: AppCode, run: LeasedRun["run"]): Promise<RunOutcome> {
@@ -1655,8 +1844,8 @@ export class AppHostObject extends DurableObject<HostBindings> {
   async #arm(): Promise<void> {
     if (!this.#open() || this.#config?.now !== undefined) return;
     if (this.#config?.name === undefined) return;
-    const next = this.appCode() === null ? null : (this.#state?.nextWake() ?? null);
-    const mail = this.#mailer() === null ? null : this.#mails.nextDue();
+    const next = this.#liveCode() === null ? null : (this.#state?.nextWake() ?? null);
+    const mail = this.#mailer() === null || this.#paused() !== null ? null : this.#mails.nextDue();
     const times = [
       // An app over its quota of jobs is not rung before it may have more.
       ...(next === null ? [] : [Math.max(Date.parse(next), this.#quotas?.jobsAgain() ?? 0)]),
@@ -1683,11 +1872,39 @@ export class AppHostObject extends DurableObject<HostBindings> {
     requestId: string,
     run?: RunStart,
   ): Promise<string | { refused: HostError }> {
+    const paused = this.#paused();
+    if (paused !== null) return { refused: paused };
     const refused =
       this.#open() && actor.kind === "user" ? this.#quotas?.request(actor.person) : undefined;
     if (refused) return { refused };
     if (run !== undefined) this.#telemetry.open(run);
     return this.#issue(actor, requestId, this.requestTicketSeconds());
+  }
+
+  /**
+   * The ticket of a request at the public address of the app. Its `id` holds for a day: the app
+   * counts the calls of one visitor with it, and learns no address.
+   */
+  async issueVisitorTicket(
+    ip: string,
+    requestId: string,
+    run: RunStart,
+  ): Promise<{ ticket: string; id: string } | { refused: HostError }> {
+    const paused = this.#paused();
+    if (paused !== null) return { refused: paused };
+    const day = new Date().toISOString().slice(0, 10);
+    const told = new TextEncoder().encode(`visitor|${day}|${networkOf(ip)}`);
+    const mac = new Uint8Array(await crypto.subtle.sign("HMAC", await this.#ticketKey(), told));
+    const id = `v_${Array.from(mac.subarray(0, 8), (b) => b.toString(16).padStart(2, "0")).join("")}`;
+    const refused = this.#open() ? this.#quotas?.request(id, true) : undefined;
+    if (refused) return { refused };
+    this.#telemetry.open(run);
+    const ticket = await this.#issue(
+      { kind: "anyone", id },
+      requestId,
+      this.requestTicketSeconds(),
+    );
+    return { ticket, id };
   }
 
   /** The tests make it short. */
@@ -1697,9 +1914,10 @@ export class AppHostObject extends DurableObject<HostBindings> {
 
   /**
    * Gives a request whose answer is still being sent as long again: the front door asks, once it
-   * read again that the person is signed in and kept their levels.
+   * read again that the person is signed in and kept their levels. `false`: the app is paused.
    */
-  extendTicket(requestId: string): void {
+  extendTicket(requestId: string): boolean {
+    if (this.#paused() !== null) return false;
     const sql = this.ctx.storage.sql;
     const now = Math.floor(Date.now() / 1000);
     sql.exec(
@@ -1711,6 +1929,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
       requestId.slice(0, 128),
       now + this.requestTicketSeconds(),
     );
+    return true;
   }
 
   /** Until when `extendTicket` let a request go on; 0 when it did not. */
@@ -1836,9 +2055,8 @@ export class AppHostObject extends DurableObject<HostBindings> {
     const actor = checked.claims.actor;
     if (actor.kind === "user")
       this.#sessions.set(actor.person, { session: actor.session, assurance: actor.assurance });
-    return actor.kind === "user"
-      ? { kind: "user", id: actor.person }
-      : { kind: "job", id: actor.name };
+    if (actor.kind === "user") return { kind: "user", id: actor.person };
+    return actor.kind === "job" ? { kind: "job", id: actor.name } : actor;
   }
 
   /**
@@ -1909,13 +2127,35 @@ export class AppHostObject extends DurableObject<HostBindings> {
         error: hostError("unavailable", "No app is installed on this host yet."),
       };
     }
-    await this.#refreshDirectory();
-    if (await this.#justJoined(input)) await this.#refreshDirectory(true);
+    const paused = this.#paused();
+    if (paused !== null) return { ok: false, error: paused };
+    await this.#prepare(input);
     const reply = await host.call(input);
     // A message, a timer or a mail moves the alarm.
     const op = typeof input === "object" && input !== null ? (input as { op?: unknown }).op : null;
     if (typeof op === "string" && MOVES_ALARM.has(op)) await this.#arm();
     return reply;
+  }
+
+  /** The streaming form of a call (`ai.generate`): its lines, as bytes to cross the RPC. */
+  async stream(input: unknown): Promise<ReadableStream<Uint8Array>> {
+    const host = this.#open();
+    const streams =
+      host !== null &&
+      this.#paused() === null &&
+      (input as { op?: unknown } | null)?.op === "ai.generate";
+    if (streams) await this.#prepare(input);
+    // Another op says all it has in its reply; a paused app is refused there.
+    const lines = aiLines((listener) => (streams ? host.call(input, listener) : this.call(input)));
+    // The app may leave before the end: the call then stops with its reader.
+    const { readable, writable } = new IdentityTransformStream();
+    this.ctx.waitUntil(lines.pipeTo(writable).catch(() => {}));
+    return readable;
+  }
+
+  async #prepare(input: unknown): Promise<void> {
+    await this.#refreshDirectory();
+    if (await this.#justJoined(input)) await this.#refreshDirectory(true);
   }
 
   /**
@@ -2090,6 +2330,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
       ...(bucket === undefined
         ? {}
         : { files: withLegacyFiles(r2FileStore(bucket, this.ctx.id.toString()), this.#state) }),
+      ai: this.#ai(config, { now, nextId }),
       databases,
       audit: {
         lastHash: () => (last()?.[1] as string | undefined) ?? null,
@@ -2182,9 +2423,18 @@ export interface CapabilityProps {
  * dispatch: valid only during that request. The ticket is the platform's, never the app's.
  */
 export class HostCapability extends WorkerEntrypoint<HostBindings, CapabilityProps> {
-  async call(input: unknown): Promise<HostReply> {
-    const { host, ticket } = this.ctx.props;
-    const ns = this.env.SF_APP_HOST;
+  call(input: unknown): Promise<HostReply> {
+    return euStub(this.env.SF_APP_HOST, this.ctx.props.host).call(this.#signed(input));
+  }
+
+  /** The streaming form of `call`: a line per event, then the reply. */
+  stream(input: unknown): Promise<ReadableStream<Uint8Array>> {
+    return euStub(this.env.SF_APP_HOST, this.ctx.props.host).stream(this.#signed(input));
+  }
+
+  /** The app's call with the ticket of this request, whatever the app wrote there. */
+  #signed(input: unknown): unknown {
+    const { ticket } = this.ctx.props;
     const call =
       typeof input === "object" && input !== null
         ? { ...(input as Record<string, unknown>) }
@@ -2196,7 +2446,7 @@ export class HostCapability extends WorkerEntrypoint<HostBindings, CapabilityPro
       (call as Record<string, unknown>).ctx =
         Object.keys(ctx).length === 0 ? undefined : { request_id: crypto.randomUUID(), ...ctx };
     }
-    return euStub(ns, host).call(call);
+    return call;
   }
 }
 

@@ -18,11 +18,13 @@
         "note": null,
         "reason": "key-compromise",
         "revokedBy": "device:dev_01JF0000000000000000000ADA",
-        "sequence": 4
+        "sequence": 4,
+        "stops": []
       },
       "held": 3,
       "name": "a-version-that-came-before-the-theft",
       "now": "2026-12-17T12:00:00Z",
+      "orders": [],
       "release": {
         "appId": "nordlys.crm",
         "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
@@ -65,11 +67,13 @@
         "note": null,
         "reason": "key-compromise",
         "revokedBy": "device:dev_01JF0000000000000000000ADA",
-        "sequence": 4
+        "sequence": 4,
+        "stops": []
       },
       "held": 3,
       "name": "a-version-that-came-after-the-theft",
       "now": "2026-12-17T12:00:00Z",
+      "orders": [],
       "release": {
         "appId": "nordlys.crm",
         "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
@@ -112,11 +116,13 @@
         "note": null,
         "reason": "key-compromise",
         "revokedBy": "device:dev_01JF0000000000000000000ADA",
-        "sequence": 4
+        "sequence": 4,
+        "stops": []
       },
       "held": 3,
       "name": "a-version-that-came-as-the-key-was-stolen",
       "now": "2026-12-17T12:00:00Z",
+      "orders": [],
       "release": {
         "appId": "nordlys.crm",
         "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
@@ -159,11 +165,13 @@
         "note": null,
         "reason": "key-compromise",
         "revokedBy": "device:dev_01JF0000000000000000000ADA",
-        "sequence": 4
+        "sequence": 4,
+        "stops": []
       },
       "held": 3,
       "name": "a-version-forgeron-built-before-the-theft",
       "now": "2026-12-17T12:00:00Z",
+      "orders": [],
       "release": {
         "appId": "nordlys.crm",
         "builtAt": "2026-12-10T00:00:00Z",
@@ -207,11 +215,13 @@
         "note": null,
         "reason": "key-compromise",
         "revokedBy": "authority:forgeron-release-test",
-        "sequence": 4
+        "sequence": 4,
+        "stops": []
       },
       "held": 3,
       "name": "a-version-forgeron-built-with-the-stolen-key",
       "now": "2026-12-17T12:00:00Z",
+      "orders": [],
       "release": {
         "appId": "nordlys.crm",
         "builtAt": "2026-12-10T00:00:00Z",
@@ -255,11 +265,13 @@
         "note": null,
         "reason": "key-compromise",
         "revokedBy": "authority:forgeron-release-test",
-        "sequence": 4
+        "sequence": 4,
+        "stops": []
       },
       "held": 3,
       "name": "a-version-here-before-forgerons-key-was-stolen",
       "now": "2026-12-17T12:00:00Z",
+      "orders": [],
       "release": {
         "appId": "nordlys.crm",
         "builtAt": "2026-12-10T00:00:00Z",
@@ -303,11 +315,13 @@
         "note": null,
         "reason": "key-compromise",
         "revokedBy": "device:dev_01JF0000000000000000000ADA",
-        "sequence": 4
+        "sequence": 4,
+        "stops": []
       },
       "held": 3,
       "name": "one-of-two-stolen-keys-was-stolen-before",
       "now": "2026-12-17T12:00:00Z",
+      "orders": [],
       "release": {
         "appId": "nordlys.crm",
         "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
@@ -350,11 +364,13 @@
         "note": null,
         "reason": "key-compromise",
         "revokedBy": "device:dev_01JF0000000000000000000ADA",
-        "sequence": 4
+        "sequence": 4,
+        "stops": []
       },
       "held": 3,
       "name": "the-earliest-date-of-a-theft-counts",
       "now": "2026-12-17T12:00:00Z",
+      "orders": [],
       "release": {
         "appId": "nordlys.crm",
         "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
@@ -397,11 +413,13 @@
         "note": null,
         "reason": null,
         "revokedBy": null,
-        "sequence": 4
+        "sequence": 4,
+        "stops": []
       },
       "held": 3,
       "name": "a-list-that-names-something-else",
       "now": "2026-12-17T12:00:00Z",
+      "orders": [],
       "release": {
         "appId": "nordlys.crm",
         "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
@@ -444,11 +462,13 @@
         "note": null,
         "reason": "malware",
         "revokedBy": "bundle:sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
-        "sequence": 4
+        "sequence": 4,
+        "stops": []
       },
       "held": 3,
       "name": "a-revoked-bundle",
       "now": "2026-12-17T12:00:00Z",
+      "orders": [],
       "release": {
         "appId": "nordlys.crm",
         "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
@@ -491,11 +511,13 @@
         "note": null,
         "reason": "key-compromise",
         "revokedBy": "device:dev_01JF0000000000000000000ADA",
-        "sequence": 4
+        "sequence": 4,
+        "stops": []
       },
       "held": 3,
       "name": "a-revoked-device",
       "now": "2026-12-17T12:00:00Z",
+      "orders": [],
       "release": {
         "appId": "nordlys.crm",
         "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
@@ -538,11 +560,13 @@
         "note": null,
         "reason": "malware",
         "revokedBy": "bundle:sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
-        "sequence": 4
+        "sequence": 4,
+        "stops": []
       },
       "held": 3,
       "name": "the-bundle-comes-before-its-key",
       "now": "2026-12-17T12:00:00Z",
+      "orders": [],
       "release": {
         "appId": "nordlys.crm",
         "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
@@ -585,11 +609,13 @@
         "note": null,
         "reason": "superseded",
         "revokedBy": "authority:forgeron-release-test",
-        "sequence": 4
+        "sequence": 4,
+        "stops": []
       },
       "held": 3,
       "name": "a-version-kept-before-what-it-stands-on-was",
       "now": "2026-12-17T12:00:00Z",
+      "orders": [],
       "release": {
         "appId": "nordlys.crm",
         "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
@@ -627,11 +653,13 @@
         "note": "SF6017",
         "reason": null,
         "revokedBy": null,
-        "sequence": 4
+        "sequence": 4,
+        "stops": []
       },
       "held": 3,
       "name": "a-revoked-partner-approval",
       "now": "2026-12-17T12:00:00Z",
+      "orders": [],
       "release": {
         "appId": "nordlys.crm",
         "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
@@ -674,11 +702,13 @@
         "note": "SF6017",
         "reason": null,
         "revokedBy": null,
-        "sequence": 4
+        "sequence": 4,
+        "stops": []
       },
       "held": 3,
       "name": "a-revoked-review-key",
       "now": "2026-12-17T12:00:00Z",
+      "orders": [],
       "release": {
         "appId": "nordlys.crm",
         "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
@@ -721,11 +751,13 @@
         "note": "SF6017",
         "reason": null,
         "revokedBy": null,
-        "sequence": 4
+        "sequence": 4,
+        "stops": []
       },
       "held": 3,
       "name": "a-partner-approval-that-ended",
       "now": "2026-12-17T12:00:00Z",
+      "orders": [],
       "release": {
         "appId": "nordlys.crm",
         "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
@@ -768,11 +800,13 @@
         "note": null,
         "reason": null,
         "revokedBy": null,
-        "sequence": 4
+        "sequence": 4,
+        "stops": []
       },
       "held": 3,
       "name": "a-development-version-without-developer-mode",
       "now": "2026-12-17T12:00:00Z",
+      "orders": [],
       "release": {
         "appId": "nordlys.crm",
         "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
@@ -816,11 +850,13 @@
         "note": null,
         "reason": null,
         "revokedBy": null,
-        "sequence": 4
+        "sequence": 4,
+        "stops": []
       },
       "held": 3,
       "name": "a-development-version-in-developer-mode",
       "now": "2026-12-17T12:00:00Z",
+      "orders": [],
       "release": {
         "appId": "nordlys.crm",
         "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
@@ -864,11 +900,13 @@
         "note": null,
         "reason": null,
         "revokedBy": null,
-        "sequence": 4
+        "sequence": 4,
+        "stops": []
       },
       "held": 3,
       "name": "a-development-version-that-ended",
       "now": "2026-12-17T12:00:00Z",
+      "orders": [],
       "release": {
         "appId": "nordlys.crm",
         "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
@@ -912,11 +950,13 @@
         "note": null,
         "reason": null,
         "revokedBy": null,
-        "sequence": 4
+        "sequence": 4,
+        "stops": []
       },
       "held": 3,
       "name": "an-unverified-version-without-developer-mode",
       "now": "2026-12-17T12:00:00Z",
+      "orders": [],
       "release": {
         "appId": "nordlys.crm",
         "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
@@ -959,11 +999,13 @@
         "note": null,
         "reason": null,
         "revokedBy": null,
-        "sequence": 4
+        "sequence": 4,
+        "stops": []
       },
       "held": 0,
       "name": "the-first-list",
       "now": "2026-12-17T12:00:00Z",
+      "orders": [],
       "release": {
         "appId": "nordlys.crm",
         "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
@@ -1006,6 +1048,7 @@
       "held": 4,
       "name": "the-same-list-again",
       "now": "2026-12-17T12:00:00Z",
+      "orders": [],
       "release": {
         "appId": "nordlys.crm",
         "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
@@ -1048,6 +1091,7 @@
       "held": 9,
       "name": "an-older-list",
       "now": "2026-12-17T12:00:00Z",
+      "orders": [],
       "release": {
         "appId": "nordlys.crm",
         "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
@@ -1090,6 +1134,7 @@
       "held": 3,
       "name": "a-list-by-a-review-key",
       "now": "2026-12-17T12:00:00Z",
+      "orders": [],
       "release": {
         "appId": "nordlys.crm",
         "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
@@ -1132,6 +1177,7 @@
       "held": 3,
       "name": "a-list-by-a-stranger",
       "now": "2026-12-17T12:00:00Z",
+      "orders": [],
       "release": {
         "appId": "nordlys.crm",
         "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
@@ -1174,6 +1220,7 @@
       "held": 3,
       "name": "a-list-by-a-key-out-of-its-window",
       "now": "2026-12-17T12:00:00Z",
+      "orders": [],
       "release": {
         "appId": "nordlys.crm",
         "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
@@ -1216,6 +1263,7 @@
       "held": 3,
       "name": "a-list-changed-after-it-was-signed",
       "now": "2026-12-17T12:00:00Z",
+      "orders": [],
       "release": {
         "appId": "nordlys.crm",
         "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
@@ -1258,6 +1306,7 @@
       "held": 3,
       "name": "another-signed-document",
       "now": "2026-12-17T12:00:00Z",
+      "orders": [],
       "release": {
         "appId": "nordlys.crm",
         "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
@@ -1300,6 +1349,7 @@
       "held": 3,
       "name": "a-malformed-list",
       "now": "2026-12-17T12:00:00Z",
+      "orders": [],
       "release": {
         "appId": "nordlys.crm",
         "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
@@ -1335,8 +1385,637 @@
       "held": 3,
       "name": "not-an-envelope",
       "now": "2026-12-17T12:00:00Z",
+      "orders": [],
       "release": {
         "appId": "nordlys.crm",
+        "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
+        "distribution": "catalog",
+        "migrations": [],
+        "partner": {
+          "approval": "pap_01JFXAAAAAAAAAAAAAAPARTNER",
+          "by": "forgeron-review-test",
+          "expiresAt": "2027-06-01T00:00:00Z"
+        },
+        "permissions": {},
+        "receivedAt": "2026-12-16T12:00:00Z",
+        "relies": [
+          "bundle:sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
+          "authority:forgeron-release-test",
+          "device:dev_01JF0000000000000000000ADA"
+        ],
+        "sealedBy": [
+          "forgeron-release-test"
+        ],
+        "trustLevel": "partner",
+        "version": "1.0.0"
+      }
+    },
+    {
+      "developerMode": false,
+      "envelope": {
+        "payload": "eyJlbnRyaWVzIjpbXSwiZm9ybWF0Ijoic3RhY2tmb3JnZS5yZXZvY2F0aW9ucy8xIiwiaXNzdWVkQXQiOiIyMDI2LTEyLTE3VDExOjAwOjAwWiIsIm5leHRVcGRhdGUiOiIyMDI2LTEyLTI0VDExOjAwOjAwWiIsInNlcXVlbmNlIjo0fQ==",
+        "payloadType": "application/vnd.stackforge.revocations+json",
+        "signatures": [
+          {
+            "keyid": "forgeron-revocation-test",
+            "sig": "EUpHDP2wn9B8jJC2bZfbOpsU7cUhARYSYUqxRjORNjchmvOV2YM8z3OGXDQ/WWOGMuj7jwxB2dPVcZ7qS0oyBQ=="
+          }
+        ]
+      },
+      "expected": {
+        "goesLive": "SF6005",
+        "level": "partner",
+        "note": null,
+        "reason": "vulnerability",
+        "revokedBy": "bundle:sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
+        "sequence": 4,
+        "stops": [
+          "stop_01JFXAAAAAAAAAAAAAAAAAAAAA"
+        ]
+      },
+      "held": 3,
+      "name": "a-held-order-the-list-no-longer-carries",
+      "now": "2026-12-17T12:00:00Z",
+      "orders": [
+        {
+          "app": "nordlys.crm",
+          "format": "stackforge.stop-order/1",
+          "id": "stop_01JFXAAAAAAAAAAAAAAAAAAAAA",
+          "issuedAt": "2026-12-17T10:00:00Z",
+          "message": "This version sends your contacts to a stranger.",
+          "reason": "vulnerability",
+          "safeVersion": "1.0.1",
+          "versions": [
+            {
+              "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
+              "version": "1.0.0"
+            }
+          ]
+        }
+      ],
+      "release": {
+        "appId": "nordlys.crm",
+        "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
+        "distribution": "catalog",
+        "migrations": [],
+        "partner": {
+          "approval": "pap_01JFXAAAAAAAAAAAAAAPARTNER",
+          "by": "forgeron-review-test",
+          "expiresAt": "2027-06-01T00:00:00Z"
+        },
+        "permissions": {},
+        "receivedAt": "2026-12-16T12:00:00Z",
+        "relies": [
+          "bundle:sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
+          "authority:forgeron-release-test",
+          "device:dev_01JF0000000000000000000ADA"
+        ],
+        "sealedBy": [
+          "forgeron-release-test"
+        ],
+        "trustLevel": "partner",
+        "version": "1.0.0"
+      }
+    },
+    {
+      "developerMode": false,
+      "envelope": {
+        "payload": "eyJlbnRyaWVzIjpbXSwiZm9ybWF0Ijoic3RhY2tmb3JnZS5yZXZvY2F0aW9ucy8xIiwiaXNzdWVkQXQiOiIyMDI2LTEyLTE3VDExOjAwOjAwWiIsIm5leHRVcGRhdGUiOiIyMDI2LTEyLTI0VDExOjAwOjAwWiIsInNlcXVlbmNlIjo0LCJzdG9wcyI6W3sibGlmdCI6eyJwYXlsb2FkIjoiZXlKbWIzSnRZWFFpT2lKemRHRmphMlp2Y21kbExuTjBiM0F0YkdsbWRDOHhJaXdpYVhOemRXVmtRWFFpT2lJeU1ESTJMVEV5TFRFM1ZERXdPak13T2pBd1dpSXNJbTl5WkdWeUlqb2ljM1J2Y0Y4d01VcEdXRUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJRVUZCUVNKOSIsInBheWxvYWRUeXBlIjoiYXBwbGljYXRpb24vdm5kLnN0YWNrZm9yZ2Uuc3RvcC1saWZ0K2pzb24iLCJzaWduYXR1cmVzIjpbeyJrZXlpZCI6ImZvcmdlcm9uLXJldm9jYXRpb24tdGVzdCIsInNpZyI6ImdOREJSbEhvdTJwMmw3MkpSbkJFd0ltVEFIbkYyTGlDdUQ4Z0dyTzZBcFNPM0ZXNVZWWjVNWnd1cm9jOGZRYUdlc21zTERIS25LZDJaQXhOVGc4L0NRPT0ifSx7ImtleWlkIjoiZm9yZ2Vyb24tcmV2aWV3LXRlc3QiLCJzaWciOiJjczYyVTU5OS9FYUdIbGNGQU5EWWFuVkh3RGx5M1NHUUN4L0VqcGlvb0J2L3pVWmptdUVTc2thOElhbFMyMmMxbjZZdHJYdE5UU1RrMzlDODhRaGdDUT09In1dfSwib3JkZXIiOnsicGF5bG9hZCI6ImV5SmhjSEFpT2lKdWIzSmtiSGx6TG1OeWJTSXNJbVp2Y20xaGRDSTZJbk4wWVdOclptOXlaMlV1YzNSdmNDMXZjbVJsY2k4eElpd2lhV1FpT2lKemRHOXdYekF4U2taWVFVRkJRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJJaXdpYVhOemRXVmtRWFFpT2lJeU1ESTJMVEV5TFRFM1ZERXdPakF3T2pBd1dpSXNJbTFsYzNOaFoyVWlPaUpVYUdseklIWmxjbk5wYjI0Z2MyVnVaSE1nZVc5MWNpQmpiMjUwWVdOMGN5QjBieUJoSUhOMGNtRnVaMlZ5TGlJc0luSmxZWE52YmlJNkluWjFiRzVsY21GaWFXeHBkSGtpTENKellXWmxWbVZ5YzJsdmJpSTZJakV1TUM0eElpd2lkbVZ5YzJsdmJuTWlPbHQ3SW1ScFoyVnpkQ0k2SW5Ob1lUSTFOam8xWmpOaE9XRXhZekJpT0dVM1pEWm1OR0V5WWpGak1HUTVaVGhtTjJFMllqVmpOR1F6WlRKbU1XRXdZamxqT0dRM1pUWm1OV0UwWWpOak1tUXhaVEJtSWl3aWRtVnljMmx2YmlJNklqRXVNQzR3SW4xZGZRPT0iLCJwYXlsb2FkVHlwZSI6ImFwcGxpY2F0aW9uL3ZuZC5zdGFja2ZvcmdlLnN0b3Atb3JkZXIranNvbiIsInNpZ25hdHVyZXMiOlt7ImtleWlkIjoiZm9yZ2Vyb24tcmV2b2NhdGlvbi10ZXN0Iiwic2lnIjoiNW80YnVEWk9hR2ljaGYxNWtIUU9zaElpdmM0Zk5JbzZSU2ZxVDVYK0hvS0J1dHo2T2xQd0VDUHlXcEdWOUN2OTB0TjJsWjh6bndQbDQ5dnhpOWNXQ3c9PSJ9LHsia2V5aWQiOiJmb3JnZXJvbi1yZXZpZXctdGVzdCIsInNpZyI6ImZDWmNsT0FlbmFMaWpYZDQrYmxkTVc5WUNhR3ZqVnNPMDQ2MXNlOUgrSzNXL3VXUHVXenVDVlpGTlZOd3ZHaHpHQVUxUzBiRTJHbDNYbThDSkFSQUFnPT0ifV19fV19",
+        "payloadType": "application/vnd.stackforge.revocations+json",
+        "signatures": [
+          {
+            "keyid": "forgeron-revocation-test",
+            "sig": "kOAYz98xZ837oeZsCGAHXh67HCQv1VicB7wj6/vXZ4gq7DgAPYJxwtTatSTch2DngBfR7Za5KPSB5/sDVT6qAw=="
+          }
+        ]
+      },
+      "expected": {
+        "goesLive": "ok",
+        "level": "partner",
+        "note": null,
+        "reason": null,
+        "revokedBy": null,
+        "sequence": 4,
+        "stops": []
+      },
+      "held": 3,
+      "name": "a-held-order-and-its-lift",
+      "now": "2026-12-17T12:00:00Z",
+      "orders": [
+        {
+          "app": "nordlys.crm",
+          "format": "stackforge.stop-order/1",
+          "id": "stop_01JFXAAAAAAAAAAAAAAAAAAAAA",
+          "issuedAt": "2026-12-17T10:00:00Z",
+          "message": "This version sends your contacts to a stranger.",
+          "reason": "vulnerability",
+          "safeVersion": "1.0.1",
+          "versions": [
+            {
+              "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
+              "version": "1.0.0"
+            }
+          ]
+        }
+      ],
+      "release": {
+        "appId": "nordlys.crm",
+        "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
+        "distribution": "catalog",
+        "migrations": [],
+        "partner": {
+          "approval": "pap_01JFXAAAAAAAAAAAAAAPARTNER",
+          "by": "forgeron-review-test",
+          "expiresAt": "2027-06-01T00:00:00Z"
+        },
+        "permissions": {},
+        "receivedAt": "2026-12-16T12:00:00Z",
+        "relies": [
+          "bundle:sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
+          "authority:forgeron-release-test",
+          "device:dev_01JF0000000000000000000ADA"
+        ],
+        "sealedBy": [
+          "forgeron-release-test"
+        ],
+        "trustLevel": "partner",
+        "version": "1.0.0"
+      }
+    },
+    {
+      "developerMode": false,
+      "envelope": {
+        "payload": "eyJlbnRyaWVzIjpbXSwiZm9ybWF0Ijoic3RhY2tmb3JnZS5yZXZvY2F0aW9ucy8xIiwiaXNzdWVkQXQiOiIyMDI2LTEyLTE3VDExOjAwOjAwWiIsIm5leHRVcGRhdGUiOiIyMDI2LTEyLTI0VDExOjAwOjAwWiIsInNlcXVlbmNlIjo0LCJzdG9wcyI6W3sib3JkZXIiOnsicGF5bG9hZCI6ImV5SmhjSEFpT2lKdWIzSmtiSGx6TG1OeWJTSXNJbVp2Y20xaGRDSTZJbk4wWVdOclptOXlaMlV1YzNSdmNDMXZjbVJsY2k4eElpd2lhV1FpT2lKemRHOXdYekF4U2taWVFVRkJRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJJaXdpYVhOemRXVmtRWFFpT2lJeU1ESTJMVEV5TFRFM1ZERXdPakF3T2pBd1dpSXNJbTFsYzNOaFoyVWlPaUpVYUdseklIWmxjbk5wYjI0Z2MyVnVaSE1nZVc5MWNpQmpiMjUwWVdOMGN5QjBieUJoSUhOMGNtRnVaMlZ5TGlJc0luSmxZWE52YmlJNkltMWhiSGRoY21VaUxDSnpZV1psVm1WeWMybHZiaUk2SWpFdU1DNHhJaXdpZG1WeWMybHZibk1pT2x0N0ltUnBaMlZ6ZENJNkluTm9ZVEkxTmpvMVpqTmhPV0V4WXpCaU9HVTNaRFptTkdFeVlqRmpNR1E1WlRobU4yRTJZalZqTkdRelpUSm1NV0V3WWpsak9HUTNaVFptTldFMFlqTmpNbVF4WlRCbUlpd2lkbVZ5YzJsdmJpSTZJakV1TUM0d0luMWRmUT09IiwicGF5bG9hZFR5cGUiOiJhcHBsaWNhdGlvbi92bmQuc3RhY2tmb3JnZS5zdG9wLW9yZGVyK2pzb24iLCJzaWduYXR1cmVzIjpbeyJrZXlpZCI6ImZvcmdlcm9uLXJldm9jYXRpb24tdGVzdCIsInNpZyI6Im5KekpMSm00d01Ib2xwVUJiRnpXWVJxcHVjc29SRDdVdmlFTFdqTWVBVnYvVmk3aXN3Z0N0L282Sjg0UnBJdUVUS1h5Z2pUeWRrQVJvdjlzaTBlcURnPT0ifSx7ImtleWlkIjoiZm9yZ2Vyb24tcmV2aWV3LXRlc3QiLCJzaWciOiJLSTlJVUNNeTJrbHdqWE96VGlPTitGMmhCV3EzTXZ0WklwRUJ2VWVQaGM3dzBQcVd2eU9qRDIraWJLZ0piMnRWNWNNM1BiN3l4NkFHamtBM1drb0NBZz09In1dfX1dfQ==",
+        "payloadType": "application/vnd.stackforge.revocations+json",
+        "signatures": [
+          {
+            "keyid": "forgeron-revocation-test",
+            "sig": "EEB9LsA+AD9rjXLToNseFV77/eQktodEWfKyOSbCXKQn92Y/yVQbQnJ3RzgcpCtTFtPY6mExC9LSQxC2jI+oDA=="
+          }
+        ]
+      },
+      "expected": {
+        "goesLive": "SF6005",
+        "level": "partner",
+        "note": null,
+        "reason": "malware",
+        "revokedBy": "bundle:sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
+        "sequence": 4,
+        "stops": [
+          "stop_01JFXAAAAAAAAAAAAAAAAAAAAA"
+        ]
+      },
+      "held": 3,
+      "name": "a-stop-order",
+      "now": "2026-12-17T12:00:00Z",
+      "orders": [],
+      "release": {
+        "appId": "nordlys.crm",
+        "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
+        "distribution": "catalog",
+        "migrations": [],
+        "partner": {
+          "approval": "pap_01JFXAAAAAAAAAAAAAAPARTNER",
+          "by": "forgeron-review-test",
+          "expiresAt": "2027-06-01T00:00:00Z"
+        },
+        "permissions": {},
+        "receivedAt": "2026-12-16T12:00:00Z",
+        "relies": [
+          "bundle:sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
+          "authority:forgeron-release-test",
+          "device:dev_01JF0000000000000000000ADA"
+        ],
+        "sealedBy": [
+          "forgeron-release-test"
+        ],
+        "trustLevel": "partner",
+        "version": "1.0.0"
+      }
+    },
+    {
+      "developerMode": false,
+      "envelope": {
+        "payload": "eyJlbnRyaWVzIjpbXSwiZm9ybWF0Ijoic3RhY2tmb3JnZS5yZXZvY2F0aW9ucy8xIiwiaXNzdWVkQXQiOiIyMDI2LTEyLTE3VDExOjAwOjAwWiIsIm5leHRVcGRhdGUiOiIyMDI2LTEyLTI0VDExOjAwOjAwWiIsInNlcXVlbmNlIjo0LCJzdG9wcyI6W3sibGlmdCI6eyJwYXlsb2FkIjoiZXlKbWIzSnRZWFFpT2lKemRHRmphMlp2Y21kbExuTjBiM0F0YkdsbWRDOHhJaXdpYVhOemRXVmtRWFFpT2lJeU1ESTJMVEV5TFRFM1ZERXdPak13T2pBd1dpSXNJbTl5WkdWeUlqb2ljM1J2Y0Y4d01VcEdXRUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJRVUZCUVNKOSIsInBheWxvYWRUeXBlIjoiYXBwbGljYXRpb24vdm5kLnN0YWNrZm9yZ2Uuc3RvcC1saWZ0K2pzb24iLCJzaWduYXR1cmVzIjpbeyJrZXlpZCI6ImZvcmdlcm9uLXJldm9jYXRpb24tdGVzdCIsInNpZyI6ImdOREJSbEhvdTJwMmw3MkpSbkJFd0ltVEFIbkYyTGlDdUQ4Z0dyTzZBcFNPM0ZXNVZWWjVNWnd1cm9jOGZRYUdlc21zTERIS25LZDJaQXhOVGc4L0NRPT0ifSx7ImtleWlkIjoiZm9yZ2Vyb24tcmV2aWV3LXRlc3QiLCJzaWciOiJjczYyVTU5OS9FYUdIbGNGQU5EWWFuVkh3RGx5M1NHUUN4L0VqcGlvb0J2L3pVWmptdUVTc2thOElhbFMyMmMxbjZZdHJYdE5UU1RrMzlDODhRaGdDUT09In1dfSwib3JkZXIiOnsicGF5bG9hZCI6ImV5SmhjSEFpT2lKdWIzSmtiSGx6TG1OeWJTSXNJbVp2Y20xaGRDSTZJbk4wWVdOclptOXlaMlV1YzNSdmNDMXZjbVJsY2k4eElpd2lhV1FpT2lKemRHOXdYekF4U2taWVFVRkJRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJJaXdpYVhOemRXVmtRWFFpT2lJeU1ESTJMVEV5TFRFM1ZERXdPakF3T2pBd1dpSXNJbTFsYzNOaFoyVWlPaUpVYUdseklIWmxjbk5wYjI0Z2MyVnVaSE1nZVc5MWNpQmpiMjUwWVdOMGN5QjBieUJoSUhOMGNtRnVaMlZ5TGlJc0luSmxZWE52YmlJNkltMWhiSGRoY21VaUxDSnpZV1psVm1WeWMybHZiaUk2SWpFdU1DNHhJaXdpZG1WeWMybHZibk1pT2x0N0ltUnBaMlZ6ZENJNkluTm9ZVEkxTmpvMVpqTmhPV0V4WXpCaU9HVTNaRFptTkdFeVlqRmpNR1E1WlRobU4yRTJZalZqTkdRelpUSm1NV0V3WWpsak9HUTNaVFptTldFMFlqTmpNbVF4WlRCbUlpd2lkbVZ5YzJsdmJpSTZJakV1TUM0d0luMWRmUT09IiwicGF5bG9hZFR5cGUiOiJhcHBsaWNhdGlvbi92bmQuc3RhY2tmb3JnZS5zdG9wLW9yZGVyK2pzb24iLCJzaWduYXR1cmVzIjpbeyJrZXlpZCI6ImZvcmdlcm9uLXJldm9jYXRpb24tdGVzdCIsInNpZyI6Im5KekpMSm00d01Ib2xwVUJiRnpXWVJxcHVjc29SRDdVdmlFTFdqTWVBVnYvVmk3aXN3Z0N0L282Sjg0UnBJdUVUS1h5Z2pUeWRrQVJvdjlzaTBlcURnPT0ifSx7ImtleWlkIjoiZm9yZ2Vyb24tcmV2aWV3LXRlc3QiLCJzaWciOiJLSTlJVUNNeTJrbHdqWE96VGlPTitGMmhCV3EzTXZ0WklwRUJ2VWVQaGM3dzBQcVd2eU9qRDIraWJLZ0piMnRWNWNNM1BiN3l4NkFHamtBM1drb0NBZz09In1dfX1dfQ==",
+        "payloadType": "application/vnd.stackforge.revocations+json",
+        "signatures": [
+          {
+            "keyid": "forgeron-revocation-test",
+            "sig": "BAyagMEOI82Awbi8B4vPZlKBNst8BUY7ZOMat+Bk0/ZEb6vTBtisXQLhxvIcyHKsn8DfhzrXZYbL928U0/NpCQ=="
+          }
+        ]
+      },
+      "expected": {
+        "goesLive": "ok",
+        "level": "partner",
+        "note": null,
+        "reason": null,
+        "revokedBy": null,
+        "sequence": 4,
+        "stops": []
+      },
+      "held": 3,
+      "name": "a-stop-order-and-its-lift",
+      "now": "2026-12-17T12:00:00Z",
+      "orders": [],
+      "release": {
+        "appId": "nordlys.crm",
+        "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
+        "distribution": "catalog",
+        "migrations": [],
+        "partner": {
+          "approval": "pap_01JFXAAAAAAAAAAAAAAPARTNER",
+          "by": "forgeron-review-test",
+          "expiresAt": "2027-06-01T00:00:00Z"
+        },
+        "permissions": {},
+        "receivedAt": "2026-12-16T12:00:00Z",
+        "relies": [
+          "bundle:sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
+          "authority:forgeron-release-test",
+          "device:dev_01JF0000000000000000000ADA"
+        ],
+        "sealedBy": [
+          "forgeron-release-test"
+        ],
+        "trustLevel": "partner",
+        "version": "1.0.0"
+      }
+    },
+    {
+      "developerMode": false,
+      "envelope": {
+        "payload": "eyJlbnRyaWVzIjpbXSwiZm9ybWF0Ijoic3RhY2tmb3JnZS5yZXZvY2F0aW9ucy8xIiwiaXNzdWVkQXQiOiIyMDI2LTEyLTE3VDExOjAwOjAwWiIsIm5leHRVcGRhdGUiOiIyMDI2LTEyLTI0VDExOjAwOjAwWiIsInNlcXVlbmNlIjo0LCJzdG9wcyI6W3sibGlmdCI6eyJwYXlsb2FkIjoiZXlKbWIzSnRZWFFpT2lKemRHRmphMlp2Y21kbExuTjBiM0F0YkdsbWRDOHhJaXdpYVhOemRXVmtRWFFpT2lJeU1ESTJMVEV5TFRFM1ZERXdPak13T2pBd1dpSXNJbTl5WkdWeUlqb2ljM1J2Y0Y4d01VcEdXRUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJRVUZCUVNKOSIsInBheWxvYWRUeXBlIjoiYXBwbGljYXRpb24vdm5kLnN0YWNrZm9yZ2Uuc3RvcC1saWZ0K2pzb24iLCJzaWduYXR1cmVzIjpbeyJrZXlpZCI6ImZvcmdlcm9uLXJldm9jYXRpb24tdGVzdCIsInNpZyI6ImdOREJSbEhvdTJwMmw3MkpSbkJFd0ltVEFIbkYyTGlDdUQ4Z0dyTzZBcFNPM0ZXNVZWWjVNWnd1cm9jOGZRYUdlc21zTERIS25LZDJaQXhOVGc4L0NRPT0ifV19LCJvcmRlciI6eyJwYXlsb2FkIjoiZXlKaGNIQWlPaUp1YjNKa2JIbHpMbU55YlNJc0ltWnZjbTFoZENJNkluTjBZV05yWm05eVoyVXVjM1J2Y0MxdmNtUmxjaTh4SWl3aWFXUWlPaUp6ZEc5d1h6QXhTa1pZUVVGQlFVRkJRVUZCUVVGQlFVRkJRVUZCUVVGQklpd2lhWE56ZFdWa1FYUWlPaUl5TURJMkxURXlMVEUzVkRFd09qQXdPakF3V2lJc0ltMWxjM05oWjJVaU9pSlVhR2x6SUhabGNuTnBiMjRnYzJWdVpITWdlVzkxY2lCamIyNTBZV04wY3lCMGJ5QmhJSE4wY21GdVoyVnlMaUlzSW5KbFlYTnZiaUk2SW0xaGJIZGhjbVVpTENKellXWmxWbVZ5YzJsdmJpSTZJakV1TUM0eElpd2lkbVZ5YzJsdmJuTWlPbHQ3SW1ScFoyVnpkQ0k2SW5Ob1lUSTFOam8xWmpOaE9XRXhZekJpT0dVM1pEWm1OR0V5WWpGak1HUTVaVGhtTjJFMllqVmpOR1F6WlRKbU1XRXdZamxqT0dRM1pUWm1OV0UwWWpOak1tUXhaVEJtSWl3aWRtVnljMmx2YmlJNklqRXVNQzR3SW4xZGZRPT0iLCJwYXlsb2FkVHlwZSI6ImFwcGxpY2F0aW9uL3ZuZC5zdGFja2ZvcmdlLnN0b3Atb3JkZXIranNvbiIsInNpZ25hdHVyZXMiOlt7ImtleWlkIjoiZm9yZ2Vyb24tcmV2b2NhdGlvbi10ZXN0Iiwic2lnIjoibkp6SkxKbTR3TUhvbHBVQmJGeldZUnFwdWNzb1JEN1V2aUVMV2pNZUFWdi9WaTdpc3dnQ3QvbzZKODRScEl1RVRLWHlnalR5ZGtBUm92OXNpMGVxRGc9PSJ9LHsia2V5aWQiOiJmb3JnZXJvbi1yZXZpZXctdGVzdCIsInNpZyI6IktJOUlVQ015Mmtsd2pYT3pUaU9OK0YyaEJXcTNNdnRaSXBFQnZVZVBoYzd3MFBxV3Z5T2pEMitpYktnSmIydFY1Y00zUGI3eXg2QUdqa0EzV2tvQ0FnPT0ifV19fV19",
+        "payloadType": "application/vnd.stackforge.revocations+json",
+        "signatures": [
+          {
+            "keyid": "forgeron-revocation-test",
+            "sig": "7JNxfWcTiBSdRCyWmSGDH5Bc6QQpGwbcQJy68bb9V0pXoLkQ2+jHUcakMiz4jvqzxikinnWLVaYu6AXu8JrODQ=="
+          }
+        ]
+      },
+      "expected": {
+        "goesLive": "SF6005",
+        "level": "partner",
+        "note": null,
+        "reason": "malware",
+        "revokedBy": "bundle:sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
+        "sequence": 4,
+        "stops": [
+          "stop_01JFXAAAAAAAAAAAAAAAAAAAAA"
+        ]
+      },
+      "held": 3,
+      "name": "a-stop-order-and-a-lift-of-one-key",
+      "now": "2026-12-17T12:00:00Z",
+      "orders": [],
+      "release": {
+        "appId": "nordlys.crm",
+        "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
+        "distribution": "catalog",
+        "migrations": [],
+        "partner": {
+          "approval": "pap_01JFXAAAAAAAAAAAAAAPARTNER",
+          "by": "forgeron-review-test",
+          "expiresAt": "2027-06-01T00:00:00Z"
+        },
+        "permissions": {},
+        "receivedAt": "2026-12-16T12:00:00Z",
+        "relies": [
+          "bundle:sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
+          "authority:forgeron-release-test",
+          "device:dev_01JF0000000000000000000ADA"
+        ],
+        "sealedBy": [
+          "forgeron-release-test"
+        ],
+        "trustLevel": "partner",
+        "version": "1.0.0"
+      }
+    },
+    {
+      "developerMode": false,
+      "envelope": {
+        "payload": "eyJlbnRyaWVzIjpbXSwiZm9ybWF0Ijoic3RhY2tmb3JnZS5yZXZvY2F0aW9ucy8xIiwiaXNzdWVkQXQiOiIyMDI2LTEyLTE3VDExOjAwOjAwWiIsIm5leHRVcGRhdGUiOiIyMDI2LTEyLTI0VDExOjAwOjAwWiIsInNlcXVlbmNlIjo0LCJzdG9wcyI6W3sib3JkZXIiOnsicGF5bG9hZCI6ImV5SmhjSEFpT2lKdWIzSmtiSGx6TG1OeWJTSXNJbVp2Y20xaGRDSTZJbk4wWVdOclptOXlaMlV1YzNSdmNDMXZjbVJsY2k4eElpd2lhV1FpT2lKemRHOXdYekF4U2taWVFVRkJRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJJaXdpYVhOemRXVmtRWFFpT2lJeU1ESTJMVEV5TFRFM1ZERXdPakF3T2pBd1dpSXNJbTFsYzNOaFoyVWlPaUpVYUdseklIWmxjbk5wYjI0Z2MyVnVaSE1nZVc5MWNpQmpiMjUwWVdOMGN5QjBieUJoSUhOMGNtRnVaMlZ5TGlJc0luSmxZWE52YmlJNkltMWhiSGRoY21VaUxDSnpZV1psVm1WeWMybHZiaUk2SWpFdU1DNHhJaXdpZG1WeWMybHZibk1pT2x0N0ltUnBaMlZ6ZENJNkluTm9ZVEkxTmpvMVpqTmhPV0V4WXpCaU9HVTNaRFptTkdFeVlqRmpNR1E1WlRobU4yRTJZalZqTkdRelpUSm1NV0V3WWpsak9HUTNaVFptTldFMFlqTmpNbVF4WlRCbUlpd2lkbVZ5YzJsdmJpSTZJakV1TUM0d0luMWRmUT09IiwicGF5bG9hZFR5cGUiOiJhcHBsaWNhdGlvbi92bmQuc3RhY2tmb3JnZS5zdG9wLW9yZGVyK2pzb24iLCJzaWduYXR1cmVzIjpbeyJrZXlpZCI6ImZvcmdlcm9uLXJldm9jYXRpb24tdGVzdCIsInNpZyI6Im5KekpMSm00d01Ib2xwVUJiRnpXWVJxcHVjc29SRDdVdmlFTFdqTWVBVnYvVmk3aXN3Z0N0L282Sjg0UnBJdUVUS1h5Z2pUeWRrQVJvdjlzaTBlcURnPT0ifV19fV19",
+        "payloadType": "application/vnd.stackforge.revocations+json",
+        "signatures": [
+          {
+            "keyid": "forgeron-revocation-test",
+            "sig": "FerUW1EM/LS1s/kDFu4dV+foby92TpXgTr2nC03R1zpYizD1NQMii8WhH20+0ag0HDmDlUmCxZNcXVkz2PlmCQ=="
+          }
+        ]
+      },
+      "expected": {
+        "goesLive": "ok",
+        "level": "partner",
+        "note": null,
+        "reason": null,
+        "revokedBy": null,
+        "sequence": 4,
+        "stops": []
+      },
+      "held": 3,
+      "name": "a-stop-order-of-one-key",
+      "now": "2026-12-17T12:00:00Z",
+      "orders": [],
+      "release": {
+        "appId": "nordlys.crm",
+        "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
+        "distribution": "catalog",
+        "migrations": [],
+        "partner": {
+          "approval": "pap_01JFXAAAAAAAAAAAAAAPARTNER",
+          "by": "forgeron-review-test",
+          "expiresAt": "2027-06-01T00:00:00Z"
+        },
+        "permissions": {},
+        "receivedAt": "2026-12-16T12:00:00Z",
+        "relies": [
+          "bundle:sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
+          "authority:forgeron-release-test",
+          "device:dev_01JF0000000000000000000ADA"
+        ],
+        "sealedBy": [
+          "forgeron-release-test"
+        ],
+        "trustLevel": "partner",
+        "version": "1.0.0"
+      }
+    },
+    {
+      "developerMode": false,
+      "envelope": {
+        "payload": "eyJlbnRyaWVzIjpbXSwiZm9ybWF0Ijoic3RhY2tmb3JnZS5yZXZvY2F0aW9ucy8xIiwiaXNzdWVkQXQiOiIyMDI2LTEyLTE3VDExOjAwOjAwWiIsIm5leHRVcGRhdGUiOiIyMDI2LTEyLTI0VDExOjAwOjAwWiIsInNlcXVlbmNlIjo0LCJzdG9wcyI6W3sib3JkZXIiOnsicGF5bG9hZCI6ImV5SmhjSEFpT2lKdWIzSmtiSGx6TG1OeWJTSXNJbVp2Y20xaGRDSTZJbk4wWVdOclptOXlaMlV1YzNSdmNDMXZjbVJsY2k4eElpd2lhV1FpT2lKemRHOXdYekF4U2taWVFVRkJRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJJaXdpYVhOemRXVmtRWFFpT2lJeU1ESTJMVEV5TFRFM1ZERXdPakF3T2pBd1dpSXNJbTFsYzNOaFoyVWlPaUpVYUdseklIWmxjbk5wYjI0Z2MyVnVaSE1nZVc5MWNpQmpiMjUwWVdOMGN5QjBieUJoSUhOMGNtRnVaMlZ5TGlJc0luSmxZWE52YmlJNkltMWhiSGRoY21VaUxDSnpZV1psVm1WeWMybHZiaUk2SWpFdU1DNHhJaXdpZG1WeWMybHZibk1pT2x0N0ltUnBaMlZ6ZENJNkluTm9ZVEkxTmpvMVpqTmhPV0V4WXpCaU9HVTNaRFptTkdFeVlqRmpNR1E1WlRobU4yRTJZalZqTkdRelpUSm1NV0V3WWpsak9HUTNaVFptTldFMFlqTmpNbVF4WlRCbUlpd2lkbVZ5YzJsdmJpSTZJakV1TUM0d0luMWRmUT09IiwicGF5bG9hZFR5cGUiOiJhcHBsaWNhdGlvbi92bmQuc3RhY2tmb3JnZS5zdG9wLW9yZGVyK2pzb24iLCJzaWduYXR1cmVzIjpbeyJrZXlpZCI6ImZvcmdlcm9uLXJldm9jYXRpb24tdGVzdCIsInNpZyI6Im5KekpMSm00d01Ib2xwVUJiRnpXWVJxcHVjc29SRDdVdmlFTFdqTWVBVnYvVmk3aXN3Z0N0L282Sjg0UnBJdUVUS1h5Z2pUeWRrQVJvdjlzaTBlcURnPT0ifSx7ImtleWlkIjoiZm9yZ2Vyb24tcmV2aWV3LXRlc3QiLCJzaWciOiJZcnpDYlFVcHA5aFd3eDA5TG1EcktZdXl5Sng2eG00WGhYeWJqNitna291N3Z4NzdHeFh5MnorZEZscWRMTDF6emY1ak9pS2V2WDZzSlJyajNHWC9CQT09In1dfX1dfQ==",
+        "payloadType": "application/vnd.stackforge.revocations+json",
+        "signatures": [
+          {
+            "keyid": "forgeron-revocation-test",
+            "sig": "ski0+rO7FeIIQiSQ6WLK7/z6qgwRvjSa2eYC34/RxXzO+U7rnnigiijsB5fOYR+3jjT8Z4XsRr91P4ENa6X5AQ=="
+          }
+        ]
+      },
+      "expected": {
+        "goesLive": "ok",
+        "level": "partner",
+        "note": null,
+        "reason": null,
+        "revokedBy": null,
+        "sequence": 4,
+        "stops": []
+      },
+      "held": 3,
+      "name": "a-stop-order-whose-second-key-is-a-stranger",
+      "now": "2026-12-17T12:00:00Z",
+      "orders": [],
+      "release": {
+        "appId": "nordlys.crm",
+        "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
+        "distribution": "catalog",
+        "migrations": [],
+        "partner": {
+          "approval": "pap_01JFXAAAAAAAAAAAAAAPARTNER",
+          "by": "forgeron-review-test",
+          "expiresAt": "2027-06-01T00:00:00Z"
+        },
+        "permissions": {},
+        "receivedAt": "2026-12-16T12:00:00Z",
+        "relies": [
+          "bundle:sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
+          "authority:forgeron-release-test",
+          "device:dev_01JF0000000000000000000ADA"
+        ],
+        "sealedBy": [
+          "forgeron-release-test"
+        ],
+        "trustLevel": "partner",
+        "version": "1.0.0"
+      }
+    },
+    {
+      "developerMode": false,
+      "envelope": {
+        "payload": "eyJlbnRyaWVzIjpbeyJraW5kIjoiYXV0aG9yaXR5IiwicmVhc29uIjoia2V5LWNvbXByb21pc2UiLCJyZXZva2VkQXQiOiIyMDI2LTEyLTE3VDExOjAwOjAwWiIsInN1YmplY3QiOiJmb3JnZXJvbi1yZXZpZXctdGVzdCJ9XSwiZm9ybWF0Ijoic3RhY2tmb3JnZS5yZXZvY2F0aW9ucy8xIiwiaXNzdWVkQXQiOiIyMDI2LTEyLTE3VDExOjAwOjAwWiIsIm5leHRVcGRhdGUiOiIyMDI2LTEyLTI0VDExOjAwOjAwWiIsInNlcXVlbmNlIjo0LCJzdG9wcyI6W3sib3JkZXIiOnsicGF5bG9hZCI6ImV5SmhjSEFpT2lKdWIzSmtiSGx6TG1OeWJTSXNJbVp2Y20xaGRDSTZJbk4wWVdOclptOXlaMlV1YzNSdmNDMXZjbVJsY2k4eElpd2lhV1FpT2lKemRHOXdYekF4U2taWVFVRkJRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJJaXdpYVhOemRXVmtRWFFpT2lJeU1ESTJMVEV5TFRFM1ZERXdPakF3T2pBd1dpSXNJbTFsYzNOaFoyVWlPaUpVYUdseklIWmxjbk5wYjI0Z2MyVnVaSE1nZVc5MWNpQmpiMjUwWVdOMGN5QjBieUJoSUhOMGNtRnVaMlZ5TGlJc0luSmxZWE52YmlJNkltMWhiSGRoY21VaUxDSnpZV1psVm1WeWMybHZiaUk2SWpFdU1DNHhJaXdpZG1WeWMybHZibk1pT2x0N0ltUnBaMlZ6ZENJNkluTm9ZVEkxTmpvMVpqTmhPV0V4WXpCaU9HVTNaRFptTkdFeVlqRmpNR1E1WlRobU4yRTJZalZqTkdRelpUSm1NV0V3WWpsak9HUTNaVFptTldFMFlqTmpNbVF4WlRCbUlpd2lkbVZ5YzJsdmJpSTZJakV1TUM0d0luMWRmUT09IiwicGF5bG9hZFR5cGUiOiJhcHBsaWNhdGlvbi92bmQuc3RhY2tmb3JnZS5zdG9wLW9yZGVyK2pzb24iLCJzaWduYXR1cmVzIjpbeyJrZXlpZCI6ImZvcmdlcm9uLXJldm9jYXRpb24tdGVzdCIsInNpZyI6Im5KekpMSm00d01Ib2xwVUJiRnpXWVJxcHVjc29SRDdVdmlFTFdqTWVBVnYvVmk3aXN3Z0N0L282Sjg0UnBJdUVUS1h5Z2pUeWRrQVJvdjlzaTBlcURnPT0ifSx7ImtleWlkIjoiZm9yZ2Vyb24tcmV2aWV3LXRlc3QiLCJzaWciOiJLSTlJVUNNeTJrbHdqWE96VGlPTitGMmhCV3EzTXZ0WklwRUJ2VWVQaGM3dzBQcVd2eU9qRDIraWJLZ0piMnRWNWNNM1BiN3l4NkFHamtBM1drb0NBZz09In1dfX1dfQ==",
+        "payloadType": "application/vnd.stackforge.revocations+json",
+        "signatures": [
+          {
+            "keyid": "forgeron-revocation-test",
+            "sig": "7QFsKxOlpUK8lHioGp/kHrtV6g9wAqw8zwEIg83dD9UIwTGYIKTqdLXL9k1xxTodAsHpTNo3LtCnFzpwCWkBBA=="
+          }
+        ]
+      },
+      "expected": {
+        "goesLive": "ok",
+        "level": "developer",
+        "note": "SF6017",
+        "reason": null,
+        "revokedBy": null,
+        "sequence": 4,
+        "stops": []
+      },
+      "held": 3,
+      "name": "a-stop-order-whose-review-key-was-revoked",
+      "now": "2026-12-17T12:00:00Z",
+      "orders": [],
+      "release": {
+        "appId": "nordlys.crm",
+        "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
+        "distribution": "catalog",
+        "migrations": [],
+        "partner": {
+          "approval": "pap_01JFXAAAAAAAAAAAAAAPARTNER",
+          "by": "forgeron-review-test",
+          "expiresAt": "2027-06-01T00:00:00Z"
+        },
+        "permissions": {},
+        "receivedAt": "2026-12-16T12:00:00Z",
+        "relies": [
+          "bundle:sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
+          "authority:forgeron-release-test",
+          "device:dev_01JF0000000000000000000ADA"
+        ],
+        "sealedBy": [
+          "forgeron-release-test"
+        ],
+        "trustLevel": "partner",
+        "version": "1.0.0"
+      }
+    },
+    {
+      "developerMode": false,
+      "envelope": {
+        "payload": "eyJlbnRyaWVzIjpbXSwiZm9ybWF0Ijoic3RhY2tmb3JnZS5yZXZvY2F0aW9ucy8xIiwiaXNzdWVkQXQiOiIyMDI2LTEyLTE3VDExOjAwOjAwWiIsIm5leHRVcGRhdGUiOiIyMDI2LTEyLTI0VDExOjAwOjAwWiIsInNlcXVlbmNlIjo0LCJzdG9wcyI6W3sib3JkZXIiOnsicGF5bG9hZCI6ImV5SmhjSEFpT2lKdWIzSmtiSGx6TG1OeWJTSXNJbVp2Y20xaGRDSTZJbk4wWVdOclptOXlaMlV1YzNSdmNDMXZjbVJsY2k4eElpd2lhV1FpT2lKemRHOXdYekF4U2taWVFVRkJRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJJaXdpYVhOemRXVmtRWFFpT2lJeU1ESTJMVEV4TFRFM1ZERXdPakF3T2pBd1dpSXNJbTFsYzNOaFoyVWlPaUpVYUdseklIWmxjbk5wYjI0Z2MyVnVaSE1nZVc5MWNpQmpiMjUwWVdOMGN5QjBieUJoSUhOMGNtRnVaMlZ5TGlJc0luSmxZWE52YmlJNkltMWhiSGRoY21VaUxDSnpZV1psVm1WeWMybHZiaUk2SWpFdU1DNHhJaXdpZG1WeWMybHZibk1pT2x0N0ltUnBaMlZ6ZENJNkluTm9ZVEkxTmpvMVpqTmhPV0V4WXpCaU9HVTNaRFptTkdFeVlqRmpNR1E1WlRobU4yRTJZalZqTkdRelpUSm1NV0V3WWpsak9HUTNaVFptTldFMFlqTmpNbVF4WlRCbUlpd2lkbVZ5YzJsdmJpSTZJakV1TUM0d0luMWRmUT09IiwicGF5bG9hZFR5cGUiOiJhcHBsaWNhdGlvbi92bmQuc3RhY2tmb3JnZS5zdG9wLW9yZGVyK2pzb24iLCJzaWduYXR1cmVzIjpbeyJrZXlpZCI6ImZvcmdlcm9uLXJldm9jYXRpb24tdGVzdCIsInNpZyI6IkFIekFJZXJmNmFtR210Wmw4RjQzSmxZRUZvSjdJMkhVQzhNRlZFSnNpQ0ZxU0tudXp1azYxN0EwK3pqelIyZ0VBakxXc29ScFFMM2lTVldEdXVDOEN3PT0ifSx7ImtleWlkIjoiZm9yZ2Vyb24tcmV2aWV3LXRlc3QiLCJzaWciOiJ2R0E3Q2lMY3lSeW96a2IwdzVrRitJLzFqU3VtT1pyOUhGY3ArUTR6RnFjV3U5dE5RdU5xZ3NSeEpER3hWNjUyZzNKWktMczR6VVd4NTc3UENmK2xDdz09In1dfX1dfQ==",
+        "payloadType": "application/vnd.stackforge.revocations+json",
+        "signatures": [
+          {
+            "keyid": "forgeron-revocation-test",
+            "sig": "y4rOCRjtfSj6xYEemdzzRyX8Qme6QOmMBvraWvQ3b1k9BPXP0rvfd+7QyxIY+ulgo4AhL11eRiN7c5aimXbYBg=="
+          }
+        ]
+      },
+      "expected": {
+        "goesLive": "ok",
+        "level": "partner",
+        "note": null,
+        "reason": null,
+        "revokedBy": null,
+        "sequence": 4,
+        "stops": []
+      },
+      "held": 3,
+      "name": "a-stop-order-from-before-its-keys",
+      "now": "2026-12-17T12:00:00Z",
+      "orders": [],
+      "release": {
+        "appId": "nordlys.crm",
+        "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
+        "distribution": "catalog",
+        "migrations": [],
+        "partner": {
+          "approval": "pap_01JFXAAAAAAAAAAAAAAPARTNER",
+          "by": "forgeron-review-test",
+          "expiresAt": "2027-06-01T00:00:00Z"
+        },
+        "permissions": {},
+        "receivedAt": "2026-12-16T12:00:00Z",
+        "relies": [
+          "bundle:sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
+          "authority:forgeron-release-test",
+          "device:dev_01JF0000000000000000000ADA"
+        ],
+        "sealedBy": [
+          "forgeron-release-test"
+        ],
+        "trustLevel": "partner",
+        "version": "1.0.0"
+      }
+    },
+    {
+      "developerMode": false,
+      "envelope": {
+        "payload": "eyJlbnRyaWVzIjpbXSwiZm9ybWF0Ijoic3RhY2tmb3JnZS5yZXZvY2F0aW9ucy8xIiwiaXNzdWVkQXQiOiIyMDI2LTEyLTE3VDExOjAwOjAwWiIsIm5leHRVcGRhdGUiOiIyMDI2LTEyLTI0VDExOjAwOjAwWiIsInNlcXVlbmNlIjo0LCJzdG9wcyI6W3sib3JkZXIiOnsicGF5bG9hZCI6ImV5SmhjSEFpT2lKdWIzSmtiSGx6TG1OeWJTSXNJbVp2Y20xaGRDSTZJbk4wWVdOclptOXlaMlV1YzNSdmNDMXZjbVJsY2k4eElpd2lhV1FpT2lKemRHOXdYekF4U2taWVFVRkJRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJJaXdpYVhOemRXVmtRWFFpT2lJeU1ESTJMVEV5TFRFM1ZERXdPakF3T2pBd1dpSXNJbTFsYzNOaFoyVWlPaUpVYUdseklIWmxjbk5wYjI0Z2MyVnVaSE1nZVc5MWNpQmpiMjUwWVdOMGN5QjBieUJoSUhOMGNtRnVaMlZ5TGlJc0luSmxZWE52YmlJNkltMWhiSGRoY21VaUxDSnpZV1psVm1WeWMybHZiaUk2SWpFdU1DNHhJaXdpZG1WeWMybHZibk1pT2x0N0ltUnBaMlZ6ZENJNkluTm9ZVEkxTmpvMlpqTmhPV0V4WXpCaU9HVTNaRFptTkdFeVlqRmpNR1E1WlRobU4yRTJZalZqTkdRelpUSm1NV0V3WWpsak9HUTNaVFptTldFMFlqTmpNbVF4WlRCbUlpd2lkbVZ5YzJsdmJpSTZJakV1TUM0eEluMWRmUT09IiwicGF5bG9hZFR5cGUiOiJhcHBsaWNhdGlvbi92bmQuc3RhY2tmb3JnZS5zdG9wLW9yZGVyK2pzb24iLCJzaWduYXR1cmVzIjpbeyJrZXlpZCI6ImZvcmdlcm9uLXJldm9jYXRpb24tdGVzdCIsInNpZyI6ImJjc1g4K09WdE5NeW9XSVltUzlCdkRyS1RYN2lkT3pmNHRQQzdWM1lLUXlGMUFCbGJZSzFhYldvc1pPREFza3cwK2RpTzk1UFAyVmpDTzFldjNHVkJnPT0ifSx7ImtleWlkIjoiZm9yZ2Vyb24tcmV2aWV3LXRlc3QiLCJzaWciOiJiT3pDbnU2UDVQd0VHeFBDQm1pME52RXIybFIvbW9yV2tBbngycUNJSVRGczlTMU80aUJweTF2RldacE1nbzgzZU9JUDR2WVdpWDZwdUNYSk1XNFRBdz09In1dfX1dfQ==",
+        "payloadType": "application/vnd.stackforge.revocations+json",
+        "signatures": [
+          {
+            "keyid": "forgeron-revocation-test",
+            "sig": "UFgHGRBFwrmbaV8tzShJb9E2aiXT3QvmIIYxobs/XXWxL4rIXSqwJBs8J6vzNo43L7QqJbRYeYauShxD0HmtAw=="
+          }
+        ]
+      },
+      "expected": {
+        "goesLive": "ok",
+        "level": "partner",
+        "note": null,
+        "reason": null,
+        "revokedBy": null,
+        "sequence": 4,
+        "stops": []
+      },
+      "held": 3,
+      "name": "a-stop-order-for-another-version",
+      "now": "2026-12-17T12:00:00Z",
+      "orders": [],
+      "release": {
+        "appId": "nordlys.crm",
+        "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
+        "distribution": "catalog",
+        "migrations": [],
+        "partner": {
+          "approval": "pap_01JFXAAAAAAAAAAAAAAPARTNER",
+          "by": "forgeron-review-test",
+          "expiresAt": "2027-06-01T00:00:00Z"
+        },
+        "permissions": {},
+        "receivedAt": "2026-12-16T12:00:00Z",
+        "relies": [
+          "bundle:sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
+          "authority:forgeron-release-test",
+          "device:dev_01JF0000000000000000000ADA"
+        ],
+        "sealedBy": [
+          "forgeron-release-test"
+        ],
+        "trustLevel": "partner",
+        "version": "1.0.0"
+      }
+    },
+    {
+      "developerMode": false,
+      "envelope": {
+        "payload": "eyJlbnRyaWVzIjpbeyJraW5kIjoiYnVuZGxlIiwicmVhc29uIjoicG9saWN5IiwicmV2b2tlZEF0IjoiMjAyNi0xMi0xN1QxMTowMDowMFoiLCJzdWJqZWN0Ijoic2hhMjU2OjVmM2E5YTFjMGI4ZTdkNmY0YTJiMWMwZDllOGY3YTZiNWM0ZDNlMmYxYTBiOWM4ZDdlNmY1YTRiM2MyZDFlMGYifV0sImZvcm1hdCI6InN0YWNrZm9yZ2UucmV2b2NhdGlvbnMvMSIsImlzc3VlZEF0IjoiMjAyNi0xMi0xN1QxMTowMDowMFoiLCJuZXh0VXBkYXRlIjoiMjAyNi0xMi0yNFQxMTowMDowMFoiLCJzZXF1ZW5jZSI6NCwic3RvcHMiOlt7Im9yZGVyIjp7InBheWxvYWQiOiJleUpoY0hBaU9pSnViM0prYkhsekxtTnliU0lzSW1admNtMWhkQ0k2SW5OMFlXTnJabTl5WjJVdWMzUnZjQzF2Y21SbGNpOHhJaXdpYVdRaU9pSnpkRzl3WHpBeFNrWllRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJRVUZCSWl3aWFYTnpkV1ZrUVhRaU9pSXlNREkyTFRFeUxURTNWREV3T2pBd09qQXdXaUlzSW0xbGMzTmhaMlVpT2lKVWFHbHpJSFpsY25OcGIyNGdjMlZ1WkhNZ2VXOTFjaUJqYjI1MFlXTjBjeUIwYnlCaElITjBjbUZ1WjJWeUxpSXNJbkpsWVhOdmJpSTZJbTFoYkhkaGNtVWlMQ0p6WVdabFZtVnljMmx2YmlJNklqRXVNQzR4SWl3aWRtVnljMmx2Ym5NaU9sdDdJbVJwWjJWemRDSTZJbk5vWVRJMU5qbzFaak5oT1dFeFl6QmlPR1UzWkRabU5HRXlZakZqTUdRNVpUaG1OMkUyWWpWak5HUXpaVEptTVdFd1lqbGpPR1EzWlRabU5XRTBZak5qTW1ReFpUQm1JaXdpZG1WeWMybHZiaUk2SWpFdU1DNHdJbjFkZlE9PSIsInBheWxvYWRUeXBlIjoiYXBwbGljYXRpb24vdm5kLnN0YWNrZm9yZ2Uuc3RvcC1vcmRlcitqc29uIiwic2lnbmF0dXJlcyI6W3sia2V5aWQiOiJmb3JnZXJvbi1yZXZvY2F0aW9uLXRlc3QiLCJzaWciOiJuSnpKTEptNHdNSG9scFVCYkZ6V1lScXB1Y3NvUkQ3VXZpRUxXak1lQVZ2L1ZpN2lzd2dDdC9vNko4NFJwSXVFVEtYeWdqVHlka0FSb3Y5c2kwZXFEZz09In0seyJrZXlpZCI6ImZvcmdlcm9uLXJldmlldy10ZXN0Iiwic2lnIjoiS0k5SVVDTXkya2x3alhPelRpT04rRjJoQldxM012dFpJcEVCdlVlUGhjN3cwUHFXdnlPakQyK2liS2dKYjJ0VjVjTTNQYjd5eDZBR2prQTNXa29DQWc9PSJ9XX19XX0=",
+        "payloadType": "application/vnd.stackforge.revocations+json",
+        "signatures": [
+          {
+            "keyid": "forgeron-revocation-test",
+            "sig": "CmFJb1T+D0WD0ezV0w4gSK5daWyVdooFfpdYYAMki3nv99Kf/jH3WcD7XoDhw0pRAvf4Mgjx7Q05QymHyvCLAg=="
+          }
+        ]
+      },
+      "expected": {
+        "goesLive": "SF6005",
+        "level": "partner",
+        "note": null,
+        "reason": "policy",
+        "revokedBy": "bundle:sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
+        "sequence": 4,
+        "stops": [
+          "stop_01JFXAAAAAAAAAAAAAAAAAAAAA"
+        ]
+      },
+      "held": 3,
+      "name": "a-stop-order-for-a-revoked-bundle",
+      "now": "2026-12-17T12:00:00Z",
+      "orders": [],
+      "release": {
+        "appId": "nordlys.crm",
+        "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
+        "distribution": "catalog",
+        "migrations": [],
+        "partner": {
+          "approval": "pap_01JFXAAAAAAAAAAAAAAPARTNER",
+          "by": "forgeron-review-test",
+          "expiresAt": "2027-06-01T00:00:00Z"
+        },
+        "permissions": {},
+        "receivedAt": "2026-12-16T12:00:00Z",
+        "relies": [
+          "bundle:sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
+          "authority:forgeron-release-test",
+          "device:dev_01JF0000000000000000000ADA"
+        ],
+        "sealedBy": [
+          "forgeron-release-test"
+        ],
+        "trustLevel": "partner",
+        "version": "1.0.0"
+      }
+    },
+    {
+      "developerMode": false,
+      "envelope": {
+        "payload": "eyJlbnRyaWVzIjpbXSwiZm9ybWF0Ijoic3RhY2tmb3JnZS5yZXZvY2F0aW9ucy8xIiwiaXNzdWVkQXQiOiIyMDI2LTEyLTE3VDExOjAwOjAwWiIsIm5leHRVcGRhdGUiOiIyMDI2LTEyLTI0VDExOjAwOjAwWiIsInNlcXVlbmNlIjo0LCJzdG9wcyI6W3sib3JkZXIiOnsicGF5bG9hZCI6ImV5SmhjSEFpT2lKbWIzSm5aWEp2Ymk1aFpHMXBiaUlzSW1admNtMWhkQ0k2SW5OMFlXTnJabTl5WjJVdWMzUnZjQzF2Y21SbGNpOHhJaXdpYVdRaU9pSnpkRzl3WHpBeFNrWllRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJRVUZCSWl3aWFYTnpkV1ZrUVhRaU9pSXlNREkyTFRFeUxURTNWREV3T2pBd09qQXdXaUlzSW0xbGMzTmhaMlVpT2lKVWFHbHpJSFpsY25OcGIyNGdjMlZ1WkhNZ2VXOTFjaUJqYjI1MFlXTjBjeUIwYnlCaElITjBjbUZ1WjJWeUxpSXNJbkpsWVhOdmJpSTZJbTFoYkhkaGNtVWlMQ0p6WVdabFZtVnljMmx2YmlJNklqRXVNQzR4SWl3aWRtVnljMmx2Ym5NaU9sdDdJbVJwWjJWemRDSTZJbk5vWVRJMU5qbzFaak5oT1dFeFl6QmlPR1UzWkRabU5HRXlZakZqTUdRNVpUaG1OMkUyWWpWak5HUXpaVEptTVdFd1lqbGpPR1EzWlRabU5XRTBZak5qTW1ReFpUQm1JaXdpZG1WeWMybHZiaUk2SWpFdU1DNHdJbjFkZlE9PSIsInBheWxvYWRUeXBlIjoiYXBwbGljYXRpb24vdm5kLnN0YWNrZm9yZ2Uuc3RvcC1vcmRlcitqc29uIiwic2lnbmF0dXJlcyI6W3sia2V5aWQiOiJmb3JnZXJvbi1yZXZvY2F0aW9uLXRlc3QiLCJzaWciOiIvcnM2RmQ2MFJkcmZ6NGN6dkxqaTJEeCt3MzhKTmhNdERnM1VMdm80TmpDSHp3Y1ZnclcyWGx6T0R1Y012Q1Q2MGFUNzB1S2lIdURneVA5c3pCNFlCdz09In0seyJrZXlpZCI6ImZvcmdlcm9uLXJldmlldy10ZXN0Iiwic2lnIjoiSTNlMThZTzF1eWdCSWVFSTdWUm82VGVyblYwVy85TnlxS1ZvWEQvbzE0L2V1dFJyYzh6K3IzVXZTR0JCUXpFeDczWjNROE1XSjIrVTk5bDZ3dUVyQkE9PSJ9XX19XX0=",
+        "payloadType": "application/vnd.stackforge.revocations+json",
+        "signatures": [
+          {
+            "keyid": "forgeron-revocation-test",
+            "sig": "fytZ/c/Kp6usqmEDtv6kcXyexCHK4c8TcCOVGtJOBA0X+eXkfAjf7Vh+AjjYURsX+Zz37FR/0DhWWKbW8fTaBw=="
+          }
+        ]
+      },
+      "expected": {
+        "goesLive": "SF6005",
+        "level": "partner",
+        "note": null,
+        "reason": "malware",
+        "revokedBy": "bundle:sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
+        "sequence": 4,
+        "stops": []
+      },
+      "held": 3,
+      "name": "a-stop-order-for-administration",
+      "now": "2026-12-17T12:00:00Z",
+      "orders": [],
+      "release": {
+        "appId": "forgeron.admin",
         "digest": "sha256:5f3a9a1c0b8e7d6f4a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f",
         "distribution": "catalog",
         "migrations": [],

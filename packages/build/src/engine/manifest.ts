@@ -3,6 +3,7 @@ import {
   ManifestShapeSchema,
   bridgeOperationHash,
   manifestIssues,
+  openTargets,
   type Manifest,
 } from "@stackforge/contracts/manifest";
 import type { Diagnostic } from "@stackforge/contracts/worker";
@@ -62,6 +63,12 @@ export async function buildManifest(
   return { manifest: issues.length === 0 ? shape.data : null, diagnostics };
 }
 
+/** Who may come in, said only when it is not the members alone. */
+const openness = ({ audience, asApp }: Record<string, unknown>) => ({
+  audience: audience === "members" ? undefined : audience,
+  asApp,
+});
+
 /** The structure of the manifest, from the options of the executed definitions. */
 async function fromDefinitions(
   input: ManifestInput,
@@ -92,6 +99,7 @@ async function fromDefinitions(
       description: text(def.options["description"]) ?? def.name,
       effect: def.kind === "query" ? "read" : "write",
       access: text(def.options["access"]) ?? (def.kind === "query" ? "read" : "write"),
+      ...openness(def.options),
       input: refs["input"],
       output: refs["output"],
       confirm: def.options["confirm"] === true,
@@ -148,6 +156,7 @@ async function fromDefinitions(
       module: d.module,
       description: text(d.options["description"]),
       row: refsOf(d)["row"],
+      outside: d.options["outside"],
     }),
   );
   const schedules = named(
@@ -169,6 +178,40 @@ async function fromDefinitions(
     workflows[String(options["work"])] = optional({ why: text(options["description"]) });
   const ownResources = isRecord(o["resources"]) ? o["resources"] : {};
 
+  const pages = named("page", (d) =>
+    optional({
+      module: d.module,
+      title: text(d.options["title"]) ?? d.name,
+      path: text(d.options["path"]) ?? "/",
+      access: text(d.options["access"]) ?? "read",
+      ...openness(d.options),
+      params: refsOf(d)["params"],
+    }),
+  );
+  const routes = named(
+    "route",
+    (d) =>
+      optional({
+        module: d.module,
+        description: text(d.options["description"]) ?? d.name,
+        method: d.options["method"],
+        path: d.options["path"],
+        access: text(d.options["access"]) ?? "read",
+        ...openness(d.options),
+        input: refsOf(d)["input"],
+        rateLimit: d.options["rateLimit"],
+      }),
+    (d) => d.name,
+  );
+  const permissions = isRecord(o["permissions"]) ? { ...o["permissions"] } : {};
+  const exposed = permissions["public.expose"];
+  // The app says why, the build lists what: the admin reads both.
+  if (isRecord(exposed))
+    permissions["public.expose"] = {
+      ...exposed,
+      targets: openTargets({ actions, routes, pages, tables } as never),
+    };
+
   return {
     format: MANIFEST_FORMAT,
     app: optional({
@@ -188,33 +231,8 @@ async function fromDefinitions(
     modules,
     access: accessOf(o["access"]),
     actions,
-    pages: named("page", (d) =>
-      optional({
-        module: d.module,
-        title: text(d.options["title"]) ?? d.name,
-        path: text(d.options["path"]) ?? "/",
-        access: text(d.options["access"]) ?? "read",
-        params: refsOf(d)["params"],
-      }),
-    ),
-    ...(defs.some((d) => d.kind === "route")
-      ? {
-          routes: named(
-            "route",
-            (d) =>
-              optional({
-                module: d.module,
-                description: text(d.options["description"]) ?? d.name,
-                method: d.options["method"],
-                path: d.options["path"],
-                access: text(d.options["access"]) ?? "read",
-                input: refsOf(d)["input"],
-                rateLimit: d.options["rateLimit"],
-              }),
-            (d) => d.name,
-          ),
-        }
-      : {}),
+    pages,
+    ...(Object.keys(routes).length > 0 ? { routes } : {}),
     views: named("view", (d) =>
       optional({
         module: d.module,
@@ -301,7 +319,7 @@ async function fromDefinitions(
       personSecrets: isRecord(o["personSecrets"]) ? o["personSecrets"] : {},
       realtime: isRecord(o["realtime"]) ? o["realtime"] : {},
     },
-    permissions: isRecord(o["permissions"]) ? o["permissions"] : {},
+    permissions,
     connectors: isRecord(o["connectors"]) ? o["connectors"] : {},
     data: Array.isArray(o["data"]) ? o["data"] : [],
     bridges,

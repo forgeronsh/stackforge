@@ -2,6 +2,8 @@ import {
   callbackPaths,
   type RunAdvance,
   type RunAdvanceReply as RunAdvanceReplySchema,
+  type RunReplay,
+  type RunReplayReply,
 } from "@stackforge/contracts/host-api";
 import type { z } from "zod";
 
@@ -44,7 +46,10 @@ type RunAdvanceReply = z.infer<typeof RunAdvanceReplySchema>;
 
 /** What the platform puts in the props of one request on Forgeron Cloud. */
 interface CloudProps {
-  host?: { call(call: unknown): Promise<unknown> };
+  host?: {
+    call(call: unknown): Promise<unknown>;
+    stream(call: unknown): Promise<unknown>;
+  };
 }
 
 /** A transport that has no host: outside a request on Forgeron Cloud, nothing reaches one. */
@@ -64,7 +69,10 @@ function capabilityOf(ctx: unknown): HostTransport | undefined {
   const props = (ctx as { props?: CloudProps } | undefined)?.props;
   const host = props?.host;
   if (host === undefined || typeof host.call !== "function") return undefined;
-  return { call: (call) => host.call(call) as ReturnType<HostTransport["call"]> };
+  return {
+    call: (call) => host.call(call) as ReturnType<HostTransport["call"]>,
+    stream: (call) => host.stream(call) as ReturnType<NonNullable<HostTransport["stream"]>>,
+  };
 }
 
 export interface WorkerEnv {
@@ -99,6 +107,8 @@ function consoleSinks(outbox: Delivery[]): Sinks {
   };
 }
 
+const KINDS = ["job", "none", "anyone"] as const;
+
 function actorOf(request: Request, levels: string[], dev: boolean): Caller["person"] {
   const raw = request.headers.get("x-stackforge-actor");
   if (raw !== null) {
@@ -109,7 +119,7 @@ function actorOf(request: Request, levels: string[], dev: boolean): Caller["pers
       const text = (v: unknown) => (typeof v === "string" ? v : null);
       if (typeof actor.id === "string") {
         return {
-          kind: actor.kind === "job" ? "job" : actor.kind === "none" ? "none" : "user",
+          kind: KINDS.find((kind) => kind === actor.kind) ?? "user",
           id: actor.id,
           levels: strings(actor.levels),
           name: text(actor.name),
@@ -174,7 +184,7 @@ export function createWorker(options: WorkerOptions) {
       const caller = () => callerOf(request);
 
       if (url.pathname === MCP_PATH) {
-        if (!offersMcp(app)) {
+        if (!offersMcp(app) || caller().person.kind === "anyone") {
           throw new StackforgeError(
             "NOT_FOUND",
             'This app does not offer MCP: add "mcp" to the interfaces of app.ts.',
@@ -246,6 +256,16 @@ export function createWorker(options: WorkerOptions) {
           recorder.fail(error);
           const why = isStackforgeError(error) ? `${error.code}: ${error.message}` : String(error);
           return json(200, { state: "failed", error: why } satisfies RunAdvanceReply);
+        }
+      }
+
+      if (url.pathname === callbackPaths["run.replay"] && request.method === "POST") {
+        try {
+          const replayed = await app.replay((await request.json()) as RunReplay);
+          return json(200, { state: "replayed", ...replayed } satisfies RunReplayReply);
+        } catch (error) {
+          const why = isStackforgeError(error) ? `${error.code}: ${error.message}` : String(error);
+          return json(200, { state: "failed", error: why } satisfies RunReplayReply);
         }
       }
 

@@ -1,10 +1,30 @@
 /** C4, host-api/1: the API the host gives app code (wave 1 of C3). */
+export {
+  AI_LIMITS,
+  AI_PRICES,
+  AiApi,
+  AiEvent,
+  AiGenerateArgs,
+  AiGenerateResult,
+  AiLimit,
+  AiMessage,
+  AiModelInfo,
+  AiPrice,
+  AiSettings,
+  AiSettingsPatch,
+  AiToolCall,
+  AiUsage,
+  AiUsageReport,
+  type AiPart,
+} from "./ai.ts";
 export { AUDIT_CHECKPOINT_FORMAT, AuditCheckpoint, AuditEvent } from "./audit.ts";
 export {
   QueueDelivery,
   QueueDeliveryReply,
   RunAdvance,
   RunAdvanceReply,
+  RunReplay,
+  RunReplayReply,
   ScheduleFire,
   ScheduleFireReply,
   callbackPaths,

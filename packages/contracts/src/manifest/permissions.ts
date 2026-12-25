@@ -65,6 +65,11 @@ export const PERMISSIONS = {
     level: "sensitive",
     summary: "Receive what other services send it, once their signature is checked",
   },
+  "public.expose": {
+    level: "sensitive",
+    summary: "Open the listed pages, actions and data to anyone, without an account",
+    targets: true,
+  },
   "mcp.expose": { level: "sensitive", summary: "Offer its actions as tools to AI assistants" },
   "bridges.consume": {
     level: "sensitive",

@@ -21,11 +21,17 @@ export const AuditEvent = z.strictObject({
   /** For a deny: the error kind. */
   reason: z.string().nullable(),
   /** From the ticket: a person, a job, or nobody (a call outside any request). */
-  actor: z.strictObject({ kind: z.enum(["user", "job", "none"]), id: z.string().nullable() }),
+  actor: z.strictObject({
+    kind: z.enum(["user", "job", "none", "anyone"]),
+    id: z.string().nullable(),
+  }),
   request_id: z.string().nullable(),
   data_domain: z.string().nullable(),
   permission: z.string().nullable(),
-  /** For `audit.record` alone: what the app says of its event, as JSON text. */
+  /**
+   * JSON text: for `audit.record`, what the app says of its event; for `ai.generate`, the model,
+   * the tokens and the cost.
+   */
   details: z.string().optional(),
   /** `sha256:<hex>` of the previous event's canonical form (JCS), and of this one. */
   prev_hash: z.string().nullable(),

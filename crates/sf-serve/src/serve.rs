@@ -682,6 +682,18 @@ impl Server {
         let mut beside = Vec::new();
         let mut floor = None;
         if let Some(install) = &config.install {
+            let trust = ServerTrust::open(install.policy.clone(), &config.state_dir)
+                .map(Arc::new)
+                .map_err(|source| ServeError::App {
+                    app: "admin".into(),
+                    source: Box::new(DevError::State {
+                        path: config.state_dir.join("trust.json"),
+                        source,
+                    }),
+                })?;
+            if let Some(admin) = &admin {
+                admin.set_trust(Arc::clone(&trust));
+            }
             let always_on = config.apps.iter().filter(|a| a.always_on);
             let opened = Arc::new(Floor::new(
                 Ground {
@@ -696,6 +708,7 @@ impl Server {
                     fence: config.fence(),
                     slot_policy: config.policy.clone(),
                     integrity: watch.clone(),
+                    trust: Arc::clone(&trust),
                     sink: Arc::clone(&sink),
                     org: org.clone(),
                     admin: admin.clone(),
@@ -706,7 +719,7 @@ impl Server {
                 always_on.map(|a| a.name.clone()).collect(),
             ));
             tokio::task::block_in_place(|| open_installed(&opened, &config, &sink));
-            floor = Some((opened, install));
+            floor = Some((opened, install, trust));
         } else {
             for spec in &config.apps {
                 let booted = boot_app(
@@ -764,39 +777,23 @@ impl Server {
             backups: backups.clone(),
             integrity: watch.clone(),
         });
-        if let Some((floor, install)) = floor {
+        if let Some((floor, install, trust)) = floor {
             let socket = install
                 .admin_socket
                 .clone()
                 .unwrap_or_else(|| sockets.join("admin.sock"));
-            let served = ServerTrust::open(install.policy.clone(), &config.state_dir)
-                .map(Arc::new)
-                .map_err(|source| DevError::State {
-                    path: config.state_dir.join("trust.json"),
-                    source,
-                })
-                .and_then(|trust| {
-                    if let Some(admin) = &admin {
-                        admin.set_trust(Arc::clone(&trust));
-                    }
-                    let told = Arc::clone(&sink);
-                    let revoker = Arc::new(Revoker::new(
-                        Arc::clone(&trust),
-                        Arc::clone(&floor),
-                        org.clone(),
-                        production.revocations.clone(),
-                        move |event| told(ServeEvent::Server(ServerEvent::Revocations(event))),
-                    ));
-                    beside.push(tokio::spawn(Arc::clone(&revoker).run()));
-                    install::serve_admin(
-                        &socket,
-                        floor,
-                        install,
-                        trust,
-                        revoker,
-                        Arc::clone(&gauges),
-                    )
-                });
+            let told = Arc::clone(&sink);
+            let revoker = Arc::new(Revoker::new(
+                Arc::clone(&trust),
+                Arc::clone(&floor),
+                org.clone(),
+                production.revocations.clone(),
+                move |event| told(ServeEvent::Server(ServerEvent::Revocations(event))),
+            ));
+            beside.push(tokio::spawn(Arc::clone(&revoker).run()));
+            beside.push(tokio::spawn(Arc::clone(&revoker).watch_pauses()));
+            let served =
+                install::serve_admin(&socket, floor, install, trust, revoker, Arc::clone(&gauges));
             match served {
                 Ok(task) => beside.push(task),
                 Err(source) => {
@@ -1161,6 +1158,10 @@ fn boot_app(
         source: std::io::Error::other(e.to_string()),
     })?;
     setup.vault = Some(vault.for_app(&spec.name));
+    let book = crate::ai::shared(&config.state_dir).map_err(|e| DevError::State {
+        path: config.state_dir.clone(),
+        source: std::io::Error::other(e.to_string()),
+    })?;
     let realtime = Arc::new(sf_front::realtime::Hub::new(bundle.realtime.clone()));
     let opened = app::open_host(
         setup,
@@ -1171,6 +1172,7 @@ fn boot_app(
         &app_sink,
         app::Extras {
             admin: admin.map(|a| a.for_app(&spec.name)),
+            ai: Some(crate::ai::for_app(book, &spec.name)),
             inbox: org.map(|org| crate::hub::inbox_for(org, &spec.name)),
             realtime: Some(Arc::clone(&realtime)),
             file_origin: org.map(|org| org.origin(&spec.name)),
@@ -1254,6 +1256,7 @@ fn boot_app(
             let host = Arc::clone(&opened.host);
             move || Some(Arc::clone(&host))
         }))),
+        paused: None,
         runs: Some(Arc::new(crate::runs::HostRuns::new({
             let host = Arc::clone(&opened.host);
             move || Some(Arc::clone(&host))
@@ -1266,6 +1269,7 @@ fn boot_app(
         upstream,
         tickets,
         app_sink,
+        None,
     ));
     let monitor = slot.spawn_monitor();
     let dir = spec.bundle_dir.clone();
