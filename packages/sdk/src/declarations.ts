@@ -1,7 +1,7 @@
 import type { ScreenBody } from "@stackforge/blocks";
 import type { z } from "zod";
 
-import type { Context, JobRun, Person } from "./context.ts";
+import type { CallerInfo, Context, JobRun, Person } from "./context.ts";
 import { brand, splitOptions, type Branded } from "./definition.ts";
 import type { Audience } from "./operations.ts";
 
@@ -12,7 +12,11 @@ import type { Audience } from "./operations.ts";
 
 // Policies
 
-export type PolicyRule<T = any> = (who: { person: Person }, subject: T) => boolean;
+/** `person` is a person: a rule that reads it refuses a machine. `caller` is whoever calls. */
+export type PolicyRule<T = any> = (
+  who: { readonly person: Person; readonly caller: CallerInfo },
+  subject: T,
+) => boolean;
 
 export type PolicyDefinition = Branded & {
   readonly name: string;

@@ -1046,7 +1046,16 @@ export class Engine {
         const found = registry.policies.get(rule.slice(0, dot))?.rules[rule.slice(dot + 1)];
         if (found === undefined)
           throw new StackforgeError("INTERNAL", `No policy rule \`${rule}\`.`);
-        if (!found({ person: ctx.person }, subject)) {
+        // Each is read only when the rule asks: `person` refuses a machine, `caller` does not.
+        const who = {
+          get person() {
+            return ctx.person;
+          },
+          get caller() {
+            return ctx.caller;
+          },
+        };
+        if (!found(who, subject)) {
           throw new StackforgeError("FORBIDDEN", `Not allowed by the policy \`${rule}\`.`);
         }
       },

@@ -90,6 +90,12 @@ it("calls the actions and routes of an app it was given, in its own name", async
   const { id } = await seen("export");
   expect(answer.result).toEqual({ kind: "machine", id, levels: ["read"] });
   expect((await post("crm.add", key)).status).toBe(403);
+  // What it may call is described at one address, for the generator of its client.
+  const described = await (await call("/api/openapi.json", key)).json();
+  expect(Object.keys((described as { paths: object }).paths)).toEqual([
+    "/api/crm.mine",
+    "/api/crm.who",
+  ]);
   // The app sees neither the key nor a session sent with it.
   const feed = await call("/feed", key, { headers: { cookie: "__Host-sf_app=x" } });
   expect(await feed.json()).toEqual([null, null]);
