@@ -20,6 +20,7 @@ import {
   type QuotaView,
 } from "@stackforge/contracts/host-api";
 import {
+  type AiBook,
   AppAccess,
   adminOpPermission,
   isMarketplaceOp,
@@ -148,6 +149,8 @@ export interface AdminOrg {
   secretsSet(app: string): Map<string, { updated: number; by: string }>;
   setSecret(app: string, name: string, value: string, by: string): Promise<number>;
   deleteSecret(app: string, name: string): boolean;
+  /** The Organization's AI; `by` is noted on the keys it writes. */
+  ai(by: string): AiBook;
 }
 
 /** The App Host's own answers (`logs`, `metrics`, `errors`). */
@@ -509,6 +512,12 @@ async function run(
     case "admin.trust.check":
       await org.refreshRevocations();
       return ok(trustCheck(org));
+    case "admin.ai.get":
+      return ok(org.ai(by).view());
+    case "admin.ai.set":
+      return ok(await org.ai(by).set(args));
+    case "admin.ai.usage":
+      return ok(org.ai(by).usage(args.month));
     case "admin.apps.approve":
     case "admin.apps.decline":
     case "admin.apps.rollback": {

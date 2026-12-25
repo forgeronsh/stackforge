@@ -49,6 +49,9 @@
                     "unavailable",
                     "integrity_degraded",
                     "person_unknown",
+                    "budget_exhausted",
+                    "model_refused",
+                    "ai_not_configured",
                     "internal"
                   ]
                 },

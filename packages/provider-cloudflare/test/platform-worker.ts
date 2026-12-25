@@ -70,6 +70,30 @@ export class CodeBucket extends DurableObject {
 const storeOf = (env: Env): BackupStore =>
   env.SF_TEST_BUCKET.get(env.SF_TEST_BUCKET.idFromName("code"));
 
+/** A provider of models that says which key it was given, a word at a time. */
+function fakeProvider(url: string, init: RequestInit): Response {
+  const key = new Headers(init.headers).get("authorization");
+  const chunk = (value: object) => new TextEncoder().encode(`data: ${JSON.stringify(value)}\n\n`);
+  const said = (content: string) => chunk({ choices: [{ index: 0, delta: { content } }] });
+  return new Response(
+    new ReadableStream({
+      async start(controller) {
+        controller.enqueue(said(`${new URL(url).host} `));
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        controller.enqueue(said(`got ${key}`));
+        controller.enqueue(
+          chunk({
+            choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+            usage: { prompt_tokens: 1000, completion_tokens: 100 },
+          }),
+        );
+        controller.close();
+      },
+    }),
+    { headers: { "content-type": "text/event-stream" } },
+  );
+}
+
 /** The files of the apps, and the secret that signs their addresses. */
 const FILES = { SF_BLOB_BUCKET: fakeBucket().bucket, SF_BACKUP_KEY: btoa("k".repeat(32)) };
 
@@ -80,6 +104,10 @@ export class AppHostObject extends PlatformAppHost {
 
   protected override codeStore(): BackupStore | null {
     return storeOf(this.env as Env);
+  }
+
+  protected override provider() {
+    return (url: string, init: RequestInit) => Promise.resolve(fakeProvider(url, init));
   }
 }
 

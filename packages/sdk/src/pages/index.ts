@@ -31,9 +31,19 @@ import { action, query } from "./client.ts";
 import { withBase, withoutBase } from "./base.ts";
 import { compile, match } from "./router.ts";
 import { Shell } from "./shell.ts";
+import { applyTheme } from "./theme.ts";
 
+export { withBase } from "./base.ts";
 export { ApiError, action, query, type InputOf, type ResultOf, type Wire } from "./client.ts";
 export { href } from "./router.ts";
+export {
+  shortTime,
+  useNotifications,
+  type AppNotification,
+  type NotificationGroup,
+  type NotificationsState,
+} from "./notifications.ts";
+export { useTheme, type Theme } from "./theme.ts";
 export { uploadFile, type UploadFileOptions, type UploadProgress } from "./upload.ts";
 export {
   AppMark,
@@ -291,6 +301,7 @@ export function Pages(props: PagesOptions & { location?: string; title?: string 
  * (the launcher, the person's menu) in `#sf-shell` above it, unless `shell` is `false`.
  */
 export function mountPages(options: PagesOptions): void {
+  applyTheme();
   const root = document.getElementById("sf-root") ?? document.body;
   const title = document.title;
   const bar = document.getElementById("sf-shell");

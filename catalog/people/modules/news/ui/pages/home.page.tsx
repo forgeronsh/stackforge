@@ -7,7 +7,7 @@ import {
   UserAdd01Icon,
 } from "@forgeron/icons";
 import { page } from "@stackforge/sdk";
-import { Link } from "@stackforge/sdk/pages";
+import { Link, navigate } from "@stackforge/sdk/pages";
 import { Button } from "@stackforge/ui/button";
 import { type ReactNode } from "react";
 
@@ -42,9 +42,14 @@ function Home() {
       title="Home"
       className="pp-scrollpage"
       actions={
-        <Button variant="primary" size="sm" onClick={() => app.ask({ from: null, to: null })}>
-          Ask for time off
-        </Button>
+        <>
+          <Button variant="ghost" size="sm" onClick={() => navigate(`/people/${me.id}`)}>
+            My profile
+          </Button>
+          <Button variant="primary" size="sm" onClick={() => app.ask({ from: null, to: null })}>
+            Ask for time off
+          </Button>
+        </>
       }
     >
       <div className="pp-hello">
