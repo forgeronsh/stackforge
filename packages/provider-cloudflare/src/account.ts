@@ -12,47 +12,43 @@ import type { AssertionResponse, RegistrationResponse } from "./passkey.ts";
 import type { AccountView, AccountsObject } from "./accounts.ts";
 import { EMAIL_CODE } from "./accounts.ts";
 import type { ControlObject, CreateRefusal } from "./control.ts";
-import { DEFAULT_REGION, parseRegion, type Region } from "./region.tsx";
+import { DEFAULT_REGION, parseRegion, type Region } from "./region.ts";
 import { ICON_REFUSED, decodeIcon, iconResponse, readIcon, type StoredIcon } from "./icon.ts";
-import type { DeployEvent } from "@stackforge/contracts/deploy";
-import {
-  deployApi,
-  endCountersign,
-  serviceBlob,
-  signedCall,
-  type DeployDoor,
-} from "./deploy-api.ts";
+import { deployApi, endCountersign, serviceBlob, signedCall } from "./deploy-api.ts";
 import { sealBundleCall, submissionsApi } from "./submissions-api.ts";
 import type { Visibility } from "./developer.ts";
 import { installPage, profilePage } from "./console-public.tsx";
 import { backupCall, operatorApi } from "./operator.ts";
-import type { OrgHostObject } from "./org.ts";
 import {
   authorizePage,
   deviceCodePage,
   deviceConfirmPage,
   deviceDonePage,
-  newOrganizationPage,
   signUpPage,
   verifyEmailPage,
   welcomePage,
 } from "./account-page.tsx";
 import {
-  accountSectionPage,
-  developerPage,
-  buildPage,
-  buildsPage,
-  organizationPage,
-  overviewPage,
-  unknownOrganizationPage,
-  type BuildSummary,
-  type ConsoleAccount,
-  type ConsoleOrganization,
-  type DeveloperPage,
-  type OrganizationSection,
-  type OrganizationView,
-} from "./console-page.tsx";
-import { SETUP_STEPS, STARTERS, setupPage, type SetupStep, type SetupView } from "./setup-page.tsx";
+  APP_ID,
+  SUBMISSION,
+  consoleRoute,
+  developerRoute,
+  hereOf,
+  organizationRoute,
+  organizationsOf,
+  type ConsoleDoor,
+} from "./console-routes.ts";
+import type { ConsoleOrganization, Here, Message } from "./console-model.ts";
+import { unknownOrganizationPage } from "./console-shell.tsx";
+import type { KeysView } from "./console-developer.tsx";
+import {
+  SETUP_STEPS,
+  STARTERS,
+  newOrganizationPage,
+  setupPage,
+  type SetupStep,
+  type SetupView,
+} from "./setup-page.tsx";
 import {
   NO_STORE,
   cookie,
@@ -67,18 +63,10 @@ import {
 /** The browser session of the account address. */
 const ACCOUNT_COOKIE = "__Host-sf_account";
 
-export interface AccountDoor {
-  /** The domain Organizations live under, which may be another than the console's. */
-  domain: string;
+export interface AccountDoor extends ConsoleDoor {
   accounts(): DurableObjectStub<AccountsObject>;
-  /** The control plane, where Organizations are created: absent, `/v1/organizations/*` is 404. */
-  control?(): DurableObjectStub<ControlObject>;
-  /** An Organization's host, for the console's pages of the Organizations an account owns. */
-  orgHost?(org: string): DurableObjectStub<OrgHostObject>;
   /** Sends a mail of the platform for an Organization (its first admin's invitation). */
   mail?(org: string, message: PlatformMail): Promise<void>;
-  /** The deploys (C7): absent, `/v1/orgs/*`, `/v1/blobs/*` and `/v1/deploys/*` are 404. */
-  deploys?: DeployDoor;
   /** The operator's token (`SF_OPERATOR_TOKEN`): absent, `/v1/operator/*` is 404. */
   operatorToken?: string;
 }
@@ -226,29 +214,13 @@ const callbackOf = (org: string, domain: string, code: string, state: string) =>
 const forgeronStartOf = (org: string, domain: string) => `${orgOrigin(org, domain)}/forgeron/start`;
 
 const STATE = /^[A-Za-z0-9_-]{16,64}$/;
-/** An Organization's page: its handle, then the section (console-page.ts ORGANIZATION_SECTIONS). */
-const ORGANIZATION_PATH =
-  /^\/orgs\/([a-z][a-z0-9]{0,38})((?:\/usage|\/apps|\/updates|\/logs|\/audit|\/support|\/settings(?:\/members|\/mcp)?|\/hosting(?:\/apps|\/domains|\/backups)?)?)$/;
-/** The technical detail of one app of an Organization, under its Hosting page. */
-const HOSTING_APP_PATH = /^\/orgs\/([a-z][a-z0-9]{0,38})\/hosting\/apps\/([a-z][a-z0-9]{0,38})$/;
-/** The three Settings pages that became tabs of Hosting: where each one went. */
-const MOVED_TO_HOSTING: Record<string, string> = {
-  hosting: "",
-  domains: "/domains",
-  data: "/backups",
-};
-const MOVED_PATH = /^\/orgs\/([a-z][a-z0-9]{0,38})\/settings\/(hosting|domains|data)$/;
-/** The section a refused form of an Organization shows its error in. */
-const sectionOf = (action: string | undefined): OrganizationSection =>
+/** The page a refused form of an Organization shows its error in. */
+const sectionOf = (action: string | undefined): string =>
   action === "join"
     ? ""
-    : action === "methods/forgeron" || action === "default-app" || action?.startsWith("icon")
-      ? "/settings"
-      : action?.startsWith("mcp/")
-        ? "/settings/mcp"
-        : "/settings/members";
-/** The Builds of an Organization, and one build of it. */
-const BUILDS_PATH = /^\/orgs\/([a-z][a-z0-9]{0,38})\/builds(?:\/(dep_[0-9A-HJKMNP-TV-Z]{26}))?$/;
+    : action === "invite" || action?.startsWith("invitations/") || action?.startsWith("members/")
+      ? "/settings/members"
+      : "/settings";
 const CHALLENGE = /^[A-Za-z0-9_-]{43}$/;
 
 export async function accountService(
@@ -378,19 +350,7 @@ export async function accountService(
   // Its forms go on to an Organization's address: a new one's invitation, "Join as admin".
   const page = (rendered: Parameters<typeof html>[0], n: string) =>
     html(rendered, n, {}, `https://*.${domain}`);
-  const owned = async (account: string): Promise<ConsoleOrganization[]> =>
-    control === undefined
-      ? []
-      : (await control.organizations(account)).map(
-          ({ handle, name, icon, setupHidden, region, created }) => ({
-            handle,
-            name,
-            icon,
-            setupHidden,
-            region,
-            created,
-          }),
-        );
+  const owned = (account: string) => organizationsOf(door, account);
 
   if (request.method === "GET" || request.method === "HEAD") {
     // Anyone opens a developer's profile and an app's install page.
@@ -432,7 +392,6 @@ export async function accountService(
     if (path === "/") {
       if (who === null) return page(welcomePage(nonce, "/"), nonce);
       if (!who.emailVerified) return page(verifyEmailPage(who, nonce), nonce);
-      return page(overviewPage(who, await owned(who.id), domain, nonce), nonce);
     }
     if (path === "/sign-up") {
       if (who !== null) return redirect("/", NO_STORE);
@@ -475,18 +434,6 @@ export async function accountService(
     }
     // Every other page is the console's: signed in, with a proven address.
     if (who === null || !who.emailVerified) return redirect("/", NO_STORE);
-    if (path.startsWith("/developer/") && control !== undefined) {
-      const reviewer = await control.isReviewer(who.id);
-      const drawn = await developerRoute(
-        path,
-        { ...who, reviewer },
-        control,
-        await owned(who.id),
-        nonce,
-        url.origin,
-      );
-      if (drawn !== null) return page(drawn, nonce);
-    }
     const iconOf = /^\/orgs\/([a-z][a-z0-9]{0,38})\/icon$/.exec(path);
     if (iconOf?.[1] !== undefined && control !== undefined) {
       // The avatar of an Organization of this account, never another's.
@@ -497,71 +444,19 @@ export async function accountService(
       return icon === null ? json(404, "NOT_FOUND", "Nothing here.") : iconResponse(icon);
     }
     if (path === "/orgs/new") {
-      const first = (await owned(who.id)).length === 0;
-      return page(newOrganizationPage(domain, nonce, { first }), nonce);
+      return page(newOrganizationPage(domain, nonce, { account: who.name }), nonce);
     }
     const setupOf = SETUP_PATH.exec(path);
     if (setupOf?.[1] !== undefined && control !== undefined) {
       const organizations = await owned(who.id);
       const view = await setupView(door, control, organizations, setupOf[1], who, domain);
-      if (view === null) return page(unknownOrganizationPage(who, organizations, nonce), nonce);
+      if (view === null)
+        return page(unknownOrganizationPage(await hereOf(door, who, nonce)), nonce);
       return page(setupPage(view, stepOf(url.searchParams.get("step")), nonce), nonce);
     }
-    const section = accountSectionPage(path, who, await owned(who.id), domain, nonce);
-    if (section !== null) return page(section, nonce);
-    const builds = BUILDS_PATH.exec(path);
-    if (builds?.[1] !== undefined) {
-      const organizations = await owned(who.id);
-      const view = await organizationView(door, organizations, builds[1], who, domain);
-      if (view === null) return page(unknownOrganizationPage(who, organizations, nonce), nonce);
-      return page(
-        builds[2] === undefined
-          ? buildsPage(who, organizations, view, await buildsOf(door, builds[1]), nonce)
-          : buildPage(who, organizations, view, await buildOf(door, builds[1], builds[2]), nonce),
-        nonce,
-      );
-    }
-    const moved = MOVED_PATH.exec(path);
-    if (moved?.[1] !== undefined && moved[2] !== undefined)
-      return redirect(
-        `/orgs/${moved[1]}/hosting${MOVED_TO_HOSTING[moved[2]] ?? ""}`,
-        NO_STORE,
-        303,
-      );
-    const match = ORGANIZATION_PATH.exec(path);
-    const hostingApp = HOSTING_APP_PATH.exec(path);
-    const handle = match?.[1] ?? hostingApp?.[1];
-    if (handle !== undefined) {
-      const organizations = await owned(who.id);
-      const view = await organizationView(door, organizations, handle, who, domain);
-      if (view === null) return page(unknownOrganizationPage(who, organizations, nonce), nonce);
-      const invited = url.searchParams.get("invited");
-      if (match?.[2] === "/usage") view.builds = await buildsOf(door, handle);
-      const section = (
-        hostingApp === null ? (match?.[2] ?? "") : "/hosting/apps"
-      ) as OrganizationSection;
-      if (section.startsWith("/hosting") && door.orgHost !== undefined) {
-        const host = door.orgHost(handle);
-        const item = url.searchParams.get("item");
-        const slug = hostingApp?.[2];
-        view.hosting = {
-          facts: await host.hosting(),
-          ...(slug === undefined ? {} : { app: { slug, facts: await host.appFacts(slug) } }),
-          ...(item === null ? {} : { item }),
-        };
-      }
-      return page(
-        organizationPage(
-          who,
-          organizations,
-          view,
-          nonce,
-          invited === null ? {} : { done: `${invited} is invited: the link is in their mail.` },
-          section,
-        ),
-        nonce,
-      );
-    }
+    const found = await consoleRoute(door, who, url, nonce);
+    if (found !== null)
+      return "to" in found ? redirect(found.to, NO_STORE, 303) : page(found, nonce);
     return json(404, "NOT_FOUND", "Nothing here.");
   }
 
@@ -696,29 +591,34 @@ export async function accountService(
   if (path.startsWith("/developer/") && control !== undefined) {
     const back = (app: string) =>
       redirect(APP_ID.test(app) ? `/developer/apps/${app}` : "/developer/apps", NO_STORE, 303);
-    const showApp = async (app: string, error: string) => {
-      const found = await control.profileApp(who.id, app);
-      const organizations = await owned(who.id);
-      return found === null
-        ? back("")
-        : page(
-            developerPage(
-              { kind: "app", app: found, organizations, origin: url.origin, error },
-              { ...who, reviewer: await control.isReviewer(who.id) },
-              organizations,
-              nonce,
-            ),
-            nonce,
-          );
+    /** The page a form was on, with what it answered. */
+    const show = async (at: string, message: Message, made?: KeysView["made"]) => {
+      const here = await hereOf(door, who, nonce);
+      const drawn = await developerRoute(door, here, who.id, at, url.origin, message, made);
+      return drawn === null || "to" in drawn
+        ? json(404, "NOT_FOUND", "Nothing here.")
+        : page(drawn, nonce);
     };
+    const showApp = (app: string, error: string) =>
+      APP_ID.test(app) ? show(`/developer/apps/${app}`, { error }) : back("");
     switch (path) {
       case "/developer/join":
         await control.joinDeveloperProgram(who.id, who.handle, text(form.get("name")));
         return redirect("/developer/apps", NO_STORE, 303);
       case "/developer/partner": {
         await control.requestPartner(who.id, text(form.get("note")));
-        return redirect("/developer/apps", NO_STORE, 303);
+        return redirect("/developer/publisher", NO_STORE, 303);
       }
+      case "/developer/keys": {
+        const name = text(form.get("name"));
+        const made = await control.createServiceKey(who.id, name);
+        return made.ok
+          ? show(path, {}, { name: made.key.name, secret: made.secret })
+          : show(path, { error: made.message });
+      }
+      case "/developer/keys/revoke":
+        await control.revokeServiceKey(who.id, text(form.get("key")));
+        return redirect("/developer/keys", NO_STORE, 303);
       case "/developer/review/partner": {
         if (!(await control.isReviewer(who.id))) return json(403, "FORBIDDEN", "Reviewers only.");
         await control.decidePartner(
@@ -779,17 +679,9 @@ export async function accountService(
         );
         if (decided.ok)
           return redirect(`/developer/review/${decided.submission.id}`, NO_STORE, 303);
-        const found = await control.submission(null, id);
-        if (found === null) return redirect("/developer/review", NO_STORE, 303);
-        return page(
-          developerPage(
-            { kind: "reviewing", submission: found, error: decided.message },
-            { ...who, reviewer: true },
-            await owned(who.id),
-            nonce,
-          ),
-          nonce,
-        );
+        return SUBMISSION.test(id)
+          ? show(`/developer/review/${id}`, { error: decided.message })
+          : redirect("/developer/review", NO_STORE, 303);
       }
       default:
         return json(404, "NOT_FOUND", "Nothing here.");
@@ -843,7 +735,7 @@ export async function accountService(
 
   if (path === "/orgs/new") {
     const region = parseRegion(text(form.get("region"))) ?? DEFAULT_REGION;
-    const values = { name: text(form.get("name")), handle: text(form.get("handle")), region };
+    const values = { name: text(form.get("name")), handle: text(form.get("handle")) };
     // Its apps are picked in its setup, next: none is installed here but the system ones.
     const created = await control.create({
       handle: values.handle,
@@ -853,17 +745,15 @@ export async function accountService(
       apps: [],
       region,
     });
-    if (!created.ok) {
-      const first = (await owned(who.id)).length === 0;
+    if (!created.ok)
       return page(
         newOrganizationPage(domain, nonce, {
-          first,
+          account: who.name,
           values,
           error: CREATE_REFUSED[created.reason],
         }),
         nonce,
       );
-    }
     // Its first admin is this account's own proven address, invited: its creator agrees that it
     // knows who they are. Its setup comes next; its last step goes in with Sign in with Forgeron.
     await accounts.consent(who.id, created.organization.handle);
@@ -873,26 +763,26 @@ export async function accountService(
   const match = /^\/orgs\/([a-z][a-z0-9]{0,38})\/([a-z/-]+)$/.exec(path);
   const handle = match?.[1];
   const action = match?.[2];
-  const organizations = await owned(who.id);
+  const here: Here = await hereOf(door, who, nonce);
+  const { organizations } = here;
   if (handle === undefined || !organizations.some((o) => o.handle === handle))
-    return page(unknownOrganizationPage(who, organizations, nonce), nonce);
+    return page(unknownOrganizationPage(here), nonce);
   const org = door.orgHost(handle);
   const base = `/orgs/${handle}`;
   const fail = async (error: string) => {
-    const view = await organizationView(door, organizations, handle, who, domain);
-    return view === null
-      ? page(unknownOrganizationPage(who, organizations, nonce), nonce)
-      : page(
-          organizationPage(who, organizations, view, nonce, { error }, sectionOf(action)),
-          nonce,
-        );
+    const drawn = await organizationRoute(door, here, handle, sectionOf(action), undefined, {
+      error,
+    });
+    return drawn === null || "to" in drawn
+      ? json(404, "NOT_FOUND", "Nothing here.")
+      : page(drawn, nonce);
   };
 
   const step = (next: SetupStep) => redirect(`${base}/setup?step=${next}`, NO_STORE, 303);
   const failSetup = async (at: SetupStep, error: string) => {
     const view = await setupView(door, control, organizations, handle, who, domain);
     return view === null
-      ? page(unknownOrganizationPage(who, organizations, nonce), nonce)
+      ? page(unknownOrganizationPage(here), nonce)
       : page(setupPage(view, at, nonce, error), nonce);
   };
 
@@ -975,6 +865,9 @@ export async function accountService(
         return fail("That app is not live.");
       return redirect(`${base}/settings`, NO_STORE, 303);
     }
+    case "mail/unblock":
+      await org.unblockMail(text(form.get("email")));
+      return redirect(`${base}/settings`, NO_STORE, 303);
     case "mcp/classic": {
       await org.setMcpClassic(form.get("on") === "on");
       return redirect(`${base}/settings/mcp`, NO_STORE, 303);
@@ -1069,54 +962,6 @@ async function sendEmailCode(
   return null;
 }
 
-/** The latest deploys of an Organization, as the Builds page lists them. */
-async function buildsOf(door: AccountDoor, handle: string): Promise<BuildSummary[]> {
-  if (door.orgHost === undefined || door.deploys === undefined) return [];
-  const deploys = door.deploys;
-  const recorded = await door.orgHost(handle).deploys(30);
-  const found = await Promise.all(
-    recorded.map(async (r): Promise<BuildSummary | null> => {
-      try {
-        const d = await deploys.deploy(r.id).view();
-        if (d.organization !== handle) return null;
-        return {
-          id: d.id,
-          app: d.app,
-          state: d.state,
-          ...(d.version === undefined ? {} : { version: d.version }),
-          createdAt: d.createdAt,
-          updatedAt: d.updatedAt,
-          ...(d.error === undefined ? {} : { error: `${d.error.code} ${d.error.message}` }),
-        };
-      } catch {
-        return null;
-      }
-    }),
-  );
-  return found.filter((b): b is BuildSummary => b !== null);
-}
-
-/** One deploy of an Organization with its events, moved forward first; `null` if not its own. */
-async function buildOf(door: AccountDoor, handle: string, id: string) {
-  if (door.orgHost === undefined || door.deploys === undefined) return null;
-  const recorded = await door.orgHost(handle).deploys(100);
-  if (!recorded.some((r) => r.id === id)) return null;
-  const stub = door.deploys.deploy(id);
-  try {
-    const deploy = await stub.advance();
-    if (deploy.organization !== handle) return null;
-    const events: DeployEvent[] = [];
-    for (let page = 0; page < 5; page += 1) {
-      const next = await stub.events(events.at(-1)?.seq ?? 0, 1000);
-      events.push(...next);
-      if (next.length < 1000) break;
-    }
-    return { deploy, events };
-  } catch {
-    return null;
-  }
-}
-
 /** An Organization of the account as its setup shows it; `null` when not one of its own. */
 async function setupView(
   door: AccountDoor,
@@ -1153,132 +998,4 @@ async function setupView(
     ],
     invited: invitations.filter((i) => i.email !== me).map((i) => i.email),
   };
-}
-
-/** An Organization of the account as its page shows it; `null` when not one of its own. */
-async function organizationView(
-  door: AccountDoor,
-  organizations: ConsoleOrganization[],
-  handle: string,
-  who: AccountView,
-  domain: string,
-): Promise<OrganizationView | null> {
-  const found = organizations.find((o) => o.handle === handle);
-  if (found === undefined || door.orgHost === undefined || !NAME.test(handle)) return null;
-  const org = door.orgHost(handle);
-  const [apps, people, invitations, methods, links, classic, connections, log] = await Promise.all([
-    org.apps(),
-    org.people(),
-    org.pendingInvitations(),
-    org.signInMethods(),
-    org.accountLinks(),
-    org.mcpClassic(),
-    org.mcpConnections(),
-    org.mcpLog(30),
-  ]);
-  const nameOf = (id: string) => {
-    const p = people.find((q) => q.id === id);
-    return p === undefined ? id : (p.name ?? p.email ?? id);
-  };
-  const me = who.email === null ? null : who.email.toLowerCase();
-  return {
-    ...found,
-    signIn: orgOrigin(handle, domain),
-    joined: me !== null && people.some((p) => p.email === me),
-    forgeron: methods.forgeron,
-    defaultApp: await org.defaultApp(),
-    mcp: {
-      classic,
-      connections: connections.map((c) => ({
-        id: c.id,
-        who: nameOf(c.person),
-        client: c.clientName,
-        created: c.created,
-        used: c.used,
-      })),
-      log: log.map((l) => ({ at: l.at, who: nameOf(l.person), op: l.op, detail: l.detail })),
-    },
-    apps: apps.map((a) => ({
-      app: a.app,
-      slug: a.slug,
-      url: `${appOrigin(a.slug, handle, domain)}/`,
-      version: a.version,
-      live: a.digest !== null,
-      pending: a.pending,
-    })),
-    members: people
-      .filter((p) => p.kind === "member")
-      .map((p) => ({
-        id: p.id,
-        name: p.name ?? "",
-        email: p.email,
-        admin: p.teams.includes(ADMIN_TEAM),
-        disabled: p.disabled,
-        linked: p.id in links,
-      })),
-    invitations: invitations.map((i) => ({
-      id: i.id,
-      email: i.email,
-      admin: i.teams.includes(ADMIN_TEAM),
-      expires: i.expires,
-    })),
-  };
-}
-
-const SUBMISSION = /^sub_[0-9A-HJKMNP-TV-Z]{26}$/;
-const APP_ID = /^[a-z][a-z0-9-]{0,38}\.[a-z][a-z0-9-]{0,62}$/;
-
-/** The Developer Program's pages: Apps, one app, Submissions and one of them, the review queue. */
-async function developerRoute(
-  path: string,
-  who: ConsoleAccount & { id: string },
-  control: DurableObjectStub<ControlObject>,
-  organizations: ConsoleOrganization[],
-  nonce: string,
-  origin: string,
-): Promise<Parameters<typeof html>[0] | null> {
-  const draw = (p: DeveloperPage) => developerPage(p, who, organizations, nonce);
-  if (path === "/developer/apps" || path === "/developer/submissions") {
-    const profile = await control.profileOf(who.id);
-    const submissions = await control.submissionsOf(who.id);
-    const view = {
-      developer: profile.developer,
-      apps: profile.apps,
-      partner: await control.partnerOf(who.id),
-      submissions,
-      handle: who.handle,
-      name: who.name,
-    };
-    return draw({ kind: path === "/developer/apps" ? "apps" : "submissions", view });
-  }
-  const appId = /^\/developer\/apps\/([^/]+)$/.exec(path)?.[1];
-  if (appId !== undefined && APP_ID.test(appId)) {
-    const found = await control.profileApp(who.id, appId);
-    return found === null
-      ? null
-      : draw({
-          kind: "app",
-          app: found,
-          organizations: organizations.map((o) => ({ handle: o.handle, name: o.name })),
-          origin,
-        });
-  }
-  const mine = /^\/developer\/submissions\/(sub_[0-9A-HJKMNP-TV-Z]{26})$/.exec(path)?.[1];
-  if (mine !== undefined) {
-    const found = await control.submission(who.id, mine);
-    return found === null ? null : draw({ kind: "submission", submission: found });
-  }
-  if (path === "/developer/review" || path.startsWith("/developer/review/")) {
-    if (who.reviewer !== true) return null;
-    if (path === "/developer/review")
-      return draw({
-        kind: "review",
-        ...(await control.reviewQueue()),
-        partners: await control.partnerQueue(),
-      });
-    const id = /^\/developer\/review\/(sub_[0-9A-HJKMNP-TV-Z]{26})$/.exec(path)?.[1];
-    const found = id === undefined ? null : await control.submission(null, id);
-    return found === null ? null : draw({ kind: "reviewing", submission: found });
-  }
-  return null;
 }
