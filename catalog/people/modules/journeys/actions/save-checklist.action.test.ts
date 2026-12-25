@@ -15,7 +15,7 @@ test("HR changes a checklist, and the next arrival follows it", async () => {
   await as.julie.run(saveChecklist, { name: "Office", kind: "arrival", steps });
   const names = (await as.julie.run(listChecklists, {})).map((c) => c.name);
   expect(names).toEqual(["Leaver", "Depot, Lyon", "Office"]);
-  const newcomer = { name: "Noe Faure", title: "Driver" };
+  const newcomer = { name: "Nina Faure", title: "Driver" };
   await as.julie.run(startJourney, { on: "2027-02-01", newcomer, checklistId: "arrival" });
   expect((await as.tom.run(listJourneys, {}))[0]!.steps).toMatchObject([
     { title: "Choose a bike", due: "2027-01-29", ownerId: ids.tom },

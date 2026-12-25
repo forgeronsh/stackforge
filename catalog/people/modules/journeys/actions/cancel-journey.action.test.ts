@@ -28,11 +28,11 @@ test("a departure cancelled leaves the person where they are", async () => {
 
 test("an arrival cancelled takes the person out of the directory", async () => {
   const { as } = await company();
-  const newcomer = { name: "Noe Faure", title: "Developer" };
+  const newcomer = { name: "Nina Faure", title: "Developer" };
   const { id } = await as.julie.run(startJourney, { on: "2027-02-01", newcomer });
   const names = async () => (await as.tom.run(overview, {})).people.map((p) => p.name);
   await as.julie.run(cancelJourney, { id });
-  expect(await names()).not.toContain("Noe Faure");
+  expect(await names()).not.toContain("Nina Faure");
   await as.julie.run(cancelJourney, { id, undo: true });
-  expect(await names()).toContain("Noe Faure");
+  expect(await names()).toContain("Nina Faure");
 });

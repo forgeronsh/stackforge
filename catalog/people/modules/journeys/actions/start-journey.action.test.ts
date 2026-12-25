@@ -8,16 +8,16 @@ import { overview } from "../../directory/queries/overview.query.ts";
 
 test("an arrival adds the person and gives the steps to who does them", async () => {
   const { app, as, team, ids } = await company();
-  const noe = { name: "Noe Faure", title: "Developer", teamId: team.id, managerId: ids.lea };
-  await as.julie.run(startJourney, { on: "2027-02-01", newcomer: noe });
+  const nina = { name: "Nina Faure", title: "Developer", teamId: team.id, managerId: ids.lea };
+  await as.julie.run(startJourney, { on: "2027-02-01", newcomer: nina });
   const { people } = await as.tom.run(overview, {});
-  expect(people.find((p) => p.name === "Noe Faure")).toMatchObject({ startOn: "2027-02-01" });
+  expect(people.find((p) => p.name === "Nina Faure")).toMatchObject({ startOn: "2027-02-01" });
   const [journey] = await as.julie.run(listJourneys, {});
   expect(journey).toMatchObject({ kind: "arrival", checklist: "Newcomer" });
   expect(journey!.steps).toHaveLength(12);
   expect(journey!.steps[0]).toMatchObject({ title: "Sign the contract", due: "2027-01-12" });
   expect(app.outbox["in-app"]).toMatchObject([
-    { to: "lea", content: { title: "Noe Faure arrives: 6 steps for you" } },
+    { to: "lea", content: { title: "Nina Faure arrives: 6 steps for you" } },
   ]);
   expect((await as.lea.run(listJourneys, {}))[0]!.steps).toHaveLength(12);
   expect(await as.tom.run(listJourneys, {})).toEqual([]);
