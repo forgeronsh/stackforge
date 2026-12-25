@@ -674,6 +674,7 @@ impl Runtime {
                 webhooks: bundle.webhooks.clone(),
                 open: bundle.open.clone(),
                 mail_triggers: bundle.mail_triggers.clone(),
+                mailboxes: Some(dev_mailboxes(&bundle.id)),
                 faults: Some(self.controlled.faults()),
                 admin: None,
                 inbox: None,
@@ -757,6 +758,12 @@ impl Runtime {
         });
         Ok(())
     }
+}
+
+/// The addresses of the app here: nothing outside knows them.
+fn dev_mailboxes(app: &str) -> sf_host::Mailboxes {
+    let sender = sf_host::dev_sender(app);
+    Arc::new(move |name| format!("{name}.{sender}"))
 }
 
 /// Where the developer connects the accounts of the connectors, theirs and the app's:

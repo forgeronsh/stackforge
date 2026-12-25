@@ -1271,6 +1271,73 @@ pub enum SimulateCommand {
     Fail(SimulateFailArgs),
     /// Hand the app a webhook, as if its service had sent it; without a name, list its webhooks
     Webhook(SimulateWebhookArgs),
+    /// Hand the app a mail, as if someone had written to it; without an address, list its own
+    Mail(SimulateMailArgs),
+    /// Send back a mail of the app, as the server of its recipient would
+    Bounce(SimulateBounceArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct SimulateMailArgs {
+    /// Where it is written to: `support`, `support+paris`, or a whole address the app gave
+    #[arg(conflicts_with = "reply")]
+    pub to: Option<String>,
+
+    /// Who writes
+    #[arg(long, value_name = "ADDRESS")]
+    pub from: Option<String>,
+
+    #[arg(long, conflicts_with = "file")]
+    pub subject: Option<String>,
+
+    #[arg(long, conflicts_with = "file")]
+    pub text: Option<String>,
+
+    /// A file joined to it (again for more)
+    #[arg(long, value_name = "FILE", conflicts_with = "file")]
+    pub attach: Vec<PathBuf>,
+
+    /// A real mail, saved as .eml
+    #[arg(long, value_name = "FILE", requires = "to")]
+    pub file: Option<PathBuf>,
+
+    /// Answer a mail the app sent: its id, or `last`
+    #[arg(long, value_name = "MAIL")]
+    pub reply: Option<String>,
+
+    /// The domain of the sender does not prove the mail
+    #[arg(long)]
+    pub unverified: bool,
+
+    /// Nobody wrote it: an absence message
+    #[arg(long, conflicts_with = "file")]
+    pub automatic: bool,
+
+    /// The project folder, if not the current one
+    #[arg(long, short = 'C')]
+    pub dir: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+pub struct SimulateBounceArgs {
+    /// The mail: its id, or `last`
+    pub mail: String,
+
+    /// The recipient whose server refuses it (without it: all of them)
+    #[arg(long, value_name = "ADDRESS")]
+    pub to: Option<String>,
+
+    /// What the server says
+    #[arg(long)]
+    pub reason: Option<String>,
+
+    /// It arrived, and the recipient called it spam
+    #[arg(long)]
+    pub complaint: bool,
+
+    /// The project folder, if not the current one
+    #[arg(long, short = 'C')]
+    pub dir: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]

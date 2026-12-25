@@ -552,7 +552,7 @@ export function testApp(options: TestAppOptions): TestApp {
       const quoted = (mail.text ?? "").split("\n").map((line) => `> ${line}`);
       return receive(
         {
-          subject: `Re: ${mail.subject}`,
+          subject: mail.subject.startsWith("Re: ") ? mail.subject : `Re: ${mail.subject}`,
           ...answer,
           from,
           ...(text === undefined

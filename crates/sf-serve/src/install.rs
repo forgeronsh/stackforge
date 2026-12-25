@@ -573,6 +573,7 @@ impl LiveApp {
                 webhooks: bundle.webhooks.clone(),
                 open: bundle.open.clone(),
                 mail_triggers: bundle.mail_triggers.clone(),
+                mailboxes: None,
                 faults: None,
             },
         )

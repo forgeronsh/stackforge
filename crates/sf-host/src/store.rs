@@ -31,6 +31,8 @@ CREATE TABLE IF NOT EXISTS mail_trace (id TEXT PRIMARY KEY, at TEXT NOT NULL, su
 CREATE INDEX IF NOT EXISTS mail_trace_at ON mail_trace (at);
 CREATE TABLE IF NOT EXISTS mail_to (mail TEXT NOT NULL, email TEXT NOT NULL, person TEXT, status TEXT NOT NULL, at TEXT NOT NULL, reason TEXT, PRIMARY KEY (mail, email));
 CREATE TABLE IF NOT EXISTS mail_alias (id TEXT PRIMARY KEY, mail TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS mail_in (id TEXT PRIMARY KEY, at TEXT NOT NULL, box TEXT NOT NULL, sender TEXT NOT NULL, message_id TEXT, refs TEXT);
+CREATE TABLE IF NOT EXISTS reply_address (secret TEXT PRIMARY KEY, box TEXT NOT NULL, thread TEXT NOT NULL, UNIQUE (box, thread));
 CREATE TABLE IF NOT EXISTS preference (person TEXT PRIMARY KEY, value TEXT NOT NULL);
 -- The answers of `ai.generate` that a key asks for again; `until` in ms.
 CREATE TABLE IF NOT EXISTS ai_answer (key TEXT PRIMARY KEY, digest TEXT NOT NULL, result TEXT NOT NULL, until INTEGER NOT NULL);
@@ -43,6 +45,14 @@ pub struct Store {
     conn: Connection,
     disk: Disk,
     busy: Busy,
+}
+
+/// What an answer to a mail received needs of it.
+pub(crate) struct ReceivedTrace {
+    pub mailbox: String,
+    pub sender: String,
+    pub message_id: Option<String>,
+    pub references: Option<String>,
 }
 
 /// A file as `blob.put` and the addresses write it.
@@ -388,6 +398,91 @@ impl Store {
                 .map_err(|e| store_error(&e))?;
         }
         Ok(())
+    }
+
+    /// Notes a mail received, for the answer to it: kept 30 days, never its content.
+    pub(crate) fn add_received(
+        &self,
+        id: &str,
+        now: &str,
+        mail: &ReceivedTrace,
+    ) -> Result<(), HostError> {
+        let old = add_seconds(now, -30 * 86_400).unwrap_or_default();
+        self.conn
+            .execute("DELETE FROM mail_in WHERE at < ?1", params![old])
+            .and_then(|_| {
+                self.conn.execute(
+                    "INSERT OR IGNORE INTO mail_in (id, at, box, sender, message_id, refs)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![
+                        id,
+                        now,
+                        mail.mailbox,
+                        mail.sender,
+                        mail.message_id,
+                        mail.references
+                    ],
+                )
+            })
+            .map(drop)
+            .map_err(|e| store_error(&e))
+    }
+
+    /// A mail received in the last 30 days.
+    pub(crate) fn received(&self, id: &str) -> Result<Option<ReceivedTrace>, HostError> {
+        self.conn
+            .query_row(
+                "SELECT box, sender, message_id, refs FROM mail_in WHERE id = ?1",
+                params![id],
+                |row| {
+                    Ok(ReceivedTrace {
+                        mailbox: row.get(0)?,
+                        sender: row.get(1)?,
+                        message_id: row.get(2)?,
+                        references: row.get(3)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(|e| store_error(&e))
+    }
+
+    /// The secret of the address of `thread` at `mailbox`, the same each time.
+    pub(crate) fn reply_secret(&self, mailbox: &str, thread: &str) -> Result<String, HostError> {
+        // 100 bits, in letters and digits that a person can read out: nobody guesses one.
+        let mut random = [0_u8; 20];
+        getrandom::fill(&mut random)
+            .map_err(|e| HostError::new(ErrorKind::Internal, e.to_string()))?;
+        let letters: Vec<char> = "0123456789abcdefghjkmnpqrstvwxyz".chars().collect();
+        let secret: String = random
+            .iter()
+            .filter_map(|n| letters.get(usize::from(n % 32)))
+            .collect();
+        self.conn
+            .execute(
+                "INSERT OR IGNORE INTO reply_address (secret, box, thread) VALUES (?1, ?2, ?3)",
+                params![secret, mailbox, thread],
+            )
+            .and_then(|_| {
+                self.conn.query_row(
+                    "SELECT secret FROM reply_address WHERE box = ?1 AND thread = ?2",
+                    params![mailbox, thread],
+                    |row| row.get(0),
+                )
+            })
+            .map_err(|e| store_error(&e))
+    }
+
+    /// The box and the thread the address of a secret stands for.
+    pub(crate) fn replied_to(&self, secret: &str) -> Result<Option<(String, String)>, HostError> {
+        self.conn
+            .query_row(
+                "SELECT box, thread FROM reply_address WHERE secret = ?1",
+                params![secret],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(|e| store_error(&e))
     }
 
     pub fn save_mail(

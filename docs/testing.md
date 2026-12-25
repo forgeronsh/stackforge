@@ -193,3 +193,22 @@ stackforge simulate webhook invoice-paid --data @invoice.json --id evt_1
 ```
 
 The same `--id` sent again starts nothing, as with the service.
+
+## A mail in `stackforge dev`
+
+`stackforge simulate mail` writes to an address of the app, as someone outside would. The app's
+answer is kept as an `.eml` file, like every mail it sends here: nothing leaves the computer.
+
+```sh
+stackforge simulate mail                     # the addresses of the app
+stackforge simulate mail support --from lea@client.example --subject Down --text "Nothing works"
+stackforge simulate mail support+paris --attach photo.jpg
+stackforge simulate mail support --file down.eml          # a real mail, saved by a mail program
+stackforge simulate mail --reply last --text "Still down" # answers a mail the app sent
+```
+
+A mail sent back says why. `--unverified` is a forged sender, and `--automatic` an absence message.
+
+`stackforge simulate bounce last` returns the last mail of the app, and `on.mailStatus` runs. It also
+takes the id of a mail, `--to` for one recipient, `--reason`, and `--complaint` for a mail called
+spam.

@@ -20,7 +20,10 @@ mod http;
 mod instance;
 pub mod integrity;
 mod mail;
+mod mail_door;
+mod mail_in;
 mod mail_states;
+mod mail_text;
 pub mod oauth;
 mod people;
 mod proof;
@@ -60,6 +63,8 @@ pub use history::HistoryRules;
 pub use http::{Outside, OutsideReply, OutsideRequest};
 pub use instance::{InstanceKey, KeyError, verify_signature};
 pub use mail::{Attachment, CapturedMail, Mailbox, dev_sender};
+pub use mail_door::Mailboxes;
+pub use mail_in::{IncomingMail, MailAddress, MailAnswer, MailAuth};
 pub use mail_states::{MailNews, MailTrigger};
 pub use people::{Directory, DirectoryReader, People, Person, PersonKind};
 pub use quotas::{QUOTAS, is_unlimited, quota_amount, quota_text, read_quotas, set_quota};
@@ -315,8 +320,10 @@ pub struct Host {
     webhooks: BTreeMap<String, Webhook>,
     /// What the app opens to anyone (the targets of `public.expose`).
     open: Vec<String>,
-    /// What the app does of what became of its mails, by name.
+    /// What the app does of the mails it receives and of what became of those it sent, by name.
     mail_triggers: BTreeMap<String, MailTrigger>,
+    /// The whole address of each mailbox; `None`: this host receives no mail.
+    mailboxes: Option<Mailboxes>,
     listener: Option<Box<dyn Fn(HostEvent) + Send + Sync>>,
     /// For a development version (C9): past this time (RFC 3339), every call is refused.
     expires_at: Option<String>,
@@ -596,6 +603,7 @@ impl Host {
             webhooks: BTreeMap::new(),
             open: Vec::new(),
             mail_triggers: BTreeMap::new(),
+            mailboxes: None,
             listener: None,
             expires_at: None,
             file_urls: None,
@@ -828,7 +836,7 @@ impl Host {
         self.open.clone()
     }
 
-    /// What the app does of what became of its mails, by name (`mail` of the manifest).
+    /// What the app does of mails, by name (`mail` of the manifest).
     pub fn follow_mails(&mut self, triggers: BTreeMap<String, MailTrigger>) {
         self.mail_triggers = triggers;
     }
@@ -1440,10 +1448,7 @@ impl Host {
                     .and_then(Value::as_str)
                     .unwrap_or_default(),
             ),
-            "email.address" => Err(HostError::new(
-                ErrorKind::Unavailable,
-                "This host receives no mail.",
-            )),
+            "email.address" => self.reply_address(&call.args),
             _ => self.send_mail(call, actor),
         })
     }
@@ -1849,6 +1854,13 @@ impl Host {
             }
         }
         let mut mail = draft.mail;
+        let sent_from = self.sent_from(&call.args, draft.thread.as_deref())?;
+        if mail.reply_to.is_none() {
+            mail.reply_to = sent_from.reply_to;
+        }
+        if let Some(id) = store::text(&call.args, "in_reply_to") {
+            mail.headers = self.answer_headers(id, actor)?;
+        }
         let recipients = mail.to.len() + mail.cc.len() + mail.bcc.len();
         self.take(
             "mail_recipients",
@@ -1860,6 +1872,11 @@ impl Host {
         // must not be told it already went.
         if let Some(mailer) = &self.mailer {
             mail.from.email = mailer.sender();
+        }
+        if let Some(address) = sent_from.address {
+            mail.from.email = address;
+        }
+        if let Some(mailer) = &self.mailer {
             mailer.queue(&mail).map_err(|e| {
                 HostError::new(
                     ErrorKind::Unavailable,

@@ -15,6 +15,7 @@ mod bridges;
 mod codemode;
 pub mod dev;
 pub mod dev_control;
+mod dev_mail;
 pub mod door;
 mod files;
 mod floor;

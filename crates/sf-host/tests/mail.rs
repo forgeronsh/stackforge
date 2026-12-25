@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 use serde_json::json;
 use sf_core::host::{Actor, ResourceKind};
 use sf_host::{
-    Clock, Host, HostEvent, Integrity, MailNews, MailTrigger, People, Resource, Setup, Storage,
-    TicketBook,
+    Clock, Host, HostEvent, IncomingMail, Integrity, MailAddress, MailAnswer, MailAuth, MailNews,
+    MailTrigger, People, Resource, Setup, Storage, TicketBook,
 };
 
 fn setup(grants: &[&str]) -> Setup {
@@ -143,6 +143,7 @@ fn a_mail_that_comes_back_starts_the_triggers_of_its_tag_once() {
         on: "status".to_owned(),
         status: vec!["bounced".into()],
         tag: Some(tag.into()),
+        ..MailTrigger::default()
     };
     host.follow_mails(
         [
@@ -172,4 +173,112 @@ fn a_mail_that_comes_back_starts_the_triggers_of_its_tag_once() {
     assert_eq!(runs[0].input["thread"], "inv_1");
     assert_eq!(runs[0].input["recipient"]["email"], "gone@exemple.fr");
     assert_eq!(runs[0].input["status"], "bounced");
+}
+
+#[test]
+fn an_app_receives_mails_and_answers_in_the_conversation() {
+    let mut setup = setup(&["email.send", "email.receive"]);
+    setup.resources = vec![
+        Resource::new(ResourceKind::Database, "main"),
+        Resource::new(ResourceKind::Blob, "main"),
+        Resource::new(ResourceKind::Job, "ticket"),
+    ];
+    let tickets = Arc::new(TicketBook::with([("tkt_job".to_owned(), Actor::None)]));
+    let (mut host, _) = Host::open(setup, &Storage::Memory, tickets, None).unwrap();
+    let raw = |from: &str, id: &str, more: &str| {
+        format!(
+            "From: {from}\r\nTo: support\r\nSubject: Panne\r\nMessage-ID: <{id}@client.fr>\r\n{more}Content-Type: multipart/mixed; boundary=m\r\n\r\n--m\r\n\r\nPlus d'encre\r\n\r\nOn Monday, Support wrote:\r\n> Bonjour\r\n--m\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename=\"a.txt\"\r\n\r\nhi\r\n--m--\r\n"
+        )
+    };
+    let arriving = |raw: &str, to: &str, dmarc: &str| {
+        let said = || dmarc.to_owned();
+        let auth = MailAuth {
+            spf: said(),
+            dkim: said(),
+            dmarc: said(),
+        };
+        let local = to.split('@').next().unwrap();
+        IncomingMail::read(raw.as_bytes(), MailAddress::read(local), auth).unwrap()
+    };
+    let first = raw("Ada@People.localhost", "1", "");
+    let refused = |answer: MailAnswer| match answer {
+        MailAnswer::Refused { later, reason } => (later, reason),
+        MailAnswer::Accepted => panic!("accepted"),
+    };
+    let trigger = MailTrigger {
+        on: "received".into(),
+        address: "support".into(),
+        from: "members".into(),
+        ..MailTrigger::default()
+    };
+    host.follow_mails(BTreeMap::from([("ticket".to_owned(), trigger)]));
+    let mail = arriving(&first, "support+paris.crm@x", "pass");
+    assert_eq!(
+        refused(host.receive_mail(&mail).unwrap()),
+        (false, "There is no such address.".to_owned())
+    );
+    host.serve_mailboxes(Arc::new(|name| format!("{name}.crm@apps.localhost")));
+
+    // Taken once, whatever the number of times it is sent.
+    let mail = arriving(&first, "support.crm+paris@x", "pass");
+    assert_eq!(host.receive_mail(&mail).unwrap(), MailAnswer::Accepted);
+    assert_eq!(host.receive_mail(&mail).unwrap(), MailAnswer::Accepted);
+    let runs = host.lease_runs().unwrap();
+    assert_eq!(runs.len(), 1);
+    let input = &runs[0].input;
+    assert_eq!(input["person"], "ada");
+    assert_eq!(input["tag"], "paris");
+    assert_eq!(input["reply"], "Plus d'encre");
+    assert_eq!(input["attachments"][0]["filename"], "a.txt");
+    let key = input["attachments"][0]["key"].as_str().unwrap();
+    let call = |op: &str, resource: Option<&str>, args: serde_json::Value| {
+        let resource = resource.map(|name| json!({ "kind": "blob", "name": name }));
+        host.call(
+            &json!({ "op": op, "resource": resource, "args": args, "ctx": { "request_id": "req_1", "ticket": "tkt_job" } }),
+            true,
+        )
+    };
+
+    // Nobody else writes first, and what nobody wrote is dropped.
+    let stranger = arriving(&raw("x@y.z", "2", ""), "support.crm@x", "pass");
+    assert!(!refused(host.receive_mail(&stranger).unwrap()).0);
+    let unproven = arriving(
+        &raw("ada@people.localhost", "3", ""),
+        "support.crm@x",
+        "fail",
+    );
+    assert!(!refused(host.receive_mail(&unproven).unwrap()).0);
+    let away = raw(
+        "ada@people.localhost",
+        "4",
+        "Auto-Submitted: auto-replied\r\n",
+    );
+    let away = arriving(&away, "support.crm@x", "pass");
+    assert_eq!(host.receive_mail(&away).unwrap(), MailAnswer::Accepted);
+    assert!(host.lease_runs().unwrap().is_empty());
+
+    // The answer goes on with the conversation; who receives it answers to the thread.
+    let sent = json!({
+        "to": [{ "email": "x@y.z" }], "subject": "Re: Panne", "text": "On vient.",
+        "from": "support", "in_reply_to": input["id"], "thread": "tck_1",
+    });
+    for _ in 0..20 {
+        call("email.send", None, sent.clone()).unwrap();
+    }
+    let robot = call("email.send", None, sent).unwrap_err();
+    assert_eq!(robot.kind.as_str(), "rate_limited");
+    assert!(robot.retry_after.is_some());
+    let mail = host.outbox().unwrap().remove(0);
+    assert_eq!(mail["from"]["email"], "support.crm@apps.localhost");
+    let to = mail["reply_to"]["email"].as_str().unwrap();
+    assert!(to.starts_with("r-"), "{to}");
+    let args = json!({ "to": "support", "thread": "tck_1" });
+    assert_eq!(call("email.address", None, args).unwrap()["address"], to);
+    let answer = arriving(&raw("x@y.z", "5", ""), to, "none");
+    assert_eq!(host.receive_mail(&answer).unwrap(), MailAnswer::Accepted);
+    let runs = host.lease_runs().unwrap();
+    assert_eq!(runs[0].input["thread"], "tck_1");
+    assert_eq!(runs[0].input["address"], "support");
+    assert_eq!(runs[0].input["verified"], false);
+    assert!(key.starts_with("mail/rcv_"), "{key}");
 }
