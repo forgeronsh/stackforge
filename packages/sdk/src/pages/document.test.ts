@@ -49,7 +49,7 @@ async function mount(): Promise<TestApp> {
 /** A page of this person, whose network can be cut. */
 function pageOf(t: TestApp, id: string, levels = ["read", "write"]) {
   const as = t.as({ id, levels });
-  const network = { up: true, calls: [] as string[], lost: 0 };
+  const network = { up: true, calls: [] as string[], lost: 0, refuses: false };
   const connection = new DocumentConnection(
     "pages.body",
     "p1",
@@ -57,6 +57,8 @@ function pageOf(t: TestApp, id: string, levels = ["read", "write"]) {
       call: async (input) => {
         network.calls.push(String(input["do"]));
         if (!network.up) throw new TypeError("Failed to fetch");
+        if (network.refuses && input["do"] === "edit")
+          throw new ApiError("FORBIDDEN", "Not declared.", 403);
         try {
           const answer = await as.run(body, input as never);
           if (network.lost > 0 && input["do"] === "edit") {
@@ -245,6 +247,20 @@ describe("a document open in several pages", () => {
     await new Promise((done) => setTimeout(done, 30));
     expect(rea.network.calls).not.toContain("edit");
     expect(rea.connection.unsaved).toBe(false);
+  });
+
+  it("asks less and less often when the app keeps refusing what it said it takes", async () => {
+    const t = await mount();
+    const ada = pageOf(t, "ada");
+    await ready(ada);
+    ada.network.refuses = true;
+    write(ada.doc, "kept");
+    await until(() => expect(ada.connection.state.status).toBe("refused"));
+    await new Promise((done) => setTimeout(done, 200));
+    expect(ada.network.calls.filter((c) => c === "edit").length).toBeLessThan(8);
+    ada.network.refuses = false;
+    await ready(ada);
+    expect(ada.connection.unsaved).toBe(false);
   });
 
   it("does not take a change from another page for one of the app", async () => {

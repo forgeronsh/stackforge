@@ -569,6 +569,7 @@ fn a_document_is_an_action_and_the_channel_its_changes_are_told_on() {
             "access": "read", "send": "read", "presence": true, "authorize": "pages.body"
         } })
     );
+    assert_eq!(analysis.manifest["resources"]["queue"], json!({}));
     let wrong = analyze_sources(&files("write: \"edit\"")).unwrap();
     let wrong = serde_json::to_string(&wrong.diagnostics).unwrap();
     assert!(wrong.contains("`table`"), "{wrong}");

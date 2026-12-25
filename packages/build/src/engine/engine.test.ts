@@ -200,6 +200,7 @@ export const body = action(options, async () => ({}));
       JSON.parse(readFileSync(join(root, "out/manifest.json"), "utf8")),
     );
     expect(manifest.actions["tasks.body"]?.interfaces).toEqual([]);
+    expect(manifest.resources.queue).toEqual({});
     expect(manifest.resources.realtime).toEqual({
       "tasks-body": { access: "read", send: "read", presence: true, authorize: "tasks.body" },
     });

@@ -1943,6 +1943,10 @@ fn build_manifest(
     {
         accept_transfers(&mut resources);
     }
+    if decls.iter().any(|d| d.function == "document") {
+        // What `saved` does waits there.
+        resources.entry("queue").or_insert(json!({}));
+    }
     if let Some(Json::Object(extra)) = app_resources
         .and_then(|r| r.get("schedules"))
         .and_then(Node::to_json)

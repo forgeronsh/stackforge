@@ -299,6 +299,8 @@ async function fromDefinitions(
       ...(Object.keys(tables).length > 0 ? { database: {} } : {}),
       schedules,
       ...(Object.keys(workflows).length > 0 ? { workflows } : {}),
+      // What a document does once saved waits in the queue.
+      ...(Object.keys(channels).length > 0 ? { queue: {} } : {}),
       ...(transfers.length > 0 ? { blob: withTransfers(ownResources["blob"]) } : {}),
       secrets: recordOf(o["secrets"]),
       personSecrets: isRecord(o["personSecrets"]) ? o["personSecrets"] : {},

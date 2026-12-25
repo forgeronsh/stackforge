@@ -174,7 +174,8 @@ export class DocumentConnection {
       const opened = (await this.#transport.call({ do: "open", id: this.#id, have }, {})) as Opened;
       if (this.#done) return;
       Y.applyUpdate(this.doc, fromBase64(opened.update), this);
-      this.#failures = 0;
+      // An app that answers here and refuses what is written is not asked faster and faster.
+      if (!this.#waiting) this.#failures = 0;
       this.#say({
         write: opened.write,
         ...(this.#stillRefused(opened.write)
@@ -295,11 +296,9 @@ export class DocumentConnection {
     }
     if (code === "FORBIDDEN" || code === "TOO_LARGE" || code === "INVALID_INPUT") {
       this.#say({ status: "refused", error });
-      // The right to write may be gone, or the whole document.
-      if (code === "FORBIDDEN") void this.read();
-      return;
-    }
-    this.#say({ status: this.#state.status === "loading" ? "loading" : "offline", error });
+      if (code !== "FORBIDDEN") return;
+      // The right to write may be gone, or the whole document: it is read again below.
+    } else this.#say({ status: this.#state.status === "loading" ? "loading" : "offline", error });
     this.#readLater(Math.min(MAX_RETRY_MS, this.#delays.retry * 2 ** this.#failures));
     this.#failures += 1;
   }
