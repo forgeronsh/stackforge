@@ -87,6 +87,7 @@ export type {
   SentSms,
   Sms,
   SmsClient,
+  EnclaveClient,
   Notify,
   OrderBy,
   PendingApproval,
@@ -123,6 +124,7 @@ export {
   type TableOptions,
   type TableRights,
 } from "./data.ts";
+export { sealed, type Sealed } from "./sealed.ts";
 export {
   flag,
   setting,

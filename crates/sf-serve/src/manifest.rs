@@ -83,6 +83,8 @@ pub struct AppBundle {
     pub connectors: Vec<ConnectorDecl>,
     /// Its settings and flags (`declared_settings`); `None` when it has none.
     pub settings: Option<Value>,
+    /// The Enclave fields it asks for (`data`); null when it has none.
+    pub data: Value,
 }
 
 /// The guests of an app, as its manifest says.
@@ -460,6 +462,7 @@ impl AppBundle {
             secrets: secret_decls(resources_of),
             connectors,
             settings: sf_members::declared_settings(&manifest),
+            data: manifest.get("data").cloned().unwrap_or_default(),
             consumes,
             provides,
             realtime,

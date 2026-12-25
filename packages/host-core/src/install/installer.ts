@@ -13,6 +13,7 @@
  *   the server; in Forgeron Cloud the build already ran it, and its seal says so.
  */
 import type { ConnectorDeclaration } from "../connectors.ts";
+import type { EnclaveRequest } from "../enclave.ts";
 import type { DeclaredSettings } from "../settings.ts";
 import type { RealtimeChannelRule } from "@stackforge/contracts/realtime";
 import { compareSemver, type TrustEnvelope } from "@stackforge/contracts/trust";
@@ -80,6 +81,8 @@ export interface Release extends SealedRelease {
   secrets?: SecretDeclaration[];
   /** The connectors it declares, for the Administration. Absent on versions kept from before. */
   connectors?: ConnectorDeclaration[];
+  /** Its Enclave fields (`data` of the manifest); absent, it has none. */
+  enclave?: EnclaveRequest[];
   /** Its settings and flags; absent, it has none. */
   settings?: DeclaredSettings;
   /** The realtime channels (`resources.realtime`); absent in versions kept before M03. */
@@ -373,6 +376,7 @@ export class Installer {
       leaving: p.leaving,
       mail: p.mail,
       ...(p.guests === undefined ? {} : { guests: p.guests }),
+      ...(p.enclave === undefined ? {} : { enclave: p.enclave }),
       ...(p.settings === undefined ? {} : { settings: p.settings }),
       secrets: p.secrets,
       ...(p.connectors.length === 0 ? {} : { connectors: p.connectors }),

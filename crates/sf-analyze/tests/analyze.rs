@@ -411,7 +411,6 @@ export default app({
   id: "a.b", name: "A", modules: ["deals"],
   permissions: { "connectors.use": { level: "sensitive", why: "Reads the CRM." } },
   connectors: { crm: { type: "salesforce" } },
-  data: [{ domain: "a.customers", mode: "read", fields: ["name"], why: "Names." }],
 });
 "#,
         ),
@@ -429,14 +428,14 @@ export const paid = trigger({ name: "paid", on: on.event("invoice.paid", { mode:
         ),
     ];
     let found = messages(&files, "SF1039");
-    for what in ["(`crm`)", "`data`", "(`moved`)", "(`from`)"] {
+    for what in ["(`crm`)", "(`moved`)", "(`from`)"] {
         assert_eq!(
             found.iter().filter(|m| m.contains(what)).count(),
             1,
             "{what}: {found:#?}"
         );
     }
-    assert_eq!(found.len(), 4, "{found:#?}");
+    assert_eq!(found.len(), 3, "{found:#?}");
     // Asking for the permission would not help.
     assert_eq!(messages(&files, "SF1020"), Vec::<String>::new());
 }

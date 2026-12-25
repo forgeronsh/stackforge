@@ -118,6 +118,9 @@ pub fn host_for(header: &Value) -> Host {
         host.set_quota(name, limit.as_i64()).unwrap();
     }
     host.serve_outside(Arc::new(RecordedOutside(header["outside"].clone())));
+    let uses = sf_host::EnclaveUse::list(&header["enclave"]);
+    let agreed = RecordedAgreements(uses.clone(), header["agreements"].clone());
+    host.serve_enclave(uses, &[7; 32], Arc::new(agreed));
     host.serve_settings(Arc::new(RecordedSettings(
         header["settings"].as_array().cloned().unwrap_or_default(),
     )));
@@ -376,4 +379,15 @@ fn directory(header: &Value) -> Directory {
         })
         .unwrap_or_default();
     Directory { people, teams }
+}
+
+/// On all that the app asks for, in the domains signed for.
+struct RecordedAgreements(Vec<sf_host::EnclaveUse>, Value);
+
+impl sf_host::Agreements for RecordedAgreements {
+    fn on(&self, domain: &str) -> Option<sf_host::EnclaveUse> {
+        let mut agreed = self.1.as_array().into_iter().flatten();
+        let one = self.0.iter().find(|u| u.domain == domain).cloned();
+        one.filter(|_| agreed.any(|d| d == domain))
+    }
 }

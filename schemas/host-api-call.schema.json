@@ -62,6 +62,8 @@
             "person.preferences.get",
             "person.preferences.put",
             "audit.record",
+            "enclave.seal",
+            "enclave.open",
             "webhook.send",
             "rate.take",
             "settings.read",

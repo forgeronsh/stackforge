@@ -20,6 +20,7 @@ import type { MailDefinition, WebhookDefinition } from "../trigger.ts";
 import { definitionOf, definitionsIn, type Branded, type DefinitionKind } from "../definition.ts";
 import type { OperationDefinition } from "../operations.ts";
 import type { RouteDefinition } from "../route.ts";
+import { checkSealed } from "../sealed.ts";
 import type { FlagDefinition, SettingDefinition } from "../setting.ts";
 import type { WorkflowDefinition } from "../workflow.ts";
 import { checkRelations } from "./columns.ts";
@@ -90,6 +91,7 @@ export class Registry {
       throw new TypeError("No app() definition: give the default export of app.ts.");
     this.app = app;
     checkRelations(this.tables);
+    checkSealed(this.tables, app.data);
     for (const { options } of this.workflows.values())
       for (const event of options.waitsFor ?? []) this.awaited.add(event);
   }

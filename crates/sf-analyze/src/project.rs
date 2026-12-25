@@ -1289,17 +1289,6 @@ fn not_ready(path: &str, range: Range, what: &str, help: &str) -> Finding {
 
 /// The options that no host serves yet. A block goes when its feature comes.
 fn check_not_ready(app: Option<&Decl<'_>>, decls: &[Decl<'_>], findings: &mut Vec<Finding>) {
-    if let Some(app) = app
-        && let Some(node) = app.field("data")
-        && node.as_array().is_none_or(|a| !a.is_empty())
-    {
-        findings.push(not_ready(
-            app.path,
-            node.range,
-            "the shared data domains of `data`",
-            "remove `data`; to read another app's data, consume one of its bridge operations",
-        ));
-    }
     if let Some(app) = app {
         for (name, node) in app
             .field("connectors")

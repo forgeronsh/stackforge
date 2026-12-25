@@ -86,6 +86,8 @@ pub(crate) struct Extras {
     pub chat: Option<Arc<dyn sf_host::Chat>>,
     /// Who sends its text messages; `None`: they are shown, never sent.
     pub sms: Option<Arc<dyn sf_host::Sms>>,
+    /// The Enclave fields it asks for (`data` of the manifest), and who keeps them.
+    pub enclave: Option<(Value, crate::agreements::Keeper)>,
     /// The failures a developer asks for; `None` but in `stackforge dev`.
     pub faults: Option<Arc<sf_host::Faults>>,
 }
@@ -165,6 +167,10 @@ pub(crate) fn open_host(
     }
     if let Some(settings) = extras.settings {
         host.serve_settings(settings);
+    }
+    if let Some((data, keeper)) = extras.enclave {
+        let uses = sf_host::EnclaveUse::list(&data);
+        host.serve_enclave(uses, &keeper.key, keeper.agreements);
     }
     if let Some(connections) = extras.connections {
         host.serve_connections(connections);

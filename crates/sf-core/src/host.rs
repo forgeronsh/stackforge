@@ -446,6 +446,8 @@ pub const OPS: &[(&str, Option<ResourceKind>)] = &[
     ("person.preferences.get", None),
     ("person.preferences.put", None),
     ("audit.record", None),
+    ("enclave.seal", None),
+    ("enclave.open", None),
     ("rate.take", None),
     ("settings.read", None),
     ("ai.generate", None),

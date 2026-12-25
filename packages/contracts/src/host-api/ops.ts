@@ -603,6 +603,14 @@ function isCallAddress(text: string): boolean {
 }
 
 /** One entry per op: the resource kind it acts on, its arguments, its result. */
+/** Values to close, by field, as JSON text: 20 at most. */
+const EnclaveValues = z
+  .record(z.string().min(1).max(63), z.string().min(1).max(8192))
+  .refine((values) => {
+    const fields = Object.keys(values).length;
+    return fields >= 1 && fields <= 20;
+  }, "1 to 20 fields");
+
 export const operations = {
   "host.hello": {
     kind: "host",
@@ -1505,6 +1513,36 @@ export const operations = {
     result: z.strictObject({}),
   },
   /**
+   * Closes the values of Enclave fields: the host alone holds the key, and what it answers opens
+   * nowhere else, not for another field, not for another app. No resource: `field` is one that the
+   * manifest names in `data` with `mode: "write"`, under an agreement of the Organization. A value
+   * is JSON text.
+   */
+  "enclave.seal": {
+    kind: "enclave",
+    args: z.strictObject({
+      table: z.string().min(1).max(63),
+      values: EnclaveValues,
+    }),
+    result: z.strictObject({ sealed: z.record(z.string(), z.string()) }),
+  },
+  /**
+   * Opens Enclave fields of one row for the person of the ticket, who says why. The host reads the
+   * row itself, and writes in the audit log who opened what, of which row and why, never the value.
+   * After it, nothing that leaves the Organization is sent under the same ticket. `null`: the field
+   * is empty; `values` is empty when there is no such row.
+   */
+  "enclave.open": {
+    kind: "enclave",
+    args: z.strictObject({
+      table: z.string().min(1).max(63),
+      id: z.string().min(1).max(200),
+      fields: z.array(z.string().min(1).max(63)).min(1).max(20),
+      why: z.string().min(1).max(500),
+    }),
+    result: z.strictObject({ values: z.record(z.string(), z.string().nullable()) }),
+  },
+  /**
    * Sends an event of the app to the addresses an admin gave for it (webhooks, in the format of
    * Standard Webhooks). Without `to`, answers which of them listen to it; with `to`, sends it to
    * that one: a refusal or no answer is `unavailable`, for the SDK to try again. The app learns
@@ -2211,6 +2249,8 @@ export type OpResult<O extends OpName> = z.infer<(typeof operations)[O]["result"
 export const resourceSchemaFor = (op: OpName) =>
   op === "host.hello" ||
   op === "audit.record" ||
+  op === "enclave.seal" ||
+  op === "enclave.open" ||
   op === "rate.take" ||
   op === "webhook.send" ||
   op === "settings.read" ||

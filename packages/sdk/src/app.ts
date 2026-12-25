@@ -24,9 +24,13 @@ export interface RealtimeChannel {
   authorize?: string;
 }
 
+/** Enclave fields the app asks an owner of the Organization for: nothing opens before they agree. */
 export interface DataRequest {
+  /** What the fields are about, as the owner reads it: `hr.payroll`. */
   domain: string;
+  /** `write` closes new values too. */
   mode: "read" | "write";
+  /** The fields declared with `sealed()`: `employees.iban`. */
   fields: string[];
   why: string;
 }

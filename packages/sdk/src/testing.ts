@@ -750,6 +750,11 @@ export function testApp(options: TestAppOptions): TestApp {
         ...registry.channels.map((name) => ({ kind: "realtime" as const, name })),
       ],
       agreements: options.agreements ?? (registry.app.data ?? []).map((d) => d.domain),
+      enclave: (registry.app.data ?? []).map(({ domain, mode, fields }) => ({
+        domain,
+        mode,
+        fields,
+      })),
       grants,
       people: options.people ?? {},
       teams: options.teams ?? {},

@@ -9,6 +9,7 @@ import type {
 import type { Kysely } from "kysely";
 import type { z } from "zod";
 
+import type { Sealed } from "./sealed.ts";
 import type { FlagDefinition, SettingDefinition } from "./setting.ts";
 
 /*
@@ -1366,6 +1367,46 @@ export interface Approvals {
   ): Promise<{ status: "open" | "approved" | "declined"; missing: number }>;
 }
 
+type AnyRow = z.ZodType<{ id: string }>;
+
+/** The fields of a row that are sealed. */
+type SealedKey<Row> = {
+  [K in keyof Row]-?: NonNullable<Row[K]> extends Sealed ? K : never;
+}[keyof Row] &
+  string;
+type OpenOf<V> = NonNullable<V> extends Sealed<infer T> ? T : never;
+
+/** The Enclave fields of the app (`sealed()`, and `data` in app.ts). */
+export interface EnclaveClient {
+  /**
+   * Closes values, to write in a row of `table`: `ctx.employees.insert({ name, ...(await
+   * ctx.enclave.seal(employees, { iban })) })`.
+   */
+  seal<
+    S extends AnyRow,
+    V extends { [K in SealedKey<z.output<S>>]?: OpenOf<z.output<S>[K]> | null },
+  >(
+    table: { readonly name: string; readonly row: S },
+    values: V,
+  ): Promise<{
+    [K in keyof V & SealedKey<z.output<S>>]: null extends V[K]
+      ? z.output<S>[K]
+      : NonNullable<z.output<S>[K]>;
+  }>;
+  /**
+   * Opens fields of one row, for the person who acts: `ctx.enclave.open(employees, id, ["iban"], {
+   * why: "Pays the salary of June" })`. Throws NOT_FOUND when they see no such row. The audit log keeps who
+   * opened what, of which row and why. The same call can then send nothing outside the
+   * Organization: no mail, no message, no request.
+   */
+  open<S extends AnyRow, K extends SealedKey<z.output<S>>>(
+    table: { readonly name: string; readonly row: S },
+    id: string,
+    fields: readonly K[],
+    options: { why: string },
+  ): Promise<{ [F in K]: OpenOf<z.output<S>[F]> | null }>;
+}
+
 /** The built-ins of the context. */
 export interface BaseContext {
   readonly clock: Clock;
@@ -1393,6 +1434,8 @@ export interface BaseContext {
   /** The guests of the app; needs `guests` and the permission `guests.sign-in` in app.ts. */
   readonly guests: GuestBook;
   readonly sms: SmsClient;
+  /** The fields closed by the host; needs `data` in app.ts. */
+  readonly enclave: EnclaveClient;
   readonly bridges: Bridges;
   readonly directory: Directory;
   readonly admin: Administration;

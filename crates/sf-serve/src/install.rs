@@ -573,6 +573,13 @@ impl LiveApp {
             .ok_or_else(|| "the app's folder is not under a state folder".to_owned())?;
         let vault = crate::vault::Vault::shared(state_dir).map_err(|e| e.to_string())?;
         setup.vault = Some(vault.for_app(&self.name));
+        let enclave = crate::agreements::Keeper {
+            key: vault.enclave_key(&self.name).map_err(|e| e.to_string())?,
+            agreements: Arc::new(crate::agreements::OfApp {
+                state: state_dir.to_path_buf(),
+                app: self.name.clone(),
+            }),
+        };
         let book = crate::ai::shared(state_dir).map_err(|e| e.to_string())?;
         let opened = app::open_host(
             setup,
@@ -625,6 +632,7 @@ impl LiveApp {
                     .and_then(|org| crate::guests::entry(org, &self.name, &bundle)),
                 mail_triggers: bundle.mail_triggers.clone(),
                 mailboxes: crate::mail_server::mailboxes(self.mail_domain.as_ref(), &self.name),
+                enclave: Some((bundle.data.clone(), enclave)),
                 faults: None,
             },
         )
@@ -952,6 +960,7 @@ pub(crate) fn serve_admin(
         .route("/v1/removed", get(removed))
         .route("/v1/removed/{app}", post(put_back))
         .route("/v1/audit", get(audit_days).post(set_audit_days))
+        .route("/v1/agreements", get(agreements).post(set_agreement))
         .route("/v1/holds", get(holds).post(set_hold))
         .route("/v1/people/{person}", get(person).post(erase_person))
         .route(
@@ -1318,6 +1327,46 @@ async fn set_audit_days(
     let set = tokio::task::block_in_place(|| floor.set_audit_days(asked.days, asked.sure));
     match set.and_then(|gone| Ok((gone, floor.audit_days()?))) {
         Ok((gone, days)) => axum::Json(json!({ "days": days, "gone": gone })).into_response(),
+        Err(e) => failed(&e.to_string()),
+    }
+}
+
+/// The Enclave fields the apps ask for, and what was agreed to.
+async fn agreements(State(admin): State<Arc<Admin>>) -> Response {
+    match admin.floor.agreements() {
+        Ok(all) => axum::Json(json!({ "agreements": all })).into_response(),
+        Err(e) => failed(&e.to_string()),
+    }
+}
+
+/// What to agree to, or no more.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub(crate) struct SetAgreement {
+    pub app: String,
+    pub domain: String,
+    pub days: Option<u32>,
+    pub per_day: Option<u32>,
+    #[serde(default)]
+    pub ended: bool,
+}
+
+async fn set_agreement(
+    State(admin): State<Arc<Admin>>,
+    axum::Json(asked): axum::Json<SetAgreement>,
+) -> Response {
+    let days = asked.days.is_none_or(|days| (1..=36_500).contains(&days));
+    let rows = asked.per_day.is_none_or(|n| (1..=1_000_000).contains(&n));
+    if !days || !rows {
+        let why = "An agreement lasts from 1 to 36500 days, for 1 to 1000000 rows a day.";
+        return api_error(StatusCode::BAD_REQUEST, "SF7001", why, &[]);
+    }
+    match admin.floor.set_agreement(&asked).await {
+        Ok(true) => agreements(State(admin)).await,
+        Ok(false) => {
+            let why = format!("{} asks for nothing in {}.", asked.app, asked.domain);
+            api_error(StatusCode::NOT_FOUND, "SF7001", &why, &[])
+        }
         Err(e) => failed(&e.to_string()),
     }
 }

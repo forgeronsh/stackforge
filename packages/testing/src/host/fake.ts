@@ -48,6 +48,7 @@ import {
   holdPeople,
   holdRow,
   releaseRow,
+  recordedAgreement,
   retentionOf,
   setRetention,
   type SqlDriver,
@@ -268,6 +269,7 @@ export class HostFake {
         hostVersion: "0.0.0-fake",
         resources: h.resources,
         agreements: h.agreements,
+        enclave: h.enclave,
         grants: h.grants,
         integrity: h.integrity,
         ...(options.files === undefined ? {} : { files: options.files }),
@@ -282,6 +284,10 @@ export class HostFake {
         telemetry: this.telemetry,
         ...(options.fileUrl === undefined ? {} : { fileUrl: options.fileUrl }),
         databases: localDatabases(databases, now),
+        enclave: {
+          key: () => new Uint8Array(32).fill(7),
+          agreement: recordedAgreement(h.enclave, h.agreements),
+        },
         audit: {
           lastHash: () => audit.at(-1)?.hash ?? null,
           nextSeq: () => audit.length,
