@@ -99,7 +99,7 @@ const SINGLE = "main";
 
 const decoder = new TextDecoder();
 
-const objectOr = (value: unknown): Record<string, unknown> =>
+export const objectOr = (value: unknown): Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : {};

@@ -65,6 +65,10 @@ export const PERMISSIONS = {
     level: "sensitive",
     summary: "Run tasks in the background and on a schedule",
   },
+  "compute.run": {
+    level: "sensitive",
+    summary: "Run heavy work apart (Python scripts), without Internet",
+  },
   "webhooks.receive": {
     level: "sensitive",
     summary: "Receive what other services send it, once their signature is checked",

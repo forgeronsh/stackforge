@@ -1277,6 +1277,7 @@ fn boot_app(
             chat: Some(chat(chats, org, &spec.name)),
             sms: Some(sms(texts, org, &spec.name)),
             webhooks: bundle.webhooks.clone(),
+            computes: bundle.computes.clone(),
             leaving: bundle.leaving.clone(),
             webhooks_out: org.map(|org| crate::webhooks_out::for_app(org, &spec.name)),
             open: bundle.open.clone(),

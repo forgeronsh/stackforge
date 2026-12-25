@@ -19,7 +19,7 @@ import type { HostState } from "./state.ts";
 
 export type QuotaLimits = Partial<Record<QuotaName, number | undefined>>;
 /** The quotas counted by day, in the store. */
-export type DailyQuota = "visits" | "http_calls" | "mail_recipients" | "jobs";
+export type DailyQuota = "visits" | "http_calls" | "mail_recipients" | "jobs" | "compute_seconds";
 
 export interface QuotaOptions {
   sql: SqlDriver;
@@ -288,6 +288,7 @@ export class Quotas {
       http_calls: day("http_calls"),
       mail_recipients: day("mail_recipients"),
       jobs: day("jobs"),
+      compute_seconds: day("compute_seconds"),
       database_bytes: databases,
       file_bytes: await this.#filesUsed(count, true),
     };

@@ -426,6 +426,7 @@ export function configFromHeader(header: RecordingHeader): AppHostConfig {
       network: header.network,
       bridges: header.bridges,
       leaving: header.leaving,
+      computes: header.computes,
     },
     // The files and the database of an app have one name, `main`.
     migrations: Object.fromEntries(databases.map((r) => [r.name, r.migrations ?? []])),

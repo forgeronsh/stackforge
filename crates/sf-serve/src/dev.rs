@@ -700,6 +700,7 @@ impl Runtime {
                 chat: None,
                 sms: None,
                 webhooks: bundle.webhooks.clone(),
+                computes: bundle.computes.clone(),
                 leaving: bundle.leaving.clone(),
                 webhooks_out: None,
                 open: bundle.open.clone(),

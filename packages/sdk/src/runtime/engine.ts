@@ -588,7 +588,11 @@ export class Engine {
             await this.#commit(open(), { step: { name: key, value: why, failed: true } });
             saved();
           }),
-        wait: (waits, stop) => this.#commit(open(), { waits, ...(stop ? { park: true } : {}) }),
+        wait: async (waits, stop) => {
+          if (waits.some(({ compute }) => compute !== undefined))
+            this.#require("compute.run", `workflow.${name}`, caller);
+          await this.#commit(open(), { waits, ...(stop ? { park: true } : {}) });
+        },
       },
       id,
       options.waitsFor ?? [],

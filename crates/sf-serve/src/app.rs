@@ -71,6 +71,8 @@ pub(crate) struct Extras {
     pub mailer: Option<Arc<dyn sf_host::Mailer>>,
     /// What other services may post to it (`webhooks` of the manifest).
     pub webhooks: std::collections::BTreeMap<String, sf_host::Webhook>,
+    /// The heavy work it may ask for (`resources.computes` of the manifest).
+    pub computes: std::collections::BTreeMap<String, sf_host::Compute>,
     /// Its events that leave it, and who knows where to; `None`: nobody gave an address.
     pub leaving: Vec<String>,
     pub webhooks_out: Option<Arc<dyn sf_host::WebhookTargets>>,
@@ -151,6 +153,7 @@ pub(crate) fn open_host(
         host.serve_admin(admin);
     }
     host.serve_webhooks(extras.webhooks);
+    host.serve_computes(extras.computes, data);
     host.serve_webhooks_out(extras.leaving, extras.webhooks_out);
     host.expose(extras.open);
     if let Some(guests) = extras.guests {
@@ -407,6 +410,7 @@ pub(crate) async fn jobs_loop(
     sink: Sink,
     older: Option<Arc<Older>>,
 ) {
+    let computes = crate::compute::computes_loop(Arc::clone(&host), Arc::clone(&sink));
     let app = App {
         host,
         tickets,
@@ -416,6 +420,7 @@ pub(crate) async fn jobs_loop(
     tokio::join!(
         runs_loop(&app, &jobs, &crons, &upstream),
         older_jobs_loop(&app, &jobs, &upstream),
+        computes,
     );
 }
 

@@ -127,6 +127,16 @@ pub fn host_for(header: &Value) -> Host {
         leaving.map(|e| e.as_str().unwrap().to_owned()).collect(),
         Some(Arc::new(RecordedWebhooks(header["webhooks_out"].clone()))),
     );
+    let computes = header["computes"].as_array().into_iter().flatten();
+    let computes = computes.map(|name| {
+        let compute = json!({
+            "tools": "python", "script": "worker/compute/sum.py", "size": "small",
+            "timeoutSeconds": 60, "outputs": [],
+        });
+        let name = name.as_str().unwrap().to_owned();
+        (name, serde_json::from_value(compute).unwrap())
+    });
+    host.serve_computes(computes.collect(), std::path::Path::new(""));
     if !header["ai"].is_null() {
         host.serve_ai(recorded_ai(&header["ai"], header["now"].as_str().unwrap()));
     }

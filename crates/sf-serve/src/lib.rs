@@ -16,6 +16,7 @@ mod bridges;
 pub mod chat;
 mod codemode;
 pub mod company;
+mod compute;
 mod databases;
 pub mod dev;
 pub mod dev_control;

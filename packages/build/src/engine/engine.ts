@@ -218,6 +218,7 @@ export function createEngine(options: RealEngineOptions): Engine {
         progress(ctx, "migrations", "Copying the migrations", 3, 5);
         await writeFile(join(tmp, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
         await copyMigrations(root, tmp);
+        await copyScripts(root, tmp, manifest);
 
         progress(ctx, "write", "Writing bundle.json", 4, 5);
         const index = await writeIndex(tmp, {
@@ -618,6 +619,23 @@ async function copyMigrations(root: string, out: string): Promise<void> {
   await mkdir(join(out, "migrations"), { recursive: true });
   for (const name of names) {
     await writeFile(join(out, "migrations", name), await readFile(join(dir, name)));
+  }
+}
+
+/** The scripts of the computes (`compute/` of the project), beside the code of the app. */
+async function copyScripts(root: string, out: string, { resources }: Manifest): Promise<void> {
+  for (const [name, { script }] of Object.entries(resources.computes ?? {})) {
+    const from = script.slice("worker/".length);
+    if (!existsSync(join(root, from)))
+      throw new EngineFailure("A compute has no script.", [
+        {
+          code: "SF1042",
+          severity: "error",
+          message: `The compute \`${name}\` runs \`${from}\`, which does not exist.`,
+        },
+      ]);
+    await mkdir(dirname(join(out, script)), { recursive: true });
+    await copyFile(join(root, from), join(out, script));
   }
 }
 

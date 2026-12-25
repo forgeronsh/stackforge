@@ -18,6 +18,7 @@ import type {
 } from "../declarations.ts";
 import type { MailDefinition, WebhookDefinition } from "../trigger.ts";
 import { definitionOf, definitionsIn, type Branded, type DefinitionKind } from "../definition.ts";
+import type { ComputeDefinition } from "../compute.ts";
 import type { OperationDefinition } from "../operations.ts";
 import type { RouteDefinition } from "../route.ts";
 import type { FlagDefinition, SettingDefinition } from "../setting.ts";
@@ -41,6 +42,7 @@ export class Registry {
   readonly jobs = new Map<string, JobDefinition>();
   readonly schedules = new Map<string, ScheduleDefinition>();
   readonly workflows = new Map<string, WorkflowDefinition>();
+  readonly computes = new Map<string, ComputeDefinition>();
   /** The events a workflow of the app may wait for. */
   readonly awaited = new Set<string>();
   readonly events = new Map<string, EventDefinition>();
@@ -113,6 +115,8 @@ export class Registry {
         return this.schedules;
       case "workflow":
         return this.workflows;
+      case "compute":
+        return this.computes;
       case "event":
         return this.events;
       case "handler":

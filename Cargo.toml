@@ -24,6 +24,7 @@ sf-jobs = { path = "crates/sf-jobs" }
 sf-supervisor = { path = "crates/sf-supervisor" }
 sf-front = { path = "crates/sf-front" }
 sf-ai = { path = "crates/sf-ai" }
+sf-compute = { path = "crates/sf-compute" }
 sf-image = { path = "crates/sf-image" }
 sf-sql = { path = "crates/sf-sql" }
 sf-migrate = { path = "crates/sf-migrate" }
