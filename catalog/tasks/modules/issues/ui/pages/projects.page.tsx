@@ -5,7 +5,7 @@ import { ProgressRing } from "@stackforge/ui/trame-marks";
 import { page } from "@stackforge/sdk";
 import { Link, useLocation, useQuery } from "@stackforge/sdk/pages";
 
-import { IssueGroups } from "../../../../shared/ui/issues.tsx";
+import { Explorer } from "../../../../shared/ui/explorer.tsx";
 import { Empty, Loading, Shell } from "../../../../shared/ui/shell.tsx";
 import type { listProjects } from "../../../planning/index.ts";
 import type { listIssues } from "../../queries/list-issues.query.ts";
@@ -43,13 +43,23 @@ function Projects() {
         )
       }
       flush={Boolean(chosen)}
+      people={issues.data?.map((i) => i.assigneeId) ?? []}
     >
       <Loading error={projects.error} loading={projects.loading && !projects.data} />
       {chosen ? (
         issues.data ? (
-          <div className="fg-list">
-            <IssueGroups issues={issues.data} />
-          </div>
+          <Explorer
+            key={chosen.id}
+            tabs
+            issues={issues.data}
+            empty={
+              <Empty
+                scene="parts"
+                title="No issues in this project"
+                description="Choose this project on an issue to gather it here."
+              />
+            }
+          />
         ) : null
       ) : (
         <>
