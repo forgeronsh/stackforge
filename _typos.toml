@@ -16,6 +16,8 @@ cose = "cose"
 mch = "mch"
 # The first command of SMTP, before EHLO (RFC 5321).
 helo = "helo"
+# A function of takumi-core.
+loosy = "loosy"
 
 [files]
 extend-exclude = ["LICENSE", "bun.lock", "Cargo.lock", "packages/provider-cloudflare/src/kit-css.ts", "packages/host-core/src/images/module.ts", "packages/host-core/src/documents/module.ts", "packages/ui/src/components/forgeron", "crates/sf-serve/src/codemode-runner.mjs", "fixtures/install/*.json", "fixtures/oidc/identity.json", "fixtures/oidc/machines.json", "fixtures/sql/conversations.json"]
