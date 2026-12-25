@@ -327,7 +327,7 @@ export interface RelatedOptions<Row = any, Rel = unknown> {
  */
 export interface AppTables {}
 
-type RowIn<T> = T extends keyof AppTables
+export type RowIn<T> = T extends keyof AppTables
   ? AppTables[T] extends { readonly row: infer S extends z.ZodType<{ id: string }> }
     ? z.output<S>
     : any

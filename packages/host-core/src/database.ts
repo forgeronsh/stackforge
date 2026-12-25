@@ -7,6 +7,7 @@ import { hostError, limits, type OpResult, type SqlValue } from "@stackforge/con
 import { byteLength, fromBase64, toBase64 } from "./bytes.ts";
 import { fingerprint } from "./digest.ts";
 import { FIELD_TABLES, keepFields, touchesFields } from "./fields.ts";
+import { TRANSFER_TABLES } from "./transfer.ts";
 import { HISTORY_TABLES, keepHistory, type HistoryRules } from "./history.ts";
 import { SqlFailure, scalar, type SqlCell, type SqlDriver, type SqlParam } from "./driver.ts";
 import { Failure } from "./failure.ts";
@@ -48,6 +49,7 @@ export const HOST_TABLES: readonly string[] = [
   n INTEGER NOT NULL, PRIMARY KEY (name, per)) WITHOUT ROWID`,
   ...FIELD_TABLES,
   ...HISTORY_TABLES,
+  ...TRANSFER_TABLES,
 ];
 
 /** Only an insert has a row id of its own; SQLite would repeat the previous one otherwise. */

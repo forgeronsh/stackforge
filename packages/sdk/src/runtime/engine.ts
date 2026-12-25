@@ -55,6 +55,7 @@ import { sequencesOf } from "./sequences.ts";
 import { tableRepo } from "./table-repo.ts";
 import { dropFields } from "./fields.ts";
 import { forget, opening } from "./history.ts";
+import { giveInside } from "./inside.ts";
 import { NIGHTLY_JOB, purge } from "./trash.ts";
 import type { LogEntry, RunRecorder, RunSink } from "./telemetry.ts";
 import { Course, answerOf, isFinal } from "./workflow.ts";
@@ -158,6 +159,8 @@ interface Scope {
   /** What to tell once the writes are saved: a run that saved nothing emitted nothing. */
   onCommit: (() => void)[];
   afterCommit: (() => Promise<void>)[];
+  /** The action that the history names. */
+  action: string;
   /** Business events (`ctx.audit.record`): kept once the writes are. */
   records: BusinessRecord[];
 }
@@ -535,17 +538,18 @@ export class Engine {
       caller.requestId,
       caller.ticket,
     );
-    return {
+    const scope: Scope = {
       caller,
       run,
       session,
+      action: name,
       writes: new Writes(
         session,
         mode,
         opening(this.registry.tables, () => ({
           now: this.now().toISOString(),
           by: caller.person.id,
-          action: name,
+          action: scope.action,
         })),
       ),
       ...(emits === undefined ? {} : { emits }),
@@ -554,6 +558,7 @@ export class Engine {
       afterCommit: [],
       records: [],
     };
+    return scope;
   }
 
   /**
@@ -617,9 +622,16 @@ export class Engine {
     return leave;
   }
 
+  /** Waits for the sync handlers: one may emit in turn, until no new work appears. */
+  async #settle(scope: Scope): Promise<void> {
+    while (scope.syncWork.length > 0) {
+      const ends = await Promise.allSettled(scope.syncWork.splice(0));
+      for (const end of ends) if (end.status === "rejected") throw end.reason;
+    }
+  }
+
   async #commit(scope: Scope, progress: Omit<Progress, "run"> = {}): Promise<void> {
-    // A sync handler may emit in turn: wait until no new work appears.
-    while (scope.syncWork.length > 0) await Promise.all(scope.syncWork.splice(0));
+    await this.#settle(scope);
     const { run } = scope;
     await scope.writes.flush(
       run === undefined ? {} : { run: { id: run.id, attempt: run.attempt }, ...progress },
@@ -1210,6 +1222,37 @@ export class Engine {
       get: (_target, name) =>
         typeof name === "string" && name !== "then" ? resolve(name) : undefined,
       has: (_target, name) => typeof name === "string",
+    });
+    giveInside(ctx, {
+      tables: registry.tables,
+      writes: scope.writes,
+      settle: () => this.#settle(scope),
+      save: async () => {
+        await this.#commit(scope);
+        await this.#after(scope);
+        // What was done outside is saved with the rows: nothing would do it twice.
+        scope.session.effects.clear();
+      },
+      mark: () => {
+        const writes = scope.writes.mark();
+        const lists = [scope.onCommit, scope.afterCommit, scope.records];
+        const lengths = lists.map((list) => list.length);
+        return () => {
+          writes();
+          for (const [i, list] of lists.entries()) list.length = Math.min(list.length, lengths[i]!);
+        };
+      },
+      dry: async (body) => {
+        scope.session.dry = true;
+        try {
+          return await body();
+        } finally {
+          scope.session.dry = false;
+        }
+      },
+      actAs: (action) => {
+        scope.action = action;
+      },
     });
     return ctx;
   }
