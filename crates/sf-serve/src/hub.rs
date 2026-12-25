@@ -20,6 +20,8 @@
 //! - The person's own secrets (the Vault): `GET /_sf/account` lists the person secrets of the
 //!   apps they may open, set or not (never a value); `POST /_sf/account/secrets/<app>/<NAME>`
 //!   with `{"value": "…"}` sets one, `POST /_sf/account/secrets/<app>/<NAME>/delete` removes it.
+//! - The accounts they connected (`connectors`, `delegated`): `connections` of the same answer,
+//!   and `POST /_sf/account/connections/<app>/<name>/delete` takes one back.
 
 use std::sync::Arc;
 
@@ -31,6 +33,7 @@ use serde_json::{Value, json};
 use sf_core::host::{ErrorKind, HostError};
 use sf_members::SessionInfo;
 
+use crate::accounts::Accounts;
 use crate::sign_in::{Org, SIGN_OUT_PATH};
 
 /// The label of the hub's address: `hub.<domain>`. The hub is an app like the others.
@@ -46,6 +49,8 @@ const SESSIONS_PREFIX: &str = "/_sf/account/sessions/";
 const SIGN_OUT_SUFFIX: &str = "/sign-out";
 pub const SIGN_OUT_OTHERS_PATH: &str = "/_sf/account/sign-out-others";
 const SECRETS_PREFIX: &str = "/_sf/account/secrets/";
+/// The accounts a person connected: `<app>/<name>/delete` takes one back.
+const CONNECTIONS_PREFIX: &str = "/_sf/account/connections/";
 const DELETE_SUFFIX: &str = "/delete";
 /// The largest form a secret is sent in: the value's bound and room for the JSON around it.
 const SECRET_FORM_BYTES: usize = sf_core::host::limits::SECRET_BYTES + 1024;
@@ -227,7 +232,26 @@ impl Org {
             "person": self.person_json(&info.person),
             "sessions": sessions,
             "secrets": self.person_secrets_json(&info.person),
+            "connections": self.person_accounts_json(&info.person),
         })
+    }
+
+    /// The accounts the apps the person may open ask them for, connected or not.
+    fn person_accounts_json(&self, person: &str) -> Vec<Value> {
+        let mut out = Vec::new();
+        for (label, info) in self.apps() {
+            if !self.opens(person, &label) {
+                continue;
+            }
+            for mut account in Accounts(self).of_person(&label, person) {
+                if let Some(account) = account.as_object_mut() {
+                    account.insert("app".into(), json!(label));
+                    account.insert("appName".into(), json!(info.name));
+                }
+                out.push(account);
+            }
+        }
+        out
     }
 
     /// The person secrets of the apps the person may open: what each is for, and whether they
@@ -436,6 +460,20 @@ pub(crate) fn answer(
     }
     if !request.headers().contains_key(REQUEST_HEADER) {
         return not_from_a_page();
+    }
+    if let Some(rest) = path.strip_prefix(CONNECTIONS_PREFIX) {
+        let one = rest.strip_suffix(DELETE_SUFFIX);
+        let Some((label, name)) = one.and_then(|one| one.split_once('/')) else {
+            return not_found();
+        };
+        if !org.opens(&info.person, label) {
+            return not_found();
+        }
+        return match Accounts(org).disconnect(label, name, &info.person) {
+            Ok(true) => reply(StatusCode::OK, &json!({ "ok": true })),
+            Ok(false) => not_found(),
+            Err(_) => failed(),
+        };
     }
     let members = org.members();
     let mine: Vec<String> = members

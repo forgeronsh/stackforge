@@ -10,6 +10,16 @@ import { Connection, type ConnectionAuth } from "@stackforge/contracts/host-api"
 import { toBase64, utf8 } from "./bytes.ts";
 import { refusedHost, type HttpHeader } from "./http.ts";
 
+/** A connector the manifest declares, with what the Administration shows of it. */
+export interface ConnectorDeclaration {
+  name: string;
+  type: string;
+  why: string;
+  /** Absent on versions kept from before: the whole app's, with no scopes. */
+  mode?: "application" | "delegated";
+  scopes?: string[];
+}
+
 /** The name the Vault keeps a connector under: no secret of an app can be called this. */
 export const connectionKey = (connector: string): string => `connector/${connector}`;
 
@@ -53,8 +63,13 @@ const climbs = (pathname: string): boolean =>
 /**
  * Where a call goes: `path` after the connector's address, or a whole address under it. Null when
  * it would lead anywhere else, whatever its spelling: the proof of who calls goes nowhere else.
+ * `hosts`: the other hosts the connected account opens, each at any path.
  */
-export function connectionAddress(base: URL, path: string): URL | null {
+export function connectionAddress(
+  base: URL,
+  path: string,
+  hosts: readonly string[] = [],
+): URL | null {
   let end = base.pathname.length;
   while (base.pathname[end - 1] === "/") end -= 1;
   const folder = base.pathname.slice(0, end);
@@ -63,8 +78,14 @@ export function connectionAddress(base: URL, path: string): URL | null {
   if (!URL.canParse(text)) return null;
   const url = new URL(text);
   const under = url.pathname === folder || url.pathname.startsWith(`${folder}/`);
-  if (url.origin !== base.origin || url.username !== "" || url.password !== "") return null;
-  if (!under || climbs(url.pathname)) return null;
+  const elsewhere =
+    url.protocol === "https:" &&
+    url.port === "" &&
+    hosts.some((h) =>
+      h.startsWith("*.") ? url.hostname.endsWith(h.slice(1)) : url.hostname === h,
+    );
+  if (url.username !== "" || url.password !== "" || climbs(url.pathname)) return null;
+  if (!elsewhere && !(url.origin === base.origin && under)) return null;
   url.hash = "";
   return url;
 }
@@ -83,6 +104,9 @@ function proof(auth: ConnectionAuth): HttpHeader | null {
       };
     case "header":
       return { name: auth.name.toLowerCase(), value: auth.value };
+    // A client of the Organization's, never what a call carries: `accounts.ts` gives a bearer.
+    case "oauth2":
+      return null;
   }
 }
 
@@ -104,5 +128,7 @@ export function hiddenOf(auth: ConnectionAuth): string[] {
       return [auth.password, toBase64(utf8(`${auth.username}:${auth.password}`))];
     case "header":
       return [auth.value];
+    case "oauth2":
+      return [auth.client_secret];
   }
 }

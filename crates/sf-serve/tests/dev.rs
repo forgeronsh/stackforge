@@ -9,7 +9,7 @@
 
 use std::collections::BTreeMap;
 use std::io::{Read as _, Write as _};
-use std::net::TcpStream;
+use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -19,7 +19,8 @@ use sf_serve::dev::default_state_dir;
 use sf_serve::dev_control::{AskError, ask};
 use sf_serve::{DevConfig, DevError, DevEvent, DevHandle};
 
-fn request(url: &str, method: &str, path: &str, body: Option<&Value>) -> (u16, String) {
+/// The whole response, as it came.
+fn request_raw(url: &str, method: &str, path: &str, body: Option<&Value>) -> String {
     let address = url.trim_start_matches("http://");
     let mut stream = TcpStream::connect(address).unwrap();
     stream
@@ -34,6 +35,11 @@ fn request(url: &str, method: &str, path: &str, body: Option<&Value>) -> (u16, S
     .unwrap();
     let mut response = String::new();
     stream.read_to_string(&mut response).unwrap();
+    response
+}
+
+fn request(url: &str, method: &str, path: &str, body: Option<&Value>) -> (u16, String) {
+    let response = request_raw(url, method, path, body);
     let status = response.get(9..12).unwrap().parse().unwrap();
     let (head, rest) = response.split_once("\r\n\r\n").unwrap();
     // Chunked bodies: keep the data lines only.
@@ -529,6 +535,101 @@ fn the_apps_code_opens_no_connection_of_its_own() {
     assert!(refused["socket"].as_str().unwrap().contains("WebSocket"));
     assert_eq!(refused["env"], serde_json::json!([]));
     assert_eq!(refused["inline"], "inline");
+}
+
+/// A service with accounts: `/token` gives `a-1`, then `a-2`; `/me` refuses `a-1`, as if someone
+/// had taken it back, and tells who called otherwise.
+fn service() -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        let mut given = 0;
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut got = String::new();
+            let mut buffer = [0_u8; 2048];
+            while !(got.starts_with("GET") && got.contains("\r\n\r\n"))
+                && !got.contains("client_secret=")
+            {
+                let read = stream.read(&mut buffer).unwrap();
+                assert!(read > 0, "{got}");
+                got.push_str(std::str::from_utf8(&buffer[..read]).unwrap());
+            }
+            let (status, body) = if got.starts_with("POST /token ") {
+                given += 1;
+                let body = json!({
+                    "access_token": format!("a-{given}"), "refresh_token": "r", "expires_in": 3600,
+                });
+                (200, body)
+            } else {
+                let refused = got.contains("Bearer a-1\r\n");
+                let known = got.contains("Bearer a-2\r\n");
+                (if refused { 401 } else { 200 }, Value::from(known))
+            };
+            let body = body.to_string();
+            write!(
+                stream,
+                "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        }
+    });
+    origin
+}
+
+#[test]
+fn a_developer_connects_an_account_and_the_app_calls_with_it() {
+    let dev = Dev::start("accounts");
+    let mut manifest: Value =
+        serde_json::from_str(&std::fs::read_to_string(dev.bundle.join("manifest.json")).unwrap())
+            .unwrap();
+    manifest["permissions"]["connectors.use"] = json!({ "level": "sensitive" });
+    manifest["connectors"]["crm"] = json!({
+        "type": "oauth2", "mode": "delegated", "scopes": ["read"], "why": "Reads it.",
+    });
+    dev.write("manifest.json", &manifest.to_string());
+    let origin = service();
+    let settings = [
+        ("URL", origin.clone()),
+        ("AUTHORIZE_URL", format!("{origin}/authorize")),
+        ("TOKEN_URL", format!("{origin}/token")),
+        ("CLIENT_ID", "c".to_owned()),
+    ];
+    let mut secrets: BTreeMap<String, String> = settings
+        .into_iter()
+        .map(|(end, value)| (format!("CONNECTOR_CRM_{end}"), value))
+        .collect();
+    let handle = dev.handle();
+    handle.set_secrets(secrets.clone());
+    handle.reload(None).unwrap();
+    assert!(dev.saw(|e| matches!(e, DevEvent::Warning { message } if message.contains("CONNECTOR_CRM_CLIENT_SECRET="))));
+    secrets.insert("CONNECTOR_CRM_CLIENT_SECRET".into(), "s".into());
+    handle.set_secrets(secrets);
+    handle.reload(None).unwrap();
+
+    let before = get_json(&dev.url(), "/connector/crm");
+    assert_eq!(before[0]["result"]["connected"], false);
+    assert_eq!(before[0]["result"]["connect"], "/_sf/connect/crm");
+    assert_eq!(before[1]["error"]["code"], "SF4022");
+
+    let head = |path: &str| request_raw(&dev.url(), "GET", path, None);
+    let start = head("/_sf/connect/crm?return=/crm");
+    let location = |head: &str| {
+        let line = head.lines().find(|l| l.starts_with("location: "));
+        line.unwrap()["location: ".len()..].to_owned()
+    };
+    let away = location(&start);
+    assert!(away.starts_with(&format!("{origin}/authorize?")), "{away}");
+    let state = away.split('&').find(|p| p.starts_with("state=")).unwrap();
+    let back = head(&format!("/_sf/connect/callback?code=c&{state}"));
+    assert_eq!(location(&back), "/crm");
+
+    // The first access is refused: it is renewed, and the app sees the answer only.
+    let after = get_json(&dev.url(), "/connector/crm");
+    assert_eq!(after[0]["result"]["connected"], true);
+    assert_eq!(after[1]["result"]["status"], 200, "{after}");
+    assert!(!after.to_string().contains("a-2"));
 }
 
 #[test]

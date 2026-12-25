@@ -22,6 +22,28 @@ pub fn connection_key(connector: &str) -> String {
 pub struct Connection {
     pub url: String,
     pub auth: ConnectionAuth,
+    /// For an account connected with OAuth: whose it is, and what else its token opens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<ConnectedAccount>,
+}
+
+/// The account a [`Connection`] acts with.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConnectedAccount {
+    /// The address of the account, when its service tells it.
+    pub label: Option<String>,
+    /// The other hosts of the service (`*.googleapis.com`).
+    pub hosts: Vec<String>,
+}
+
+/// Where the token address of a service reads the client: in the form, or as `basic`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ClientAuth {
+    #[default]
+    Body,
+    Basic,
 }
 
 /// What proves to the other side who calls.
@@ -29,9 +51,27 @@ pub struct Connection {
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub enum ConnectionAuth {
     None,
-    Bearer { token: String },
-    Basic { username: String, password: String },
-    Header { name: String, value: String },
+    Bearer {
+        token: String,
+    },
+    Basic {
+        username: String,
+        password: String,
+    },
+    Header {
+        name: String,
+        value: String,
+    },
+    /// An OAuth 2.0 service of the admin's choice, and the client it registered. A connector
+    /// never calls with this: an account connected through it has a bearer token of its own.
+    OAuth2 {
+        authorize_url: String,
+        token_url: String,
+        client_id: String,
+        client_secret: String,
+        #[serde(default)]
+        client_auth: ClientAuth,
+    },
 }
 
 impl std::fmt::Debug for Connection {
@@ -48,6 +88,7 @@ impl ConnectionAuth {
             Self::Bearer { .. } => "bearer",
             Self::Basic { .. } => "basic",
             Self::Header { .. } => "header",
+            Self::OAuth2 { .. } => "oauth2",
         }
     }
 
@@ -55,7 +96,7 @@ impl ConnectionAuth {
     fn proof(&self) -> Option<(String, String)> {
         let authorization = |value| Some(("authorization".to_owned(), value));
         match self {
-            Self::None => None,
+            Self::None | Self::OAuth2 { .. } => None,
             Self::Bearer { token } => authorization(format!("Bearer {token}")),
             Self::Basic { username, password } => authorization(format!(
                 "Basic {}",
@@ -83,6 +124,7 @@ impl ConnectionAuth {
                 STANDARD.encode(format!("{username}:{password}")),
             ],
             Self::Header { value, .. } => vec![value.clone()],
+            Self::OAuth2 { client_secret, .. } => vec![client_secret.clone()],
         }
     }
 }
@@ -133,7 +175,8 @@ fn climbs(path: &str) -> bool {
 
 /// Where a call goes: `path` after the connector's address, or a whole address under it. `None`
 /// when it would lead anywhere else, whatever its spelling: the proof goes nowhere else.
-pub(crate) fn address(base: &Url, path: &str) -> Option<Url> {
+/// `hosts`: the other hosts the connected account opens, each at any path.
+pub(crate) fn address(base: &Url, path: &str, hosts: &[String]) -> Option<Url> {
     let folder = base.path().trim_end_matches('/');
     let origin = base.origin().ascii_serialization();
     // Joined as text: the host is closed by its slash, so nothing in `path` can change it.
@@ -147,7 +190,15 @@ pub(crate) fn address(base: &Url, path: &str) -> Option<Url> {
         .path()
         .strip_prefix(folder)
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
-    (url.origin() == base.origin() && under && !climbs(url.path())).then_some(url)
+    let host = url.host_str().unwrap_or_default();
+    let elsewhere = url.scheme() == "https"
+        && url.port().is_none()
+        && hosts.iter().any(|open| match open.strip_prefix('*') {
+            Some(end) => host.ends_with(end),
+            None => host == open,
+        });
+    let within = url.origin() == base.origin() && under;
+    ((elsewhere || within) && !climbs(url.path())).then_some(url)
 }
 
 #[cfg(test)]
@@ -161,7 +212,9 @@ mod tests {
                 .unwrap();
         for case in fixtures["addresses"].as_array().unwrap() {
             let base = base(case["base"].as_str().unwrap()).unwrap();
-            let url = address(&base, case["path"].as_str().unwrap()).map(|mut url| {
+            let hosts: Vec<String> =
+                serde_json::from_value(case["hosts"].clone()).unwrap_or_default();
+            let url = address(&base, case["path"].as_str().unwrap(), &hosts).map(|mut url| {
                 url.set_fragment(None);
                 url.to_string()
             });
