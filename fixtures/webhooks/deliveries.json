@@ -1,0 +1,770 @@
+[
+  {
+    "name": "stripe",
+    "webhook": {
+      "secret": "HOOK_SECRET",
+      "provider": "stripe"
+    },
+    "secret": "shh-secret",
+    "method": "POST",
+    "query": "",
+    "headers": {
+      "content-type": "application/json",
+      "stripe-signature": "t=1798761590,v1=85e3c30a1096300f1cb0e9e7d0997929d449b2c8886be09a30919c148c990b5c"
+    },
+    "body": "{\"id\": \"evt_1\", \"type\": \"invoice.paid\", \"data\": {\"name\": \"Élodie\"}}",
+    "now": 1798761600000,
+    "expect": {
+      "status": 200,
+      "text": "Received.",
+      "received": {
+        "id": "evt_1",
+        "event": "invoice.paid",
+        "data": {
+          "id": "evt_1",
+          "type": "invoice.paid",
+          "data": {
+            "name": "Élodie"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "stripe: two signatures while the secret is changed",
+    "webhook": {
+      "secret": "HOOK_SECRET",
+      "provider": "stripe"
+    },
+    "secret": "shh-secret",
+    "method": "POST",
+    "query": "",
+    "headers": {
+      "content-type": "application/json",
+      "stripe-signature": "t=1798761590, v1=0000000000000000000000000000000000000000000000000000000000000000,v1=85e3c30a1096300f1cb0e9e7d0997929d449b2c8886be09a30919c148c990b5c"
+    },
+    "body": "{\"id\": \"evt_1\", \"type\": \"invoice.paid\", \"data\": {\"name\": \"Élodie\"}}",
+    "now": 1798761600000,
+    "expect": {
+      "status": 200,
+      "text": "Received.",
+      "received": {
+        "id": "evt_1",
+        "event": "invoice.paid",
+        "data": {
+          "id": "evt_1",
+          "type": "invoice.paid",
+          "data": {
+            "name": "Élodie"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "stripe: the body changed",
+    "webhook": {
+      "secret": "HOOK_SECRET",
+      "provider": "stripe"
+    },
+    "secret": "shh-secret",
+    "method": "POST",
+    "query": "",
+    "headers": {
+      "content-type": "application/json",
+      "stripe-signature": "t=1798761590,v1=85e3c30a1096300f1cb0e9e7d0997929d449b2c8886be09a30919c148c990b5c"
+    },
+    "body": "{\"id\": \"evt_1\", \"type\": \"invoice.void\", \"data\": {\"name\": \"Élodie\"}}",
+    "now": 1798761600000,
+    "expect": {
+      "status": 401,
+      "text": "The signature of this webhook is missing, wrong or too old."
+    }
+  },
+  {
+    "name": "stripe: another secret",
+    "webhook": {
+      "secret": "HOOK_SECRET",
+      "provider": "stripe"
+    },
+    "secret": "shh-secret",
+    "method": "POST",
+    "query": "",
+    "headers": {
+      "content-type": "application/json",
+      "stripe-signature": "t=1798761590,v1=fc7659985400de28aa7e212e65b6b20951e55794c8e79df22c0323e20b642912"
+    },
+    "body": "{\"id\": \"evt_1\", \"type\": \"invoice.paid\", \"data\": {\"name\": \"Élodie\"}}",
+    "now": 1798761600000,
+    "expect": {
+      "status": 401,
+      "text": "The signature of this webhook is missing, wrong or too old."
+    }
+  },
+  {
+    "name": "stripe: too old",
+    "webhook": {
+      "secret": "HOOK_SECRET",
+      "provider": "stripe"
+    },
+    "secret": "shh-secret",
+    "method": "POST",
+    "query": "",
+    "headers": {
+      "content-type": "application/json",
+      "stripe-signature": "t=1798761299,v1=ef67a96a24c9f9ed833f27b0fcebd9a8b84ff9ce645838ea354d588068163c99"
+    },
+    "body": "{\"id\": \"evt_1\", \"type\": \"invoice.paid\", \"data\": {\"name\": \"Élodie\"}}",
+    "now": 1798761600000,
+    "expect": {
+      "status": 401,
+      "text": "The signature of this webhook is missing, wrong or too old."
+    }
+  },
+  {
+    "name": "stripe: from the future",
+    "webhook": {
+      "secret": "HOOK_SECRET",
+      "provider": "stripe"
+    },
+    "secret": "shh-secret",
+    "method": "POST",
+    "query": "",
+    "headers": {
+      "content-type": "application/json",
+      "stripe-signature": "t=1798761901,v1=4460ad73f01006a997bffdbd258e8d7efda31d37012216fba5e5ad9a8303697c"
+    },
+    "body": "{\"id\": \"evt_1\", \"type\": \"invoice.paid\", \"data\": {\"name\": \"Élodie\"}}",
+    "now": 1798761600000,
+    "expect": {
+      "status": 401,
+      "text": "The signature of this webhook is missing, wrong or too old."
+    }
+  },
+  {
+    "name": "stripe: unsigned",
+    "webhook": {
+      "secret": "HOOK_SECRET",
+      "provider": "stripe"
+    },
+    "secret": "shh-secret",
+    "method": "POST",
+    "query": "",
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": "{\"id\": \"evt_1\", \"type\": \"invoice.paid\", \"data\": {\"name\": \"Élodie\"}}",
+    "now": 1798761600000,
+    "expect": {
+      "status": 401,
+      "text": "The signature of this webhook is missing, wrong or too old."
+    }
+  },
+  {
+    "name": "stripe: an empty secret signs nothing",
+    "webhook": {
+      "secret": "HOOK_SECRET",
+      "provider": "stripe"
+    },
+    "secret": "",
+    "method": "POST",
+    "query": "",
+    "headers": {
+      "content-type": "application/json",
+      "stripe-signature": "t=1798761590,v1=84c54d8d0944a54db1df0070ce967847753450c486f5a81ff9e9e29e008ad6f0"
+    },
+    "body": "{\"id\": \"evt_1\", \"type\": \"invoice.paid\", \"data\": {\"name\": \"Élodie\"}}",
+    "now": 1798761600000,
+    "expect": {
+      "status": 401,
+      "text": "The signature of this webhook is missing, wrong or too old."
+    }
+  },
+  {
+    "name": "stripe: an event not listened to",
+    "webhook": {
+      "secret": "HOOK_SECRET",
+      "provider": "stripe",
+      "events": [
+        "customer.created"
+      ]
+    },
+    "secret": "shh-secret",
+    "method": "POST",
+    "query": "",
+    "headers": {
+      "content-type": "application/json",
+      "stripe-signature": "t=1798761590,v1=85e3c30a1096300f1cb0e9e7d0997929d449b2c8886be09a30919c148c990b5c"
+    },
+    "body": "{\"id\": \"evt_1\", \"type\": \"invoice.paid\", \"data\": {\"name\": \"Élodie\"}}",
+    "now": 1798761600000,
+    "expect": {
+      "status": 200,
+      "text": "Not an event this app listens to."
+    }
+  },
+  {
+    "name": "stripe: a family of events",
+    "webhook": {
+      "secret": "HOOK_SECRET",
+      "provider": "stripe",
+      "events": [
+        "invoice"
+      ]
+    },
+    "secret": "shh-secret",
+    "method": "POST",
+    "query": "",
+    "headers": {
+      "content-type": "application/json",
+      "stripe-signature": "t=1798761590,v1=85e3c30a1096300f1cb0e9e7d0997929d449b2c8886be09a30919c148c990b5c"
+    },
+    "body": "{\"id\": \"evt_1\", \"type\": \"invoice.paid\", \"data\": {\"name\": \"Élodie\"}}",
+    "now": 1798761600000,
+    "expect": {
+      "status": 200,
+      "text": "Received.",
+      "received": {
+        "id": "evt_1",
+        "event": "invoice.paid",
+        "data": {
+          "id": "evt_1",
+          "type": "invoice.paid",
+          "data": {
+            "name": "Élodie"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "github",
+    "webhook": {
+      "secret": "HOOK_SECRET",
+      "provider": "github",
+      "events": [
+        "issues.opened"
+      ]
+    },
+    "secret": "shh-secret",
+    "method": "POST",
+    "query": "",
+    "headers": {
+      "content-type": "application/json",
+      "x-hub-signature-256": "sha256=35e844555d0931ad731fa30ef8f572233851d82927804b115213e68073646af0",
+      "x-github-event": "issues",
+      "x-github-delivery": "d-1"
+    },
+    "body": "{\"action\": \"opened\", \"issue\": {\"number\": 3}}",
+    "now": 1798761600000,
+    "expect": {
+      "status": 200,
+      "text": "Received.",
+      "received": {
+        "id": "d-1",
+        "event": "issues.opened",
+        "data": {
+          "action": "opened",
+          "issue": {
+            "number": 3
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "github: a name that only starts the same",
+    "webhook": {
+      "secret": "HOOK_SECRET",
+      "provider": "github",
+      "events": [
+        "issue"
+      ]
+    },
+    "secret": "shh-secret",
+    "method": "POST",
+    "query": "",
+    "headers": {
+      "content-type": "application/json",
+      "x-hub-signature-256": "sha256=35e844555d0931ad731fa30ef8f572233851d82927804b115213e68073646af0",
+      "x-github-event": "issues",
+      "x-github-delivery": "d-1"
+    },
+    "body": "{\"action\": \"opened\", \"issue\": {\"number\": 3}}",
+    "now": 1798761600000,
+    "expect": {
+      "status": 200,
+      "text": "Not an event this app listens to."
+    }
+  },
+  {
+    "name": "github: ping",
+    "webhook": {
+      "secret": "HOOK_SECRET",
+      "provider": "github",
+      "events": [
+        "issues"
+      ]
+    },
+    "secret": "shh-secret",
+    "method": "POST",
+    "query": "",
+    "headers": {
+      "content-type": "application/json",
+      "x-hub-signature-256": "sha256=c2cfd6217a4630dacdd40ddc979458dc8a3cb4fb510841f1d09fcefee1ed99d7",
+      "x-github-event": "ping",
+      "x-github-delivery": "d-1"
+    },
+    "body": "{}",
+    "now": 1798761600000,
+    "expect": {
+      "status": 200,
+      "text": "Ready."
+    }
+  },
+  {
+    "name": "github: ping of a stranger",
+    "webhook": {
+      "secret": "HOOK_SECRET",
+      "provider": "github"
+    },
+    "secret": "shh-secret",
+    "method": "POST",
+    "query": "",
+    "headers": {
+      "content-type": "application/json",
+      "x-hub-signature-256": "sha256=00",
+      "x-github-event": "ping",
+      "x-github-delivery": "d-1"
+    },
+    "body": "{}",
+    "now": 1798761600000,
+    "expect": {
+      "status": 401,
+      "text": "The signature of this webhook is missing, wrong or too old."
+    }
+  },
+  {
+    "name": "slack",
+    "webhook": {
+      "secret": "HOOK_SECRET",
+      "provider": "slack"
+    },
+    "secret": "shh-secret",
+    "method": "POST",
+    "query": "",
+    "headers": {
+      "content-type": "application/json",
+      "x-slack-request-timestamp": "1798761590",
+      "x-slack-signature": "v0=6e0b4eb6a9644cd41fa16e42a96c9262576fab3ede4485d842e717a28a7b3c7e"
+    },
+    "body": "{\"type\": \"event_callback\", \"event_id\": \"Ev1\", \"event\": {\"type\": \"app_mention\", \"text\": \"hi\"}}",
+    "now": 1798761600000,
+    "expect": {
+      "status": 200,
+      "text": "Received.",
+      "received": {
+        "id": "Ev1",
+        "event": "app_mention",
+        "data": {
+          "type": "event_callback",
+          "event_id": "Ev1",
+          "event": {
+            "type": "app_mention",
+            "text": "hi"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "slack: the challenge",
+    "webhook": {
+      "secret": "HOOK_SECRET",
+      "provider": "slack"
+    },
+    "secret": "shh-secret",
+    "method": "POST",
+    "query": "",
+    "headers": {
+      "content-type": "application/json",
+      "x-slack-request-timestamp": "1798761590",
+      "x-slack-signature": "v0=2fa22b491830e8117821d843e9495678cb4e09181c99a1b0971defdfdd4c51bd"
+    },
+    "body": "{\"type\": \"url_verification\", \"challenge\": \"abc\"}",
+    "now": 1798761600000,
+    "expect": {
+      "status": 200,
+      "text": "abc"
+    }
+  },
+  {
+    "name": "slack: the challenge of a stranger",
+    "webhook": {
+      "secret": "HOOK_SECRET",
+      "provider": "slack"
+    },
+    "secret": "shh-secret",
+    "method": "POST",
+    "query": "",
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": "{\"type\": \"url_verification\", \"challenge\": \"abc\"}",
+    "now": 1798761600000,
+    "expect": {
+      "status": 401,
+      "text": "The signature of this webhook is missing, wrong or too old."
+    }
+  },
+  {
+    "name": "slack: a command is a form",
+    "webhook": {
+      "secret": "HOOK_SECRET",
+      "provider": "slack"
+    },
+    "secret": "shh-secret",
+    "method": "POST",
+    "query": "",
+    "headers": {
+      "content-type": "application/x-www-form-urlencoded",
+      "x-slack-request-timestamp": "1798761590",
+      "x-slack-signature": "v0=7c9a087d235bf5aa60be0c197a9d37e0d35370277fb920322edad891acff3e69"
+    },
+    "body": "command=%2Fdeal&text=%C3%A9t%C3%A9+2026",
+    "now": 1798761600000,
+    "expect": {
+      "status": 200,
+      "text": "Received.",
+      "received": {
+        "id": null,
+        "event": null,
+        "data": {
+          "command": "/deal",
+          "text": "été 2026"
+        }
+      }
+    }
+  },
+  {
+    "name": "shopify",
+    "webhook": {
+      "secret": "HOOK_SECRET",
+      "provider": "shopify"
+    },
+    "secret": "shh-secret",
+    "method": "POST",
+    "query": "",
+    "headers": {
+      "content-type": "application/json",
+      "x-shopify-hmac-sha256": "EsRL9ElUrVa3pkRgTG1woc5sqVrrGVBD7pIEFYS39sA=",
+      "x-shopify-topic": "orders/create",
+      "x-shopify-webhook-id": "w1"
+    },
+    "body": "{\"id\": 7}",
+    "now": 1798761600000,
+    "expect": {
+      "status": 200,
+      "text": "Received.",
+      "received": {
+        "id": "w1",
+        "event": "orders/create",
+        "data": {
+          "id": 7
+        }
+      }
+    }
+  },
+  {
+    "name": "graph: the validation of a subscription",
+    "webhook": {
+      "secret": "HOOK_SECRET",
+      "provider": "microsoft-graph"
+    },
+    "secret": "shh-secret",
+    "method": "POST",
+    "query": "validationToken=a%20b",
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": "",
+    "now": 1798761600000,
+    "expect": {
+      "status": 200,
+      "text": "a b"
+    }
+  },
+  {
+    "name": "graph",
+    "webhook": {
+      "secret": "HOOK_SECRET",
+      "provider": "microsoft-graph"
+    },
+    "secret": "shh-secret",
+    "method": "POST",
+    "query": "",
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": "{\"value\": [{\"clientState\": \"shh-secret\", \"changeType\": \"updated\"}]}",
+    "now": 1798761600000,
+    "expect": {
+      "status": 200,
+      "text": "Received.",
+      "received": {
+        "id": null,
+        "event": null,
+        "data": {
+          "value": [
+            {
+              "clientState": "shh-secret",
+              "changeType": "updated"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "graph: one notification of a stranger",
+    "webhook": {
+      "secret": "HOOK_SECRET",
+      "provider": "microsoft-graph"
+    },
+    "secret": "shh-secret",
+    "method": "POST",
+    "query": "",
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": "{\"value\": [{\"clientState\": \"shh-secret\"}, {\"clientState\": \"x\"}]}",
+    "now": 1798761600000,
+    "expect": {
+      "status": 401,
+      "text": "The signature of this webhook is missing, wrong or too old."
+    }
+  },
+  {
+    "name": "graph: no notification",
+    "webhook": {
+      "secret": "HOOK_SECRET",
+      "provider": "microsoft-graph"
+    },
+    "secret": "shh-secret",
+    "method": "POST",
+    "query": "",
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": "{\"value\": []}",
+    "now": 1798761600000,
+    "expect": {
+      "status": 401,
+      "text": "The signature of this webhook is missing, wrong or too old."
+    }
+  },
+  {
+    "name": "graph: a secret left empty",
+    "webhook": {
+      "secret": "HOOK_SECRET",
+      "provider": "microsoft-graph"
+    },
+    "secret": "",
+    "method": "POST",
+    "query": "",
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": "{\"value\": [{\"clientState\": \"\"}]}",
+    "now": 1798761600000,
+    "expect": {
+      "status": 401,
+      "text": "The signature of this webhook is missing, wrong or too old."
+    }
+  },
+  {
+    "name": "standard",
+    "webhook": {
+      "secret": "HOOK_SECRET",
+      "provider": "standard"
+    },
+    "secret": "whsec_YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh",
+    "method": "POST",
+    "query": "",
+    "headers": {
+      "content-type": "application/json",
+      "webhook-id": "msg_1",
+      "webhook-timestamp": "1798761590",
+      "webhook-signature": "v1a,xx v1,Wo0xyp82XpldFSyotfYqMO6zDVI+bCvhtAVlmUnIrXY="
+    },
+    "body": "{\"type\": \"user.created\"}",
+    "now": 1798761600000,
+    "expect": {
+      "status": 200,
+      "text": "Received.",
+      "received": {
+        "id": "msg_1",
+        "event": "user.created",
+        "data": {
+          "type": "user.created"
+        }
+      }
+    }
+  },
+  {
+    "name": "standard: another id",
+    "webhook": {
+      "secret": "HOOK_SECRET",
+      "provider": "standard"
+    },
+    "secret": "whsec_YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh",
+    "method": "POST",
+    "query": "",
+    "headers": {
+      "content-type": "application/json",
+      "webhook-id": "msg_2",
+      "webhook-timestamp": "1798761590",
+      "webhook-signature": "v1a,xx v1,Wo0xyp82XpldFSyotfYqMO6zDVI+bCvhtAVlmUnIrXY="
+    },
+    "body": "{\"type\": \"user.created\"}",
+    "now": 1798761600000,
+    "expect": {
+      "status": 401,
+      "text": "The signature of this webhook is missing, wrong or too old."
+    }
+  },
+  {
+    "name": "standard: not JSON",
+    "webhook": {
+      "secret": "HOOK_SECRET",
+      "provider": "standard"
+    },
+    "secret": "whsec_YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh",
+    "method": "POST",
+    "query": "",
+    "headers": {
+      "content-type": "application/json",
+      "webhook-id": "msg_1",
+      "webhook-timestamp": "1798761590",
+      "webhook-signature": "v1a,xx v1,cCWwNZZB7jsM99zxQ0Ovu//PN6RYhdfZkreloxcD/Cs="
+    },
+    "body": "hello",
+    "now": 1798761600000,
+    "expect": {
+      "status": 400,
+      "text": "This webhook is neither JSON nor a form."
+    }
+  },
+  {
+    "name": "hmac",
+    "webhook": {
+      "secret": "HOOK_SECRET",
+      "provider": "hmac",
+      "signature": {
+        "header": "x-sign",
+        "encoding": "hex",
+        "prefix": "sha256=",
+        "id": "x-id"
+      }
+    },
+    "secret": "shh-secret",
+    "method": "POST",
+    "query": "",
+    "headers": {
+      "content-type": "application/json",
+      "x-sign": "sha256=ab5071aab483734064cf0fa1409e58a7338a7fa8e9fcb89a1afdc4a609e52128",
+      "x-id": "9"
+    },
+    "body": "[1, 2]",
+    "now": 1798761600000,
+    "expect": {
+      "status": 200,
+      "text": "Received.",
+      "received": {
+        "id": "9",
+        "event": null,
+        "data": [
+          1,
+          2
+        ]
+      }
+    }
+  },
+  {
+    "name": "hmac: without its prefix",
+    "webhook": {
+      "secret": "HOOK_SECRET",
+      "provider": "hmac",
+      "signature": {
+        "header": "x-sign",
+        "encoding": "hex",
+        "prefix": "sha256=",
+        "id": "x-id"
+      }
+    },
+    "secret": "shh-secret",
+    "method": "POST",
+    "query": "",
+    "headers": {
+      "content-type": "application/json",
+      "x-sign": "ab5071aab483734064cf0fa1409e58a7338a7fa8e9fcb89a1afdc4a609e52128"
+    },
+    "body": "[1, 2]",
+    "now": 1798761600000,
+    "expect": {
+      "status": 401,
+      "text": "The signature of this webhook is missing, wrong or too old."
+    }
+  },
+  {
+    "name": "hmac: base64, no id",
+    "webhook": {
+      "secret": "HOOK_SECRET",
+      "provider": "hmac",
+      "signature": {
+        "header": "x-sign",
+        "encoding": "base64"
+      }
+    },
+    "secret": "shh-secret",
+    "method": "POST",
+    "query": "",
+    "headers": {
+      "content-type": "application/json",
+      "x-sign": "q1BxqrSDc0Bkzw+hQJ5YpzOKf6jp/LiaGv3EpgnlISg="
+    },
+    "body": "[1, 2]",
+    "now": 1798761600000,
+    "expect": {
+      "status": 200,
+      "text": "Received.",
+      "received": {
+        "id": null,
+        "event": null,
+        "data": [
+          1,
+          2
+        ]
+      }
+    }
+  },
+  {
+    "name": "not a POST",
+    "webhook": {
+      "secret": "HOOK_SECRET",
+      "provider": "stripe"
+    },
+    "secret": "shh-secret",
+    "method": "GET",
+    "query": "",
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": "",
+    "now": 1798761600000,
+    "expect": {
+      "status": 405,
+      "text": "Send a webhook with POST."
+    }
+  }
+]

@@ -27,6 +27,7 @@ import {
   verifyTicket,
   type TicketClaims,
 } from "@stackforge/contracts/trust";
+import type { Webhook } from "@stackforge/contracts/manifest";
 import {
   AppDatabase,
   dropSearch,
@@ -43,6 +44,9 @@ import {
   Failure,
   Host,
   HostState,
+  receiveWebhook,
+  type Delivery,
+  type Received,
   PARALLEL_RUNS,
   WORK_DATABASE,
   WorkStore,
@@ -196,6 +200,8 @@ export interface AppHostConfig {
   address?: string;
   /** The crons of the manifest (`jobs`). */
   crons?: CronJob[];
+  /** What other services may post to it, by name (`webhooks`). */
+  webhooks?: Record<string, Webhook>;
   /** The bundle that serves (`sha256:` of its bundle.json): where the platform finds its code. */
   digest?: string;
   now?: string;
@@ -392,6 +398,20 @@ export class DatabaseObject extends DurableObject<HostBindings> {
       return { id, kind: "cron" as const, name, at: scheduledAt, input: null };
     });
     this.ctx.storage.transactionSync(() => this.#runs().start(runs, timeOf(from)));
+    await this.#arm(from);
+  }
+
+  /** Keeps the delivery of a webhook as a run; one with the id of another is not started again. */
+  async startWebhook(name: string, received: Received, from: DatabaseCaller): Promise<void> {
+    await this.#writable();
+    const run = {
+      id: crypto.randomUUID(),
+      kind: "webhook" as const,
+      name,
+      input: { ...received, data: received.data as null },
+      ...(received.id === null ? {} : { key: received.id }),
+    };
+    this.ctx.storage.transactionSync(() => this.#runs().start([run], timeOf(from)));
     await this.#arm(from);
   }
 
@@ -1362,6 +1382,25 @@ export class AppHostObject extends DurableObject<HostBindings> {
     return { held: this.#held, later: { runs: later.map(attemptOf), wake } };
   }
 
+  /**
+   * What another service posted at `/_sf/hooks/<name>`. It hears "received" once the delivery
+   * is kept; the app gets it right after, and again later when it fails.
+   */
+  async webhook(name: string, delivery: Delivery): Promise<{ status: number; text: string }> {
+    const config = this.#open() ? this.#config : null;
+    const webhooks = new Map(Object.entries(config?.webhooks ?? {}));
+    const webhook = webhooks.get(name);
+    if (config === null || webhook === undefined)
+      return { status: 404, text: "No webhook at this address." };
+    const secret = await this.#secret(config, webhook.secret);
+    if (secret === undefined)
+      return { status: 503, text: "The secret of this webhook is not set yet." };
+    const { received, ...answer } = await receiveWebhook(webhook, secret, delivery, Date.now());
+    if (received !== undefined)
+      await this.#database(WORK_DATABASE).startWebhook(name, received, this.#caller());
+    return answer;
+  }
+
   /** One attempt of a run: the app does it, the database keeps what became of it. */
   async #advance(host: string, code: AppCode, { run, steps }: LeasedRun): Promise<void> {
     const requestId = crypto.randomUUID();
@@ -1846,6 +1885,19 @@ export class AppHostObject extends DurableObject<HostBindings> {
     return euStub(ns, `${this.ctx.id.toString()}/${name}`);
   }
 
+  /**
+   * An Organization's app reads its Vault, in the Org Host; a host without one (the conformance
+   * suite) its fixed values.
+   */
+  async #secret(config: AppHostConfig, name: string, person?: string): Promise<string | undefined> {
+    const org = this.#orgOf(config);
+    const ns = this.env.SF_ORG_HOST;
+    if (org === null || ns === undefined)
+      return person === undefined ? config.secrets?.[name] : config.personSecrets?.[person]?.[name];
+    const app = config.name?.split("/")[1] ?? config.setup.app.id;
+    return euStub(ns, org).secretValue(app, name, person ?? null);
+  }
+
   #open(): Host | null {
     if (this.#host) return this.#host;
     const sql = this.ctx.storage.sql;
@@ -1945,18 +1997,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
         )[0];
         return found ? { kind: found[0] as "user" | "job", id: String(found[1]) } : undefined;
       },
-      // An Organization's app reads its Vault, in the Org Host; a host without one (the
-      // conformance suite) its fixed values.
-      secret: async (name, person) => {
-        const org = this.#orgOf(config);
-        const ns = this.env.SF_ORG_HOST;
-        if (org === null || ns === undefined)
-          return person === undefined
-            ? config.secrets?.[name]
-            : config.personSecrets?.[person]?.[name];
-        const app = config.name?.split("/")[1] ?? config.setup.app.id;
-        return euStub(ns, org).secretValue(app, name, person ?? null);
-      },
+      secret: (name, person) => this.#secret(config, name, person),
       person: () => undefined,
       directory: () =>
         this.#directory ?? { people: config.people ?? {}, teams: config.teams ?? {} },

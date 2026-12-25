@@ -2194,6 +2194,8 @@ pub enum HostOpsAdminErrorsListResultErrorsItemKind {
     Timer,
     #[serde(rename = "queue")]
     Queue,
+    #[serde(rename = "webhook")]
+    Webhook,
     #[serde(rename = "workflow")]
     Workflow,
 }
@@ -2221,6 +2223,7 @@ impl ::std::fmt::Display for HostOpsAdminErrorsListResultErrorsItemKind {
             Self::Cron => f.write_str("cron"),
             Self::Timer => f.write_str("timer"),
             Self::Queue => f.write_str("queue"),
+            Self::Webhook => f.write_str("webhook"),
             Self::Workflow => f.write_str("workflow"),
         }
     }
@@ -2236,6 +2239,7 @@ impl ::std::str::FromStr for HostOpsAdminErrorsListResultErrorsItemKind {
             "cron" => Ok(Self::Cron),
             "timer" => Ok(Self::Timer),
             "queue" => Ok(Self::Queue),
+            "webhook" => Ok(Self::Webhook),
             "workflow" => Ok(Self::Workflow),
             _ => Err("invalid value".into()),
         }
@@ -2481,6 +2485,8 @@ pub enum HostOpsAdminLogsRunResultDetailRunKind {
     Timer,
     #[serde(rename = "queue")]
     Queue,
+    #[serde(rename = "webhook")]
+    Webhook,
     #[serde(rename = "workflow")]
     Workflow,
 }
@@ -2508,6 +2514,7 @@ impl ::std::fmt::Display for HostOpsAdminLogsRunResultDetailRunKind {
             Self::Cron => f.write_str("cron"),
             Self::Timer => f.write_str("timer"),
             Self::Queue => f.write_str("queue"),
+            Self::Webhook => f.write_str("webhook"),
             Self::Workflow => f.write_str("workflow"),
         }
     }
@@ -2523,6 +2530,7 @@ impl ::std::str::FromStr for HostOpsAdminLogsRunResultDetailRunKind {
             "cron" => Ok(Self::Cron),
             "timer" => Ok(Self::Timer),
             "queue" => Ok(Self::Queue),
+            "webhook" => Ok(Self::Webhook),
             "workflow" => Ok(Self::Workflow),
             _ => Err("invalid value".into()),
         }
@@ -2836,6 +2844,8 @@ pub enum HostOpsAdminLogsSearchArgsKind {
     Timer,
     #[serde(rename = "queue")]
     Queue,
+    #[serde(rename = "webhook")]
+    Webhook,
     #[serde(rename = "workflow")]
     Workflow,
 }
@@ -2863,6 +2873,7 @@ impl ::std::fmt::Display for HostOpsAdminLogsSearchArgsKind {
             Self::Cron => f.write_str("cron"),
             Self::Timer => f.write_str("timer"),
             Self::Queue => f.write_str("queue"),
+            Self::Webhook => f.write_str("webhook"),
             Self::Workflow => f.write_str("workflow"),
         }
     }
@@ -2878,6 +2889,7 @@ impl ::std::str::FromStr for HostOpsAdminLogsSearchArgsKind {
             "cron" => Ok(Self::Cron),
             "timer" => Ok(Self::Timer),
             "queue" => Ok(Self::Queue),
+            "webhook" => Ok(Self::Webhook),
             "workflow" => Ok(Self::Workflow),
             _ => Err("invalid value".into()),
         }
@@ -3185,6 +3197,8 @@ pub enum HostOpsAdminLogsSearchResultRunsItemKind {
     Timer,
     #[serde(rename = "queue")]
     Queue,
+    #[serde(rename = "webhook")]
+    Webhook,
     #[serde(rename = "workflow")]
     Workflow,
 }
@@ -3212,6 +3226,7 @@ impl ::std::fmt::Display for HostOpsAdminLogsSearchResultRunsItemKind {
             Self::Cron => f.write_str("cron"),
             Self::Timer => f.write_str("timer"),
             Self::Queue => f.write_str("queue"),
+            Self::Webhook => f.write_str("webhook"),
             Self::Workflow => f.write_str("workflow"),
         }
     }
@@ -3227,6 +3242,7 @@ impl ::std::str::FromStr for HostOpsAdminLogsSearchResultRunsItemKind {
             "cron" => Ok(Self::Cron),
             "timer" => Ok(Self::Timer),
             "queue" => Ok(Self::Queue),
+            "webhook" => Ok(Self::Webhook),
             "workflow" => Ok(Self::Workflow),
             _ => Err("invalid value".into()),
         }
@@ -4918,6 +4934,8 @@ pub enum HostOpsAdminMetricsGetResultNamesItemKind {
     Timer,
     #[serde(rename = "queue")]
     Queue,
+    #[serde(rename = "webhook")]
+    Webhook,
     #[serde(rename = "workflow")]
     Workflow,
 }
@@ -4945,6 +4963,7 @@ impl ::std::fmt::Display for HostOpsAdminMetricsGetResultNamesItemKind {
             Self::Cron => f.write_str("cron"),
             Self::Timer => f.write_str("timer"),
             Self::Queue => f.write_str("queue"),
+            Self::Webhook => f.write_str("webhook"),
             Self::Workflow => f.write_str("workflow"),
         }
     }
@@ -4960,6 +4979,7 @@ impl ::std::str::FromStr for HostOpsAdminMetricsGetResultNamesItemKind {
             "cron" => Ok(Self::Cron),
             "timer" => Ok(Self::Timer),
             "queue" => Ok(Self::Queue),
+            "webhook" => Ok(Self::Webhook),
             "workflow" => Ok(Self::Workflow),
             _ => Err("invalid value".into()),
         }

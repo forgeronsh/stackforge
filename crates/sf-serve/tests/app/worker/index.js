@@ -33,7 +33,10 @@ export default {
           { request_id: run.id, ticket },
         );
       if (steps.length === 0) {
-        const insert = { sql: "INSERT INTO notes (text) VALUES (?)", params: [run.input.text] };
+        const insert = {
+          sql: "INSERT INTO notes (text) VALUES (?)",
+          params: [run.input.text ?? run.input.data.value[0].id],
+        };
         await batch([insert], { step: { name: "note", value: run.tries } });
       }
       if (run.input.crash && steps.length === 0) process.exit(3);

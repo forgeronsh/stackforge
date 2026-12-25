@@ -134,6 +134,7 @@
                     "event",
                     "timer",
                     "cron",
+                    "webhook",
                     "workflow"
                   ]
                 },

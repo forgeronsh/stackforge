@@ -19,6 +19,7 @@ import {
   bridgeBreaks,
   type ConsumedBridge,
   type ProvidedBridges,
+  type Webhook,
 } from "@stackforge/contracts/manifest";
 
 import {
@@ -61,6 +62,8 @@ export interface Release extends SealedRelease {
   /** The size and types of files the app declared (`resources.blob`); absent: none declared. */
   files?: FileLimits;
   crons: CronJob[];
+  /** Absent in a version received before webhooks: none. */
+  webhooks?: Record<string, Webhook>;
   /** The secrets it declares, for the Vault's screens. Absent on versions kept from before. */
   secrets?: SecretDeclaration[];
   /** The realtime channels (`resources.realtime`); absent in versions kept before M03. */
@@ -347,6 +350,7 @@ export class Installer {
       ...(fileLimits(p.manifest) === null ? {} : { files: fileLimits(p.manifest) as FileLimits }),
       realtime: p.realtime,
       crons: p.crons,
+      webhooks: p.webhooks,
       secrets: p.secrets,
       receivedAt: now,
       history: historyRules(p.manifest),

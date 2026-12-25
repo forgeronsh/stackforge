@@ -43,6 +43,7 @@ import type { WorkflowDefinition } from "../workflow.ts";
 import { definitionOf, type Branded } from "../definition.ts";
 import { ERROR_CODES, StackforgeError, isStackforgeError, type ErrorCode } from "../errors.ts";
 import type { OperationDefinition, RateLimit } from "../operations.ts";
+import type { WebhookDelivery } from "../trigger.ts";
 import { decode, toJson } from "./codec.ts";
 import { WriteConflict, Writes, kyselyFor, type Progress } from "./database.ts";
 import { filesOf } from "./files.ts";
@@ -371,6 +372,8 @@ export class Engine {
     const at = { runId: run.id, scheduledAt: new Date(run.scheduled_at) };
     if (run.kind === "cron") return this.runJob(run.name, at, caller, own);
     if (run.kind === "timer") return this.runSchedule(run.name, run.input, at, caller, own);
+    if (run.kind === "webhook")
+      return this.runWebhook(run.name, run.input as never, at, caller, own);
     const theirs = { ...caller, person: run.person ?? caller.person };
     if (run.name === SEND_RUN) return this.#sendKept(run.input, theirs, own);
     if (run.kind === "workflow") return this.#workflow(run, steps, theirs, own);
@@ -494,6 +497,27 @@ export class Engine {
           parsed as never,
           this.context(scoped, { run: this.#jobRun(scoped, name, run) }) as never,
         ),
+    );
+    await this.#after(scope);
+  }
+
+  /** Runs the trigger of a webhook on a delivery the host checked and kept. */
+  async runWebhook(
+    name: string,
+    delivery: Omit<WebhookDelivery, "run">,
+    run: { runId: string; scheduledAt: Date },
+    caller: Caller,
+    own?: OwnRun,
+  ): Promise<void> {
+    const definition = this.registry.webhooks.get(name);
+    if (definition === undefined)
+      throw new StackforgeError("NOT_FOUND", `No webhook named \`${name}\`.`);
+    this.#require("webhooks.receive", `webhook.${name}`, caller);
+    const { scope } = await this.#transact(
+      name,
+      () => this.#scope(name, caller, "batch", undefined, own),
+      async (scoped) =>
+        definition.run({ ...delivery, run: this.#jobRun(scoped, name, run) }, this.context(scoped)),
     );
     await this.#after(scope);
   }

@@ -15,6 +15,7 @@ import type {
   ScreenDefinition,
   ServiceDefinition,
 } from "../declarations.ts";
+import type { WebhookDefinition } from "../trigger.ts";
 import { definitionOf, definitionsIn, type Branded, type DefinitionKind } from "../definition.ts";
 import type { OperationDefinition } from "../operations.ts";
 import type { WorkflowDefinition } from "../workflow.ts";
@@ -39,6 +40,7 @@ export class Registry {
   readonly awaited = new Set<string>();
   readonly events = new Map<string, EventDefinition>();
   readonly handlers = new Map<string, HandlerDefinition>();
+  readonly webhooks = new Map<string, WebhookDefinition>();
   readonly messages = new Map<string, MessageDefinition>();
   readonly services = new Map<string, ServiceDefinition>();
   readonly publicApis = new Map<string, ServiceDefinition>();
@@ -100,6 +102,8 @@ export class Registry {
         return this.events;
       case "handler":
         return this.handlers;
+      case "webhook":
+        return this.webhooks;
       case "message":
         return this.messages;
       case "service":

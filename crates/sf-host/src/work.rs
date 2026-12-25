@@ -15,6 +15,8 @@ use rusqlite::{Connection, OptionalExtension as _, Row, params};
 use serde_json::{Value, json};
 use sf_core::host::{ErrorKind, HostError, OpResult, limits};
 
+use crate::webhooks::WEBHOOK_BYTES;
+
 /// Runs of one app handed over at the same time, at most: a slow one does not hold the others.
 pub const PARALLEL_RUNS: usize = 10;
 
@@ -74,6 +76,8 @@ const DAY: i64 = 86_400 * SECOND;
 const DELAYS: [i64; 8] = [10, 30, 120, 600, 1800, 7200, 21_600, 54_000];
 /// A cron comes back by itself: it is tried again only while its time is near.
 const CRON_TRIES: i64 = 4;
+/// The most the delivery of a webhook takes: its body, its id and its event.
+const WEBHOOK_INPUT_BYTES: usize = WEBHOOK_BYTES + 4096;
 /// How long a run that ended stays readable.
 const KEEP_DONE: i64 = 7 * DAY;
 const KEEP_FAILED: i64 = 30 * DAY;
@@ -89,7 +93,7 @@ pub struct Attempt {
 #[derive(Debug, Clone, PartialEq)]
 pub struct LeasedRun {
     pub id: String,
-    /// `event`, `timer`, `cron` or `workflow`.
+    /// `event`, `timer`, `cron`, `webhook` or `workflow`.
     pub kind: String,
     pub name: String,
     pub input: Value,
@@ -499,13 +503,14 @@ impl Work<'_> {
     /// the place of the one that waits; one already handed over goes on, without its key).
     pub(crate) fn start(&self, run: &Value, now: i64) -> Result<(), HostError> {
         let input = run.get("input").unwrap_or(&Value::Null).to_string();
-        if input.len() > limits::QUEUE_MESSAGE_BYTES {
+        let most = match text(run, "kind") {
+            Some("webhook") => WEBHOOK_INPUT_BYTES,
+            _ => limits::QUEUE_MESSAGE_BYTES,
+        };
+        if input.len() > most {
             return Err(HostError::new(
                 ErrorKind::TooLarge,
-                format!(
-                    "The input of a run holds at most {} bytes.",
-                    limits::QUEUE_MESSAGE_BYTES
-                ),
+                format!("The input of a run holds at most {most} bytes."),
             ));
         }
         let (name, key) = (text(run, "name"), text(run, "key"));

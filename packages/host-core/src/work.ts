@@ -23,6 +23,7 @@ import type { z } from "zod";
 import { byteLength } from "./bytes.ts";
 import { scalar, type SqlCell, type SqlDriver } from "./driver.ts";
 import { Failure } from "./failure.ts";
+import { WEBHOOK_BYTES } from "./webhooks.ts";
 
 export type Work = NonNullable<z.output<(typeof operations)["database.batch"]["args"]>["work"]>;
 type Start = Omit<NonNullable<Work["start"]>[number], "kind"> & { kind: DueRun["kind"] };
@@ -39,6 +40,9 @@ export type RunOutcome = { ok: true } | { ok: false; error: string };
 
 /** Runs of one app handed over at the same time, at most: a slow one does not hold the others. */
 export const PARALLEL_RUNS = 10;
+
+/** The most the delivery of a webhook takes: its body, its id and its event. */
+const WEBHOOK_INPUT_BYTES = WEBHOOK_BYTES + 4096;
 
 const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS _sf_run (seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE,
@@ -316,12 +320,10 @@ export class WorkStore {
   start(runs: readonly Start[], now: number): void {
     for (const run of runs) {
       const input = JSON.stringify(run.input ?? null);
-      if (byteLength(input) > limits.queue_message_bytes)
+      const most = run.kind === "webhook" ? WEBHOOK_INPUT_BYTES : limits.queue_message_bytes;
+      if (byteLength(input) > most)
         throw new Failure(
-          hostError(
-            "too_large",
-            `The input of a run holds at most ${limits.queue_message_bytes} bytes.`,
-          ),
+          hostError("too_large", `The input of a run holds at most ${most} bytes.`),
         );
       if (run.replace === true && run.key !== undefined) {
         const of = [run.name, run.key];
