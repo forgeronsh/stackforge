@@ -153,7 +153,7 @@ export const textOfHtml = (safe: string): string =>
     safe
       .replace(/\s+/g, " ")
       // Each `<` left is a tag's: `safeHtml` wrote the others as `&lt;`.
-      .replace(/<([^>]*)>/g, (_, tag) =>
+      .replace(/<([^<>]*)>/g, (_, tag) =>
         ENDS_LINE.test(tag) ? "\n" : /^\/t[dh]$/.test(tag) ? "\t" : "",
       ),
   )
