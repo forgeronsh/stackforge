@@ -17,7 +17,7 @@ use crate::token::{fingerprint, new_code, new_id, new_token};
 /// How long a mailed sign-in code is valid: ten minutes.
 pub const SIGN_IN_CODE_TTL: i64 = 10 * 60;
 /// Wrong codes before a code is burnt.
-const CODE_ATTEMPTS: i64 = 5;
+pub(crate) const CODE_ATTEMPTS: i64 = 5;
 /// At most this many codes are mailed to one address in [`CODE_WINDOW`] seconds.
 pub const CODES_PER_WINDOW: i64 = 5;
 pub const CODE_WINDOW: i64 = 60 * 60;
@@ -39,8 +39,10 @@ CREATE TABLE IF NOT EXISTS app_session (token_sha256 TEXT PRIMARY KEY, org_sessi
 CREATE TABLE IF NOT EXISTS handshake_code (code_sha256 TEXT PRIMARY KEY, org_session TEXT NOT NULL REFERENCES org_session(id) ON DELETE CASCADE, app TEXT NOT NULL, expires INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS sign_in_code (email TEXT PRIMARY KEY, code_sha256 TEXT NOT NULL, expires INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS sign_in_rate (email TEXT PRIMARY KEY, window_start INTEGER NOT NULL, sent INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS phone_code (person TEXT PRIMARY KEY REFERENCES person(id) ON DELETE CASCADE, phone TEXT NOT NULL, code_sha256 TEXT NOT NULL, expires INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS notification (id INTEGER PRIMARY KEY AUTOINCREMENT, person TEXT NOT NULL REFERENCES person(id) ON DELETE CASCADE, app TEXT NOT NULL, tag TEXT, title TEXT NOT NULL, body TEXT, link TEXT, created INTEGER NOT NULL, read INTEGER);
 CREATE INDEX IF NOT EXISTS notification_person ON notification (person, id);
+CREATE TABLE IF NOT EXISTS message_mail (person TEXT NOT NULL, app TEXT NOT NULL, message TEXT NOT NULL, mail TEXT NOT NULL, PRIMARY KEY (person, app, message));
 CREATE TABLE IF NOT EXISTS oauth_client (id TEXT PRIMARY KEY, name TEXT NOT NULL, redirect_uris TEXT NOT NULL, kind TEXT NOT NULL, created INTEGER NOT NULL, fetched INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS oauth_grant (id TEXT PRIMARY KEY, client TEXT NOT NULL, person TEXT NOT NULL REFERENCES person(id) ON DELETE CASCADE, resource TEXT NOT NULL, scope TEXT NOT NULL, method TEXT NOT NULL, authenticated_at INTEGER NOT NULL, created INTEGER NOT NULL, used INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS oauth_code (code_sha256 TEXT PRIMARY KEY, client TEXT NOT NULL, person TEXT NOT NULL REFERENCES person(id) ON DELETE CASCADE, redirect_uri TEXT NOT NULL, challenge TEXT NOT NULL, resource TEXT NOT NULL, scope TEXT NOT NULL, method TEXT NOT NULL, authenticated_at INTEGER NOT NULL, expires INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0, grant_id TEXT);
@@ -89,6 +91,9 @@ pub enum MemberError {
     LockedTeam,
     #[error("OAuth: {}", .0.as_str())]
     OAuth(crate::oauth::OAuthRefusal),
+    /// What a change to the machines or the webhooks did wrong, in a sentence.
+    #[error("{0}")]
+    Refused(String),
 }
 
 /// A person, as the store keeps them, with their teams.
@@ -150,11 +155,11 @@ pub struct Members {
     policy: SessionPolicy,
 }
 
-fn strings(text: &str) -> Vec<String> {
+pub(crate) fn strings(text: &str) -> Vec<String> {
     serde_json::from_str::<Vec<String>>(text).unwrap_or_default()
 }
 
-fn json_list(items: &[impl AsRef<str>]) -> String {
+pub(crate) fn json_list(items: &[impl AsRef<str>]) -> String {
     Value::from(
         items
             .iter()
@@ -183,6 +188,16 @@ impl Members {
 
     fn init(conn: Connection, policy: SessionPolicy) -> Result<Self, MemberError> {
         conn.execute_batch(SCHEMA)?;
+        conn.execute_batch(crate::machines::SCHEMA)?;
+        conn.execute_batch(crate::webhooks::SCHEMA)?;
+        conn.execute_batch(crate::settings::SCHEMA)?;
+        // A store of before the mails waited for the notifications has no such column.
+        if !conn.column_exists(None, "notification", "message")? {
+            conn.execute_batch("ALTER TABLE notification ADD COLUMN message TEXT")?;
+        }
+        if !conn.column_exists(None, "person", "phone")? {
+            conn.execute_batch("ALTER TABLE person ADD COLUMN phone TEXT")?;
+        }
         for team in BUILT_IN_TEAMS {
             conn.execute(
                 "INSERT OR IGNORE INTO team (id, name, built_in) VALUES (?1, ?2, 1)",
@@ -277,6 +292,15 @@ impl Members {
             )
             .optional()?;
         id.map_or(Ok(None), |id| self.person(&id))
+    }
+
+    /// A person by their id or their address.
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub fn find_person(&self, who: &str) -> Result<Option<PersonRow>, MemberError> {
+        self.person(who)?
+            .map_or_else(|| self.person_by_email(who), |found| Ok(Some(found)))
     }
 
     /// Everyone, by name then id.
@@ -462,6 +486,7 @@ impl Members {
     /// # Errors
     /// When the store fails.
     pub fn install_app(&self, app: &str, access: &AppAccess) -> Result<(), MemberError> {
+        self.keep_levels(app, &access.all_levels())?;
         if self.app_grants(app)?.is_some() {
             return Ok(());
         }
@@ -493,6 +518,25 @@ impl Members {
             params![app, subject.to_string(), grant.to_json().to_string()],
         )?;
         Ok(())
+    }
+
+    /// Forgets who had access to an app that is erased, its settings, what it told them, and its
+    /// machines.
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub fn forget_app(&self, app: &str) -> Result<(), MemberError> {
+        for table in [
+            "app_access",
+            "app_setting",
+            "app_session",
+            "handshake_code",
+            "notification",
+        ] {
+            self.conn
+                .execute(&format!("DELETE FROM {table} WHERE app = ?1"), params![app])?;
+        }
+        self.forget_app_of_machines(app)
     }
 
     /// The grants of an app; `None` before it is installed.
@@ -677,6 +721,30 @@ impl Members {
 
     // Sign-in codes by mail.
 
+    /// Counts one more code to an address or a phone; false past those of an hour.
+    pub(crate) fn may_send_code(&self, address: &str, now: i64) -> Result<bool, MemberError> {
+        let window: Option<(i64, i64)> = self
+            .conn
+            .query_row(
+                "SELECT window_start, sent FROM sign_in_rate WHERE email = ?1",
+                params![address],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let (start, sent) = match window {
+            Some((start, sent)) if now < start.saturating_add(CODE_WINDOW) => (start, sent),
+            _ => (now, 0),
+        };
+        if sent >= CODES_PER_WINDOW {
+            return Ok(false);
+        }
+        self.conn.execute(
+            "INSERT INTO sign_in_rate (email, window_start, sent) VALUES (?1, ?2, ?3) ON CONFLICT (email) DO UPDATE SET window_start = excluded.window_start, sent = excluded.sent",
+            params![address, start, sent.saturating_add(1)],
+        )?;
+        Ok(true)
+    }
+
     /// A six-digit code for an active person's address, to mail; `None` for an address that is
     /// no one's, or that got [`CODES_PER_WINDOW`] codes in the last hour (the screen says the
     /// same either way). A new code replaces the last one.
@@ -687,25 +755,9 @@ impl Members {
         let Some(person) = self.person_by_email(email)?.filter(|p| !p.disabled) else {
             return Ok(None);
         };
-        let window: Option<(i64, i64)> = self
-            .conn
-            .query_row(
-                "SELECT window_start, sent FROM sign_in_rate WHERE email = ?1",
-                params![person.email],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()?;
-        let (start, sent) = match window {
-            Some((start, sent)) if now < start.saturating_add(CODE_WINDOW) => (start, sent),
-            _ => (now, 0),
-        };
-        if sent >= CODES_PER_WINDOW {
+        if !self.may_send_code(&person.email, now)? {
             return Ok(None);
         }
-        self.conn.execute(
-            "INSERT INTO sign_in_rate (email, window_start, sent) VALUES (?1, ?2, ?3) ON CONFLICT (email) DO UPDATE SET window_start = excluded.window_start, sent = excluded.sent",
-            params![person.email, start, sent.saturating_add(1)],
-        )?;
         let code = new_code()?;
         self.conn.execute(
             "INSERT INTO sign_in_code (email, code_sha256, expires, attempts) VALUES (?1, ?2, ?3, 0) ON CONFLICT (email) DO UPDATE SET code_sha256 = excluded.code_sha256, expires = excluded.expires, attempts = 0",
@@ -923,8 +975,9 @@ impl Members {
         Ok(())
     }
 
-    /// Ends every session, every code and every connection of an MCP client: after a restore,
-    /// those ended since the backup would live again.
+    /// Ends every session, every code, every connection of an MCP client, every key of a
+    /// machine and every webhook: after a restore, those ended since the backup would live again,
+    /// and a copy would write to the services of the first.
     ///
     /// # Errors
     /// When the store fails.
@@ -936,6 +989,8 @@ impl Members {
              DELETE FROM sign_in_code;
              DELETE FROM oauth_token;
              DELETE FROM oauth_code;
+             DELETE FROM machine_key;
+             DELETE FROM webhook_out;
              UPDATE org_session SET revoked = 1;
              COMMIT;",
         )?;

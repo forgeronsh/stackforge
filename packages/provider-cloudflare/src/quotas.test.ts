@@ -95,16 +95,30 @@ const actor = (who: string) => ({
 describe("the quotas of an app on Forgeron Cloud's hosts, in workerd", () => {
   it("refuses the requests of a person past the minute's, then everyone's, with the wait", async () => {
     await open({ requests: 5, requests_per_person: 2 });
-    const ask = (person: string) =>
-      host<string | object>("issueRequestTicket", actor(person), "req_1");
-    expect(typeof (await ask("ADA"))).toBe("string");
-    expect(typeof (await ask("ADA"))).toBe("string");
+    const ask = (person: string) => host<object>("issueRequestTicket", actor(person), "req_1");
+    expect(await ask("ADA")).toHaveProperty("ticket");
+    expect(await ask("ADA")).toHaveProperty("ticket");
     expect(await ask("ADA")).toMatchObject({ refused: { kind: "rate_limited" } });
     // Another person still has theirs, until the app as a whole has none.
-    for (const person of ["BBB", "BBB", "EEE"]) expect(typeof (await ask(person))).toBe("string");
+    for (const person of ["BBB", "BBB", "EEE"]) expect(await ask(person)).toHaveProperty("ticket");
     expect(await ask("EEE")).toMatchObject({ refused: { kind: "rate_limited" } });
     expect(await used("requests")).toMatchObject({ used: 5, limit: 5, ceiling: 5 });
     expect(await used("requests_per_person")).toMatchObject({ used: 2 });
+  });
+
+  it("leaves the members half of the requests, whatever the visitors ask", async () => {
+    await open({ requests: 4 });
+    const visit = (ip: string) =>
+      host<object>("issueVisitorTicket", { visitor: ip }, "req_1", {
+        id: "req_1",
+        kind: "request",
+        name: "x",
+      });
+    for (const ip of ["203.0.113.1", "203.0.113.2"])
+      expect(await visit(ip)).toMatchObject({ who: { id: expect.stringMatching(/^v_/) } });
+    expect(await visit("203.0.113.3")).toMatchObject({ refused: { kind: "rate_limited" } });
+    for (const _ of [1, 2])
+      expect(await host("issueRequestTicket", actor("ADA"), "req_2")).toHaveProperty("ticket");
   });
 
   it("postpones the jobs past the day's, and loses none", async () => {

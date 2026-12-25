@@ -22,7 +22,7 @@ import {
   type ToJsonSchema,
 } from "./definitions.ts";
 import { buildManifest } from "./manifest.ts";
-import { iconOf, indexHtml, PAGES_DIR, publicProblems } from "./pages.ts";
+import { iconOf, indexHtml, PAGES_DIR, PUBLIC_DIR, publicProblems } from "./pages.ts";
 import { VIEWS_DIR, sealedView, viewIndex, type ViewEntry } from "./views.ts";
 import { BundleError, bundleOnce } from "./rolldown.ts";
 import { listFiles, swapInto, writeIndex } from "./write.ts";
@@ -258,6 +258,7 @@ const isUiFile = (file: string): boolean => /^modules\/[^/]+\/ui\//.test(file);
  * The browser's part of the bundle, under assets/: the files of public/ as they are, then, when
  * the app has pages, one module with every page (assets/_sf/pages/app-<hash>.js, a stylesheet
  * beside it when the pages import CSS) and the index.html every page path is answered with.
+ * The pages open to anyone have a module and a document of their own too, under _sf/public/.
  */
 async function writePages(
   root: string,
@@ -268,9 +269,8 @@ async function writePages(
   alias: Record<string, string> | undefined,
 ): Promise<void> {
   const assets = join(tmp, "assets");
-  const pageFiles = [
-    ...new Set(state.definitions.filter((d) => d.kind === "page").map((d) => d.file)),
-  ].sort();
+  const pages = state.definitions.filter((d) => d.kind === "page");
+  const pageFiles = [...new Set(pages.map((d) => d.file))].sort();
   const publicDir = join(root, "public");
   let paths: string[] = [];
   if (existsSync(publicDir)) {
@@ -286,14 +286,71 @@ async function writePages(
     }
   }
   if (pageFiles.length === 0) return;
+  const icon = iconOf(paths);
+  await writeDocument(assets, {
+    title: manifest.app.name,
+    dir: PAGES_DIR,
+    html: "index.html",
+    icon,
+    bundle: (outDir) => bundlePages(root, pageFiles, outDir, request, alias),
+  });
+  const open = [...new Set(pages.filter((d) => isPublic(d)).map((d) => d.file))].sort();
+  if (open.length === 0) return;
+  await writeDocument(assets, {
+    title: manifest.app.name,
+    dir: `${PUBLIC_DIR}/pages`,
+    html: `${PUBLIC_DIR}/index.html`,
+    icon: icon && `/${PUBLIC_DIR}${icon}`,
+    bundle: (outDir) => bundlePages(root, open, outDir, request, alias, true),
+  });
+  if (icon) await copyFile(join(publicDir, icon), join(assets, PUBLIC_DIR, icon));
+}
+
+/** Whether the public address serves this page: to anyone, or to the guests of the app. */
+const isPublic = (page: FoundDefinition): boolean =>
+  ["public", "guests"].includes(String(page.options["audience"]));
+
+/** Bundles pages, and writes the document that loads them. */
+async function writeDocument(
+  assets: string,
+  to: {
+    title: string;
+    dir: string;
+    html: string;
+    icon: string | undefined;
+    bundle: (outDir: string) => Promise<string[]>;
+  },
+): Promise<void> {
+  const written = await to.bundle(join(assets, to.dir));
+  const script = written.find((name) => name.endsWith(".js"));
+  if (!script) throw new Error("the pages bundle wrote no module");
+  const styles = written.filter((name) => name.endsWith(".css"));
+  await writeFile(
+    join(assets, to.html),
+    indexHtml({
+      title: to.title,
+      script: `/${to.dir}/${script}`,
+      styles: styles.map((name) => `/${to.dir}/${name}`),
+      ...(to.icon ? { icon: to.icon } : {}),
+    }),
+  );
+}
+
+async function bundlePages(
+  root: string,
+  files: string[],
+  outDir: string,
+  request: { mode: string; sourcemap: boolean },
+  alias: Record<string, string> | undefined,
+  open = false,
+): Promise<string[]> {
   const input = join(work(root), "pages-entry.ts");
-  await writeFile(input, pagesEntry(input, root, pageFiles));
-  let written: string[];
+  await writeFile(input, pagesEntry(input, root, files, open));
   try {
-    written = await bundleOnce({
+    return await bundleOnce({
       projectRoot: root,
       input,
-      outDir: join(assets, PAGES_DIR),
+      outDir,
       fileName: "app-[hash].js",
       sourcemap: request.sourcemap,
       minify: request.mode === "production",
@@ -312,18 +369,6 @@ async function writePages(
   } finally {
     await rm(input, { force: true });
   }
-  const script = written.find((name) => name.endsWith(".js"));
-  if (!script) throw new Error("the pages bundle wrote no module");
-  const styles = written.filter((name) => name.endsWith(".css"));
-  await writeFile(
-    join(assets, "index.html"),
-    indexHtml({
-      title: manifest.app.name,
-      script: `/${PAGES_DIR}/${script}`,
-      styles: styles.map((name) => `/${PAGES_DIR}/${name}`),
-      ...(iconOf(paths) ? { icon: iconOf(paths) } : {}),
-    }),
-  );
 }
 
 /** The paths the app answers a GET at, for the front doors: there, the browser gets no page. */
@@ -409,8 +454,11 @@ function viewEntry(input: string, root: string, def: FoundDefinition): string {
   ].join("\n");
 }
 
-/** The entry of the pages: every page the app declares, drawn by `mountPages`. */
-function pagesEntry(input: string, root: string, files: string[]): string {
+/**
+ * The entry of the pages: every page the app declares, drawn by `mountPages`. Those open to
+ * anyone come without the shared bar, which is for the members.
+ */
+function pagesEntry(input: string, root: string, files: string[], open: boolean): string {
   const lines = files.map((f, i) => `import * as p${i} from ${importPath(input, root, f)};`);
   return [
     "// Generated by @stackforge/build: the module the browser loads.",
@@ -419,7 +467,7 @@ function pagesEntry(input: string, root: string, files: string[]): string {
     'const DEFINITION = Symbol.for("stackforge.definition");',
     `const found = [${files.map((_, i) => `p${i}`).join(", ")}].flatMap((m) => Object.values(m));`,
     "const pages = found.filter((v) => v !== null && typeof v === 'object' && v[DEFINITION]?.kind === 'page');",
-    "mountPages({ pages });",
+    open ? "mountPages({ pages, shell: false });" : "mountPages({ pages });",
     "",
   ].join("\n");
 }

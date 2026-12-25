@@ -68,9 +68,10 @@ type ApprovalValue = {
   status: Approved["status"];
   answers: OpResult<"approval.list">["approvals"][number]["answers"];
 };
-export const answerOf = ({ at, ...answer }: ApprovalValue["answers"][number]) => ({
+export const answerOf = ({ at, signed, ...answer }: ApprovalValue["answers"][number]) => ({
   ...answer,
   at: new Date(at),
+  signed: signed === true,
 });
 
 /** Another try may pass; any other code is an answer, the same each time. */
@@ -210,7 +211,7 @@ export class Course {
       const payload = event.payload as z.ZodType;
       return value === null ? null : (payload.parse(decode(value, payload)) as never);
     },
-    approval: async (name, { to, title, show, need, within, self }) => {
+    approval: async (name, { to, title, show, need, within, self, sign }) => {
       const { value } = await this.#ask(name, "approval", (step) => {
         this.#waits.push({
           step,
@@ -221,6 +222,7 @@ export class Course {
             ...(show === undefined ? {} : { show: { ...show } }),
             ...(need === undefined ? {} : { need }),
             ...(self === undefined ? {} : { self }),
+            ...(sign === undefined ? {} : { sign }),
           },
         });
       });

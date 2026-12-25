@@ -3,10 +3,13 @@
  * host-core on its own SQLite, and a Database object per database resource, so that the SQL of
  * an app never reaches the host's tables. The platform worker exports these classes.
  */
-import { instanceHeader, actorHeader, type PersonAbout } from "./actor.ts";
+import { instanceHeader, actorHeader, type Outsider, type PersonAbout } from "./actor.ts";
 import { euStub, euStubOf } from "./jurisdiction.ts";
+import { connect } from "cloudflare:sockets";
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
+import type { AgentCall } from "@stackforge/host-core";
 import {
+  type Connection,
   hostError,
   type AuditEvent,
   type ErrorGroup,
@@ -20,8 +23,13 @@ import {
   type HostError,
   type HostReply,
   type RecordingHeader,
+  type PersonAsk,
+  PersonAskReply,
   RunReplayReply,
+  type OpArgs,
+  type OpResult,
   type AiModelInfo,
+  type GivenSetting,
 } from "@stackforge/contracts/host-api";
 import {
   importTicketKey,
@@ -38,10 +46,14 @@ import {
   type AiService,
   type GatewayOptions,
   recordedAi,
+  recordedWebhooks,
   AppDatabase,
   dropSearch,
   isSearchTable,
   dropHistory,
+  eraseAgain,
+  type Erased,
+  erasedRows,
   HOST_TABLES,
   type HistoryRules,
   keepFields,
@@ -55,8 +67,15 @@ import {
   HostState,
   mailBlocks,
   mailRuns,
+  receivedAddresses,
+  type IncomingMail,
+  type MailAnswer,
+  type MailLogLine,
   type MailNews,
   type Start,
+  type WebhookTarget,
+  type WebhookTargets,
+  type WebhookTry,
   receiveWebhook,
   type Delivery,
   type Received,
@@ -76,15 +95,23 @@ import {
   type BridgeCall,
   type CronFire,
   type CronJob,
+  Databases,
   type DatabaseRoom,
   type DatabaseAccess,
   type FileInfo,
+  type MessageNotice,
   type OutgoingNotification,
   type HostDeps,
   type HostSetup,
   type ListedPerson,
   type Outside,
+  GUEST_SIGN_IN_TABLES,
+  Guests,
+  invitationMail,
+  EMBED_TABLE,
+  embedSites,
   QUOTA_TABLE,
+  setEmbedSites,
   Quotas,
   type SentPart,
   type UploadState,
@@ -97,9 +124,12 @@ import {
   type RunEnd,
   type RunStart,
   withLegacyFiles,
+  chatBody,
+  chatTool,
+  type ChatTool,
 } from "@stackforge/host-core";
 
-import type { ConsumedBridge, MailTrigger } from "@stackforge/contracts/manifest";
+import type { ConsumedBridge, GuestRules, MailTrigger } from "@stackforge/contracts/manifest";
 import { REALTIME_PATH, type RealtimeChannelRule } from "@stackforge/contracts/realtime";
 import { RealtimeHub } from "@stackforge/host-core";
 
@@ -125,11 +155,48 @@ import {
   type TableDump,
 } from "./dump.ts";
 import { BackupParts, type BackupStore, type SavedTables } from "./backup.ts";
-import { appOrigin, consoleDomainOf, defaultAddress, type Domains } from "./address.ts";
+import {
+  APPROVE_PATH,
+  appOrigin,
+  consoleDomainOf,
+  defaultAddress,
+  networkOf,
+  publicOrigin,
+  orgOrigin,
+  type Domains,
+} from "./address.ts";
 import { FILE_URL_PATH, signFileUrl, type UploadAnswer } from "./file-url.ts";
 import { backUpFiles, restoreFiles, r2FileStore, type BackedUpFile } from "./files.ts";
+import type { PlatformMail } from "./http.ts";
+import { PROOF_MAX, Proofs, type ProofGiven } from "./proof.ts";
 import { CLOUD_QUOTAS, UNLIMITED_APPS } from "./quotas.ts";
+import { needsMailCode } from "./mail-address.ts";
+import {
+  ChatQueue,
+  chatSecret,
+  isChatTable,
+  postChat,
+  type ChatLogLine,
+  type ChatPost,
+} from "./chat-queue.ts";
+import {
+  SmsQueue,
+  askProvider,
+  isSmsTable,
+  type SmsAsk,
+  type SmsLogLine,
+  type SmsRoute,
+} from "./sms-queue.ts";
 import { MailQueue, isMailTable, type AppMailer } from "./mail-queue.ts";
+import {
+  SmtpError,
+  type MailConnect,
+  type MailSender,
+  type MailSocket,
+  type SmtpStep,
+} from "./smtp.ts";
+import { MAIL_PASSWORD, smtpMailer } from "./smtp-mailer.ts";
+import { socketTo } from "./sockets.ts";
 import { durableSql } from "./sql.ts";
 
 /** The bindings the platform worker gives its hosts. */
@@ -163,17 +230,34 @@ export function domainsOf(env: HostBindings): Domains | null {
   };
 }
 
+/** Every domain of the platform: what an app never reaches from inside. */
+export function ownDomainsOf(env: HostBindings): string[] {
+  const domains = domainsOf(env);
+  return domains === null
+    ? []
+    : [domains.domain, consoleDomainOf(domains), ...(domains.formerDomains ?? [])];
+}
+
 /** What an App Host reads of its Org Host. */
 interface DirectoryHost extends DurableObject {
-  directory(): Promise<{
+  directory(app: string): Promise<{
     people: Record<string, ListedPerson>;
     teams: Record<string, { name: string }>;
+    /** What was given to its settings and flags (`GivenSetting[]`, in JSON). */
+    settings: string;
   }>;
   /** Why a version of the app may not run any more (revoked since, or expired); else `null`. */
   goneVersion(app: string, digest: string): Promise<string | null>;
   /** An Administration op for a person, asked by the host of the app `caller`. */
   admin(op: string, args: unknown, by: string, caller: string): Promise<AdminReply>;
   /** A value of the Organization's Vault for the app: its own, or a person's. */
+  connectionOf(
+    app: string,
+    name: string,
+    person: string | null,
+    stale?: string,
+  ): Promise<Outcome<Connection | null>>;
+  callAgent(name: string, call: AgentCall): Promise<Outcome<object>>;
   secretValue(app: string, name: string, person: string | null): Promise<string | undefined>;
   /** The models of the Organization's AI, and what a call may spend there (its book). */
   aiModels(): Promise<AiModelInfo[]>;
@@ -181,11 +265,26 @@ interface DirectoryHost extends DurableObject {
   aiSettle(id: string, real: AiSpent): Promise<void>;
   /** Leaves a notification of the app in a person's inbox; returns its id. */
   notify(app: string, notification: OutgoingNotification): Promise<string>;
+  notice(
+    app: string,
+    person: string,
+    message: { id: string; tag: string | null },
+  ): Promise<MessageNotice>;
+  /** What the app may send text messages with; null when no account is connected. */
+  smsRoute(app: string): Promise<SmsRoute | null>;
+  /** The number a person gave and proved. */
+  phoneOf(person: string): Promise<string | null>;
   /** Tells the admins that an app has used most of a quota. */
   quotaNearlyUsed(app: string, name: QuotaName, used: number, limit: number): Promise<void>;
   /** Those of these addresses no app of the Organization writes to any more. */
   blockedMail(emails: string[]): Promise<string[]>;
   blockMail(blocked: Omit<BlockedAddress, "at">): Promise<void>;
+  /** The addresses the webhooks of an app go to (`WebhookTargets` of the host). */
+  webhooksFor(app: string, event: string): Promise<string[]>;
+  webhookTarget(app: string, id: string, event: string): Promise<WebhookTarget | null>;
+  webhookTried(app: string, id: string, tried: WebhookTry): Promise<void>;
+  /** The person who has this address. */
+  memberByEmail(email: string): Promise<{ id: string; disabled: boolean } | null>;
   /** Where a bridge call of the app `from` goes (Bridges v1). */
   bridgeTarget(
     from: string,
@@ -197,6 +296,20 @@ interface DirectoryHost extends DurableObject {
 
 /** What a call to a model really used. */
 export type AiSpent = { input: number; output: number; cached: number; cost: number };
+/** What became of the message of `testChat`; no tool when the channel is not connected. */
+export interface ChatTest {
+  tool: ChatTool | null;
+  posted: boolean;
+  reason: string | null;
+}
+
+/** What became of the mail of `testMail`: where it stopped, and why. */
+export interface MailTest {
+  from: string | null;
+  sent: boolean;
+  step: SmtpStep | "setup" | null;
+  reason: string | null;
+}
 
 /** How long an App Host keeps the directory it read, in milliseconds. */
 const DIRECTORY_TTL = 30_000;
@@ -204,7 +317,9 @@ const DIRECTORY_TTL = 30_000;
 /** The code of an app as the platform reaches it, whatever loads it. */
 export interface AppCode {
   /** The app's entrypoint with these props: valid for one request. */
-  entrypoint(props: { host: unknown }): { fetch(request: Request): Promise<Response> };
+  entrypoint(props: { host: unknown; origin?: string }): {
+    fetch(request: Request): Promise<Response>;
+  };
 }
 
 /**
@@ -232,6 +347,12 @@ export interface AppHostConfig {
   webhooks?: Record<string, Webhook>;
   /** What the app does of what became of its mails, by name (`mail`). */
   mail?: Record<string, MailTrigger>;
+  /** Who may become a guest of the app; absent, it has none. */
+  guests?: GuestRules;
+  /** The Organization's own mail server, when its admin gave the app one; else the platform's. */
+  sender?: MailSender;
+  /** The domain of the Organization's own where people open the app, once it is live. */
+  domain?: string;
   /** The bundle that serves (`sha256:` of its bundle.json): where the platform finds its code. */
   digest?: string;
   now?: string;
@@ -239,6 +360,10 @@ export interface AppHostConfig {
   /** Fixed values (the conformance suite): an Organization's host reads its Vault instead. */
   secrets?: Record<string, string>;
   personSecrets?: Record<string, Record<string, string>>;
+  connections?: RecordingHeader["connections"];
+  webhooksOut?: RecordingHeader["webhooks_out"];
+  personConnections?: RecordingHeader["person_connections"];
+  settings?: RecordingHeader["settings"];
   people?: Record<string, ListedPerson>;
   teams?: Record<string, { name: string }>;
   /** The realtime channels of the manifest (`resources.realtime`), by name. */
@@ -247,6 +372,17 @@ export interface AppHostConfig {
   ai?: RecordingHeader["ai"];
   /** The most the app may use; absent, what the platform allows every app. */
   quotas?: QuotaLimits;
+}
+
+/** Whoever asks at the public address of an app: the network address they ask from. */
+export interface Visitor {
+  visitor: string;
+  /** The session of a guest of the app, when the browser gave one. */
+  guest?: string;
+  /** The secret of a link to one page (`ctx.guests.link`), when the page gave one. */
+  link?: string;
+  /** For an action, which one, and the proof of work that came with the call. */
+  proof?: ProofGiven;
 }
 
 /** An App Host config from a recording header: the form the conformance suite speaks. */
@@ -262,6 +398,7 @@ export function configFromHeader(header: RecordingHeader): AppHostConfig {
       integrity: header.integrity,
       network: header.network,
       bridges: header.bridges,
+      leaving: header.leaving,
     },
     // The files and the database of an app have one name, `main`.
     migrations: Object.fromEntries(databases.map((r) => [r.name, r.migrations ?? []])),
@@ -269,11 +406,16 @@ export function configFromHeader(header: RecordingHeader): AppHostConfig {
     now: header.now,
     tickets: header.tickets,
     secrets: header.secrets,
+    connections: header.connections,
+    webhooksOut: header.webhooks_out,
+    personConnections: header.person_connections,
+    settings: header.settings,
     personSecrets: header.person_secrets,
     people: header.people,
     teams: header.teams,
     ...(header.ai === undefined ? {} : { ai: header.ai }),
     quotas: header.quotas,
+    ...(header.guests === undefined ? {} : { guests: header.guests }),
   };
 }
 
@@ -289,7 +431,7 @@ export interface AppData {
 /**
  * The host's tables a backup keeps: the audit is never rewound, tickets and the counts of rate
  * limits are short-lived, a mail that waits to leave would leave again after a restore, and a file
- * half sent is not a file. Logs, counters, quotas and a pause say what happens here: a restore
+ * half sent is not a file. Logs, counters, quotas, embedding sites and a pause say what happens here: a restore
  * changes none.
  */
 const backedUp = (table: string) =>
@@ -297,10 +439,14 @@ const backedUp = (table: string) =>
   table !== "sf_ticket" &&
   table !== "sf_rate" &&
   table !== QUOTA_TABLE &&
+  table !== EMBED_TABLE &&
+  !GUEST_SIGN_IN_TABLES.includes(table) &&
   table !== "sf_rt_joined" &&
   !(TELEMETRY_TABLES as readonly string[]).includes(table) &&
   !isMailTable(table) &&
   table !== "sf_paused" &&
+  !isChatTable(table) &&
+  !isSmsTable(table) &&
   !isUploadTable(table);
 
 /** Of which backup an export or a restore is part. */
@@ -331,7 +477,7 @@ export interface DatabaseCaller {
 }
 
 /** What an app asks of its database: the op, less the kind of its resource. */
-type DatabaseCall = "query" | "batch" | "search" | "run" | "approvals" | "answer";
+type DatabaseCall = "query" | "batch" | "search" | "run" | "approvals" | "asked" | "answer";
 
 /** What a host has in hand, and the runs it did not take, with the time they can come again. */
 interface Driven {
@@ -527,6 +673,16 @@ export class DatabaseObject extends DurableObject<HostBindings> {
     this.ctx.abort();
   }
 
+  /** The rows the app erased so far: read before a bookmark is restored, for {@link eraseAgain}. */
+  erased(): Erased[] {
+    return erasedRows(durableSql(this.ctx.storage));
+  }
+
+  /** Erases again what was erased since the copy just put back. */
+  eraseAgain(erased: Erased[]): void {
+    this.ctx.storage.transactionSync(() => eraseAgain(durableSql(this.ctx.storage), erased));
+  }
+
   /** Every table of the app, with its rows: what a backup keeps of a small database. */
   exportTables(): TableDump {
     return dumpTables(this.ctx.storage);
@@ -689,9 +845,11 @@ export class DatabaseObject extends DurableObject<HostBindings> {
       ),
     );
     this.ctx.storage.transactionSync(() => {
+      const driver = durableSql(this.ctx.storage);
+      const erased = erasedRows(driver);
       // Tables come back in any order: references are checked when the transaction ends.
       sql.exec("PRAGMA defer_foreign_keys = ON");
-      dropSearch(durableSql(this.ctx.storage));
+      dropSearch(driver);
       for (const name of dropOrder(this.#tables().map((t) => ({ ...t, table: t.name }))))
         sql.exec(`DROP TABLE "${name}"`);
       for (const t of this.#tables())
@@ -703,6 +861,7 @@ export class DatabaseObject extends DurableObject<HostBindings> {
       }
       // A copy from before one of these tables existed has it all the same.
       for (const statement of HOST_TABLES) sql.exec(statement);
+      eraseAgain(driver, erased);
     });
   }
 
@@ -720,6 +879,7 @@ export class DatabaseObject extends DurableObject<HostBindings> {
     const reads =
       kind === "run" ||
       kind === "approvals" ||
+      kind === "asked" ||
       (kind === "query" && READS.test(String((payload as { sql?: unknown }).sql)));
     if (!reads) await this.#writable();
     const db = new AppDatabase(
@@ -735,8 +895,11 @@ export class DatabaseObject extends DurableObject<HostBindings> {
       const member = by ?? { person: "", teams: [] };
       if (kind === "approvals")
         return { ok: true, result: db.approvals(member), size: this.size() };
+      if (kind === "asked")
+        return { ok: true, result: db.asked(payload as never), size: this.size() };
       if (kind === "answer") {
-        const result = db.answer(payload as never, member, timeOf(from));
+        const { args, signature } = payload as { args: never; signature: string | boolean };
+        const result = db.answer(args, member, timeOf(from), signature);
         await this.#arm(from);
         return { ok: true, result, size: this.size() };
       }
@@ -781,6 +944,7 @@ const PAUSED = `CREATE TABLE IF NOT EXISTS sf_paused (one INTEGER PRIMARY KEY CH
 const SCHEDULE_CALLBACK = "https://app.internal/__stackforge/host/schedule";
 const QUEUE_CALLBACK = "https://app.internal/__stackforge/host/queue";
 const RUN_CALLBACK = "https://app.internal/__stackforge/host/run";
+const PERSON_CALLBACK = "https://app.internal/__stackforge/host/person";
 const REPLAY_CALLBACK = "https://app.internal/__stackforge/host/replay";
 /** Messages handed to the app in one wake: the alarm rings again at once for the rest. */
 const MESSAGES = 20;
@@ -791,18 +955,21 @@ const MOVES_ALARM = new Set([
   "schedule.at",
   "schedule.cancel",
   "email.send",
+  "chat.send",
+  "sms.send",
 ]);
 
-/** The people a mail or a notification is for, by id; the call is not checked yet. */
+/** The people a mail, a text message or a notification is for, by id; the call is not checked yet. */
 function recipientsOf(input: unknown): string[] {
   const { op, args } = (input ?? {}) as { op?: unknown; args?: Record<string, unknown> };
   if (op === "notification.send")
     return typeof args?.["person"] === "string" ? [args["person"]] : [];
-  if (op !== "email.send") return [];
+  if (op !== "email.send" && op !== "sms.send") return [];
   return ["to", "cc", "bcc"].flatMap((field) => {
     const list = args?.[field];
-    return (Array.isArray(list) ? list : []).flatMap((to: { person?: unknown } | null) =>
-      typeof to?.person === "string" ? [to.person] : [],
+    return (Array.isArray(list) ? list : [list]).flatMap(
+      (to: { person?: unknown } | null | undefined) =>
+        typeof to?.person === "string" ? [to.person] : [],
     );
   });
 }
@@ -811,6 +978,8 @@ function recipientsOf(input: unknown): string[] {
 const JOB_TICKET_SECONDS = 300;
 /** How long the app has to answer one of its jobs: as long as the job's ticket lives. */
 const CALLBACK_MS = JOB_TICKET_SECONDS * 1000;
+/** How long a connection to a database stays open for the next statement: it keeps the host awake. */
+const IDLE_DATABASE_MS = 10_000;
 /** How long the ticket of one request lasts. A stream that goes on is extended (`extendTicket`). */
 const REQUEST_TICKET_SECONDS = 300;
 
@@ -822,6 +991,13 @@ const appStopped = (error: unknown): NonNullable<RunEnd["error"]> => ({
   type: "AppStopped",
   message: (error instanceof Error ? error.message : String(error)).slice(0, 8000),
 });
+
+/** What an App Host keeps of its Organization for a few seconds. */
+interface Directory {
+  people: Record<string, ListedPerson>;
+  teams: Record<string, { name: string }>;
+  settings: GivenSetting[];
+}
 
 /**
  * The host of one installed app: host-api/1 on the SQLite of this object. Its alarm wakes it
@@ -837,13 +1013,14 @@ export class AppHostObject extends DurableObject<HostBindings> {
   readonly #telemetry: Telemetry;
   #config: AppHostConfig | null = null;
   #key: Promise<CryptoKey> | null = null;
+  /** The proofs given to it; forgotten when it sleeps, which gives a robot one replay at most. */
+  readonly #proofs = new Proofs();
   /** The Organization's directory, as the Org Host last gave it. */
-  #directory: {
-    people: Record<string, ListedPerson>;
-    teams: Record<string, { name: string }>;
-  } | null = null;
+  #directory: Directory | null = null;
   #directoryAt = 0;
   #mails: MailQueue;
+  #chats: ChatQueue;
+  #texts: SmsQueue;
   /**
    * The session and assurance of each person's last ticket, as verified here: a bridge call
    * hands them on to the provider's ticket (the call happens during that ticket's request).
@@ -855,6 +1032,8 @@ export class AppHostObject extends DurableObject<HostBindings> {
     for (const statement of [CONFIG, TICKETS, AUDIT, MAIL, JOINED_TABLE, PAUSED])
       ctx.storage.sql.exec(statement);
     this.#mails = new MailQueue(ctx.storage.sql);
+    this.#chats = new ChatQueue(ctx.storage.sql);
+    this.#texts = new SmsQueue(ctx.storage.sql);
     this.#telemetry = new Telemetry({
       sql: durableSql(ctx.storage),
       now: () => (this.#config?.now === undefined ? Date.now() : Date.parse(this.#config.now)),
@@ -961,7 +1140,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
       }
     ).exports;
     const capability = exports.HostCapability({ props: { host: config.name, ticket } });
-    const asked = code.entrypoint({ host: capability }).fetch(
+    const asked = code.entrypoint({ host: capability, ...this.#origin() }).fetch(
       new Request(`https://app.internal${path}`, {
         method: "POST",
         headers: {
@@ -1025,6 +1204,9 @@ export class AppHostObject extends DurableObject<HostBindings> {
     }
     this.#host = null;
     this.#open();
+    const [storage, app = ""] = config.name?.split("/") ?? [];
+    const label = `${config.slug ?? defaultAddress(app)}-${config.address ?? storage}`;
+    if (needsMailCode(receivedAddresses(config.mail ?? {}), label)) await this.noteMailLabel(label);
     // Crons seen for the first time start from now.
     this.#state?.planCrons(this.#now(), config.crons ?? []);
     await this.#arm();
@@ -1041,11 +1223,15 @@ export class AppHostObject extends DurableObject<HostBindings> {
   /** Puts each database back as it was at its restore point. */
   async restore(points: Record<string, RestorePoint>): Promise<void> {
     for (const [name, point] of Object.entries(points)) {
-      const restoring = this.#database(name).restore(point);
-      // A bookmark restore ends the database's session (ctx.abort): its call fails by design,
-      // and the next call opens the database on the bookmark. Not reproducible in workerd.
-      if (point.kind === "bookmark") await restoring.catch(() => undefined);
-      else await restoring;
+      if (point.kind === "bookmark") {
+        const erased = await this.#database(name).erased();
+        // A bookmark restore ends the database's session (ctx.abort): its call fails by design,
+        // and the next call opens the database on the bookmark. Not reproducible in workerd.
+        await this.#database(name)
+          .restore(point)
+          .catch(() => undefined);
+        await this.#database(name).eraseAgain(erased);
+      } else await this.#database(name).restore(point);
       if (name === WORK_DATABASE) await this.#database(name).resumeRuns(this.#caller());
     }
   }
@@ -1186,7 +1372,11 @@ export class AppHostObject extends DurableObject<HostBindings> {
     // A database made after the backup goes: the version put back does not know it.
     for (const name of this.#databaseNames())
       if (!(name in data.databases)) await this.#database(name).destroy();
-    loadTables(this.ctx.storage, { schema: data.host.schema, slices }, backedUp);
+    this.ctx.storage.transactionSync(() => {
+      const gone = this.#guestBook().erased();
+      loadTables(this.ctx.storage, { schema: data.host.schema, slices }, backedUp);
+      this.#guestBook().eraseAgain(gone);
+    });
     for (const name of Object.keys(data.databases)) await this.#database(name).importEnd();
     this.#host = null;
     this.#state = null;
@@ -1231,6 +1421,8 @@ export class AppHostObject extends DurableObject<HostBindings> {
     for (const statement of [CONFIG, TICKETS, AUDIT, MAIL, JOINED_TABLE, PAUSED])
       this.ctx.storage.sql.exec(statement);
     this.#mails = new MailQueue(this.ctx.storage.sql);
+    this.#chats = new ChatQueue(this.ctx.storage.sql);
+    this.#texts = new SmsQueue(this.ctx.storage.sql);
     this.#host = null;
     this.#state = null;
     this.#quotas = null;
@@ -1277,10 +1469,10 @@ export class AppHostObject extends DurableObject<HostBindings> {
 
   /**
    * Pauses the app from `since` on (an owner may have been given time), or lets it run again
-   * (`null`): it answers nothing, no job, webhook or mail leaves, its calls to the host are
+   * (`null`): it answers nothing, no job, webhook, mail, chat or text message leaves, its calls to the host are
    * refused and its data stays as it is. Back in service, its messages, timers and workflows go on
    * within its quotas, and the crons missed meanwhile are skipped. `mails` says what becomes of
-   * those that waited: `hold` keeps them until {@link settleHeldMails}.
+   * those that waited: `hold` keeps them until {@link settleHeldMails}, and drops the others.
    */
   async pause(
     paused: { since: string; message: string } | null,
@@ -1298,7 +1490,11 @@ export class AppHostObject extends DurableObject<HostBindings> {
     const now = this.#paused();
     const host = this.#open();
     if (now !== null) this.#closeSockets();
-    if (before !== null && mails === "hold") this.#mails.hold();
+    if (before !== null && mails === "hold") {
+      this.#mails.hold();
+      this.#chats.drop();
+      this.#texts.drop();
+    }
     if ((before === null) !== (now === null)) {
       const nobody = { kind: "none", id: null } as const;
       host?.note(now === null ? "app.resume" : "app.pause", null, nobody);
@@ -1341,7 +1537,8 @@ export class AppHostObject extends DurableObject<HostBindings> {
 
   /**
    * Who sends this app's mails. The platform worker's subclass says (Email Service); without it,
-   * mails are kept in the host as on a developer's machine (`captured`).
+   * mails are kept in the host as on a developer's machine (`captured`). `app` is its name in
+   * addresses.
    */
   protected mailer(_where: { org: string; app: string }): AppMailer | null {
     return null;
@@ -1353,6 +1550,15 @@ export class AppHostObject extends DurableObject<HostBindings> {
    */
   protected outside(): Outside {
     return outsideFetch((url, init) => fetch(url, { ...init, cache: "no-store" }));
+  }
+
+  /** The connections to the databases of its connectors. */
+  #databases: Databases | undefined;
+
+  /** How the app's statements reach its databases. The tests answer them with a recording. */
+  protected database(): HostDeps["database"] {
+    this.#databases ??= new Databases(socketTo, IDLE_DATABASE_MS);
+    return (query) => this.#databases!.query(query);
   }
 
   /** How a call to a model leaves, from this host. The tests answer it themselves. */
@@ -1387,13 +1593,109 @@ export class AppHostObject extends DurableObject<HostBindings> {
     return org === null ? undefined : (call) => this.#bridge(org, call);
   }
 
-  /** The mailer of this app, when it is installed in an Organization of a platform that sends. */
+  /** A connection to an Organization's mail server. */
+  protected connectMail(where: Parameters<MailConnect>[0]): MailSocket {
+    return connect(
+      { hostname: where.host, port: where.port },
+      { secureTransport: where.tls ? "on" : "starttls", allowHalfOpen: false },
+    );
+  }
+
+  /**
+   * The mailer of this app: its Organization's own server, or the platform's when it is installed
+   * in an Organization of a platform that sends.
+   */
   #mailer(): AppMailer | null {
     const [storage, app] = this.#config?.name?.split("/") ?? [];
     const org = this.#config?.address ?? storage;
     return org === undefined || app === undefined || org === "" || app === ""
       ? null
-      : this.mailer({ org, app });
+      : this.#mailerOf(app, this.mailer({ org, app: this.#config?.slug ?? defaultAddress(app) }));
+  }
+
+  #mailerOf(app: string, platform: AppMailer | null): AppMailer | null {
+    const sender = this.#config?.sender;
+    if (sender === undefined) return platform;
+    return smtpMailer(
+      sender,
+      this.#config?.slug ?? defaultAddress(app),
+      async () => this.#mailList()?.secretValue(app, MAIL_PASSWORD, null),
+      (where) => this.connectMail(where),
+      platform?.mailbox,
+    );
+  }
+
+  /** Where the app's mails leave from, from now on; null for the platform's own address. */
+  async setMailSender(sender: MailSender | null): Promise<void> {
+    if (!this.#open() || this.#config === null) return;
+    const { sender: _before, ...config } = this.#config;
+    this.#config = sender === null ? config : { ...config, sender };
+    this.ctx.storage.sql.exec(
+      "INSERT OR REPLACE INTO sf_config (k, v) VALUES ('config', ?)",
+      JSON.stringify(this.#config),
+    );
+    // The host names the address of each mail: a new one with the new address.
+    this.#host = null;
+    this.#open();
+    await this.#arm();
+  }
+
+  /** Where people open the app from now on: a domain of the Organization's, or its first address. */
+  setDomain(domain: string | null): void {
+    if (!this.#open() || this.#config === null) return;
+    const { domain: _before, ...config } = this.#config;
+    this.#config = domain === null ? config : { ...config, domain };
+    this.ctx.storage.sql.exec(
+      "INSERT OR REPLACE INTO sf_config (k, v) VALUES ('config', ?)",
+      JSON.stringify(this.#config),
+    );
+  }
+
+  /** Whether an app of the platform answers at `host`, a domain of an Organization's own. */
+  protected async servedHere(_host: string): Promise<boolean> {
+    return false;
+  }
+
+  /** Sends one mail to `to` at once, for an admin who tries the settings: what stops it. */
+  async testMail(to: string): Promise<MailTest> {
+    const mailer = this.#open() ? this.#mailer() : null;
+    const none = { from: null, sent: false, step: "setup" as const };
+    if (mailer === null) return { ...none, reason: "No mail leaves this server yet." };
+    const from = mailer.sender(undefined);
+    const id = `eml_test_${crypto.randomUUID()}`;
+    const failed = (step: MailTest["step"], reason: string) => ({
+      from: from.email,
+      sent: false,
+      step,
+      reason,
+    });
+    try {
+      const { refused } = await mailer.send({
+        message_id: id,
+        at: new Date().toISOString(),
+        from,
+        to: [{ email: to }],
+        cc: [],
+        bcc: [],
+        reply_to: null,
+        subject: `Test of ${from.name ?? from.email}`,
+        text: `This app can send mail from ${from.email}.\n`,
+        html: null,
+        attachments: [],
+        tag: null,
+        headers: { "Auto-Submitted": "auto-generated" },
+        request_id: null,
+        actor: { kind: "none", id: null },
+      });
+      const [no] = refused;
+      return no === undefined
+        ? { from: from.email, sent: true, step: null, reason: null }
+        : failed("recipient", no.reason);
+    } catch (error) {
+      return error instanceof SmtpError
+        ? failed(error.step, error.message)
+        : failed("content", String((error as { code?: unknown }).code ?? error));
+    }
   }
 
   /**
@@ -1406,14 +1708,14 @@ export class AppHostObject extends DurableObject<HostBindings> {
     await this.#mails.sendDue(
       mailer,
       async (emails) => (await this.#mailList()?.blockedMail(emails)) ?? [],
-      ({ id, attempts, reason }) =>
+      ({ id, attempts, code }) =>
         console.error(
           JSON.stringify({
             source: "platform",
             event: "app.mail_failed",
             host: this.#config?.name,
             id,
-            reason,
+            reason: code,
             attempts,
           }),
         ),
@@ -1461,6 +1763,102 @@ export class AppHostObject extends DurableObject<HostBindings> {
     await this.#arm();
   }
 
+  /** The same, of the mail the provider names `provider`; false when none left under that name. */
+  async mailEvent(provider: string, news: MailNews): Promise<boolean> {
+    const id = this.#open() ? this.#mails.sentAs(provider) : null;
+    if (id === null) return false;
+    await this.mailNews(id, news);
+    return true;
+  }
+
+  /** The way to the chat tools. */
+  protected chatPost(): ChatPost {
+    return postChat;
+  }
+
+  /** The address an admin gave a channel of the app, from the Organization's Vault. */
+  async #chatAddress(channel: string): Promise<string | undefined> {
+    const app = this.#config?.setup.app.id;
+    return app === undefined
+      ? undefined
+      : await this.#mailList()?.secretValue(app, chatSecret(channel), null);
+  }
+
+  async #postChats(): Promise<void> {
+    if (!this.#open() || this.#config?.now !== undefined || this.#paused() !== null) return;
+    await this.#chats.postDue(
+      this.chatPost(),
+      (channel) => this.#chatAddress(channel),
+      this.#origin().origin ?? null,
+    );
+  }
+
+  /** Posts one message in a channel at once, for an admin who tries it: what stops it. */
+  async testChat(channel: string): Promise<ChatTest> {
+    const address = this.#open() ? await this.#chatAddress(channel) : undefined;
+    const tool = address === undefined ? null : chatTool(address);
+    if (address === undefined || tool === null) return { tool: null, posted: false, reason: null };
+    const text = `This is a test: the channel \`${channel}\` of the app is connected here.`;
+    const body = chatBody(tool, { id: "cht_test", channel, text }, null);
+    const answer = await this.chatPost()(address, body);
+    return { tool, posted: answer.posted, reason: answer.posted ? null : answer.reason };
+  }
+
+  /** What the app posted in its channels, latest first; never the text. */
+  chatLog(limit: number): ChatLogLine[] {
+    this.#open();
+    return this.#chats.log(limit);
+  }
+
+  /** The way to the providers of text messages. */
+  protected smsAsk(): SmsAsk {
+    return askProvider;
+  }
+
+  async #sendTexts(): Promise<void> {
+    if (!this.#open() || this.#config?.now !== undefined || this.#paused() !== null) return;
+    const app = this.#config?.setup.app.id;
+    const org = this.#mailList();
+    if (app === undefined || org === null) return;
+    await this.#texts.sendDue(this.smsAsk(), () => org.smsRoute(app));
+  }
+
+  /** The text messages of the app, latest first, and how many it sent this month. */
+  smsLog(limit: number): { used: number; messages: SmsLogLine[] } {
+    this.#open();
+    return { used: this.#texts.usedThisMonth(), messages: this.#texts.log(limit) };
+  }
+
+  /** The mails of the app, sent and received, latest first; never their content. */
+  mailLog(limit: number): MailLogLine[] {
+    this.#open();
+    return this.#state?.mailLog(limit) ?? [];
+  }
+
+  /** A mail for one of the app's addresses; accepted once its trigger is sure to run. */
+  async receiveMail(mail: IncomingMail): Promise<MailAnswer> {
+    const host = this.#open();
+    if (host === null)
+      return { accepted: false, later: false, reason: "There is no such address." };
+    if (this.#paused() !== null)
+      return { accepted: false, later: true, reason: "This app is paused." };
+    // Only a proven sender is taken for a person of the Organization.
+    const person =
+      mail.auth.dmarc === "pass"
+        ? await this.#mailList()?.memberByEmail(mail.from.email)
+        : undefined;
+    return host.receiveMail(mail, {
+      member: () => (person && !person.disabled ? person.id : undefined),
+      start: (run) => this.#database(WORK_DATABASE).startRuns([run], this.#caller()),
+    });
+  }
+
+  /**
+   * Notes the label of the app's addresses where a mail's own is too long for it (mail-address.ts).
+   * The platform worker's subclass does, in the control plane.
+   */
+  protected async noteMailLabel(_label: string): Promise<void> {}
+
   /**
    * Runs a bridge call (Bridges v1): the Org Host says where it goes, then the provider's action
    * runs as the person, through the provider's own host and ticket, as a request from the door.
@@ -1505,6 +1903,8 @@ export class AppHostObject extends DurableObject<HostBindings> {
   async wake(): Promise<{ messages: number; timers: number; runs: number }> {
     const handed = { messages: 0, timers: 0, runs: 0 };
     await this.#sendMails();
+    await this.#postChats();
+    await this.#sendTexts();
     const state = this.#open() ? this.#state : null;
     const quotas = this.#quotas;
     const config = this.#config;
@@ -1700,6 +2100,26 @@ export class AppHostObject extends DurableObject<HostBindings> {
     return live;
   }
 
+  /**
+   * What the app holds of a person of the Organization, or their erasure, by its live version. It
+   * fails with why, for the owner, when that version cannot answer.
+   */
+  async askPerson(person: string, ask: PersonAsk["ask"]): Promise<PersonAskReply> {
+    const failed = (error: string): PersonAskReply => ({ state: "failed", error });
+    const name = this.#open() ? this.#config?.name : undefined;
+    if (this.#paused() !== null) return failed("it is paused");
+    const code = this.#liveCode();
+    if (name === undefined || code === null) return failed("it has no version in service");
+    const { status, reply, error } = await this.#callBack(name, code, PERSON_CALLBACK, {
+      requestId: crypto.randomUUID(),
+      actor: { kind: "job", name: "_sf.person", run: `person@${this.#now()}` },
+      body: { type: "person.ask", person, ask },
+    });
+    if (status === 404) return failed("it was built before it could: deploy it again");
+    const answer = PersonAskReply.safeParse(reply);
+    return answer.success ? answer.data : failed(error?.message ?? "it gave no answer");
+  }
+
   async #goneVersion(digest: string): Promise<string | null> {
     const [config, ns] = [this.#config, this.env.SF_ORG_HOST];
     const org = config === null ? null : this.#orgOf(config);
@@ -1817,7 +2237,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
         }
       ).exports;
       const capability = exports.HostCapability({ props: { host, ticket } });
-      const response = await code.entrypoint({ host: capability }).fetch(
+      const response = await code.entrypoint({ host: capability, ...this.#origin() }).fetch(
         new Request(url, {
           method: "POST",
           headers: {
@@ -1845,11 +2265,16 @@ export class AppHostObject extends DurableObject<HostBindings> {
     if (!this.#open() || this.#config?.now !== undefined) return;
     if (this.#config?.name === undefined) return;
     const next = this.#liveCode() === null ? null : (this.#state?.nextWake() ?? null);
-    const mail = this.#mailer() === null || this.#paused() !== null ? null : this.#mails.nextDue();
+    const paused = this.#paused() !== null;
+    const mail = this.#mailer() === null || paused ? null : this.#mails.nextDue();
+    const chat = paused ? null : this.#chats.nextDue();
+    const text = paused ? null : this.#texts.nextDue();
     const times = [
       // An app over its quota of jobs is not rung before it may have more.
       ...(next === null ? [] : [Math.max(Date.parse(next), this.#quotas?.jobsAgain() ?? 0)]),
       ...(mail === null ? [] : [mail]),
+      ...(chat === null ? [] : [chat]),
+      ...(text === null ? [] : [text]),
     ];
     const at = times.length === 0 ? null : Math.min(...times);
     const current = await this.ctx.storage.getAlarm();
@@ -1871,14 +2296,151 @@ export class AppHostObject extends DurableObject<HostBindings> {
     actor: TicketActor,
     requestId: string,
     run?: RunStart,
-  ): Promise<string | { refused: HostError }> {
+  ): Promise<{ ticket: string; origin?: string } | { refused: HostError }> {
     const paused = this.#paused();
     if (paused !== null) return { refused: paused };
     const refused =
-      this.#open() && actor.kind === "user" ? this.#quotas?.request(actor.person) : undefined;
+      this.#open() && (actor.kind === "user" || actor.kind === "machine")
+        ? this.#quotas?.request(actor.kind === "user" ? actor.person : actor.machine)
+        : undefined;
     if (refused) return { refused };
     if (run !== undefined) this.#telemetry.open(run);
-    return this.#issue(actor, requestId, this.requestTicketSeconds());
+    const ticket = await this.#issue(actor, requestId, this.requestTicketSeconds());
+    return { ticket, ...this.#origin() };
+  }
+
+  /** Where people reach the app (`app.url`); nothing on a host without a domain. */
+  #origin(): { origin?: string } {
+    const { SF_DOMAIN: domain } = this.env;
+    const [storage, app] = this.#config?.name?.split("/") ?? [];
+    if (domain === undefined || !storage || !app) return {};
+    if (this.#config?.domain !== undefined) return { origin: `https://${this.#config.domain}` };
+    const slug = this.#config?.slug ?? defaultAddress(app);
+    return { origin: appOrigin(slug, this.#config?.address ?? storage, domain) };
+  }
+
+  /**
+   * The ticket of a request at the public address of the app. Its `id` holds for a day: the app
+   * counts the calls of one visitor with it, and learns no address. A guest who signed in keeps
+   * their own, and has no proof of work to give.
+   */
+  async issueVisitorTicket(
+    { visitor, guest, link: secret, proof }: Visitor,
+    requestId: string,
+    run: RunStart,
+  ): Promise<
+    | { ticket: string; who: Outsider; origin?: string }
+    | { refused: HostError }
+    | { closed: true }
+    | { challenge: string }
+  > {
+    const paused = this.#paused();
+    if (paused !== null) return { refused: paused };
+    const known = guest === undefined ? null : (this.#guests()?.whoIs(guest) ?? null);
+    const link = secret === undefined ? null : (this.#guests()?.opened(secret) ?? null);
+    const who =
+      known === null
+        ? { kind: "anyone" as const, id: await this.#visitorId(visitor) }
+        : { kind: "guest" as const, id: known.id };
+    if (this.visitsClosed()) return { closed: true };
+    const refused = this.#open() ? this.#quotas?.request(who.id, true) : undefined;
+    if (refused) return { refused };
+    if (proof !== undefined && known === null) {
+      const key = await this.#ticketKey();
+      const challenge = await this.#proofs.challenge(key, proof, this.proofMax());
+      if (challenge !== null) return { challenge };
+    }
+    this.#telemetry.open(run);
+    const ticket = await this.#issue(who, requestId, this.requestTicketSeconds());
+    return { ticket, who: link === null ? who : { ...who, link }, ...this.#origin() };
+  }
+
+  /** What stands for a network address, for a day: nobody finds the address again from it. */
+  async #visitorId(ip: string): Promise<string> {
+    const day = new Date().toISOString().slice(0, 10);
+    const told = new TextEncoder().encode(`visitor|${day}|${networkOf(ip)}`);
+    const mac = new Uint8Array(await crypto.subtle.sign("HMAC", await this.#ticketKey(), told));
+    return `v_${Array.from(mac.subarray(0, 8), (b) => b.toString(16).padStart(2, "0")).join("")}`;
+  }
+
+  /** The guests of the app; null when its live version takes none, or while it is paused. */
+  #guests(): Guests | null {
+    if (this.#open() === null || this.#config?.guests === undefined) return null;
+    if (this.#paused() !== null) return null;
+    return this.#guestBook();
+  }
+
+  #guestBook(): Guests {
+    const now = () => Math.floor(Date.parse(this.#config?.now ?? new Date().toISOString()) / 1000);
+    return new Guests(durableSql(this.ctx.storage), now);
+  }
+
+  /** Where the app opens to its guests and to anyone. */
+  #publicPlace({ slug, address }: AppHostConfig) {
+    const domain = domainsOf(this.env)?.domain;
+    if (domain === undefined || address === undefined || slug === undefined)
+      throw new Failure(hostError("unavailable", "This app has no public address."));
+    return { slug, address, origin: publicOrigin(slug, address, domain) };
+  }
+
+  /** Mails a guest the way to a page of the app's public address. */
+  async #mailInvitation(config: AppHostConfig, to: string, path: string): Promise<void> {
+    // A fixed clock: a test, and nothing leaves.
+    if (config.now !== undefined) return;
+    const { slug, address, origin } = this.#publicPlace(config);
+    await this.platformMail(address, { to, ...invitationMail(slug, `${origin}${path}`) });
+  }
+
+  /** Sends a mail of the platform, not of the app; the platform says how. */
+  protected async platformMail(_org: string, _message: PlatformMail): Promise<void> {
+    throw new Failure(hostError("unavailable", "This platform sends no mail."));
+  }
+
+  /** The code that signs a guest in, for the front door to send; null when none leaves. */
+  async guestCode(email: string, ip: string): Promise<{ to: string; code: string } | null> {
+    const visitor = await this.#visitorId(ip);
+    const open = this.#config?.guests?.signUp === "open";
+    return this.#guests()?.requestCode(email, open, visitor) ?? null;
+  }
+
+  signInGuest(email: string, code: string): { token: string; expires: number } | null {
+    return this.#guests()?.signIn(email, code, this.#config?.guests?.signUp === "open") ?? null;
+  }
+
+  /** Whether `token` is the open session of a guest. */
+  knowsGuest(token: string): boolean {
+    return (this.#guests()?.whoIs(token) ?? null) !== null;
+  }
+
+  signOutGuest(token: string): void {
+    this.#guests()?.signOut(token);
+  }
+
+  /** Whether an admin closed the public address of the app (`visits` at 0). */
+  visitsClosed(): boolean {
+    return this.#open() !== null && this.#quotas?.limit("visits") === 0;
+  }
+
+  /** What an admin decided of the public address of the app, for the front door. */
+  publicAddress(): { closed: boolean; sites: string[] } {
+    return { closed: this.visitsClosed(), sites: this.embeds() };
+  }
+
+  /** The sites that may show its `embed` pages in a frame (`admin.embeds.get`). */
+  embeds(): string[] {
+    return this.#open() === null ? [] : embedSites(durableSql(this.ctx.storage));
+  }
+
+  /** Replaces them (`admin.embeds.set`); null before any install. */
+  setEmbeds(sites: string[]): string[] | null {
+    if (this.#open() === null) return null;
+    setEmbedSites(durableSql(this.ctx.storage), sites);
+    return this.embeds();
+  }
+
+  /** The tests make it easy. */
+  protected proofMax(): number {
+    return PROOF_MAX;
   }
 
   /** The tests make it short. */
@@ -2029,9 +2591,9 @@ export class AppHostObject extends DurableObject<HostBindings> {
     const actor = checked.claims.actor;
     if (actor.kind === "user")
       this.#sessions.set(actor.person, { session: actor.session, assurance: actor.assurance });
-    return actor.kind === "user"
-      ? { kind: "user", id: actor.person }
-      : { kind: "job", id: actor.name };
+    if (actor.kind === "user") return { kind: "user", id: actor.person };
+    if (actor.kind === "machine") return { kind: "machine", id: actor.machine };
+    return actor.kind === "job" ? { kind: "job", id: actor.name } : actor;
   }
 
   /**
@@ -2046,7 +2608,6 @@ export class AppHostObject extends DurableObject<HostBindings> {
     if (bucket === undefined || domain === undefined || secret === undefined) return {};
     if (org === undefined || app === undefined || org === "" || app === "") return {};
     const host = this.ctx.id.toString();
-    const slug = config.slug ?? defaultAddress(app);
     return {
       fileUrl: async (grant) => {
         const token = await signFileUrl(secret, {
@@ -2060,9 +2621,36 @@ export class AppHostObject extends DurableObject<HostBindings> {
           ...(grant.upload === undefined ? {} : { u: grant.upload }),
           ...(grant.filename === undefined ? {} : { n: grant.filename }),
         });
-        return `${appOrigin(slug, org, domain)}${FILE_URL_PATH}${token}`;
+        // Where the page is that asks: a browser sends a file to its own address only.
+        return `${this.#origin().origin ?? ""}${FILE_URL_PATH}${token}`;
       },
     };
+  }
+
+  /** Where a person signs their yes: the sign-in address, where no code of an app runs. */
+  #signAt({ run, step, sign }: { run: string; step: string; sign?: true }): { sign_at?: string } {
+    const { config, domain } = { config: this.#config, domain: this.env.SF_DOMAIN };
+    const [storage, app] = config?.name?.split("/") ?? [];
+    const org = config?.address ?? storage;
+    if (sign !== true || !org || !app || domain === undefined) return {};
+    const asked = new URLSearchParams({ app: config?.slug ?? defaultAddress(app), run, step });
+    return { sign_at: `${orgOrigin(org, domain)}${APPROVE_PATH}?${asked.toString()}` };
+  }
+
+  /**
+   * The approvals that wait for a person, or their signed answer to one, for the Org Host: it
+   * checked who they are and what they signed. Whether they may answer is checked here.
+   */
+  async approvalFor(
+    person: string,
+    signed: { args: OpArgs<"approval.answer">; signature: string } | null,
+  ): Promise<HostReply> {
+    const host = this.#open();
+    if (!host) return { ok: false, error: hostError("unavailable", "No app is installed here.") };
+    const paused = this.#paused();
+    if (paused !== null) return { ok: false, error: paused };
+    await this.#refreshDirectory(true);
+    return host.approvalFor(person, signed);
   }
 
   /** The Organization this host belongs to, when an Org Host serves it. */
@@ -2070,6 +2658,33 @@ export class AppHostObject extends DurableObject<HostBindings> {
     const org = config.name?.split("/")[0];
     if (this.env.SF_ORG_HOST === undefined || org === undefined || org === "") return null;
     return Object.keys(config.people ?? {}).length > 0 ? null : org;
+  }
+
+  /** The app, as its Organization knows it. */
+  #appOf(config: AppHostConfig): string {
+    return config.name?.split("/")[1] ?? config.setup.app.id;
+  }
+
+  /** The Organization changed something this host keeps for a while: it reads it again. */
+  directoryChanged(): void {
+    this.#directoryAt = 0;
+  }
+
+  /** Where the webhooks of the app go: its Org Host keeps the addresses. */
+  #webhooksOut(config: AppHostConfig): { webhooks?: WebhookTargets } {
+    const [org, ns] = [this.#orgOf(config), this.env.SF_ORG_HOST];
+    if (org === null || ns === undefined)
+      return config.webhooksOut === undefined
+        ? {}
+        : { webhooks: recordedWebhooks(config.webhooksOut) };
+    const app = this.#appOf(config);
+    return {
+      webhooks: {
+        listening: (event) => euStub(ns, org).webhooksFor(app, event),
+        open: (id, event) => euStub(ns, org).webhookTarget(app, id, event),
+        tried: (id, tried) => euStub(ns, org).webhookTried(app, id, tried),
+      },
+    };
   }
 
   /**
@@ -2087,7 +2702,10 @@ export class AppHostObject extends DurableObject<HostBindings> {
     if (!force && this.#directory !== null && Date.now() - this.#directoryAt < DIRECTORY_TTL)
       return;
     try {
-      this.#directory = await euStub(ns, org).directory();
+      const { settings, ...directory } = await euStub(ns, org).directory(this.#appOf(config!));
+      // Nothing, for a moment, from an Org Host that still runs the version before this one.
+      const given = JSON.parse(settings || "[]") as GivenSetting[];
+      this.#directory = { ...directory, settings: given };
       this.#directoryAt = Date.now();
     } catch {
       // The Org Host did not answer: the last directory stands, or none.
@@ -2267,8 +2885,17 @@ export class AppHostObject extends DurableObject<HostBindings> {
         call(name, "batch", args, by === null ? null : { person: by, teams: [] }),
       search: (name, args) => call(name, "search", args),
       run: (name, args) => call(name, "run", args),
-      approvals: (name, by) => call(name, "approvals", null, by),
-      answer: (name, args, by) => call(name, "answer", args, by),
+      approvals: async (name, by) => {
+        const { approvals } = (await call(
+          name,
+          "approvals",
+          null,
+          by,
+        )) as OpResult<"approval.list">;
+        return { approvals: approvals.map((asked) => ({ ...asked, ...this.#signAt(asked) })) };
+      },
+      asked: (name, approval) => call(name, "asked", approval) as Promise<string[]>,
+      answer: (name, args, by, signature) => call(name, "answer", { args, signature }, by),
     };
     const last = () =>
       Array.from(sql.exec("SELECT seq, hash FROM sf_audit ORDER BY seq DESC LIMIT 1").raw())[0];
@@ -2296,8 +2923,9 @@ export class AppHostObject extends DurableObject<HostBindings> {
     const bucket = this.env.SF_BLOB_BUCKET;
     const mailer = config.now === undefined ? this.#mailer() : null;
     const bridge = this.bridges();
-    const domains = domainsOf(this.env);
-    this.#host = new Host(config.setup, {
+    const mailbox = mailer?.mailbox;
+    const setup = { ...config.setup, ...(config.mail ? { mail: config.mail } : {}) };
+    this.#host = new Host(setup, {
       state: this.#state,
       quotas: this.#quotas,
       telemetry: this.#telemetry,
@@ -2332,6 +2960,27 @@ export class AppHostObject extends DurableObject<HostBindings> {
         return found ? { kind: found[0] as "user" | "job", id: String(found[1]) } : undefined;
       },
       secret: (name, person) => this.#secret(config, name, person),
+      connection: async (name, person, stale) => {
+        const org = this.#orgOf(config);
+        const ns = this.env.SF_ORG_HOST;
+        if (org === null || ns === undefined)
+          return person === null
+            ? config.connections?.[name]
+            : config.personConnections?.[person]?.[name];
+        const app = config.name?.split("/")[1] ?? config.setup.app.id;
+        const outcome = await euStub(ns, org).connectionOf(app, name, person, stale);
+        if (!outcome.ok) throw new Failure(outcome.error);
+        return outcome.result ?? undefined;
+      },
+      agents: async (name, call) => {
+        const org = this.#orgOf(config);
+        const ns = this.env.SF_ORG_HOST;
+        if (org === null || ns === undefined)
+          throw new Failure(hostError("unavailable", "This host has no agents."));
+        const outcome = await euStub(ns, org).callAgent(name, call);
+        if (!outcome.ok) throw new Failure(outcome.error);
+        return outcome.result;
+      },
       person: () => undefined,
       directory: () =>
         this.#directory ?? { people: config.people ?? {}, teams: config.teams ?? {} },
@@ -2359,19 +3008,66 @@ export class AppHostObject extends DurableObject<HostBindings> {
                 throw new Failure(hostError("unavailable", "No Organization here."));
               return euStub(ns, org).notify(config.setup.app.id, notification);
             },
+            signAt: (run: string, step: string) =>
+              this.#signAt({ run, step, sign: true }).sign_at ?? null,
+            notice: async (person: string, message: { id: string; tag: string | null }) => {
+              const org = this.#orgOf(config);
+              const ns = this.env.SF_ORG_HOST;
+              if (org === null || ns === undefined)
+                throw new Failure(hostError("unavailable", "No Organization here."));
+              return euStub(ns, org).notice(config.setup.app.id, person, message);
+            },
+            phone: async (person: string) => {
+              const org = this.#orgOf(config);
+              const ns = this.env.SF_ORG_HOST;
+              if (org === null || ns === undefined)
+                throw new Failure(hostError("unavailable", "No Organization here."));
+              return euStub(ns, org).phoneOf(person);
+            },
           }),
       ...(bridge === undefined ? {} : { bridge }),
+      ...(config.guests === undefined
+        ? {}
+        : {
+            guests: {
+              known: this.#guestBook(),
+              mail: (to: string, path: string) => this.#mailInvitation(config, to, path),
+              // A fixed clock: a test, which has no address.
+              origin: () =>
+                config.now === undefined
+                  ? this.#publicPlace(config).origin
+                  : "https://app-public.test",
+            },
+          }),
       outside: this.outside(),
-      ownDomains:
-        domains === null
-          ? []
-          : [domains.domain, consoleDomainOf(domains), ...(domains.formerDomains ?? [])],
+      database: this.database(),
+      ownDomains: ownDomainsOf(this.env),
+      ...this.#webhooksOut(config),
+      servedHere: (host) => this.servedHere(host),
+      settings: () => this.#directory?.settings ?? config.settings ?? [],
       // The app's message to the pages that joined the channel.
       realtime: (channel, key, event, data) => this.#hub().publish(channel, key, event, data),
       // On a platform that sends mail, it waits in the queue for the alarm; else it is kept here.
       sender: (appId, fromName) =>
         mailer?.sender(fromName) ?? { email: `${appId}@apps.localhost`, name: fromName ?? appId },
+      ...(mailbox === undefined ? {} : { mailbox }),
       mailStatus: mailer === null ? "captured" : "queued",
+      chat: (message) => {
+        if (this.#orgOf(config) === null) return "captured";
+        this.#chats.add(message);
+        return "queued";
+      },
+      sms: (message) => {
+        if (this.#orgOf(config) === null) return "captured";
+        this.#texts.add(message);
+        return "queued";
+      },
+      smsState: (id) => {
+        const [found] = this.#texts.log(1, id);
+        if (found === undefined) return null;
+        const { tag, at, status, reason } = found;
+        return { id, tag, at, status, reason };
+      },
       mail: (message) => {
         if (mailer !== null) return this.#mails.add(message);
         sql.exec(

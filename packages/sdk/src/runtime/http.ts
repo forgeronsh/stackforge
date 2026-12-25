@@ -17,20 +17,33 @@ const EMPTY = new Set([101, 204, 205, 304]);
 /** What is only for the origin the app wrote it for. */
 const FOR_ORIGIN = ["authorization", "cookie", "proxy-authorization"];
 
-interface HostAnswer {
+export interface HostAnswer {
   status: number;
   headers: { name: string; value: string }[];
   body: string;
 }
 
 /** The answer of the host, unless the caller gave up first: the host's call then goes on alone. */
-function unlessAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+export function unlessAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
     const abort = () => reject(signal.reason as Error);
     signal.addEventListener("abort", abort, { once: true });
     void work.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
   });
+}
+
+/** The answer of the host, as fetch gives one. */
+export function responseOf(answer: HostAnswer, url: string, redirected: boolean): Response {
+  const response = new Response(
+    EMPTY.has(answer.status) ? null : new Uint8Array(fromBase64(answer.body)),
+    {
+      status: answer.status,
+      headers: answer.headers.map(({ name, value }): [string, string] => [name, value]),
+    },
+  );
+  Object.defineProperties(response, { url: { value: url }, redirected: { value: redirected } });
+  return response;
 }
 
 export async function hostFetch(
@@ -73,17 +86,6 @@ export async function hostFetch(
       url = next;
       continue;
     }
-    const response = new Response(
-      EMPTY.has(answer.status) ? null : new Uint8Array(fromBase64(answer.body)),
-      {
-        status: answer.status,
-        headers: answer.headers.map(({ name, value }): [string, string] => [name, value]),
-      },
-    );
-    Object.defineProperties(response, {
-      url: { value: url.href },
-      redirected: { value: hops > 0 },
-    });
-    return response;
+    return responseOf(answer, url.href, hops > 0);
   }
 }

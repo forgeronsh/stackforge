@@ -40,16 +40,19 @@ use crate::admin::{AdminApp, OrgAdmin};
 use crate::app;
 use crate::backup::Backups;
 use crate::bridges::{BridgeApp, ServerBridges};
+use crate::chat::{ChatError, ChatQueue};
 use crate::codemode::CodeMode;
 use crate::dev::{DevError, DevEvent, Sink};
 use crate::door::{self, Certs, Plain, Tls};
 use crate::floor::{Floor, Known};
 use crate::install::{self, Ground, InstallConfig, LiveApp};
+use crate::mail_server::{Apps, MailServer};
 use crate::manifest::AppBundle;
 use crate::mcp::{MCP_LABEL, McpApp, McpSite};
 use crate::revoke::Revoker;
 use crate::server::{Gauges, ServerConfig, ServerEvent, StateLock, Traffic};
 use crate::sign_in::{AppGate, AppInfo, Org, SIGN_IN_LABEL, SentMail, SignInConfig, SignInSite};
+use crate::sms::{SmsError, SmsQueue};
 use crate::smtp::MailQueue;
 use crate::trust::ServerTrust;
 
@@ -224,6 +227,10 @@ pub enum ServeError {
     Stopped,
     #[error("the mail provider cannot be used: {0}")]
     Mail(#[from] crate::smtp::MailError),
+    #[error(transparent)]
+    Chat(#[from] ChatError),
+    #[error(transparent)]
+    Sms(#[from] SmsError),
     #[error("HTTPS cannot start: {0}")]
     Certificate(#[from] crate::door::CertError),
 }
@@ -567,6 +574,32 @@ struct Server {
     beside: Vec<Task<()>>,
 }
 
+/// The app's way to its chat channels.
+pub(crate) fn chat(
+    queue: &Arc<ChatQueue>,
+    org: Option<&Arc<Org>>,
+    app: &str,
+) -> Arc<dyn sf_host::Chat> {
+    Arc::new(crate::chat::AppChat {
+        app: app.to_owned(),
+        queue: Arc::clone(queue),
+        origin: org.map(|org| org.own_origin(app)),
+    })
+}
+
+/// The app's way to the provider of text messages.
+pub(crate) fn sms(
+    queue: &Arc<SmsQueue>,
+    org: Option<&Arc<Org>>,
+    app: &str,
+) -> Arc<dyn sf_host::Sms> {
+    Arc::new(crate::sms::AppSms {
+        app: app.to_owned(),
+        queue: Arc::clone(queue),
+        org: org.map(Arc::clone),
+    })
+}
+
 /// The app's way out for its mails, when the server has a provider.
 pub(crate) fn mailer(mail: Option<&Arc<MailQueue>>, app: &str) -> Option<Arc<dyn sf_host::Mailer>> {
     mail.map(|queue| {
@@ -608,6 +641,10 @@ impl Server {
         let production = config.server.clone().unwrap_or_default();
         // What can be wrong in the operator's settings is told before any app starts.
         let listener = bind(config.listen).await?;
+        // Before any app starts: each is told its own address.
+        if let (Some(org), Ok(address)) = (&org, listener.local_addr()) {
+            org.listening_on(address.port());
+        }
         let plain_listener = match production
             .plain_listen
             .filter(|_| production.tls.is_https())
@@ -617,6 +654,10 @@ impl Server {
         };
         let metrics_listener = match production.metrics_listen {
             Some(address) => Some(bind(address).await?),
+            None => None,
+        };
+        let mail_listener = match &production.receive {
+            Some(receive) => Some((bind(receive.listen).await?, receive)),
             None => None,
         };
         let certs = Arc::new(Certs::default());
@@ -633,6 +674,17 @@ impl Server {
             }
             None => None,
         };
+        let (chat, sms) = tokio::task::block_in_place(|| {
+            let vault =
+                crate::vault::Vault::shared(&config.state_dir).map_err(|e| ServeError::State {
+                    path: config.state_dir.clone(),
+                    source: std::io::Error::other(e.to_string()),
+                })?;
+            Ok::<_, ServeError>((
+                Arc::new(ChatQueue::open(&config.state_dir, Arc::clone(&vault))?),
+                Arc::new(SmsQueue::open(&config.state_dir, vault)?),
+            ))
+        })?;
         if let (Some(org), Some(mail)) = (&org, &mail) {
             org.send_through(Arc::clone(mail));
         }
@@ -714,6 +766,9 @@ impl Server {
                     admin: admin.clone(),
                     bridges: Arc::clone(&bridges),
                     mail: mail.clone(),
+                    chat: Arc::clone(&chat),
+                    sms: Arc::clone(&sms),
+                    mail_domain: production.receive.as_ref().map(|r| r.domain.clone()),
                 },
                 known.clone(),
                 always_on.map(|a| a.name.clone()).collect(),
@@ -729,6 +784,7 @@ impl Server {
                     admin.as_ref(),
                     &bridges,
                     mail.as_ref(),
+                    (&chat, &sms),
                     &sockets,
                     &launcher,
                     &watch,
@@ -790,6 +846,7 @@ impl Server {
                 production.revocations.clone(),
                 move |event| told(ServeEvent::Server(ServerEvent::Revocations(event))),
             ));
+            beside.push(tokio::spawn(Arc::clone(&floor).erase_removed()));
             beside.push(tokio::spawn(Arc::clone(&revoker).run()));
             beside.push(tokio::spawn(Arc::clone(&revoker).watch_pauses()));
             let served =
@@ -814,7 +871,14 @@ impl Server {
         let url = format!("{scheme}://{address}");
         let mut sites = BTreeMap::new();
         if let Some(org) = &org {
-            org.listening_on(address.port());
+            if matches!(production.tls, Tls::Acme(_)) {
+                // A domain whose DNS does not lead here gets no certificate, and moves nobody.
+                let certs = Arc::clone(&certs);
+                org.answers_when(move |name| {
+                    let now = crate::sign_in::now();
+                    certs.validity(name).is_some_and(|(_, until)| until > now)
+                });
+            }
             let site: Arc<dyn sf_front::Site> = Arc::new(SignInSite(Arc::clone(org)));
             sites.insert(SIGN_IN_LABEL.to_owned(), site);
             let code_mode = match config.sign_in.as_ref().map(|s| s.mcp_tools) {
@@ -834,6 +898,7 @@ impl Server {
         }
         let sites = Arc::new(Sites {
             base_domain: config.base_domain.clone(),
+            domains: org.as_ref().map(|org| org.domains()).unwrap_or_default(),
             apps: known.fronts.clone(),
             sites,
         });
@@ -887,6 +952,22 @@ impl Server {
                     told.is_ok()
                 },
             )));
+        }
+        beside.push(tokio::spawn(Arc::clone(&chat).run()));
+        beside.push(tokio::spawn(Arc::clone(&sms).run()));
+        if let Some((listener, receive)) = mail_listener {
+            let (names, hosts) = (known.mcp.clone(), known.mcp.clone());
+            let mail_sink = Arc::clone(&sink);
+            let server = MailServer::new(
+                receive,
+                Arc::clone(&certs),
+                Apps {
+                    names: Box::new(move || names.labels()),
+                    get: Box::new(move |app| hosts.get(app).map(|known| known.host)),
+                },
+                move |event| mail_sink(ServeEvent::Server(ServerEvent::Mail(event))),
+            )?;
+            beside.push(tokio::spawn(Arc::new(server).run(listener)));
         }
         if let Some(backups) = backups {
             let backup_sink = Arc::clone(&sink);
@@ -1010,6 +1091,7 @@ fn keep_certificates(
     if let Some(listener) = plain {
         let router = door::plain_router(Plain {
             domain: domain.clone(),
+            others: Arc::new(sites.domains.keys().cloned().collect()),
             challenges: Arc::clone(&challenges),
             port: (public != 443).then_some(public),
         });
@@ -1042,6 +1124,8 @@ fn keep_certificates(
                         .labels()
                         .into_iter()
                         .map(|label| format!("{label}.{domain}"))
+                        // Only those the admin gave: a stranger's name costs no certificate.
+                        .chain(sites.domains.keys().cloned())
                         .collect()
                 }),
                 wake: Arc::clone(changed),
@@ -1118,6 +1202,7 @@ fn boot_app(
     admin: Option<&Arc<OrgAdmin>>,
     bridges: &Arc<ServerBridges>,
     mail: Option<&Arc<MailQueue>>,
+    (chats, texts): (&Arc<ChatQueue>, &Arc<SmsQueue>),
     sockets: &Path,
     launcher: &Path,
     integrity: &IntegrityWatch,
@@ -1145,7 +1230,8 @@ fn boot_app(
     // Tickets of one app are worth nothing in another.
     let tickets = Arc::new(
         SignedTickets::new(crate::LOCAL_HOST, bundle.id.clone(), Clock::System)
-            .map_err(DevError::Random)?,
+            .map_err(DevError::Random)?
+            .with_quick_proofs(),
     );
     let people = org.map_or(sf_host::People::Local, |org| {
         let org = Arc::clone(org);
@@ -1174,15 +1260,31 @@ fn boot_app(
             admin: admin.map(|a| a.for_app(&spec.name)),
             ai: Some(crate::ai::for_app(book, &spec.name)),
             inbox: org.map(|org| crate::hub::inbox_for(org, &spec.name)),
+            settings: org.map(|org| crate::settings::for_app(org, &spec.name)),
+            connections: org.map(|org| crate::accounts::for_app(org, &spec.name)),
             realtime: Some(Arc::clone(&realtime)),
-            file_origin: org.map(|org| org.origin(&spec.name)),
+            file_origin: org.map(|org| Org::origin_now(org, &spec.name)),
             bridges: Some((
                 bundle.consumes.clone(),
                 Arc::clone(bridges) as Arc<dyn sf_host::Bridges>,
             )),
             mailer: mailer(mail, &spec.name),
+            chat: Some(chat(chats, org, &spec.name)),
+            sms: Some(sms(texts, org, &spec.name)),
             webhooks: bundle.webhooks.clone(),
+            leaving: bundle.leaving.clone(),
+            webhooks_out: org.map(|org| crate::webhooks_out::for_app(org, &spec.name)),
+            open: bundle.open.clone(),
+            guests: org.and_then(|org| crate::guests::entry(org, &spec.name, &bundle)),
             mail_triggers: bundle.mail_triggers.clone(),
+            mailboxes: crate::mail_server::mailboxes(
+                config
+                    .server
+                    .as_ref()
+                    .and_then(|s| s.receive.as_ref())
+                    .map(|r| &r.domain),
+                &spec.name,
+            ),
             faults: None,
         },
     )?;
@@ -1194,6 +1296,7 @@ fn boot_app(
         (&spec.bundle_dir, &bundle.entry),
         (&host_socket, &app_socket),
         opened.token,
+        org.map(|org| org.own_origin(&spec.name)),
     )
     .map_err(|source| DevError::State {
         path: app_socket.clone(),
@@ -1253,6 +1356,10 @@ fn boot_app(
             })) as Arc<dyn sf_front::OwnRight>
         }),
         hooks: Some(Arc::new(crate::hooks::HostHooks::new({
+            let host = Arc::clone(&opened.host);
+            move || Some(Arc::clone(&host))
+        }))),
+        guests: Some(Arc::new(crate::guests::HostGuests::new({
             let host = Arc::clone(&opened.host);
             move || Some(Arc::clone(&host))
         }))),

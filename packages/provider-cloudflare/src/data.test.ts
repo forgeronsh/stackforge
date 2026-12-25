@@ -10,7 +10,7 @@ import { startWorkerd, type Workerd } from "./testing.ts";
 const APP = `
 import { action, app, exporter, importer, many, one, query, table, z } from ${JSON.stringify(join(root, "packages/sdk/src/index.ts"))};
 
-export const crm = app({ id: "local.crm", name: "CRM", modules: ["deals"], permissions: { "jobs.background": {} } });
+export const crm = app({ id: "local.crm", name: "CRM", modules: ["deals"], permissions: { "jobs.background": {}, "guests.sign-in": { level: "sensitive", why: "Orders." } }, guests: { signUp: "invited", keep: "12 months" } });
 
 const Company = z.object({ id: z.string(), name: z.string(), last: z.int() });
 export const companies = table("companies", { row: Company, relations: { deals: many("deals", { by: "companyId" }) } });
@@ -96,6 +96,22 @@ export const thrown = query(
   { name: "deals.trash", description: "The trash.", access: "read", input: z.object({}), output: z.any() },
   async (_i, { notes }) => ({ live: await notes.list(), trash: await notes.list({ trash: "only" }) }),
 );
+export const erase = action(
+  { name: "deals.erase", description: "Erases a deal.", access: "write", input: z.object({ id: z.string() }) },
+  ({ id }, { deals }) => deals.erase(id),
+);
+export const past = query(
+  { name: "deals.past", description: "The history of a deal.", access: "read", input: z.object({ id: z.string() }), output: z.int() },
+  async ({ id }, { deals }) => (await deals.history(id)).length,
+);
+export const guest = action(
+  { name: "deals.guest", description: "Invites or removes a guest.", access: "write", input: z.object({ email: z.string().optional(), remove: z.string().optional() }), output: z.any() },
+  async ({ email, remove }, { guests }) => {
+    if (email !== undefined) await guests.invite({ email });
+    if (remove !== undefined) await guests.remove(remove);
+    return guests.list();
+  },
+);
 export const list = query(
   { name: "deals.companies", description: "Lists.", access: "read", input: z.object({}), output: z.any() },
   (_i, { companies }) =>
@@ -149,6 +165,8 @@ const open = (now: string) =>
         { kind: "job", name: "companies-export" },
         { kind: "blob", name: "main" },
       ],
+      grants: ["guests.sign-in"],
+      guests: { signUp: "invited", keep: "12 months" },
       crons: [{ name: "_sf.nightly", cron: "17 3 * * *", timezone: "UTC" }],
     }),
   });
@@ -222,6 +240,70 @@ describe("the tables of an app in workerd", () => {
     const back = (await run("deals.change", { hot: false, to: created[1].id })).body;
     expect(back).toHaveLength(3);
     expect(back[0].changes).toEqual({ hot: [false, true] });
+  });
+
+  it("does not bring back with a backup what was erased since", async () => {
+    await run("deals.addCompany", { id: "erased" });
+    await run("deals.open", { companyId: "erased" });
+    await run("deals.open", { companyId: "erased" });
+    const ids = async () => {
+      const { databases } = (await appHost("exportData")) as any;
+      const { columns, values } = databases.main.rows.deals;
+      const [id, company] = ["id", "companyId"].map((c) => columns.indexOf(c)) as [number, number];
+      return values.filter((v: string[]) => v[company] === "erased").map((v: string[]) => v[id]);
+    };
+    const [one, two] = await ids();
+    const [bob] = (await run("deals.guest", { email: "bob@example.com" })).body;
+    await run("deals.guest", { email: "eve@example.com" });
+    const saved = await appHost("exportData");
+    const point = await appHost("restorePoint", ["main"]);
+
+    expect((await run("deals.erase", { id: one })).status).toBe(200);
+    expect((await run("deals.guest", { remove: bob.id })).status).toBe(200);
+    await appHost("restore", point);
+    expect(await ids()).toEqual([two]);
+    for (let time = 0; time < 2; time += 1) {
+      await appHost("importData", saved);
+      await open("2027-01-10T06:00:00Z");
+      expect(await ids()).toEqual([two]);
+      expect((await run("deals.past", { id: one })).body).toBe(0);
+      expect((await run("deals.past", { id: two })).body).toBe(1);
+      expect((await run("deals.guest", {})).body).toMatchObject([{ email: "eve@example.com" }]);
+    }
+  });
+
+  it("erases a person for the host, and a backup does not bring them back", async () => {
+    await run("deals.addCompany", { id: "theirs" });
+    await run("deals.open", { companyId: "theirs" });
+    const held = async () => {
+      const { databases } = (await appHost("exportData")) as any;
+      return JSON.stringify(databases.main.rows);
+    };
+    const { databases } = (await appHost("exportData")) as any;
+    const { columns, values } = databases.main.rows.deals;
+    const person = values.at(-1)[columns.indexOf("createdBy")] as string;
+    const saved = await appHost("exportData");
+
+    const plan = (await appHost("askPerson", person, "plan")) as any;
+    expect(plan).toMatchObject({ state: "report", deleted: {}, kept: {} });
+    expect(plan.replaced.deals).toBe(values.length);
+    expect(await held()).toContain(`"${person}"`);
+    const copy = (await appHost("askPerson", person, "export")) as any;
+    expect(copy).toMatchObject({ state: "copy", about: {} });
+    expect(copy.mentions.deals).toHaveLength(values.length);
+
+    expect(await appHost("askPerson", person, "erase")).toEqual(plan);
+    const left = async () => {
+      const { databases: now } = (await appHost("exportData")) as any;
+      const { _sf_erased: _register, ...rows } = now.main.rows;
+      return JSON.stringify(rows);
+    };
+    expect(await left()).not.toContain(`"${person}"`);
+    await appHost("importData", saved);
+    await open("2027-01-10T06:00:00Z");
+    expect(await left()).not.toContain(`"${person}"`);
+    expect(await left()).toContain('"per_former"');
+    expect((await run("deals.open", { companyId: "theirs" })).status).toBe(200);
   });
 
   it("filters on a custom field with its index, also through a backup put back", async () => {

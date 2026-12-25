@@ -6,6 +6,8 @@
  * - `<app>-<org>.<domain>`: an app of an Organization, `crm-edicia.forgeron.run`.
  * - `<org>--<instance>.<domain>` and `<app>-<org>--<instance>.<domain>`: the same, for an
  *   instance the Organization opened beside its main one, `crm-moreau--lyon.forgeron.run`.
+ * - `<app>-public-<org>.<domain>`: what an app opens to anyone, on an origin of its own: a page
+ *   there never acts with the session of a member.
  * - `console.<console domain>`: the developer accounts and the CLI's calls. Its domain can be
  *   another one, so that no page of an Organization's app is on the same site as the console.
  *
@@ -23,6 +25,13 @@ export const NAME = /^[a-z][a-z0-9]{0,38}$/;
 
 /** A name an instance may take beside the main one, which has none. */
 const INSTANCE_NAME = /^[a-z0-9]{1,20}$/;
+
+/** Stands between the app and the Organization in a public address. */
+const PUBLIC = "public-";
+
+/** The name of a server elsewhere, such as `smtp.example.com`: never an IP address. */
+export const HOST_NAME =
+  /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
 
 /** A label of an address holds this many characters (DNS). */
 export const LABEL_MAX = 63;
@@ -74,6 +83,12 @@ export interface Domains {
 
 export const consoleDomainOf = (domains: Domains) => domains.consoleDomain ?? domains.domain;
 
+/** Whether a name is one of the platform's domains, or under one: never an Organization's own. */
+export const ofPlatform = (host: string, domains: Domains) =>
+  [domains.domain, consoleDomainOf(domains), ...(domains.formerDomains ?? [])].some(
+    (d) => host === d || host.endsWith(`.${d}`),
+  );
+
 /** The address of the console, `https://console.forgeron.sh`. */
 export const consoleOrigin = (domains: Domains) => `https://${CONSOLE}.${consoleDomainOf(domains)}`;
 
@@ -85,7 +100,8 @@ export type Address =
   /** An Organization's address of before: `hostname` is the one that replaces it. */
   | { kind: "moved"; org: string; hostname: string }
   | { kind: "org"; org: string }
-  | { kind: "app"; app: string; org: string };
+  | { kind: "app"; app: string; org: string }
+  | { kind: "public"; app: string; org: string };
 
 /** Reads a host name under the platform's domains; `null` for any other address. */
 export function addressOf(hostname: string, domains: Domains): Address | null {
@@ -105,7 +121,10 @@ export function addressOf(hostname: string, domains: Domains): Address | null {
 }
 
 /** The Organization or the app a host name under `domain` is of. */
-function under(hostname: string, domain: string): Extract<Address, { kind: "org" | "app" }> | null {
+function under(
+  hostname: string,
+  domain: string,
+): Extract<Address, { kind: "org" | "app" | "public" }> | null {
   const suffix = `.${domain}`;
   if (!hostname.endsWith(suffix)) return null;
   const label = hostname.slice(0, -suffix.length);
@@ -115,8 +134,15 @@ function under(hostname: string, domain: string): Extract<Address, { kind: "org"
   const dash = label.indexOf("-");
   const app = label.slice(0, dash);
   const org = label.slice(dash + 1);
+  if (dash > 0 && NAME.test(app) && org.startsWith(PUBLIC)) {
+    const place = org.slice(PUBLIC.length);
+    return readPlace(place) === null ? null : { kind: "public", app, org: place };
+  }
   return dash > 0 && NAME.test(app) && readPlace(org) !== null ? { kind: "app", app, org } : null;
 }
+
+/** The page of the sign-in address where an approval is signed. */
+export const APPROVE_PATH = "/approve";
 
 /** The sign-in address of an Organization. */
 export const orgOrigin = (org: string, domain: string) => `https://${org}.${domain}`;
@@ -124,6 +150,24 @@ export const orgOrigin = (org: string, domain: string) => `https://${org}.${doma
 /** The address name an app gets by default: `crm` for `moreau.crm`, `mycrm` for `moreau.my-crm`. */
 export const defaultAddress = (app: string) => app.slice(app.indexOf(".") + 1).replaceAll("-", "");
 
+/** The origin of what an app opens to its guests and to anyone. */
+export const publicOrigin = (app: string, org: string, domain: string) =>
+  `https://${app}-${PUBLIC}${org}.${domain}`;
+
 /** The address of an app of an Organization. */
 export const appOrigin = (app: string, org: string, domain: string) =>
   `https://${app}-${org}.${domain}`;
+
+/** The network an address is of: a home or a phone has a whole /64 of IPv6 to itself. */
+export function networkOf(ip: string): string {
+  if (!ip.includes(":")) return ip;
+  const [head = "", tail] = ip.toLowerCase().split("::");
+  const groups = (part: string) => (part === "" ? [] : part.split(":"));
+  const first = groups(head);
+  const last = tail === undefined ? [] : groups(tail);
+  const zeros = Array<string>(Math.max(0, 8 - first.length - last.length)).fill("0");
+  return [...first, ...zeros, ...last]
+    .slice(0, 4)
+    .map((group) => group.replace(/^0+(?=.)/, ""))
+    .join(":");
+}

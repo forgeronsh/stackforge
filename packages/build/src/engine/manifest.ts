@@ -3,6 +3,8 @@ import {
   ManifestShapeSchema,
   bridgeOperationHash,
   manifestIssues,
+  guestTargets,
+  openTargets,
   type Manifest,
 } from "@stackforge/contracts/manifest";
 import type { Diagnostic } from "@stackforge/contracts/worker";
@@ -62,6 +64,12 @@ export async function buildManifest(
   return { manifest: issues.length === 0 ? shape.data : null, diagnostics };
 }
 
+/** Who may come in, said only when it is not the members alone. */
+const openness = ({ audience, asApp }: Record<string, unknown>) => ({
+  audience: audience === "members" ? undefined : audience,
+  asApp,
+});
+
 /** The structure of the manifest, from the options of the executed definitions. */
 async function fromDefinitions(
   input: ManifestInput,
@@ -74,6 +82,19 @@ async function fromDefinitions(
   const refsOf = (def: FoundDefinition) => input.refs.get(keyOf(def)) ?? {};
   const named = <T>(kind: string, make: (def: FoundDefinition) => T, key = shortName) =>
     Object.fromEntries(defs.filter((d) => d.kind === kind).map((d) => [key(d), make(d)]));
+
+  /** A section that is only in the manifest of an app that has some: `settings`, `flags`. */
+  const declared = (
+    section: string,
+    make: (def: FoundDefinition) => Record<string, unknown>,
+  ): Record<string, unknown> => {
+    const all = named(
+      section.slice(0, -1),
+      (d) => optional(make(d)),
+      (d) => d.name,
+    );
+    return Object.keys(all).length > 0 ? { [section]: all } : {};
+  };
 
   const modules: Record<string, unknown> = {};
   for (const name of strings(o["modules"], [])) modules[name] = {};
@@ -92,6 +113,7 @@ async function fromDefinitions(
       description: text(def.options["description"]) ?? def.name,
       effect: def.kind === "query" ? "read" : "write",
       access: text(def.options["access"]) ?? (def.kind === "query" ? "read" : "write"),
+      ...openness(def.options),
       input: refs["input"],
       output: refs["output"],
       confirm: def.options["confirm"] === true,
@@ -107,6 +129,7 @@ async function fromDefinitions(
     eventEmits[def.name] = optional({
       payload: refsOf(def)["payload"],
       description: text(def.options["description"]),
+      webhook: def.options["webhook"] === true ? true : undefined,
     });
   }
   for (const event of [...emitted].sort()) {
@@ -148,6 +171,7 @@ async function fromDefinitions(
       module: d.module,
       description: text(d.options["description"]),
       row: refsOf(d)["row"],
+      outside: d.options["outside"],
     }),
   );
   const schedules = named(
@@ -178,6 +202,46 @@ async function fromDefinitions(
   );
   const ownResources = isRecord(o["resources"]) ? o["resources"] : {};
 
+  const pages = named("page", (d) =>
+    optional({
+      module: d.module,
+      title: text(d.options["title"]) ?? d.name,
+      path: text(d.options["path"]) ?? "/",
+      access: text(d.options["access"]) ?? "read",
+      ...openness(d.options),
+      embed: d.options["embed"] === true ? true : undefined,
+      params: refsOf(d)["params"],
+    }),
+  );
+  const routes = named(
+    "route",
+    (d) =>
+      optional({
+        module: d.module,
+        description: text(d.options["description"]) ?? d.name,
+        method: d.options["method"],
+        path: d.options["path"],
+        access: text(d.options["access"]) ?? "read",
+        ...openness(d.options),
+        input: refsOf(d)["input"],
+        rateLimit: d.options["rateLimit"],
+      }),
+    (d) => d.name,
+  );
+  const permissions = isRecord(o["permissions"]) ? { ...o["permissions"] } : {};
+  // The app says why, the build lists what: the admin reads both.
+  for (const [name, targetsOf] of [
+    ["public.expose", openTargets],
+    ["guests.sign-in", guestTargets],
+  ] as const) {
+    const asked = permissions[name];
+    if (isRecord(asked))
+      permissions[name] = {
+        ...asked,
+        targets: targetsOf({ actions, routes, pages, tables } as never),
+      };
+  }
+
   return {
     format: MANIFEST_FORMAT,
     app: optional({
@@ -197,33 +261,8 @@ async function fromDefinitions(
     modules,
     access: accessOf(o["access"]),
     actions,
-    pages: named("page", (d) =>
-      optional({
-        module: d.module,
-        title: text(d.options["title"]) ?? d.name,
-        path: text(d.options["path"]) ?? "/",
-        access: text(d.options["access"]) ?? "read",
-        params: refsOf(d)["params"],
-      }),
-    ),
-    ...(defs.some((d) => d.kind === "route")
-      ? {
-          routes: named(
-            "route",
-            (d) =>
-              optional({
-                module: d.module,
-                description: text(d.options["description"]) ?? d.name,
-                method: d.options["method"],
-                path: d.options["path"],
-                access: text(d.options["access"]) ?? "read",
-                input: refsOf(d)["input"],
-                rateLimit: d.options["rateLimit"],
-              }),
-            (d) => d.name,
-          ),
-        }
-      : {}),
+    pages,
+    ...(Object.keys(routes).length > 0 ? { routes } : {}),
     views: named("view", (d) =>
       optional({
         module: d.module,
@@ -268,6 +307,12 @@ async function fromDefinitions(
           on: d.options["on"],
           status: d.options["status"],
           tag: d.options["tag"],
+          address: d.options["address"],
+          from: d.options["from"],
+          domains: d.options["domains"],
+          unverified: d.options["unverified"],
+          auto_replies: d.options["autoReplies"],
+          max_bytes: d.options["maxBytes"],
         }),
       (d) => d.name,
     ),
@@ -306,8 +351,25 @@ async function fromDefinitions(
       personSecrets: isRecord(o["personSecrets"]) ? o["personSecrets"] : {},
       realtime: { ...(isRecord(o["realtime"]) ? o["realtime"] : {}), ...channels },
     },
-    permissions: isRecord(o["permissions"]) ? o["permissions"] : {},
+    permissions,
     connectors: isRecord(o["connectors"]) ? o["connectors"] : {},
+    ...declared("settings", (d) => ({
+      module: d.module,
+      label: d.options["label"],
+      description: text(d.options["description"]),
+      scope: text(d.options["scope"]) ?? "instance",
+      schema: refsOf(d)["schema"],
+      required: d.options["required"] === true,
+      was: text(d.options["was"]),
+    })),
+    ...declared("flags", (d) => ({
+      module: d.module,
+      description: d.options["description"],
+      default: d.options["default"] === true,
+      until: text(d.options["until"]),
+      was: text(d.options["was"]),
+    })),
+    ...(isRecord(o["guests"]) ? { guests: o["guests"] } : {}),
     data: Array.isArray(o["data"]) ? o["data"] : [],
     bridges,
   };

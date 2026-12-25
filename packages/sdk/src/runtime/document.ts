@@ -148,14 +148,14 @@ async function keep(
   update: Uint8Array,
   writer: string | null,
 ) {
-  const { name } = options;
+  const { name, table } = options;
   const at = ctx.clock.now().toISOString();
   add(
     ctx,
-    `INSERT INTO _sf_doc (document, key, edited_at, people) VALUES (?, ?, ?, ?)
+    `INSERT INTO _sf_doc (document, key, "table", edited_at, people) VALUES (?, ?, ?, ?, ?)
      ON CONFLICT (document, key) DO UPDATE SET edited_at = excluded.edited_at,
        people = json_patch(people, excluded.people)`,
-    [name, id, at, JSON.stringify(writer === null ? {} : { [writer]: 1 })],
+    [name, id, table, at, JSON.stringify(writer === null ? {} : { [writer]: 1 })],
   );
   const [kept] = await select(
     insideOf(ctx).writes,
@@ -343,9 +343,9 @@ export function documentOperation(options: Options, code: DocumentCode): Documen
       const key = topicKey(id, await epochOf(ctx, name, id));
       add(
         ctx,
-        `INSERT INTO _sf_doc (document, key, epoch) VALUES (?, ?, 1)
+        `INSERT INTO _sf_doc (document, key, "table", epoch) VALUES (?, ?, ?, 1)
          ON CONFLICT (document, key) DO UPDATE SET epoch = epoch + 1`,
-        [name, id],
+        [name, id, table],
       );
       // Said where they listen now; what follows is told where only those who may open it are.
       await ctx.realtime.publish(channel, DOCUMENT_EVENTS.moved, {}, { key });

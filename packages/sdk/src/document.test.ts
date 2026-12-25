@@ -308,6 +308,19 @@ describe("a document", () => {
     expect(await sql(t, "SELECT key FROM _sf_doc_update")).toEqual([["p2"]]);
   });
 
+  it("forgets a person erased before `saved` ran", async () => {
+    const t = mount();
+    await page(t);
+    runs.length = 0;
+    await edit(person(t, "ada"), typed(new Y.Doc(), "One"));
+    await t.people.erase("ada");
+    expect(await sql(t, 'SELECT "table", people FROM _sf_doc')).toEqual([
+      ["pages", '{"per_former":1}'],
+    ]);
+    await t.clock.advance("10 seconds");
+    expect(runs).toEqual([{ id: "p1", people: ["per_former"] }]);
+  });
+
   it("lets the app write, as one more change that keeps the same blocks", async () => {
     const t = mount();
     await page(t);

@@ -2,6 +2,7 @@ import type { RealtimeChannelRule } from "@stackforge/contracts/realtime";
 
 import {
   declaredSecrets,
+  declaredConnectors,
   declaredPersonSecrets,
   requestedPermissions,
   type AppOptions,
@@ -21,6 +22,7 @@ import type { MailDefinition, WebhookDefinition } from "../trigger.ts";
 import { definitionOf, definitionsIn, type Branded, type DefinitionKind } from "../definition.ts";
 import type { OperationDefinition } from "../operations.ts";
 import type { RouteDefinition } from "../route.ts";
+import type { FlagDefinition, SettingDefinition } from "../setting.ts";
 import type { WorkflowDefinition } from "../workflow.ts";
 import { checkRelations } from "./columns.ts";
 import { documentOf, type Carried } from "./documents.ts";
@@ -51,6 +53,8 @@ export class Registry {
   readonly messages = new Map<string, MessageDefinition>();
   readonly services = new Map<string, ServiceDefinition>();
   readonly publicApis = new Map<string, ServiceDefinition>();
+  readonly settings = new Map<string, SettingDefinition>();
+  readonly flags = new Map<string, FlagDefinition>();
   /** The operations of other apps this one consumes (Bridges v1), by name. */
   readonly consumes = new Map<string, Branded>();
   /** The texts edited by several people, by name: each is an action and a channel. */
@@ -145,6 +149,10 @@ export class Registry {
         return this.services;
       case "public_api":
         return this.publicApis;
+      case "setting":
+        return this.settings;
+      case "flag":
+        return this.flags;
       case "consume":
         return this.consumes;
       default:
@@ -172,6 +180,10 @@ export class Registry {
 
   get permissions(): string[] {
     return requestedPermissions(this.app);
+  }
+
+  get connectors(): string[] {
+    return declaredConnectors(this.app);
   }
 
   get secrets(): string[] {

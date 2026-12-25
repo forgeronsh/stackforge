@@ -7,6 +7,7 @@ import { hostError, limits, type OpResult, type SqlValue } from "@stackforge/con
 import { byteLength, fromBase64, toBase64 } from "./bytes.ts";
 import { fingerprint } from "./digest.ts";
 import { DOCUMENT_TABLES } from "./documents.ts";
+import { ERASED_TABLES } from "./erased.ts";
 import { FIELD_TABLES, keepFields, touchesFields } from "./fields.ts";
 import { TRANSFER_TABLES } from "./transfer.ts";
 import { HISTORY_TABLES, keepHistory, type HistoryRules } from "./history.ts";
@@ -50,6 +51,7 @@ export const HOST_TABLES: readonly string[] = [
   n INTEGER NOT NULL, PRIMARY KEY (name, per)) WITHOUT ROWID`,
   ...FIELD_TABLES,
   ...HISTORY_TABLES,
+  ...ERASED_TABLES,
   ...TRANSFER_TABLES,
   ...DOCUMENT_TABLES,
 ];
@@ -201,7 +203,7 @@ export class AppDatabase {
     { statements, reads, work }: Batch,
     now: number,
     by: string | null = null,
-  ): { results: QueryResult[] } {
+  ): OpResult<"database.batch"> {
     // Before the transaction: it may create its tables.
     const runs = work === undefined ? undefined : this.#work();
     return this.#guarded(() => {
@@ -212,9 +214,9 @@ export class AppDatabase {
         const statement = statements[index];
         if (statement !== undefined) results.push(this.#run(statement, index));
       }
-      if (work !== undefined) runs?.apply(work, now, by);
+      const once = work === undefined ? undefined : runs?.apply(work, now, by);
       if (touchesFields(statements)) keepFields(this.#driver);
-      return { results };
+      return { results, ...(once === undefined ? {} : { once }) };
     });
   }
 
@@ -228,13 +230,18 @@ export class AppDatabase {
     return this.#work().approvals(by);
   }
 
+  asked(approval: Parameters<WorkStore["asked"]>[0]): string[] {
+    return this.#work().asked(approval);
+  }
+
   answer(
     args: Parameters<WorkStore["answer"]>[0],
     by: Member,
     now: number,
+    signature?: string | boolean,
   ): OpResult<"approval.answer"> {
     const runs = this.#work();
-    return this.#driver.transaction(() => runs.answer(args, by, now));
+    return this.#driver.transaction(() => runs.answer(args, by, now, signature));
   }
 
   #work(): WorkStore {

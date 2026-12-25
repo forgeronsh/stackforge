@@ -46,6 +46,8 @@ pub const SDK_FUNCTIONS: &[&str] = &[
     "service",
     "publicApi",
     "event",
+    "setting",
+    "flag",
 ];
 
 /// Query builder methods whose first argument names a table (Kysely).
@@ -386,8 +388,8 @@ impl Sdk {
 }
 
 /// What a `trigger()` amounts to, by its source: `on.cron(...)` a job, `on.timer(...)` a schedule,
-/// `on.event(...)` a handler, `on.webhook(...)` a webhook, `on.mailStatus(...)` a trigger of
-/// mails, with the fields the source gives.
+/// `on.event(...)` a handler, `on.webhook(...)` a webhook, `on.mail(...)` and `on.mailStatus(...)`
+/// triggers of mails, with the fields the source gives.
 /// `None` when `on` is not one of these calls, written in place.
 fn trigger_source(
     sdk: &Sdk,
@@ -423,6 +425,7 @@ fn trigger_source(
         "event" => ("handler", Some("event")),
         "timer" => ("schedule", None),
         "webhook" => ("webhook", None),
+        "mail" => ("receivedMail", None),
         "mailStatus" => ("mail", None),
         _ => return None,
     };

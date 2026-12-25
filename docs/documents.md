@@ -95,6 +95,11 @@ those who have the page open see it, and what they are writing in the blocks tha
 One change is 1 MiB at most, and a document 8 MiB. Put images and files in `ctx.files`, and only their
 address in the text.
 
+A row that is deleted or [erased](erase-a-row.md) takes its text with it, and a backup put back does not
+return the text of an erased one. When a person is [erased](people.md), what they typed in a row that
+stays is kept, since a text does not say who wrote which words; nor is it in the copy of what the app
+holds about them.
+
 ## Tests
 
 An action that writes the document and a query that reads it are tested like any other. To check who may
