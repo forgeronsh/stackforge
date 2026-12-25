@@ -1,4 +1,5 @@
 # What the `python` box holds, by exact version and digest: Python 3.14, x86-64 and arm64.
+# No scipy: its wheel carries libquadmath, which is LGPL.
 # To change it: a new version here is a new box, built by each server when it first needs it.
 
 et-xmlfile==2.0.0 \
@@ -13,9 +14,6 @@ pandas==3.1.2 \
     --hash=sha256:e197a15ffe7a712afedbbf28cd3d4149bbf1f08a2bfad48c86141fcf22ec5d01
 python-dateutil==4.0.0 \
     --hash=sha256:a5e246f79eb80475e691bf93862cead98decd8a498cf53ba0516fcdc0f50dc1c
-scipy==1.18.1 \
-    --hash=sha256:2d3ab0e8c69a17dd3559eab8cbb88f258e285c94d572c2719033f90f83290c89 \
-    --hash=sha256:ac0333bdf38309aa3dcbe7e3fa7ea29e7a2c37c6ea306a757b700ded8e4596ad
 six==1.17.0 \
     --hash=sha256:4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274
 tzdata==2026.6 \

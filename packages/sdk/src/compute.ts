@@ -18,7 +18,7 @@ export interface ComputeOptions<
   name: string;
   description?: string;
   /**
-   * What the script finds in its box. `python`: Python 3 with numpy, pandas, scipy and openpyxl;
+   * What the script finds in its box. `python`: Python 3 with numpy, pandas and openpyxl;
    * no other package can be added.
    */
   tools: "python";

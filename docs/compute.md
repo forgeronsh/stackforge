@@ -39,7 +39,7 @@ json.dump({"total": float(sales["next"].sum())}, open("output.json", "w"))
 
 - The script starts in a folder that holds `input.json` and the files of `files` (name in the folder,
   key in the app's files). It writes `output.json`, and every file that `outputs` names.
-- `python` comes with numpy, pandas, scipy and openpyxl. A script cannot install anything else.
+- `python` comes with numpy, pandas and openpyxl. A script cannot install anything else.
 - `timeout` goes up to six hours.
 
 | `size`   | Processors | Memory |

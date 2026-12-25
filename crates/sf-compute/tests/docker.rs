@@ -46,7 +46,7 @@ async fn run(script: &str, seconds: u64, wanted: impl Fn() -> bool) -> Run {
 #[ignore = "needs Docker and gVisor"]
 async fn a_script_reads_its_files_and_leaves_its_results() {
     let run = run(
-        "import json, pandas as pd, numpy, scipy, openpyxl
+        "import json, pandas as pd, numpy, openpyxl
 json.dump({'total': int(pd.read_csv('sales.csv').amount.sum())}, open('output.json', 'w'))",
         120,
         || true,

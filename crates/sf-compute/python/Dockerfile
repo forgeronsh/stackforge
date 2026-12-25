@@ -5,6 +5,6 @@ COPY requirements.txt /box/requirements.txt
 RUN pip install --no-cache-dir --no-compile --only-binary :all: --require-hashes -r /box/requirements.txt
 # A package may ship a file made not to compile: this only makes the start faster.
 RUN python -m compileall -q /usr/local/lib/python3.14/site-packages || true
-RUN python -c "import numpy, openpyxl, pandas, scipy"
+RUN python -c "import numpy, openpyxl, pandas"
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOME=/tmp OPENBLAS_NUM_THREADS=1
 WORKDIR /work

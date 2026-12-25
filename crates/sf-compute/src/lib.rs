@@ -37,7 +37,7 @@ const LABEL: &str = "sh.forgeron.stackforge.compute";
 /// What a job finds in its box.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Tools {
-    /// Python, with numpy, pandas, scipy and openpyxl.
+    /// Python, with numpy, pandas and openpyxl.
     Python,
 }
 
