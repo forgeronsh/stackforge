@@ -22,7 +22,7 @@ import type { Person } from "./context.ts";
 import type { TableDefinition } from "./data.ts";
 import type { JobDefinition, ScheduleDefinition, ScreenDefinition } from "./declarations.ts";
 import { definitionOf, type Branded } from "./definition.ts";
-import { isStackforgeError } from "./errors.ts";
+import { StackforgeError, isStackforgeError } from "./errors.ts";
 import type { OperationDefinition } from "./operations.ts";
 import type { WebhookDefinition } from "./trigger.ts";
 import { shapeOf, toJson, unwrap } from "./runtime/codec.ts";
@@ -50,6 +50,7 @@ import { HostSession, MAIN, type HostTransport } from "./runtime/host.ts";
 import { opening } from "./runtime/history.ts";
 import { tableSql } from "./runtime/migrations.ts";
 import { Registry, type Source } from "./runtime/registry.ts";
+import { refusal } from "./runtime/routes.ts";
 import { TestClock, type Span } from "./testing/clock.ts";
 import { TestPages, type TestPage } from "./testing/pages.ts";
 
@@ -201,7 +202,8 @@ export interface TestApp {
     run?: { runId?: string },
   ): Promise<void>;
   /**
-   * What a browser gets at an address the app handed out (`files.url`, `files.upload`): pass it
+   * What a `route()` answers the current person: `app.fetch("/deals.csv")`. Or what a browser
+   * gets at an address the app handed out (`files.url`, `files.upload`): pass `fetch`
    * to `uploadFile` as `fetch` to send a file as the page does. An address expires with `clock`.
    */
   fetch(url: string, init?: RequestInit): Promise<Response>;
@@ -627,6 +629,16 @@ export function testApp(options: TestAppOptions): TestApp {
       ...where,
       ...(ticket === undefined ? {} : { ticket }),
     });
+    const routed = async (request: Request): Promise<Response> => {
+      try {
+        const response = await engine.answer(request, caller());
+        if (response !== null) return response;
+        throw new StackforgeError("NOT_FOUND", `No route at ${new URL(request.url).pathname}.`);
+      } catch (error) {
+        if (isStackforgeError(error) && error.code !== "INTERNAL") return refusal(error);
+        throw error;
+      }
+    };
     const self: TestApp = {
       host,
       clock,
@@ -706,6 +718,8 @@ export function testApp(options: TestAppOptions): TestApp {
         ),
       crash: (target, how = {}) => clock.stop(target.name, how.afterStep),
       fetch: async (url, init) => {
+        if (url.startsWith("/"))
+          return settled(routed(new Request(`https://app.test${url}`, init)));
         const grant = addresses.get(url.split("?")[0]!);
         if (grant === undefined || Date.parse(grant.expiresAt) <= now().getTime())
           return Response.json(

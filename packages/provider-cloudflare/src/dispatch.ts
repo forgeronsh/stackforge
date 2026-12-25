@@ -23,6 +23,10 @@ export interface Dispatch {
   code: AppCode | Promise<AppCode>;
   /** Who is asking, as the Org Host resolved their session for this app. */
   person: ResolvedPerson;
+  /** Reads the session again, for an answer that is still being sent; null once it ended. */
+  again?(): Promise<ResolvedPerson | null>;
+  /** How often it is read again, in ms: before the ticket ends. */
+  againEvery?: number;
   /** Keeps the platform running once the answer left (`ctx.waitUntil`). */
   later(work: Promise<unknown>): void;
   /** What runs, when the path does not say it (a bridge). */
@@ -31,6 +35,44 @@ export interface Dispatch {
 
 /** When a caller of a paused app may try again: a pause lasts until somebody acts. */
 export const PAUSED_RETRY_SECONDS = 3600;
+
+/** The ticket of a request lives five minutes: the session is read again a minute before. */
+const AGAIN_EVERY_MS = 240_000;
+
+/**
+ * An answer that may outlive its ticket (a stream of a route): while it is being sent, the
+ * person's session and levels are read again and the ticket extended. It stops when they signed
+ * out or lost a level they had when they asked, or when the app is paused.
+ */
+function lasting(response: Response, d: Dispatch, requestId: string): Response {
+  const { again } = d;
+  if (again === undefined || response.body === null || response.headers.has("content-length"))
+    return response;
+  const { readable, writable } = new IdentityTransformStream();
+  const stop = new AbortController();
+  const timer = setInterval(() => {
+    d.later(
+      again()
+        .then(async (person) => {
+          const same = person?.id === d.person.id && person.session === d.person.session;
+          const kept = same && d.person.levels.every((level) => person.levels.includes(level));
+          if (!kept) stop.abort(new Error("The session of this request ended."));
+          else if (!(await d.host.extendTicket(requestId)))
+            stop.abort(new Error("The app was paused."));
+        })
+        // The hosts did not answer: the ticket ends by itself, unless the next read succeeds.
+        .catch(() => undefined),
+    );
+  }, d.againEvery ?? AGAIN_EVERY_MS);
+  d.later(
+    response.body
+      .pipeTo(writable, { signal: stop.signal })
+      // The reader left, or the app's code failed: the log of the run says it.
+      .catch(() => undefined)
+      .finally(() => clearInterval(timer)),
+  );
+  return new Response(readable, response);
+}
 
 /** Headers only the platform may set: whatever a client sends under these names is dropped. */
 const PLATFORM_HEADERS = [
@@ -150,7 +192,9 @@ export async function dispatch(d: Dispatch): Promise<Response> {
       ...(failure === undefined ? {} : { error: failure }),
     }),
   );
-  return response;
+  return failure === undefined && run.kind === "request"
+    ? lasting(response, d, requestId)
+    : response;
 }
 
 /**

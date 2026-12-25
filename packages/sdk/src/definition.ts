@@ -20,6 +20,7 @@ export type DefinitionKind =
   | "event"
   | "message"
   | "page"
+  | "route"
   | "view"
   | "screen"
   | "table"

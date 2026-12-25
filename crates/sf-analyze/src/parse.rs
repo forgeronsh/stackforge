@@ -38,6 +38,7 @@ pub const SDK_FUNCTIONS: &[&str] = &[
     "trigger",
     "message",
     "page",
+    "route",
     "view",
     "bridge",
     "consume",

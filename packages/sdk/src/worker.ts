@@ -12,6 +12,7 @@ import { httpTransport, type HostTransport } from "./runtime/host.ts";
 import { MCP_PATH, mcpEndpoint, offersMcp } from "./runtime/mcp.ts";
 
 export type { HostCallInput, HostTransport } from "./runtime/host.ts";
+import { followed, refusal as fail } from "./runtime/routes.ts";
 import type { Source } from "./runtime/registry.ts";
 import { RunRecorder, inRun, print, printLine } from "./runtime/telemetry.ts";
 
@@ -24,6 +25,7 @@ import { RunRecorder, inRun, print, printLine } from "./runtime/telemetry.ts";
  * - GET /api/<module.verb>?input=<json>: a query.
  *   Reply: { ok: true, result } or { ok: false, error: { code, message, ... } }, with the HTTP
  *   status of the code.
+ * - Any other path: the `route()` that has it, which gives its own response.
  * - POST /mcp: the actions and queries offered over MCP, as tools (runtime/mcp.ts), when app.ts
  *   lists the interface "mcp". Same actor, access and engine as the API.
  * - POST /__stackforge/host/run: the host hands over one attempt of a run, an event for a
@@ -78,13 +80,6 @@ export interface WorkerOptions {
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
-
-const fail = (error: StackforgeError) => {
-  const response = json(error.status, { ok: false, error: error.toJSON() });
-  if (error.details.retryAfter !== undefined)
-    response.headers.set("retry-after", String(Math.ceil(error.details.retryAfter)));
-  return response;
-};
 
 /** What runs outside a run, or without a host op of its own yet, is printed as JSON lines. */
 function consoleSinks(outbox: Delivery[]): Sinks {
@@ -155,6 +150,7 @@ export function createWorker(options: WorkerOptions) {
     capability: HostTransport | undefined,
     recorder: RunRecorder,
     record: (requestId: string, ticket: string | null) => RunRecorder,
+    later: (work: Promise<unknown>) => void,
   ): Promise<Response> => {
     const url = new URL(request.url);
     const dev = env.dev === true;
@@ -324,6 +320,19 @@ export function createWorker(options: WorkerOptions) {
       if (dev && url.pathname === "/__stackforge/dev/outbox")
         return json(200, { ok: true, result: outbox });
 
+      if (!url.pathname.startsWith("/__stackforge/")) {
+        const response = await app.answer(request, caller());
+        if (response !== null)
+          return followed(response, {
+            within: (body) => inRun(recorder, body),
+            // A stream goes on after its first bytes: so does its log.
+            end: (error) => {
+              if (error !== undefined) recorder.fail(error);
+              later(recorder.flush());
+            },
+          });
+      }
+
       throw new StackforgeError("NOT_FOUND", `Nothing at ${url.pathname}.`);
     } catch (error) {
       recorder.fail(error);
@@ -355,11 +364,12 @@ export function createWorker(options: WorkerOptions) {
         request.headers.get("x-stackforge-request-id") ?? crypto.randomUUID(),
         request.headers.get("x-stackforge-ticket"),
       );
-      return inRun(own, () => answer(request, env, capability, own, record)).finally(() => {
-        const sent = Promise.all(recorders.map((recorder) => recorder.flush()));
-        // The person does not wait for the log.
-        (ctx as { waitUntil?(work: Promise<unknown>): void } | undefined)?.waitUntil?.(sent);
-      });
+      // The person does not wait for the log.
+      const later = (work: Promise<unknown>) =>
+        (ctx as { waitUntil?(work: Promise<unknown>): void } | undefined)?.waitUntil?.(work);
+      return inRun(own, () => answer(request, env, capability, own, record, later)).finally(() =>
+        later(Promise.all(recorders.map((recorder) => recorder.flush()))),
+      );
     },
   };
 }

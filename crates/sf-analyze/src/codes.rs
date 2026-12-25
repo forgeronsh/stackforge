@@ -67,7 +67,7 @@ pub const CODES: &[Code] = &[
         severity: Severity::Warning,
         ..error("SF1009", "A file of the app is longer than 300 lines")
     },
-    error("SF1010", "An action or query has no description"),
+    error("SF1010", "An action, a query or a route has no description"),
     error(
         "SF1011",
         "A declaration is not at the top level of its file",

@@ -52,6 +52,8 @@ export interface Door
   capability(props: CapabilityProps): unknown;
   /** Keeps the platform running once the answer left (`ctx.waitUntil`). */
   later(work: Promise<unknown>): void;
+  /** How often the session of an answer still being sent is read again, in ms (the tests). */
+  againEvery?: number;
   /** The pages and public files of installed versions, where they are kept. */
   assets?: AssetReader;
   /** Serves the addresses `blob.url` hands out: the platform's secret and the files' bucket. */
@@ -433,6 +435,15 @@ async function app(
     code: door.code(place.storage, installed.app, installed.digest),
     person: resolved.person,
     later: door.later,
+    ...(token === undefined
+      ? {}
+      : {
+          again: async () => {
+            const now = await door.orgHost(place.storage).resolve(token, installed.app);
+            return now.ok ? now.person : null;
+          },
+        }),
+    ...(door.againEvery === undefined ? {} : { againEvery: door.againEvery }),
   });
   return ownCookies(answer);
 }
