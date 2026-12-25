@@ -27,6 +27,9 @@ const SUFFIX: &str = "-public";
 /// Where a visitor's browser gives the proof of work of an action.
 const PROOF_HEADER: &str = "x-stackforge-proof";
 
+/// Where a page gives the secret of the link that led to it.
+const LINK_HEADER: &str = "x-stackforge-link";
+
 /// What a visitor may send at most.
 const VISITOR_BYTES: usize = 1 << 20;
 
@@ -108,6 +111,20 @@ pub(crate) async fn visit(front: &Arc<Front>, request: Request) -> Response<Body
         asset: false,
     });
     response
+}
+
+/// JSON as a header holds it: ASCII, the rest as escapes.
+fn ascii(json: &str) -> String {
+    let mut out = String::with_capacity(json.len());
+    for unit in json.encode_utf16() {
+        match u8::try_from(unit) {
+            Ok(byte) if (0x20..0x7f).contains(&byte) => out.push(char::from(byte)),
+            _ => {
+                let _written = write!(out, "\\u{unit:04x}");
+            }
+        }
+    }
+    out
 }
 
 /// Whether `path` is a page of `targets`.
@@ -240,6 +257,9 @@ async fn answer(front: &Front, request: Request) -> Response<Body> {
         Some(guest) => Actor::Guest(guest),
         None => Actor::Anyone(id.clone()),
     };
+    let secret = parts.headers.remove(LINK_HEADER);
+    let secret = secret.as_ref().and_then(|v| v.to_str().ok());
+    let link = secret.and_then(|secret| front.guests.as_ref()?.link(secret));
     let given = parts.headers.remove(PROOF_HEADER);
     if parts.method == Method::POST
         && kind == "anyone"
@@ -264,7 +284,11 @@ async fn answer(front: &Front, request: Request) -> Response<Body> {
     }
     parts.headers.remove(header::TRANSFER_ENCODING);
     strip_own_cookies(&mut parts.headers);
-    let who = serde_json::json!({ "kind": kind, "id": id, "levels": [] }).to_string();
+    let mut who = serde_json::json!({ "kind": kind, "id": id, "levels": [] });
+    if let (Some(link), Some(who)) = (link, who.as_object_mut()) {
+        who.insert("link".to_owned(), link);
+    }
+    let who = ascii(&who.to_string());
     let request = Request::from_parts(parts, Body::from(body));
     forward(front, request, actor, Some(who), None).await
 }

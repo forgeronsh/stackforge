@@ -12,7 +12,9 @@
 //!   `package` part (the `install-package` JSON: seq, signature, Clearances, approval,
 //!   confirmed migrations). Without a package, the bundle stands alone (the operator's own
 //!   install), with an optional `options` part (`{ "confirmed", "clearances" }`). A new address becomes an app of the server at once, without a restart.
-//! - `DELETE /v1/apps/{app}`: the app leaves, its data is set aside in `removed/`.
+//! - `DELETE /v1/apps/{app}?days=30`: the app leaves, its data is set aside in `removed/` for that
+//!   many days, then erased; `0` erases it now, and without `days` it waits until asked.
+//! - `GET /v1/removed`: the apps that wait there. `POST /v1/removed/{app}` puts one back.
 //! - `POST /v1/invitations` with `{ "email", "teams" }`: the link of the invitation.
 //! - `POST /v1/apps/{app}/approve` and `/decline` with `{ "by": "<account>" }`.
 //! - `POST /v1/apps/{app}/rollbacks` with a `rollback-request` (`{ to, restore }`).
@@ -33,7 +35,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock, Weak};
 use std::time::Duration;
 
 use axum::Router;
-use axum::extract::{DefaultBodyLimit, Multipart, Path as UrlPath, State};
+use axum::extract::{DefaultBodyLimit, Multipart, Path as UrlPath, RawQuery, State};
 use axum::http::header::{CACHE_CONTROL, RETRY_AFTER};
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -55,7 +57,7 @@ use crate::admin::OrgAdmin;
 use crate::app::{self, Fence};
 use crate::bridges::{BridgeApp, ServerBridges};
 use crate::dev::{DevError, DevEvent, Sink};
-use crate::floor::Floor;
+use crate::floor::{Floor, PutBackError};
 use crate::manifest::AppBundle;
 use crate::older::{Older, StillGood};
 use crate::revoke::Revoker;
@@ -909,6 +911,8 @@ pub(crate) fn serve_admin(
         .route("/v1/invitations", post(invite))
         .route("/v1/backups", post(back_up))
         .route("/v1/apps/{app}", get(status).delete(remove))
+        .route("/v1/removed", get(removed))
+        .route("/v1/removed/{app}", post(put_back))
         .route("/v1/apps/{app}/installs", post(install))
         .route("/v1/apps/{app}/approve", post(approve))
         .route("/v1/apps/{app}/decline", post(decline))
@@ -979,14 +983,16 @@ fn outcome_json(outcome: &Outcome) -> Value {
 }
 
 fn find(admin: &Admin, name: &str) -> Result<Arc<LiveApp>, Response> {
-    admin.floor.installed.get(name).ok_or_else(|| {
-        api_error(
-            StatusCode::NOT_FOUND,
-            "SF7002",
-            &format!("No app `{name}` on this server."),
-            &[],
-        )
-    })
+    admin.floor.installed.get(name).ok_or_else(|| unknown(name))
+}
+
+fn unknown(name: &str) -> Response {
+    api_error(
+        StatusCode::NOT_FOUND,
+        "SF7002",
+        &format!("No app `{name}` on this server."),
+        &[],
+    )
 }
 
 /// Runs `work` with the app's installer, off the async threads (it stops and starts the app).
@@ -1187,13 +1193,59 @@ async fn list(State(admin): State<Arc<Admin>>) -> Response {
     }
 }
 
-/// Takes an app off the server; its data is set aside in the state folder, never erased.
-async fn remove(State(admin): State<Arc<Admin>>, UrlPath(name): UrlPath<String>) -> Response {
-    if let Err(response) = find(&admin, &name) {
-        return response;
+/// Takes an app off the server; its data is set aside in the state folder, for a time.
+async fn remove(
+    State(admin): State<Arc<Admin>>,
+    UrlPath(name): UrlPath<String>,
+    RawQuery(query): RawQuery,
+) -> Response {
+    let days = match query.as_deref().map(|q| q.strip_prefix("days=")) {
+        None => None,
+        Some(given) => match given.and_then(|days| days.parse().ok()) {
+            Some(days) => Some(days),
+            None => {
+                return api_error(
+                    StatusCode::BAD_REQUEST,
+                    "SF7001",
+                    "`days` is a number of days.",
+                    &[],
+                );
+            }
+        },
+    };
+    match admin.floor.remove(&name, days).await {
+        Ok(Some(_)) if days == Some(0) => {
+            axum::Json(json!({ "outcome": "erased" })).into_response()
+        }
+        Ok(Some(one)) => axum::Json(
+            json!({ "outcome": "removed", "kept": one.folder, "at": one.at, "until": one.until }),
+        )
+        .into_response(),
+        Ok(None) => unknown(&name),
+        Err(e) => failed(&e.to_string()),
     }
-    match admin.floor.remove(&name).await {
-        Ok(kept) => axum::Json(json!({ "outcome": "removed", "kept": kept })).into_response(),
+}
+
+/// The apps removed that can still be put back.
+async fn removed(State(admin): State<Arc<Admin>>) -> Response {
+    match admin.floor.removed() {
+        Ok(apps) => axum::Json(json!({ "apps": apps })).into_response(),
+        Err(e) => failed(&e.to_string()),
+    }
+}
+
+async fn put_back(State(admin): State<Arc<Admin>>, UrlPath(name): UrlPath<String>) -> Response {
+    match admin.floor.put_back(&name).await {
+        Ok(Some(_)) => axum::Json(json!({ "outcome": "back" })).into_response(),
+        Ok(None) => api_error(
+            StatusCode::NOT_FOUND,
+            "SF7002",
+            &format!("No app removed from `{name}` waits on this server."),
+            &[],
+        ),
+        Err(e @ PutBackError::Taken) => {
+            api_error(StatusCode::CONFLICT, "SF7009", &e.to_string(), &[])
+        }
         Err(e) => failed(&e.to_string()),
     }
 }

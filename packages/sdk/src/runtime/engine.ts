@@ -67,6 +67,7 @@ import { dropFields } from "./fields.ts";
 import { forget, opening } from "./history.ts";
 import { giveInside } from "./inside.ts";
 import { eraseRows, keptSince, rowsOf } from "./guests.ts";
+import { linkTo, openedBy, type HeldLink } from "./links.ts";
 import { NIGHTLY_JOB, purge } from "./trash.ts";
 import type { LogEntry, RunRecorder, RunSink } from "./telemetry.ts";
 import { Course, answerOf, isFinal, type Replayed } from "./workflow.ts";
@@ -85,6 +86,8 @@ export interface Caller {
     teams?: readonly string[];
     locale?: string | null;
     timeZone?: string | null;
+    /** The page that the link they hold opens, as the host found it. */
+    link?: HeldLink;
   };
   requestId: string;
   /** The Organization's instance, by name; absent, the main one. */
@@ -1058,6 +1061,7 @@ export class Engine {
           id: caller.id,
           levels: Object.freeze([...caller.levels]),
           has: (l: string) => caller.levels.includes(l),
+          link: (page: string) => openedBy(caller.link, page),
         }),
       asApp: () => {
         if (scope.asApp === undefined)
@@ -1221,6 +1225,10 @@ export class Engine {
             scope.afterCommit.push(async () => void (await call("guests.remove", { id })));
             return true;
           },
+          link: (link: { to: string; params?: Record<string, string>; for: string }) =>
+            call<OpResult<"guests.link">>("guests.link", linkTo(link)),
+          unlink: async (id: string) =>
+            (await call<OpResult<"guests.unlink">>("guests.unlink", { id })).removed,
         };
       },
       admin: () => {

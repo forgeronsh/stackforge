@@ -52,6 +52,8 @@
             "guests.get",
             "guests.list",
             "guests.remove",
+            "guests.link",
+            "guests.unlink",
             "bridge.call",
             "teams.list",
             "person.preferences.get",

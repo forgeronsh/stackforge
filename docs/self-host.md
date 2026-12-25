@@ -50,7 +50,8 @@ Keep both volumes: the data in one, the server's file and its recovery key in th
 stackforge build                                       # in the app's folder: writes a .sfb
 stackforge host install app.sfb                        # on the server; the same for an update
 stackforge host rollback notes 1.4.0                   # back to a version the server keeps
-stackforge host remove notes                           # its data is set aside, not erased
+stackforge host remove notes                           # its data waits 30 days, then is erased
+stackforge host put-back notes                         # until then, back with its data
 ```
 
 The server seals the app with your Organization's key. A version that asks for more access than
@@ -169,7 +170,8 @@ the file's path as its last argument.
 folder = "/var/lib/stackforge/backups"
 key_file = "/etc/stackforge/recovery.key"
 at = "03:00"   # UTC
-keep = 30
+keep = 30      # how many
+days = 30      # and for how long each, if you want a limit
 after = ["/usr/local/bin/copy-backup"]
 ```
 
@@ -187,7 +189,9 @@ and its data come back at the same paths.
 
 After a restore, everyone signs in again, each [machine](machines.md) needs a new key and each
 [webhook](webhooks.md) is given again. A person disabled after the backup was made must be disabled
-again. Mails that waited are not sent, and removed apps are not in a backup.
+again. Mails that waited are not sent. An app removed after the backup was made stays removed, and
+one that was erased does not come back; a new machine cannot know, so remove it there again. See
+[Remove an app](remove-an-app.md).
 
 If you give the Vault's key in `STACKFORGE_VAULT_KEY`, it is not in the backup: keep it too.
 

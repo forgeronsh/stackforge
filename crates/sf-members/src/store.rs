@@ -501,6 +501,23 @@ impl Members {
         Ok(())
     }
 
+    /// Forgets who had access to an app that is erased, what it told them, and its machines.
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub fn forget_app(&self, app: &str) -> Result<(), MemberError> {
+        for table in [
+            "app_access",
+            "app_session",
+            "handshake_code",
+            "notification",
+        ] {
+            self.conn
+                .execute(&format!("DELETE FROM {table} WHERE app = ?1"), params![app])?;
+        }
+        self.forget_app_of_machines(app)
+    }
+
     /// The grants of an app; `None` before it is installed.
     ///
     /// # Errors

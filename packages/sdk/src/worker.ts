@@ -125,6 +125,13 @@ function machineOf(actor: Record<string, unknown>, levels: string[]): Caller["pe
   return { kind: "machine", id: actor.machine, levels, name };
 }
 
+/** What the link they hold opens, as the front door found it. */
+function linkOf(link: unknown): Pick<Caller["person"], "link"> {
+  return typeof link === "object" && link !== null
+    ? { link: link as NonNullable<Caller["person"]["link"]> }
+    : {};
+}
+
 function actorOf(request: Request, levels: string[], dev: boolean): Caller["person"] {
   const raw = request.headers.get("x-stackforge-actor");
   if (raw !== null) {
@@ -144,6 +151,7 @@ function actorOf(request: Request, levels: string[], dev: boolean): Caller["pers
           teams: strings(actor.teams),
           locale: text(actor.locale),
           timeZone: text(actor.time_zone),
+          ...linkOf(actor.link),
         };
       }
     } catch {

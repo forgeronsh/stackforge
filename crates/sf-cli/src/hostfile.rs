@@ -175,6 +175,8 @@ pub struct Backup {
     /// How many are kept.
     #[serde(default = "a_month")]
     pub keep: usize,
+    /// For how many days each is kept (default: whatever its age, `keep` alone decides).
+    pub days: Option<u32>,
     /// A command run after each one, with its path as last argument.
     #[serde(default)]
     pub after: Vec<String>,
@@ -329,6 +331,7 @@ impl HostFile {
             folder: backup.folder.clone(),
             key: recovery_key(&backup.key_file)?,
             keep: backup.keep,
+            days: backup.days,
             at,
             after: backup.after.clone(),
             files,

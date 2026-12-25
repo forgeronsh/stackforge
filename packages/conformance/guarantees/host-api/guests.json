@@ -1,7 +1,7 @@
 {
   "suite": "host-api/1",
   "group": "guests",
-  "title": "The guests of an app: guests.invite, guests.get, guests.list, guests.remove under guests.sign-in",
+  "title": "The guests of an app: guests.invite, guests.get, guests.list, guests.remove, guests.link, guests.unlink under guests.sign-in",
   "header": {
     "now": "2026-12-17T09:00:00Z",
     "app": {
@@ -655,6 +655,102 @@
             "resource": null,
             "args": {
               "limit": 101
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_ada"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-GUESTS-07",
+      "title": "a link to one page is given once, ended by its id, and lasts a year at most",
+      "steps": [
+        {
+          "call": {
+            "op": "guests.link",
+            "resource": null,
+            "args": {
+              "page": "/quotes/:id",
+              "path": "/quotes/q1",
+              "params": {
+                "id": "q1"
+              },
+              "seconds": 86400
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_ada"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "id": "<string>",
+              "url": "<string>"
+            }
+          },
+          "save": {
+            "link": "/result/id"
+          }
+        },
+        {
+          "call": {
+            "op": "guests.unlink",
+            "resource": null,
+            "args": {
+              "id": "$link"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_ada"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "removed": true
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "guests.unlink",
+            "resource": null,
+            "args": {
+              "id": "$link"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_ada"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "removed": false
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "guests.link",
+            "resource": null,
+            "args": {
+              "page": "/quotes/:id",
+              "path": "/quotes/q1",
+              "params": {
+                "id": "q1"
+              },
+              "seconds": 31622401
             },
             "ctx": {
               "request_id": "req_1",

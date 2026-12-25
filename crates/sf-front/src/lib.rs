@@ -129,6 +129,8 @@ pub trait GuestDoor: Send + Sync {
     fn open(&self) -> Vec<String>;
     /// The id of the guest whose session `token` is, still open.
     fn known(&self, token: &str) -> Option<String>;
+    /// What the link to one page whose secret is `token` opens, as the app reads it.
+    fn link(&self, token: &str) -> Option<serde_json::Value>;
     /// Answers [`GUEST_PATH`] and what is below; `visitor` is who asks, without their address.
     fn answer(&self, visitor: String, request: Request) -> BoxFuture<'_, Response<Body>>;
 }
