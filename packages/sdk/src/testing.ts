@@ -39,6 +39,8 @@ import {
 } from "./runtime/engine.ts";
 import type { LogEntry } from "./runtime/telemetry.ts";
 import {
+  isOAuthProvider,
+  providerService,
   AppAccess,
   Failure,
   NIGHTLY_CRON,
@@ -63,6 +65,15 @@ import { TestPages, type TestPage } from "./testing/pages.ts";
 
 export { script, type AiScript, type Scripted } from "@stackforge/testing";
 
+/** Where a connector leads in a test. Google and Microsoft have their own `url`. */
+export interface TestConnection {
+  url?: string;
+  /** What proves who calls; for an account, a token of the test unless given. */
+  auth?: Connection["auth"];
+  /** The address of the account (`status().account`). */
+  account?: string;
+}
+
 export interface TestAppOptions {
   /** The default export of app.ts. */
   app: AppOptions & Branded;
@@ -76,7 +87,12 @@ export interface TestAppOptions {
    * Where the connectors of app.ts lead, by name; one that is absent is not connected. `http`
    * and `fetch` below answer their addresses, as those of `ctx.http.fetch`.
    */
-  connections?: Record<string, { url: string; auth?: Connection["auth"] }>;
+  connections?: Record<string, TestConnection>;
+  /**
+   * The accounts people connected (`mode: "delegated"`), by person id then connector: in the
+   * place of what `connections` gives everyone.
+   */
+  personConnections?: Record<string, Record<string, TestConnection>>;
   /** Values each person gave the person secrets app.ts declares, by person id then name. */
   personSecrets?: Record<string, Record<string, string>>;
   /** Data domains whose owner approved the app; default: every domain app.ts asks for. */
@@ -457,12 +473,32 @@ export function testApp(options: TestAppOptions): TestApp {
   const fileAccess = fileLimits({ resources: registry.app.resources });
   const addresses = new Map<string, FileUrlGrant>();
   const vault = { ...options.secrets };
-  const connections: Record<string, Connection> = {};
-  for (const [name, given] of Object.entries(options.connections ?? {})) {
-    if (!registry.connectors.includes(name))
-      throw new TypeError(`app.ts declares no connector \`${name}\`.`);
-    connections[name] = { url: given.url, auth: given.auth ?? { kind: "none" } };
-  }
+  const connectors = registry.app.connectors ?? {};
+  const connectionsOf = (all: Record<string, TestConnection> = {}): Record<string, Connection> =>
+    Object.fromEntries(
+      Object.entries(all).map(([name, given]) => {
+        const type = connectors[name]?.type;
+        if (type === undefined) throw new TypeError(`app.ts declares no connector \`${name}\`.`);
+        const known = isOAuthProvider(type)
+          ? providerService(type, { client_id: "test", client_secret: "test" })
+          : null;
+        const url = given.url ?? known?.url;
+        if (url === undefined) throw new TypeError(`The connection \`${name}\` needs a \`url\`.`);
+        if (type === "http") return [name, { url, auth: given.auth ?? { kind: "none" } }];
+        return [
+          name,
+          {
+            url,
+            auth: given.auth ?? { kind: "bearer", token: "test-token" },
+            account: { label: given.account ?? null, hosts: known?.hosts ?? [] },
+          },
+        ];
+      }),
+    );
+  const connections = connectionsOf(options.connections);
+  const personConnections = new Map(
+    Object.entries(options.personConnections ?? {}).map(([id, all]) => [id, connectionsOf(all)]),
+  );
   const personVaults = new Map(
     Object.entries(options.personSecrets ?? {}).map(([id, given]) => [id, { ...given }]),
   );
@@ -568,7 +604,11 @@ export function testApp(options: TestAppOptions): TestApp {
           name,
           scope: "person" as const,
         })),
-        ...registry.connectors.map((name) => ({ kind: "connector" as const, name })),
+        ...Object.entries(connectors).map(([name, { mode }]) => ({
+          kind: "connector" as const,
+          name,
+          ...(mode === "delegated" ? { scope: "person" as const } : {}),
+        })),
         ...registry.channels.map((name) => ({ kind: "realtime" as const, name })),
       ],
       agreements: options.agreements ?? (registry.app.data ?? []).map((d) => d.domain),
@@ -595,7 +635,8 @@ export function testApp(options: TestAppOptions): TestApp {
       realtime: pages.publish,
       secret: (name, person) =>
         person === undefined ? vault[name] : personVaults.get(person)?.[name],
-      connection: (name) => connections[name],
+      connection: (name, person) =>
+        (person === null ? undefined : personConnections.get(person)?.[name]) ?? connections[name],
       own: [SEED, ROWS],
       bridges: Object.fromEntries(
         [...registry.consumes.values()].map((c) => {

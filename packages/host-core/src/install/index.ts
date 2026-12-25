@@ -41,7 +41,6 @@ export {
   type DeclaredResource,
   type Migration,
   type Parsed,
-  type ConnectorDeclaration,
   type SecretDeclaration,
 } from "./release.ts";
 export { outlineOf, type ManifestOutline } from "./outline.ts";

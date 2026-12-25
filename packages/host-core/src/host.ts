@@ -13,6 +13,7 @@ import {
   permissionOps,
   personOps,
   type AuditEvent,
+  type Connection,
   type HostReply,
   type OpName,
   type OpResult,
@@ -46,13 +47,8 @@ import {
   type Mailbox,
 } from "./mail-in.ts";
 import { stateFiles } from "./state-files.ts";
-import {
-  connectionAddress,
-  connectionBase,
-  hiddenOf,
-  readConnection,
-  withProof,
-} from "./connectors.ts";
+import { CONNECT_PATH } from "./accounts.ts";
+import { connectionAddress, connectionBase, hiddenOf, withProof } from "./connectors.ts";
 import {
   outgoingHeaders,
   refusedAddress,
@@ -212,8 +208,15 @@ export interface HostDeps {
    * Undefined when it has none yet.
    */
   secret(name: string, person?: string): string | undefined | Promise<string | undefined>;
-  /** What the Vault keeps of a connector (`readConnection`); undefined, it is not connected. */
-  connection?(name: string): string | undefined | Promise<string | undefined>;
+  /**
+   * Where a connector leads and with what proof; undefined, it is not connected. `person`: whose
+   * account, for a connector each person connects. `stale`: the token the service just refused.
+   */
+  connection?(
+    name: string,
+    person: string | null,
+    stale?: string,
+  ): Connection | undefined | Promise<Connection | undefined>;
   /**
    * The address of a person the directory does not list (testApp gives every person one).
    * Listed people come from `directory`.
@@ -569,13 +572,16 @@ export class Host {
     // A person's secret is read with that person's ticket only: a job or a call without ticket
     // has no person to read it for.
     let person: string | undefined;
-    if (resource.kind === "secret" && resource.scope === "person") {
+    if (
+      (resource.kind === "secret" || resource.kind === "connector") &&
+      resource.scope === "person"
+    ) {
       const id = actor.kind === "user" ? actor.id : null;
       if (id === null || this.#active(id) === null) {
         return deny(
           fail(
             "person_unknown",
-            `The secret \`${resource.name}\` is each person's own: read it with the ticket of a person of the organization.`,
+            `The ${resource.kind} \`${resource.name}\` is each person's own: use it with the ticket of a person of the organization.`,
           ),
           actor,
           resource,
@@ -586,7 +592,11 @@ export class Host {
     // Who answers is who the ticket stands for, with the teams they have now: never what the app says.
     if (call.op === "approval.list" || call.op === "approval.answer")
       return this.#approval(call, actor, resource, this.#setup.integrity === "development");
-    if (resource.kind === "connector") return this.#connector(call, actor, resource);
+    if (resource.kind === "connector")
+      return this.#connector(call, actor, resource, person ?? null).catch((error: unknown) => {
+        if (Failure.is(error)) return { ok: false, error: error.error };
+        throw error;
+      });
     const sensitive = resource.data_domain !== undefined || call.op === "secret.get";
     if (sensitive && this.#setup.integrity === "modified") {
       return deny(
@@ -970,7 +980,12 @@ export class Host {
    * A call through a connector: what the admin gave says where it goes and with what proof, and
    * the app learns neither.
    */
-  async #connector(call: Call, actor: Actor, resource: Resource): Promise<HostReply> {
+  async #connector(
+    call: Call,
+    actor: Actor,
+    resource: Resource,
+    person: string | null,
+  ): Promise<HostReply> {
     const permission = "connectors.use";
     const deny = (reply: HostReply) => {
       if (!reply.ok) this.#record(call, "deny", reply.error.kind, actor, undefined, permission);
@@ -982,9 +997,17 @@ export class Host {
           permission,
         }),
       );
-    const kept = await this.#deps.connection?.(resource.name);
-    const connection = kept === undefined ? null : readConnection(kept);
-    if (call.op === "connector.status") return ok({ connected: connection !== null });
+    const find = async (stale?: string) => {
+      const found = await this.#deps.connection?.(resource.name, person, stale);
+      return found === undefined || found.auth.kind === "oauth2" ? null : found;
+    };
+    const connection = await find();
+    if (call.op === "connector.status")
+      return ok({
+        connected: connection !== null,
+        account: connection?.account?.label ?? null,
+        connect: person === null ? null : `${CONNECT_PATH}${resource.name}`,
+      });
     if (this.#setup.integrity === "modified")
       return deny(
         fail("integrity_degraded", "This installation was modified: calling outside is paused."),
@@ -993,10 +1016,12 @@ export class Host {
     if (connection === null || base === null)
       return fail(
         "not_connected",
-        `The connector \`${resource.name}\` is not connected yet: an admin does it in Administration.`,
+        person === null
+          ? `The connector \`${resource.name}\` is not connected yet: an admin does it in Administration.`
+          : `This person has not connected \`${resource.name}\` yet: they do it at ${CONNECT_PATH}${resource.name}.`,
       );
     const args = operations["connector.fetch"].args.parse(call.args);
-    const url = connectionAddress(base, args.path);
+    const url = connectionAddress(base, args.path, connection.account?.hosts);
     const { ownDomains } = this.#deps;
     const refused =
       url === null
@@ -1008,10 +1033,21 @@ export class Host {
           });
     if (url === null || refused !== null)
       return deny(fail("permission_denied", refused ?? "", { permission }));
-    for (const value of hiddenOf(connection.auth)) this.#deps.telemetry.hide(value);
-    return this.#outside(call, call, args, url, actor, permission, (headers) =>
-      withProof(headers, connection.auth),
-    );
+    const send = ({ auth }: Connection) => {
+      for (const value of hiddenOf(auth)) this.#deps.telemetry.hide(value);
+      return this.#outside(call, call, args, url, actor, permission, (headers) =>
+        withProof(headers, auth),
+      );
+    };
+    const reply = await send(connection);
+    // The service took the access back early: it is renewed, and the call made once more. A 401
+    // did nothing there.
+    const refused401 = reply.ok && (reply.result as { status?: number }).status === 401;
+    if (!refused401 || connection.account === undefined || connection.auth.kind !== "bearer")
+      return reply;
+    const { token } = connection.auth;
+    const renewed = await find(token);
+    return renewed?.auth.kind === "bearer" && renewed.auth.token !== token ? send(renewed) : reply;
   }
 
   /**

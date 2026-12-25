@@ -13,9 +13,9 @@ use serde_json::{Value, json};
 use sf_ai::{AiBook, Gateway, Keys, NotReached, Provider, ProviderReply, WireRequest};
 use sf_core::host::{Actor, ErrorKind, HostError, OpResult, ResourceKind};
 use sf_host::{
-    BridgeRequest, Bridges, Clock, Consumed, Directory, FixedSecrets, Host, Integrity, Mailbox,
-    Migration, Outside, OutsideReply, OutsideRequest, People, Person, PersonKind, Resource, Setup,
-    Storage, TicketBook, Vault,
+    BridgeRequest, Bridges, Clock, Connection, Connections, Consumed, Directory, FixedSecrets,
+    Host, Integrity, Mailbox, Migration, Outside, OutsideReply, OutsideRequest, People, Person,
+    PersonKind, Resource, Setup, Storage, TicketBook, Vault,
 };
 use sf_jobs::Jobs;
 
@@ -76,13 +76,6 @@ pub fn host_for(header: &Value) -> Host {
             })
             .unwrap_or_default()
             .into_iter()
-            .chain(
-                header["connections"]
-                    .as_object()
-                    .into_iter()
-                    .flatten()
-                    .map(|(name, c)| (sf_host::connection_key(name), c.to_string())),
-            )
             .collect(),
         vault: Some(Vault(Arc::new(FixedSecrets {
             person: header["person_secrets"]
@@ -123,6 +116,7 @@ pub fn host_for(header: &Value) -> Host {
         host.set_quota(name, limit.as_i64()).unwrap();
     }
     host.serve_outside(Arc::new(RecordedOutside(header["outside"].clone())));
+    host.serve_connections(Arc::new(RecordedConnections(header.clone())));
     if !header["ai"].is_null() {
         host.serve_ai(recorded_ai(&header["ai"], header["now"].as_str().unwrap()));
     }
@@ -178,6 +172,24 @@ impl Provider for RecordedProvider {
         })
     }
     fn wait(&self, _duration: Duration) {}
+}
+
+/// The connections of a recording: the app's, and each person's.
+struct RecordedConnections(Value);
+
+impl Connections for RecordedConnections {
+    fn connection(
+        &self,
+        name: &str,
+        person: Option<&str>,
+        _stale: Option<&str>,
+    ) -> Result<Option<Connection>, HostError> {
+        let found = match person {
+            Some(person) => &self.0["person_connections"][person][name],
+            None => &self.0["connections"][name],
+        };
+        Ok(serde_json::from_value(found.clone()).unwrap())
+    }
 }
 
 /// The world outside of a recording: each address answers what the header says, any other is

@@ -61,7 +61,8 @@ export const RecordingHeader = z.strictObject({
         .optional(),
       /**
        * For a secret: `person` when each person gives their own value (`resources.personSecrets`),
-       * read with that person's ticket. Absent: the app's, set by an admin.
+       * read with that person's ticket. Absent: the app's, set by an admin. The same for a
+       * connector: `person` when each person connects an account of their own.
        */
       scope: z.enum(["app", "person"]).optional(),
     }),
@@ -76,6 +77,8 @@ export const RecordingHeader = z.strictObject({
   person_secrets: z.record(z.string(), z.record(SecretName, z.string())).default({}),
   /** Where the app's connectors lead, by name: one that is absent is not connected. */
   connections: z.record(ResourceName, Connection).default({}),
+  /** The accounts people connected (`delegated`), by person then connector. */
+  person_connections: z.record(z.string(), z.record(ResourceName, Connection)).default({}),
   /** Trust permissions the Organization granted the app (`email.send`): what guards the ops without resource. */
   grants: z.array(z.string()).default([]),
   /**

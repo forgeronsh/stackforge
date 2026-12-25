@@ -3224,10 +3224,24 @@
               "properties": {
                 "connected": {
                   "type": "boolean"
+                },
+                "account": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "connect": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
               "required": [
-                "connected"
+                "connected",
+                "account",
+                "connect"
               ],
               "additionalProperties": false
             }
@@ -6991,12 +7005,26 @@
                               "none",
                               "bearer",
                               "basic",
-                              "header"
+                              "header",
+                              "oauth2"
                             ]
                           },
                           {
                             "type": "null"
                           }
+                        ]
+                      },
+                      "mode": {
+                        "type": "string",
+                        "enum": [
+                          "application",
+                          "delegated"
+                        ]
+                      },
+                      "account": {
+                        "type": [
+                          "string",
+                          "null"
                         ]
                       },
                       "updated_at": {
@@ -7031,6 +7059,8 @@
                       "connected",
                       "url",
                       "auth",
+                      "mode",
+                      "account",
                       "updated_at",
                       "updated_by"
                     ],
@@ -7153,6 +7183,53 @@
                         "value"
                       ],
                       "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "const": "oauth2"
+                        },
+                        "authorize_url": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 2048
+                        },
+                        "token_url": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 2048
+                        },
+                        "client_id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 16384,
+                          "pattern": "^[ -~]+$"
+                        },
+                        "client_secret": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 16384,
+                          "pattern": "^[ -~]+$"
+                        },
+                        "client_auth": {
+                          "default": "body",
+                          "type": "string",
+                          "enum": [
+                            "body",
+                            "basic"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "authorize_url",
+                        "token_url",
+                        "client_id",
+                        "client_secret"
+                      ],
+                      "additionalProperties": false
                     }
                   ]
                 }
@@ -7186,6 +7263,47 @@
           ],
           "additionalProperties": false
         },
+        "admin.connectors.connect": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "object",
+              "properties": {
+                "app": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 63
+                },
+                "name": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_-]{0,62}$"
+                }
+              },
+              "required": [
+                "app",
+                "name"
+              ],
+              "additionalProperties": false
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "url": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "url"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
         "admin.connectors.delete": {
           "type": "object",
           "properties": {
@@ -7205,6 +7323,172 @@
               "required": [
                 "app",
                 "name"
+              ],
+              "additionalProperties": false
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "deleted": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "deleted"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "admin.oauth.list": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "callback_url": {
+                  "type": "string"
+                },
+                "clients": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "provider": {
+                        "type": "string",
+                        "enum": [
+                          "google",
+                          "microsoft"
+                        ]
+                      },
+                      "client_id": {
+                        "type": "string"
+                      },
+                      "tenant": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "updated_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                      },
+                      "updated_by": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      }
+                    },
+                    "required": [
+                      "provider",
+                      "client_id",
+                      "tenant",
+                      "updated_at",
+                      "updated_by"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "callback_url",
+                "clients"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "admin.oauth.set": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "object",
+              "properties": {
+                "provider": {
+                  "type": "string",
+                  "enum": [
+                    "google",
+                    "microsoft"
+                  ]
+                },
+                "client_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 16384,
+                  "pattern": "^[ -~]+$"
+                },
+                "client_secret": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 16384,
+                  "pattern": "^[ -~]+$"
+                },
+                "tenant": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$"
+                }
+              },
+              "required": [
+                "provider",
+                "client_id",
+                "client_secret"
+              ],
+              "additionalProperties": false
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "updated_at": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                }
+              },
+              "required": [
+                "updated_at"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "admin.oauth.delete": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "object",
+              "properties": {
+                "provider": {
+                  "type": "string",
+                  "enum": [
+                    "google",
+                    "microsoft"
+                  ]
+                }
+              },
+              "required": [
+                "provider"
               ],
               "additionalProperties": false
             },
@@ -9937,7 +10221,11 @@
         "admin.secrets.delete",
         "admin.connectors.list",
         "admin.connectors.set",
+        "admin.connectors.connect",
         "admin.connectors.delete",
+        "admin.oauth.list",
+        "admin.oauth.set",
+        "admin.oauth.delete",
         "admin.audit.search",
         "admin.logs.search",
         "admin.logs.run",

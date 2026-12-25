@@ -36,6 +36,15 @@
       {
         "kind": "connector",
         "name": "later"
+      },
+      {
+        "kind": "connector",
+        "name": "mail",
+        "scope": "person"
+      },
+      {
+        "kind": "connector",
+        "name": "drive"
       }
     ],
     "grants": ["connectors.use"],
@@ -80,6 +89,17 @@
         "auth": {
           "kind": "none"
         }
+      },
+      "drive": {
+        "url": "https://www.googleapis.com",
+        "auth": {
+          "kind": "bearer",
+          "token": "g-app"
+        },
+        "account": {
+          "label": "office@moreau.fr",
+          "hosts": ["*.googleapis.com"]
+        }
       }
     },
     "outside": {
@@ -103,21 +123,54 @@
             "value": "https://elsewhere.example.org/"
           }
         ]
+      },
+      "https://gmail.googleapis.com/gmail/v1/users/me/messages": {
+        "echo": true
+      },
+      "https://www.googleapis.com/drive/v3/files": {
+        "echo": true
       }
     },
     "people": {
       "usr_marie": {
         "email": "marie@moreau.fr",
         "name": "Marie Moreau"
+      },
+      "usr_paul": {
+        "email": "paul@moreau.fr",
+        "name": "Paul"
       }
     },
     "tickets": {
       "tkt_marie": {
         "kind": "user",
         "id": "usr_marie"
+      },
+      "tkt_paul": {
+        "kind": "user",
+        "id": "usr_paul"
+      },
+      "tkt_job": {
+        "kind": "job",
+        "id": "nightly"
       }
     },
-    "integrity": "official"
+    "integrity": "official",
+    "person_connections": {
+      "usr_marie": {
+        "mail": {
+          "url": "https://www.googleapis.com",
+          "auth": {
+            "kind": "bearer",
+            "token": "g-marie"
+          },
+          "account": {
+            "label": "marie@moreau.fr",
+            "hosts": ["*.googleapis.com"]
+          }
+        }
+      }
+    }
   },
   "guarantees": [
     {
@@ -629,7 +682,9 @@
           "expect": {
             "ok": true,
             "result": {
-              "connected": false
+              "connected": false,
+              "account": null,
+              "connect": null
             }
           },
           "audit": []
@@ -643,7 +698,9 @@
           "expect": {
             "ok": true,
             "result": {
-              "connected": true
+              "connected": true,
+              "account": null,
+              "connect": null
             }
           },
           "audit": []
@@ -867,6 +924,273 @@
             }
           },
           "audit": []
+        }
+      ]
+    },
+    {
+      "id": "HA-CONNECT-12",
+      "title": "A connector of each person's own calls with the account of the ticket's person",
+      "steps": [
+        {
+          "call": {
+            "op": "connector.fetch",
+            "resource": "mail",
+            "args": {
+              "path": "https://gmail.googleapis.com/gmail/v1/users/me/messages"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "status": 200,
+              "body": "eyJib2R5IjoiIiwiaGVhZGVycyI6W3sibmFtZSI6ImF1dGhvcml6YXRpb24iLCJ2YWx1ZSI6IkJlYXJlciBnLW1hcmllIn1dLCJtZXRob2QiOiJHRVQiLCJ1cmwiOiJodHRwczovL2dtYWlsLmdvb2dsZWFwaXMuY29tL2dtYWlsL3YxL3VzZXJzL21lL21lc3NhZ2VzIn0="
+            }
+          },
+          "audit": [
+            {
+              "op": "connector.fetch",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": null,
+              "actor_id": "usr_marie"
+            }
+          ]
+        },
+        {
+          "call": {
+            "op": "connector.status",
+            "resource": "mail",
+            "args": {},
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "connected": true,
+              "account": "marie@moreau.fr",
+              "connect": "/_sf/connect/mail"
+            }
+          },
+          "audit": []
+        },
+        {
+          "call": {
+            "op": "connector.fetch",
+            "resource": "mail",
+            "args": {
+              "path": "https://gmail.googleapis.com/gmail/v1/users/me/messages"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_paul"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "not_connected",
+              "code": "SF4022",
+              "retryable": false
+            }
+          },
+          "audit": []
+        },
+        {
+          "call": {
+            "op": "connector.status",
+            "resource": "mail",
+            "args": {},
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_paul"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "connected": false,
+              "account": null,
+              "connect": "/_sf/connect/mail"
+            }
+          },
+          "audit": []
+        }
+      ]
+    },
+    {
+      "id": "HA-CONNECT-13",
+      "title": "Without a person, it has no account to call with",
+      "steps": [
+        {
+          "call": {
+            "op": "connector.fetch",
+            "resource": "mail",
+            "args": {
+              "path": "https://gmail.googleapis.com/gmail/v1/users/me/messages"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "person_unknown",
+              "code": "SF4018",
+              "retryable": false
+            }
+          },
+          "audit": [
+            {
+              "op": "connector.fetch",
+              "decision": "deny",
+              "reason": "person_unknown",
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        },
+        {
+          "call": {
+            "op": "connector.fetch",
+            "resource": "mail",
+            "args": {
+              "path": "https://gmail.googleapis.com/gmail/v1/users/me/messages"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_job"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "person_unknown",
+              "code": "SF4018",
+              "retryable": false
+            }
+          },
+          "audit": [
+            {
+              "op": "connector.fetch",
+              "decision": "deny",
+              "reason": "person_unknown",
+              "data_domain": null,
+              "actor_id": "nightly"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-CONNECT-14",
+      "title": "An account opens the hosts of its service, and no other",
+      "steps": [
+        {
+          "call": {
+            "op": "connector.fetch",
+            "resource": "drive",
+            "args": {
+              "path": "/drive/v3/files"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "status": 200,
+              "body": "eyJib2R5IjoiIiwiaGVhZGVycyI6W3sibmFtZSI6ImF1dGhvcml6YXRpb24iLCJ2YWx1ZSI6IkJlYXJlciBnLWFwcCJ9XSwibWV0aG9kIjoiR0VUIiwidXJsIjoiaHR0cHM6Ly93d3cuZ29vZ2xlYXBpcy5jb20vZHJpdmUvdjMvZmlsZXMifQ=="
+            }
+          },
+          "audit": [
+            {
+              "op": "connector.fetch",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        },
+        {
+          "call": {
+            "op": "connector.fetch",
+            "resource": "drive",
+            "args": {
+              "path": "https://gmail.googleapis.com/gmail/v1/users/me/messages"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "status": 200,
+              "body": "eyJib2R5IjoiIiwiaGVhZGVycyI6W3sibmFtZSI6ImF1dGhvcml6YXRpb24iLCJ2YWx1ZSI6IkJlYXJlciBnLWFwcCJ9XSwibWV0aG9kIjoiR0VUIiwidXJsIjoiaHR0cHM6Ly9nbWFpbC5nb29nbGVhcGlzLmNvbS9nbWFpbC92MS91c2Vycy9tZS9tZXNzYWdlcyJ9"
+            }
+          },
+          "audit": [
+            {
+              "op": "connector.fetch",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        },
+        {
+          "call": {
+            "op": "connector.fetch",
+            "resource": "drive",
+            "args": {
+              "path": "https://googleapis.com.example.org/a"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "permission_denied",
+              "code": "SF4005",
+              "retryable": false
+            }
+          },
+          "audit": [
+            {
+              "op": "connector.fetch",
+              "decision": "deny",
+              "reason": "permission_denied",
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        },
+        {
+          "call": {
+            "op": "connector.fetch",
+            "resource": "drive",
+            "args": {
+              "path": "http://www.googleapis.com/a"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "permission_denied",
+              "code": "SF4005",
+              "retryable": false
+            }
+          },
+          "audit": [
+            {
+              "op": "connector.fetch",
+              "decision": "deny",
+              "reason": "permission_denied",
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
         }
       ]
     }

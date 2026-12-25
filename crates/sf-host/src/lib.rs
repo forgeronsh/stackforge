@@ -21,6 +21,7 @@ mod instance;
 pub mod integrity;
 mod mail;
 mod mail_states;
+pub mod oauth;
 mod people;
 mod proof;
 mod quotas;
@@ -48,7 +49,9 @@ pub use audit::{
     verify_chain, verify_export,
 };
 pub use clock::Clock;
-pub use connectors::{Connection, ConnectionAuth, connection_key, refused_connection};
+pub use connectors::{
+    ClientAuth, ConnectedAccount, Connection, ConnectionAuth, connection_key, refused_connection,
+};
 pub use database::{Migration, MigrationError};
 pub use disk::{Incoming, IncomingPart, StoredFile};
 pub use faults::{Fault, Faults, UnknownCall};
@@ -333,6 +336,8 @@ pub struct Host {
     inbox: Option<Arc<dyn Inbox>>,
     /// Who makes the app's calls outside (`http.fetch`); `None`: nothing is reachable.
     outside: Option<Arc<dyn Outside>>,
+    /// Who knows its connectors; `None`: none is connected.
+    connections: Option<Arc<dyn Connections>>,
     ai: Option<Arc<dyn Ai>>,
     /// The failures a developer asked for (`stackforge simulate fail`); `None` but in dev.
     faults: Option<Arc<Faults>>,
@@ -479,6 +484,25 @@ pub trait Inbox: Send + Sync {
     fn deliver(&self, notification: &Notification) -> Result<String, HostError>;
 }
 
+/// Who knows where the app's connectors lead, and renews the accounts behind them.
+pub trait Connections: Send + Sync {
+    /// What a call through the connector `name` uses now; `None`: it is not connected.
+    /// `person`: whose account, for a connector each person connects. `stale`: the token the
+    /// service just refused.
+    ///
+    /// # Errors
+    /// When the account cannot be renewed for now.
+    fn connection(
+        &self,
+        name: &str,
+        person: Option<&str>,
+        stale: Option<&str>,
+    ) -> Result<Option<Connection>, HostError>;
+}
+
+/// Where a person connects an account of theirs, on the app's own address, before its name.
+pub const CONNECT_PATH: &str = "/_sf/connect/";
+
 /// The server side of the Administration ops (`admin.*`, P2-14): the host has checked the
 /// app's system permission, the integrity and the person of the ticket, and audited the call;
 /// the server checks that person's own rights and acts.
@@ -582,6 +606,7 @@ impl Host {
             realtime: None,
             inbox: None,
             outside: None,
+            connections: None,
             ai: None,
             faults: None,
         };
@@ -842,6 +867,11 @@ impl Host {
     /// Lets this app call the hosts its manifest names (`network.fetch`) through `outside`.
     pub fn serve_outside(&mut self, outside: Arc<dyn Outside>) {
         self.outside = Some(outside);
+    }
+
+    /// Lets this app call through its connectors, as `connections` knows them.
+    pub fn serve_connections(&mut self, connections: Arc<dyn Connections>) {
+        self.connections = Some(connections);
     }
 
     /// Lets this app ask the Organization's models (`ai.*`) through `ai`.
@@ -1133,7 +1163,7 @@ impl Host {
             .with_data_domain(domain);
             return self.deny(&call, &actor, Some(resource), error);
         }
-        // A person's secret is read with that person's ticket only.
+        // What is a person's own is used with that person's ticket only.
         let person = if resource.per_person {
             match self.setup.people.person_of(&actor) {
                 Ok(person) => Some(person),
@@ -1141,7 +1171,8 @@ impl Host {
                     let error = HostError::new(
                         ErrorKind::PersonUnknown,
                         format!(
-                            "The secret `{}` is each person's own: read it with the ticket of a person of the organization.",
+                            "The {} `{}` is each person's own: use it with the ticket of a person of the organization.",
+                            resource.kind.as_str(),
                             resource.name
                         ),
                     );
@@ -1155,7 +1186,7 @@ impl Host {
             return self.approval(&call, &actor, resource);
         }
         if resource.kind == ResourceKind::Connector {
-            return self.connector(&call, &actor, resource);
+            return self.connector(&call, &actor, resource, person.as_deref());
         }
         let sensitive = resource.data_domain.is_some() || call.op == "secret.get";
         if sensitive && self.integrity() == Integrity::Modified {
@@ -1553,31 +1584,36 @@ impl Host {
         })
     }
 
-    /// Where a connector leads, once an admin said it.
-    fn connection(&self, name: &str) -> Option<Connection> {
-        let key = connection_key(name);
-        let vault = self.setup.vault.as_ref();
-        let kept = vault
-            .and_then(|v| v.0.app_secret(&self.setup.app_id, &key))
-            .or_else(|| self.setup.secrets.get(&key).cloned())?;
-        serde_json::from_str(&kept).ok()
-    }
-
     /// A call through a connector: what the admin gave says where it goes and with what proof,
     /// and the app learns neither.
-    fn connector(&self, call: &check::Call, actor: &Actor, resource: &Resource) -> OpResult {
+    fn connector(
+        &self,
+        call: &check::Call,
+        actor: &Actor,
+        resource: &Resource,
+        person: Option<&str>,
+    ) -> OpResult {
         let permission = "connectors.use";
+        let refuse = |why: String| {
+            HostError::new(ErrorKind::PermissionDenied, why).with_permission(permission)
+        };
         if !self.setup.grants.iter().any(|g| g == permission) {
-            let error = HostError::new(
-                ErrorKind::PermissionDenied,
-                format!("The permission `{permission}` is not granted to this app."),
-            )
-            .with_permission(permission);
-            return self.deny(call, actor, None, error);
+            let why = format!("The permission `{permission}` is not granted to this app.");
+            return self.deny(call, actor, None, refuse(why));
         }
-        let connection = self.connection(&resource.name);
+        let name = resource.name.as_str();
+        let find = |stale: Option<&str>| match &self.connections {
+            Some(known) => known.connection(name, person, stale),
+            None => Ok(None),
+        };
+        let connection = find(None)?;
         if call.op == "connector.status" {
-            return Ok(json!({ "connected": connection.is_some() }));
+            let account = connection.as_ref().and_then(|c| c.account.as_ref());
+            return Ok(json!({
+                "connected": connection.is_some(),
+                "account": account.and_then(|a| a.label.as_ref()),
+                "connect": person.map(|_| format!("{CONNECT_PATH}{name}")),
+            }));
         }
         let integrity = self.integrity();
         if integrity == Integrity::Modified {
@@ -1587,35 +1623,55 @@ impl Host {
             );
             return self.deny(call, actor, None, error);
         }
-        let Some((base, auth)) =
-            connection.and_then(|c| connectors::base(&c.url).map(|base| (base, c.auth)))
+        let Some((base, connection)) =
+            connection.and_then(|c| connectors::base(&c.url).map(|base| (base, c)))
         else {
-            return Err(HostError::new(
-                ErrorKind::NotConnected,
-                format!(
-                    "The connector `{}` is not connected yet: an admin does it in Administration.",
-                    resource.name
+            let why = match person {
+                None => format!(
+                    "The connector `{name}` is not connected yet: an admin does it in Administration."
                 ),
-            ));
+                Some(_) => format!(
+                    "This person has not connected `{name}` yet: they do it at {CONNECT_PATH}{name}."
+                ),
+            };
+            return Err(HostError::new(ErrorKind::NotConnected, why));
         };
         let path = call.args.get("path").and_then(Value::as_str);
-        let refuse = |why: String| {
-            HostError::new(ErrorKind::PermissionDenied, why).with_permission(permission)
-        };
-        let Some(url) = connectors::address(&base, path.unwrap_or_default()) else {
-            let why = format!("This path leads outside the connector `{}`.", resource.name);
+        let hosts = connection.account.as_ref().map(|a| a.hosts.as_slice());
+        let Some(url) =
+            connectors::address(&base, path.unwrap_or_default(), hosts.unwrap_or_default())
+        else {
+            let why = format!("This path leads outside the connector `{name}`.");
             return self.deny(call, actor, None, refuse(why));
         };
         let opens = |host: &str| self.outside.as_ref().is_some_and(|o| o.opens(host));
         if let Some(why) = connectors::refused(&url, integrity == Integrity::Development, opens) {
             return self.deny(call, actor, None, refuse(why));
         }
-        for value in auth.hidden() {
-            self.telemetry.hide(&value);
+        let send = |auth: &ConnectionAuth| {
+            for value in auth.hidden() {
+                self.telemetry.hide(&value);
+            }
+            let mut request = http::request(url.clone(), &call.args)?;
+            auth.prove(&mut request.headers);
+            self.leave(call, actor, permission, &request)
+        };
+        let reply = send(&connection.auth)?;
+        // The service took the access back early: it is renewed, and the call made once more. A
+        // 401 did nothing there.
+        let refused = reply.get("status").and_then(Value::as_u64) == Some(401);
+        let (true, Some(_), ConnectionAuth::Bearer { token }) =
+            (refused, &connection.account, &connection.auth)
+        else {
+            return Ok(reply);
+        };
+        match find(Some(token.as_str()))? {
+            Some(Connection {
+                auth: auth @ ConnectionAuth::Bearer { .. },
+                ..
+            }) if auth != connection.auth => send(&auth),
+            _ => Ok(reply),
         }
-        let mut request = http::request(url, &call.args)?;
-        auth.prove(&mut request.headers);
-        self.leave(call, actor, permission, &request)
     }
 
     /// A call to a model. Audited once it is over, with the model, the tokens and the cost: a

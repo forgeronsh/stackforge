@@ -3,6 +3,7 @@
  * the host setup it asks for. The same reading as sf-install's `release::parse` and sf-serve's
  * `AppBundle::read`.
  */
+import type { ConnectorDeclaration } from "../connectors.ts";
 import {
   BUNDLE_INDEX,
   BundleSchema,
@@ -45,7 +46,10 @@ export interface DeclaredResource {
     | "realtime"
     | "connector";
   name: string;
-  /** A secret each person gives their own value of (`resources.personSecrets`). */
+  /**
+   * A secret each person gives their own value of (`resources.personSecrets`), or a connector
+   * each person connects an account of their own to (`delegated`).
+   */
   scope?: "person";
 }
 
@@ -59,13 +63,6 @@ export interface SecretDeclaration {
   label?: string;
   help?: string;
   kind?: string;
-}
-
-/** A connector the manifest declares, with what the Administration shows of it. */
-export interface ConnectorDeclaration {
-  name: string;
-  type: string;
-  why: string;
 }
 
 export interface Parsed {
@@ -199,9 +196,16 @@ function resourcesOf(manifest: Record<string, unknown>): {
     resources.push({ kind: "realtime", name });
   const connectors: ConnectorDeclaration[] = [];
   for (const [name, value] of Object.entries(objectOr(manifest.connectors))) {
-    resources.push({ kind: "connector", name });
-    const { type, why } = objectOr(value);
-    connectors.push({ name, type: String(type), why: typeof why === "string" ? why : "" });
+    const { type, why, mode, scopes } = objectOr(value);
+    const delegated = mode === "delegated";
+    resources.push({ kind: "connector", name, ...(delegated ? { scope: "person" as const } : {}) });
+    connectors.push({
+      name,
+      type: String(type),
+      why: typeof why === "string" ? why : "",
+      mode: delegated ? "delegated" : "application",
+      scopes: Array.isArray(scopes) ? scopes.map(String) : [],
+    });
   }
   const crons: CronJob[] = [];
   for (const [name, job] of Object.entries(objectOr(manifest.jobs))) {
