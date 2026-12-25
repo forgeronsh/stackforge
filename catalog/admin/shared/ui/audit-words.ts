@@ -59,10 +59,6 @@ const SAY: Record<string, (what: string | null, names: Names) => string> = {
   "admin.quotas.get": (a, n) =>
     a ? `looked at the limits of ${n.app(a)}` : "looked at the limits",
   "admin.quotas.set": (a, n) => (a ? `changed a limit of ${n.app(a)}` : "changed a limit"),
-  "admin.embeds.get": (a, n) =>
-    a ? `looked at the sites that show ${n.app(a)}` : "looked at the sites that show an app",
-  "admin.embeds.set": (a, n) =>
-    a ? `changed the sites that show ${n.app(a)}` : "changed the sites that show an app",
   "admin.mail.blocked": () => "looked at the blocked addresses",
   "admin.mail.unblock": () => "let the apps write to an address again",
   "email.send": () => "sent an email",

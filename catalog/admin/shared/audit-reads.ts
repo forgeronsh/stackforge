@@ -14,7 +14,6 @@ const READS = new Set([
   "admin.metrics.get",
   "admin.errors.list",
   "admin.quotas.get",
-  "admin.embeds.get",
   "admin.mail.blocked",
   "people.get",
   "people.search",
