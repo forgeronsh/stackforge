@@ -7,6 +7,7 @@
     "blob": { "maxSize": "1MB", "types": ["text/plain"] },
     "queue": {},
     "schedules": { "reminders": {} },
+    "workflows": { "follows": {}, "changes": {} },
     "secrets": { "NOTES_KEY": {}, "HOOK_KEY": {} },
     "personSecrets": {},
     "realtime": {}

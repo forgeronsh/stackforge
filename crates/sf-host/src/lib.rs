@@ -1683,6 +1683,22 @@ impl Host {
         self.work(|work, now| work.reclaim(now))
     }
 
+    /// Keeps which version of the app, by digest, has a run in hand.
+    ///
+    /// # Errors
+    /// When the database fails.
+    pub fn ran_by(&self, run: &Attempt, code: &str) -> Result<(), HostError> {
+        self.work(|work, _| work.ran_by(run, code))
+    }
+
+    /// The versions of the app that runs not over yet may still need, by digest.
+    ///
+    /// # Errors
+    /// When the database fails.
+    pub fn versions_in_use(&self) -> Result<Vec<String>, HostError> {
+        self.work(|work, _| work.codes())
+    }
+
     /// Puts back runs the app could not be called for: they are due again in `seconds`.
     ///
     /// # Errors

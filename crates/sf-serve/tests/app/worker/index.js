@@ -32,6 +32,17 @@ export default {
           { statements, work: { run: { id: run.id, attempt: run.attempt }, ...work } },
           { request_id: run.id, ticket },
         );
+      if (run.kind === "workflow") {
+        if (steps.length === 0) {
+          const at = new Date(Date.now() + run.input.rest).toISOString();
+          await batch([], { waits: [{ step: "rest", at }], park: true });
+          return json({ state: "done" });
+        }
+        const version = await Bun.file(new URL("../assets/version.txt", import.meta.url)).text();
+        const sql = "INSERT INTO notes (text) VALUES (?)";
+        await batch([{ sql, params: [`${run.name} on ${version}`] }], { end: true });
+        return json({ state: "done" });
+      }
       if (steps.length === 0) {
         const insert = {
           sql: "INSERT INTO notes (text) VALUES (?)",
@@ -45,8 +56,19 @@ export default {
       await batch([], { end: true });
       return json({ state: "done" });
     }
+    if (url.pathname === "/__stackforge/host/replay") {
+      // `follows` still rests at the same place, `changes` now waits for something else.
+      const { run } = await request.json();
+      const name = run.name === "follows" ? "rest" : "pause";
+      return json({ state: "replayed", next: [{ name, kind: "sleep" }], unknown: [] });
+    }
     if (url.pathname === "/run" && request.method === "POST") {
       const input = await request.json();
+      if (input.workflow !== undefined) {
+        const start = [{ id: crypto.randomUUID(), kind: "workflow", name: input.workflow, input }];
+        const work = { start };
+        return json(await call(env, "database.batch", "main", { statements: [], work }, ctx));
+      }
       const id = crypto.randomUUID();
       const kind = input.in === undefined ? "event" : "timer";
       const name = kind === "timer" ? "reminders" : "write";

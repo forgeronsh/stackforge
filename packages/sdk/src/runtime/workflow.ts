@@ -20,6 +20,8 @@ import { WriteConflict } from "./database.ts";
 type SavedStep = RunAdvance["steps"][number];
 type Wait = NonNullable<NonNullable<OpArgs<"database.batch">["work"]>["waits"]>[number];
 type Kind = "run" | "sleep" | "event" | "approval";
+/** How far the code goes with the steps it was given (`run.replay`). */
+export type Replayed = { next: { name: string; kind: Kind }[]; unknown: string[] };
 
 /** What the engine does for the steps. `saved` is called once the host has the step. */
 export interface StepHost {
@@ -110,6 +112,8 @@ export class Course {
   readonly #asked = new Map<string, (step: SavedStep) => void>();
   readonly #names = new Map<string, number>();
   readonly #waits: Wait[] = [];
+  /** Only looks: what new steps the function asks for, none of which starts. */
+  readonly #next: Replayed["next"] | undefined;
   #active = 0;
   /** Grows with each step asked for: the function moved. */
   #moves = 0;
@@ -126,7 +130,9 @@ export class Course {
     run: string,
     waitsFor: readonly string[],
     saved: readonly SavedStep[],
+    replay = false,
   ) {
+    if (replay) this.#next = [];
     this.#host = host;
     this.#run = run;
     this.#waitsFor = waitsFor;
@@ -156,6 +162,11 @@ export class Course {
           ),
       );
     });
+  }
+
+  /** Where {@link go} stopped, for a course that only looks. */
+  get replayed(): Replayed {
+    return { next: this.#next ?? [], unknown: [...this.#late.keys()] };
   }
 
   readonly #step: Step = {
@@ -234,7 +245,8 @@ export class Course {
       const known = this.#known.get(key);
       if (known === undefined) {
         this.#asked.set(key, give);
-        if (this.#broken === undefined) start(key);
+        if (this.#next !== undefined) this.#next.push({ name: key, kind });
+        else if (this.#broken === undefined) start(key);
       } else if ((known.kind ?? "run") !== kind) {
         const was = known.kind ?? "run";
         this.#stop();
@@ -309,6 +321,11 @@ export class Course {
   /** Nothing runs any more: the attempt ends here, one way or another. */
   async #rest(): Promise<void> {
     const finished = this.#finished;
+    if (finished === undefined && this.#next !== undefined && this.#next.length > 0) {
+      this.#stop();
+      this.#end({ state: "waiting" });
+      return;
+    }
     if (this.#broken === undefined && finished === undefined && this.#waits.length === 0) {
       clearTimeout(this.#idle);
       this.#idle = setTimeout(() => {

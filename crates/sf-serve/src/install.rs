@@ -52,6 +52,7 @@ use crate::bridges::{BridgeApp, ServerBridges};
 use crate::dev::{DevError, DevEvent, Sink};
 use crate::floor::Floor;
 use crate::manifest::AppBundle;
+use crate::older::Older;
 use crate::revoke::Revoker;
 use crate::serve::{AppConfig, IntegrityWatch, ServeEvent};
 use crate::server::Gauges;
@@ -110,6 +111,8 @@ pub(crate) struct LiveApp {
     sink: Sink,
     stopped: Arc<dyn Fn(ServeEvent) + Send + Sync>,
     slot: RwLock<Option<Arc<Slot>>>,
+    /// The versions before it, for the workflows they started.
+    older: Mutex<Option<Arc<Older>>>,
     /// The host of the version that serves.
     host: RwLock<Option<Arc<sf_host::Host>>>,
     tasks: Mutex<Vec<Task<()>>>,
@@ -145,6 +148,10 @@ impl LiveApp {
         let slot = self.slot.write().ok().and_then(|mut s| s.take());
         if let Some(slot) = slot {
             slot.retire(within).await;
+        }
+        let older = self.older.lock().ok().and_then(|mut o| o.take());
+        if let Some(older) = older {
+            older.stop(within).await;
         }
         let tasks: Vec<Task<()>> = self
             .tasks
@@ -287,9 +294,30 @@ impl LiveApp {
             &self.launcher,
             (&live, &bundle.entry),
             (&self.host_socket, &self.app_socket),
-            opened.token,
+            opened.token.clone(),
         )
         .map_err(|e| e.to_string())?;
+        // The other versions are unpacked beside this one, each in the folder of its digest.
+        let older = release
+            .file_name()
+            .zip(release.parent())
+            .map(|(key, releases)| {
+                Arc::new(Older {
+                    live: format!("sha256:{}", key.to_string_lossy()),
+                    releases: releases.to_path_buf(),
+                    fence: self.fence.clone(),
+                    js_runtime: self.js_runtime.clone(),
+                    launcher: self.launcher.clone(),
+                    host_socket: self.host_socket.clone(),
+                    token: opened.token,
+                    policy: self.slot_policy.clone(),
+                    on_event: Arc::new(slot_events(&self.name, &self.sink, &self.stopped)),
+                    slots: Mutex::new(Some(BTreeMap::new())),
+                })
+            });
+        if let Ok(mut kept) = self.older.lock() {
+            kept.clone_from(&older);
+        }
         let mut policy = self.slot_policy.clone();
         if self.always_on {
             policy.idle_stop = None;
@@ -311,6 +339,7 @@ impl LiveApp {
             upstream,
             Arc::clone(&self.tickets),
             Arc::clone(&self.sink),
+            older,
         ));
         let monitor = slot.spawn_monitor();
         if let Ok(mut tasks) = self.tasks.lock() {
@@ -417,6 +446,12 @@ impl Runtime for Switch<'_> {
         self.app
             .start_version(release, version.expires_at.as_deref())
     }
+
+    fn in_use(&self) -> Vec<String> {
+        let host = self.app.current_host();
+        host.and_then(|host| host.versions_in_use().ok())
+            .unwrap_or_default()
+    }
 }
 
 /// What the server gives every installed app.
@@ -498,6 +533,7 @@ pub(crate) fn boot(b: &Ground, spec: &AppConfig) -> Result<(Arc<LiveApp>, Arc<Fr
         sink: Arc::clone(&sink),
         stopped: Arc::clone(&b.sink),
         slot: RwLock::new(None),
+        older: Mutex::new(None),
         host: RwLock::new(None),
         tasks: Mutex::new(Vec::new()),
         installer: Mutex::new(installer),

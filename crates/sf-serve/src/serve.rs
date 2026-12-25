@@ -1258,6 +1258,7 @@ fn boot_app(
         upstream,
         tickets,
         app_sink,
+        None,
     ));
     let monitor = slot.spawn_monitor();
     let dir = spec.bundle_dir.clone();

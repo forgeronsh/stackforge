@@ -692,6 +692,7 @@ impl Runtime {
             Arc::clone(&self.live) as Arc<dyn Upstream>,
             Arc::clone(&self.tickets),
             Arc::clone(&self.sink),
+            None,
         );
         self.session = Some(Session {
             monitor: slot.spawn_monitor(),

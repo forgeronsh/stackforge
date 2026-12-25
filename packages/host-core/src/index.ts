@@ -182,6 +182,8 @@ export {
   type Attempt,
   type DueRun,
   type LeasedRun,
+  follows,
+  stepsAtRest,
   type Member,
   type RunOutcome,
   type Work,

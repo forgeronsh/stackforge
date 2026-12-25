@@ -341,6 +341,67 @@ fn versions_arrive_through_the_admin_socket() {
     let _cleaned = std::fs::remove_dir_all(&root);
 }
 
+/// Two workflows rest while the app is updated. The new code takes the path of one, which goes on
+/// with it; the other ends with the version that had it, started again beside the live one.
+#[test]
+fn a_workflow_at_rest_ends_on_the_version_that_follows_it() {
+    let root = std::env::temp_dir().join(format!("sf-serve-update-{}", std::process::id()));
+    let _fresh = std::fs::remove_dir_all(&root).is_ok();
+    std::fs::create_dir_all(&root).unwrap();
+    pin_runtime(&root);
+    let socket = root.join("admin.sock");
+    let config = ServeConfig {
+        server: None,
+        apps: vec![AppConfig {
+            name: "notes".into(),
+            bundle_dir: PathBuf::new(),
+            secrets: BTreeMap::new(),
+            always_on: false,
+        }],
+        state_dir: root.join("state"),
+        listen: "127.0.0.1:0".parse().unwrap(),
+        base_domain: Some("acme.test".into()),
+        js_runtime: std::env::var_os("STACKFORGE_TEST_JS")
+            .map_or_else(|| "bun".into(), PathBuf::from),
+        policy: quick_policy(None),
+        trust: None,
+        sign_in: None,
+        install: Some(InstallConfig {
+            policy: policy(),
+            admin_socket: Some(socket.clone()),
+            admin_token: None,
+        }),
+    };
+    let server = serve(config, |_| {}).expect("the server starts (is Bun on the PATH?)");
+    let url = server.url().to_owned();
+    let jobs = json!({ "jobs.background": { "level": "standard" } });
+    let (status, body) = install(&socket, &sealed(&root, "0.1.0", jobs.clone()));
+    assert_eq!(status, 200, "{body}");
+    for name in ["follows", "changes"] {
+        let run = json!({ "workflow": name, "rest": 4000 }).to_string();
+        let (status, reply) = front(&url, "POST", "/run", &run);
+        assert_eq!(status, 200, "{reply}");
+        assert!(reply.contains("\"ok\":true"), "{reply}");
+    }
+    // Both rest before the update.
+    std::thread::sleep(Duration::from_millis(1500));
+    let (status, body) = install(&socket, &sealed(&root, "0.2.0", jobs));
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["outcome"], "live", "{body}");
+    let mut notes = String::new();
+    for _ in 0..100 {
+        notes = front(&url, "GET", "/notes", "").1;
+        if notes.contains("follows on") && notes.contains("changes on") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(notes.contains("follows on 0.2.0"), "{notes}");
+    assert!(notes.contains("changes on 0.1.0"), "{notes}");
+    server.shutdown();
+    let _cleaned = std::fs::remove_dir_all(&root);
+}
+
 /// A production server starts empty: an app comes, is updated under load and leaves, without a
 /// restart, and every start finds what was installed.
 #[test]

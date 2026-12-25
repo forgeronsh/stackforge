@@ -22,6 +22,7 @@ pub mod hub;
 pub mod install;
 pub mod manifest;
 pub mod mcp;
+mod older;
 mod outside;
 pub mod people;
 pub mod private;

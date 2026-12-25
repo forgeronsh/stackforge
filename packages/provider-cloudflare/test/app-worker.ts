@@ -80,14 +80,16 @@ interface Env extends HostBindings {
   /** Only where a test keeps the public log of seals (with `SF_LOG_KEY`). */
   SF_LOG?: DurableObjectNamespace<LogObject>;
   APP: string;
+  /** The same app after an update: the code of the digest `next`. */
+  APP_NEXT?: string;
   LOADER: Parameters<typeof loadedCode>[0];
   /** Only where a test calls the operator API. */
   SF_OPERATOR_TOKEN?: string;
 }
 
-const codeOf = (env: Env): AppCode =>
-  loadedCode(env.LOADER, "app@test", async () => {
-    const app = JSON.parse(env.APP) as WorkerModules;
+const codeOf = (env: Env, digest: string | null = null): AppCode =>
+  loadedCode(env.LOADER, digest === "next" ? "app@next" : "app@test", async () => {
+    const app = JSON.parse((digest === "next" ? env.APP_NEXT : null) ?? env.APP) as WorkerModules;
     // Behind the platform's own modules, as a kept version runs.
     return withPlatformModules(app.mainModule, app);
   });
@@ -340,8 +342,8 @@ export class AppHostObject extends BaseAppHost {
     return ns === undefined ? null : ns.get(ns.idFromName("backups"));
   }
 
-  protected override appCode(): AppCode {
-    return codeOf(this.env as Env);
+  protected override appCode(digest = this.codeDigest()): AppCode {
+    return codeOf(this.env as Env, digest);
   }
 
   stop(): void {
@@ -453,10 +455,15 @@ export default {
     const hostName = url.searchParams.get("host") ?? "acme/hello";
     const host = env.SF_APP_HOST.get(env.SF_APP_HOST.idFromName(hostName));
     if (url.pathname === "/__test/open") {
-      const body = (await request.json()) as RecordingHeader &
-        Pick<AppHostConfig, "crons" | "webhooks">;
-      const { crons, webhooks } = body;
-      await host.configure({ ...configFromHeader(body), name: hostName, crons, webhooks });
+      const { digest, crons, webhooks, ...body } = (await request.json()) as RecordingHeader &
+        Pick<AppHostConfig, "crons" | "webhooks" | "digest">;
+      await host.configure({
+        ...configFromHeader(body),
+        name: hostName,
+        crons,
+        webhooks,
+        ...(digest === undefined ? {} : { digest }),
+      });
       return Response.json({ ok: true });
     }
     if (url.pathname === "/__test/install") {

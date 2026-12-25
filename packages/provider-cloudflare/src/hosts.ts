@@ -20,6 +20,7 @@ import {
   type HostError,
   type HostReply,
   type RecordingHeader,
+  RunReplayReply,
 } from "@stackforge/contracts/host-api";
 import {
   importTicketKey,
@@ -78,7 +79,9 @@ import {
   TELEMETRY_TABLES,
   Telemetry,
   type QuotaLimits,
+  follows,
   runOfPath,
+  stepsAtRest,
   type RunEnd,
   type RunStart,
   withLegacyFiles,
@@ -403,6 +406,12 @@ export class DatabaseObject extends DurableObject<HostBindings> {
     await this.#arm(from);
   }
 
+  /** Which version of the app has a run in hand. */
+  async ranBy(run: Attempt, code: string): Promise<void> {
+    await this.#writable();
+    this.#runs().ranBy(run, code);
+  }
+
   /** Keeps the delivery of a webhook as a run; one with the id of another is not started again. */
   async startWebhook(name: string, received: Received, from: DatabaseCaller): Promise<void> {
     await this.#writable();
@@ -707,7 +716,10 @@ export class DatabaseObject extends DurableObject<HostBindings> {
 
 const timeOf = (from: DatabaseCaller) =>
   from.now === undefined ? Date.now() : Date.parse(from.now);
-const attemptOf = ({ run }: LeasedRun): Attempt => ({ id: run.id, attempt: run.attempt });
+const attemptOf = ({ run }: Pick<LeasedRun, "run">): Attempt => ({
+  id: run.id,
+  attempt: run.attempt,
+});
 
 /** The App Host the alarm of a database wakes: of this database alone, never in a backup. */
 const ALARM_HOST =
@@ -727,6 +739,7 @@ const MAIL = `CREATE TABLE IF NOT EXISTS sf_outbox (id TEXT PRIMARY KEY, message
 const SCHEDULE_CALLBACK = "https://app.internal/__stackforge/host/schedule";
 const QUEUE_CALLBACK = "https://app.internal/__stackforge/host/queue";
 const RUN_CALLBACK = "https://app.internal/__stackforge/host/run";
+const REPLAY_CALLBACK = "https://app.internal/__stackforge/host/replay";
 /** Messages handed to the app in one wake: the alarm rings again at once for the rest. */
 const MESSAGES = 20;
 /** The calls after which the alarm may have to ring sooner. */
@@ -1196,7 +1209,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
    * The code of the app, for its timers and crons. The platform worker's subclass says where it
    * is (a namespace script, or modules by digest); without it nothing is handed over.
    */
-  protected appCode(): AppCode | null {
+  protected appCode(_digest: string | null = this.codeDigest()): AppCode | null {
     return null;
   }
 
@@ -1424,7 +1437,9 @@ export class AppHostObject extends DurableObject<HostBindings> {
   }
 
   /** One attempt of a run: the app does it, the database keeps what became of it. */
-  async #advance(host: string, code: AppCode, { run, steps }: LeasedRun): Promise<void> {
+  async #advance(host: string, live: AppCode, leased: LeasedRun): Promise<void> {
+    const { run, steps } = leased;
+    const code = run.kind === "workflow" ? await this.#versionFor(host, live, leased) : live;
     const requestId = crypto.randomUUID();
     const end = this.#begin({
       id: requestId,
@@ -1450,14 +1465,35 @@ export class AppHostObject extends DurableObject<HostBindings> {
     }
     end({ ok: outcome.ok, ...(answer.error === undefined ? {} : { error: answer.error }) });
     try {
-      await this.#database(WORK_DATABASE).finishRun(
-        attemptOf({ run, steps }),
-        outcome,
-        this.#caller(),
-      );
+      await this.#database(WORK_DATABASE).finishRun(attemptOf(leased), outcome, this.#caller());
     } catch {
       // No longer in hand here: the database takes the run back at its next ring.
     }
+  }
+
+  /**
+   * The version of the app a workflow goes on with: the live one if its code takes the same path
+   * to where the run stands, else the one that had it. Every version stays in the code store.
+   */
+  async #versionFor(host: string, live: AppCode, leased: LeasedRun): Promise<AppCode> {
+    const digest = this.codeDigest();
+    const { run, code: last } = leased;
+    if (digest === null || last === digest) return live;
+    if (last !== null) {
+      const { reply } = await this.#callBack(host, live, REPLAY_CALLBACK, {
+        requestId: crypto.randomUUID(),
+        actor: { kind: "job", name: run.name, run: run.id },
+        body: { type: "run.replay", run, steps: stepsAtRest(leased) },
+      });
+      const answer = RunReplayReply.safeParse(reply);
+      const older = this.appCode(last);
+      if (older !== null && !(answer.success && follows(leased, answer.data))) return older;
+    }
+    await this.#database(WORK_DATABASE)
+      .ranBy(attemptOf(leased), digest)
+      // Not kept: the next attempt looks again.
+      .catch(() => {});
+    return live;
   }
 
   async #legacyCron(host: string, code: AppCode, run: LeasedRun["run"]): Promise<RunOutcome> {

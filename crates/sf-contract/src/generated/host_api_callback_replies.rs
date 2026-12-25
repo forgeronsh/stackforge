@@ -8,29 +8,24 @@
     :: serde :: Serialize,
     Clone,
     Debug,
+    Default,
     Eq,
     Hash,
     Ord,
     PartialEq,
     PartialOrd,
 )]
-#[serde(untagged, deny_unknown_fields)]
-pub enum HostCallbackReply {
-    Variant0 {
-        ack: ::std::vec::Vec<::std::string::String>,
-        retry: ::std::vec::Vec<HostCallbackReplyVariant0RetryItem>,
-    },
-    Variant1 {
-        ok: bool,
-    },
-    Variant2(HostCallbackReplyVariant2),
+pub struct HostCallbackReply {
+    #[serde(flatten)]
+    pub subtype_0: ::std::option::Option<HostCallbackReplySubtype0>,
+    #[serde(flatten)]
+    pub subtype_1: ::std::option::Option<HostCallbackReplySubtype1>,
+    #[serde(flatten)]
+    pub subtype_2: ::std::option::Option<HostCallbackReplySubtype2>,
+    #[serde(flatten)]
+    pub subtype_3: ::std::option::Option<HostCallbackReplySubtype3>,
 }
-impl ::std::convert::From<HostCallbackReplyVariant2> for HostCallbackReply {
-    fn from(value: HostCallbackReplyVariant2) -> Self {
-        Self::Variant2(value)
-    }
-}
-#[doc = "`HostCallbackReplyVariant0RetryItem`"]
+#[doc = "`HostCallbackReplySubtype0`"]
 #[derive(
     :: serde :: Deserialize,
     :: serde :: Serialize,
@@ -43,7 +38,24 @@ impl ::std::convert::From<HostCallbackReplyVariant2> for HostCallbackReply {
     PartialOrd,
 )]
 #[serde(deny_unknown_fields)]
-pub struct HostCallbackReplyVariant0RetryItem {
+pub struct HostCallbackReplySubtype0 {
+    pub ack: ::std::vec::Vec<::std::string::String>,
+    pub retry: ::std::vec::Vec<HostCallbackReplySubtype0RetryItem>,
+}
+#[doc = "`HostCallbackReplySubtype0RetryItem`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostCallbackReplySubtype0RetryItem {
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -52,7 +64,24 @@ pub struct HostCallbackReplyVariant0RetryItem {
     pub delay_seconds: ::std::option::Option<i64>,
     pub id: ::std::string::String,
 }
-#[doc = "`HostCallbackReplyVariant2`"]
+#[doc = "`HostCallbackReplySubtype1`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostCallbackReplySubtype1 {
+    pub ok: bool,
+}
+#[doc = "`HostCallbackReplySubtype2`"]
 #[derive(
     :: serde :: Deserialize,
     :: serde :: Serialize,
@@ -65,9 +94,133 @@ pub struct HostCallbackReplyVariant0RetryItem {
     PartialOrd,
 )]
 #[serde(tag = "state", content = "error")]
-pub enum HostCallbackReplyVariant2 {
+pub enum HostCallbackReplySubtype2 {
     #[serde(rename = "done")]
     Done,
     #[serde(rename = "failed")]
     Failed(::std::string::String),
+}
+#[doc = "`HostCallbackReplySubtype3`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(tag = "state", deny_unknown_fields)]
+pub enum HostCallbackReplySubtype3 {
+    #[serde(rename = "replayed")]
+    Replayed {
+        next: ::std::vec::Vec<HostCallbackReplySubtype3NextItem>,
+        unknown: ::std::vec::Vec<::std::string::String>,
+    },
+    #[serde(rename = "failed")]
+    Failed { error: ::std::string::String },
+}
+#[doc = "`HostCallbackReplySubtype3NextItem`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostCallbackReplySubtype3NextItem {
+    pub kind: HostCallbackReplySubtype3NextItemKind,
+    pub name: ::std::string::String,
+}
+#[doc = "`HostCallbackReplySubtype3NextItemKind`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum HostCallbackReplySubtype3NextItemKind {
+    #[serde(rename = "run")]
+    Run,
+    #[serde(rename = "sleep")]
+    Sleep,
+    #[serde(rename = "event")]
+    Event,
+    #[serde(rename = "approval")]
+    Approval,
+}
+impl ::std::convert::TryFrom<&str> for HostCallbackReplySubtype3NextItemKind {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostCallbackReplySubtype3NextItemKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for HostCallbackReplySubtype3NextItemKind {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Run => f.write_str("run"),
+            Self::Sleep => f.write_str("sleep"),
+            Self::Event => f.write_str("event"),
+            Self::Approval => f.write_str("approval"),
+        }
+    }
+}
+impl ::std::str::FromStr for HostCallbackReplySubtype3NextItemKind {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "run" => Ok(Self::Run),
+            "sleep" => Ok(Self::Sleep),
+            "event" => Ok(Self::Event),
+            "approval" => Ok(Self::Approval),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+#[doc = " Error types."]
+pub mod error {
+    #[doc = r" Error from a `TryFrom` or `FromStr` implementation."]
+    pub struct ConversionError(::std::borrow::Cow<'static, str>);
+    impl ::std::error::Error for ConversionError {}
+    impl ::std::fmt::Display for ConversionError {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> Result<(), ::std::fmt::Error> {
+            ::std::fmt::Display::fmt(&self.0, f)
+        }
+    }
+    impl ::std::fmt::Debug for ConversionError {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> Result<(), ::std::fmt::Error> {
+            ::std::fmt::Debug::fmt(&self.0, f)
+        }
+    }
+    impl From<&'static str> for ConversionError {
+        fn from(value: &'static str) -> Self {
+            Self(value.into())
+        }
+    }
+    impl From<String> for ConversionError {
+        fn from(value: String) -> Self {
+            Self(value.into())
+        }
+    }
 }

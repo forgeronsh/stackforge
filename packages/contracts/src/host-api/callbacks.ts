@@ -85,6 +85,32 @@ export const RunAdvance = z.strictObject({
 });
 export type RunAdvance = z.infer<typeof RunAdvance>;
 
+/**
+ * Asks how far a run of a workflow goes with the steps it is given, without doing anything: no step
+ * runs and nothing is written. A host asks it of a new version of the app before it hands it a run
+ * that an older one started. An app built before it answers 404.
+ */
+export const RunReplay = z.strictObject({
+  type: z.literal("run.replay"),
+  run: RunAdvance.shape.run,
+  steps: RunAdvance.shape.steps,
+});
+export type RunReplay = z.infer<typeof RunReplay>;
+
+export const RunReplayReply = z.discriminatedUnion("state", [
+  z.strictObject({
+    state: z.literal("replayed"),
+    /** The steps the code asks for next. */
+    next: z.array(
+      z.strictObject({ name: z.string(), kind: z.enum(["run", "sleep", "event", "approval"]) }),
+    ),
+    /** The steps given that the code never asked for. */
+    unknown: z.array(z.string()),
+  }),
+  z.strictObject({ state: z.literal("failed"), error: z.string() }),
+]);
+export type RunReplayReply = z.infer<typeof RunReplayReply>;
+
 export const RunAdvanceReply = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("done") }),
   z.strictObject({ state: z.literal("failed"), error: z.string() }),
@@ -95,4 +121,5 @@ export const callbackPaths = {
   "queue.deliver": "/__stackforge/host/queue",
   "schedule.fire": "/__stackforge/host/schedule",
   "run.advance": "/__stackforge/host/run",
+  "run.replay": "/__stackforge/host/replay",
 } as const;
