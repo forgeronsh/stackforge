@@ -11,8 +11,14 @@ export const ERASED_TABLES: readonly string[] = [
   PRIMARY KEY ("table", row)) WITHOUT ROWID`,
 ];
 
-/** One row erased: its table, its id, and when. */
+/**
+ * One row erased: its table, its id, and when. Or a person erased, whom rows named: the table and
+ * the field (`issues/assigneeId`), and the id of the person.
+ */
 export type Erased = [table: string, row: string, at: string];
+
+/** Who the rows that named a person erased name now (`FORMER_MEMBER` of the SDK). */
+const FORMER = "per_former";
 
 /** Ids given to one statement. */
 const CHUNK = 1000;
@@ -129,5 +135,34 @@ export function eraseAgain(driver: SqlDriver, erased: readonly Erased[]): number
         `DELETE FROM _sf_history WHERE "table" = ? AND row IN (SELECT value FROM json_each(?))`,
         [table, ids],
       );
+  renameAgain(driver, again, tables);
   return again.length;
+}
+
+/** Puts a former member where the copy still names a person erased, alone or inside some JSON. */
+function renameAgain(driver: SqlDriver, again: readonly Erased[], tables: Set<string>): void {
+  const forget = (table: string, field: string, person: string) => {
+    const f = quote(field);
+    const [id, inside] = [person, JSON.stringify(person)];
+    driver.exec(
+      `UPDATE ${quote(table)} SET ${f} = CASE WHEN ${f} = ? THEN ? ELSE replace(${f}, ?, ?) END
+         WHERE ${f} = ? OR instr(${f}, ?) > 0`,
+      [id, FORMER, inside, JSON.stringify(FORMER), id, inside],
+    );
+  };
+  const named = again.flatMap(([place, person]) => {
+    const [table = "", field] = place.split("/");
+    if (field === undefined || !tables.has(table)) return [];
+    const known = driver.exec("SELECT 1 FROM pragma_table_info(?) WHERE name = ?", [table, field]);
+    return known.rows.length === 0 ? [] : [{ table, field, person }];
+  });
+  if (named.length === 0) return;
+  // Without the row of `_sf_history_now` the triggers write nothing: they would keep the name.
+  const history = tables.has("_sf_history");
+  if (history) driver.exec("DELETE FROM _sf_history_now");
+  for (const { table, field, person } of named) forget(table, field, person);
+  if (!history) return;
+  driver.exec("INSERT INTO _sf_history_now (one, at) VALUES (1, '')");
+  for (const person of new Set(named.map((n) => n.person)))
+    for (const field of ["by", "changes"]) forget("_sf_history", field, person);
 }

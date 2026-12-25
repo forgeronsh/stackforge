@@ -29,7 +29,9 @@ it("leaves a copy put back as sf-install leaves it", () => {
   const driver: SqlDriver = { exec, transaction: (body) => body() };
   for (const sql of [
     ...ERASED_TABLES,
-    `CREATE TABLE _sf_history ("table" TEXT, row TEXT)`,
+    `CREATE TABLE _sf_history ("table" TEXT, row TEXT, by TEXT, changes TEXT)`,
+    "CREATE TABLE _sf_history_now (one INTEGER, at TEXT, by TEXT)",
+    "INSERT INTO _sf_history_now VALUES (1, '', 'per_ada')",
     ...replay.tables,
   ])
     exec(sql);
@@ -41,7 +43,8 @@ it("leaves a copy put back as sf-install leaves it", () => {
     ])
       exec(
         `CREATE TRIGGER "${event}_${table}" AFTER ${event} ON ${table} BEGIN
-           INSERT INTO _sf_history VALUES ('${table}', ${row}.id); END`,
+           INSERT INTO _sf_history SELECT '${table}', ${row}.id, by, json_array(${row}.id, by)
+             FROM _sf_history_now; END`,
       );
   for (const sql of replay.copy) exec(sql);
   exec("BEGIN");
@@ -50,7 +53,7 @@ it("leaves a copy put back as sf-install leaves it", () => {
   expect(eraseAgain(driver, replay.erased)).toBe(0);
   for (const [table, left] of Object.entries(replay.left))
     expect([table, exec(`SELECT * FROM ${table} ORDER BY 1, 2`).rows]).toEqual([table, left]);
-  expect(exec(`SELECT DISTINCT "table", row FROM _sf_history ORDER BY 1, 2`).rows).toEqual(
-    replay.past,
-  );
+  expect(
+    exec(`SELECT "table", row, by, changes FROM _sf_history ORDER BY 1, 2, rowid`).rows,
+  ).toEqual(replay.past);
 });

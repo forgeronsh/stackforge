@@ -37,6 +37,8 @@
  *   DELETE /v1/orgs/{org}/apps/{app}/chat-channels/{name}  posts there no more
  *   POST /v1/orgs/{org}/apps/{app}/chat-tests {name}       posts one message, says what stops it
  *   GET  /v1/orgs/{org}/apps/{app}/versions/{version}/bundle   its sealed .sfb
+ *   GET  /v1/orgs/{org}/people/{person}        what erasing them does (?copy=1: what is held of them)
+ *   POST /v1/orgs/{org}/people/{person}        erases them, by id or address
  *   GET  /v1/orgs/{org}/apps/{app}/removal     what removing it takes away, and whether it is removed
  *   POST /v1/orgs/{org}/apps/{app}/removal {days, force}   its owner removes it, for `days` days
  *   DELETE /v1/orgs/{org}/apps/{app}/removal   puts a removed app back, with its data
@@ -137,6 +139,7 @@ const OWNER_ONLY = [
   "developer",
   "partner",
   "removed",
+  "people",
   "blocked-mail",
   "message-mail",
   "sms",
@@ -498,6 +501,28 @@ export async function deployApi(
       if (place === null) return noInstance();
       if (request.method !== "GET") return apiError(405, "SF7001", "GET.");
       return ok({ apps: await door.orgHost(place.storage).removedApps() });
+    }
+    if (parts[2] === "people" && parts.length === 4) {
+      const place = await placed();
+      if (place === null) return noInstance();
+      const host = door.orgHost(place.storage);
+      const who = decodeURIComponent(parts[3] ?? "");
+      const force = given.force ?? false;
+      if (!["GET", "POST"].includes(request.method) || typeof force !== "boolean")
+        return apiError(
+          400,
+          "SF7001",
+          "GET what erasing them does, GET ?copy=1 for the copy of what is held of them, or POST {force: true or false} to erase them.",
+        );
+      const found =
+        request.method === "POST"
+          ? await host.erasePerson(who, { force })
+          : url.searchParams.has("copy")
+            ? await host.exportPerson(who)
+            : await host.erasePerson(who, { plan: true });
+      if (found === null)
+        return apiError(404, "SF7001", `There is no ${who.slice(0, 100)} in ${org}.`);
+      return "refused" in found ? apiError(409, "SF7001", found.refused) : ok(found);
     }
     if (parts[2] === "isolation" && parts.length === 3) {
       const place = await placed();

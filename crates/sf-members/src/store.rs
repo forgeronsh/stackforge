@@ -305,6 +305,15 @@ impl Members {
         id.map_or(Ok(None), |id| self.person(&id))
     }
 
+    /// A person by their id or their address.
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub fn find_person(&self, who: &str) -> Result<Option<PersonRow>, MemberError> {
+        self.person(who)?
+            .map_or_else(|| self.person_by_email(who), |found| Ok(Some(found)))
+    }
+
     /// Everyone, by name then id.
     ///
     /// # Errors

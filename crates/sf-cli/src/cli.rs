@@ -659,6 +659,10 @@ pub enum HostCommand {
     Removed,
     /// Put a removed app back, with its data
     PutBack(HostAppArgs),
+    /// The copy of all that is held of a person, in every app, in a file
+    ExportPerson(ExportPerson),
+    /// Erase a person for good, from every app and from the server
+    ErasePerson(ErasePerson),
     /// Invite a person, and show the link
     Invite(HostInviteArgs),
     /// Make a backup now, encrypted with the recovery key
@@ -878,6 +882,10 @@ pub enum OrgCommand {
     Removed(OrgPlaceArgs),
     /// Put a removed app back, with its data
     PutBack(OrgAppArgs),
+    /// The copy of all that is held of a person, in every app, in a file
+    ExportPerson(OrgExportPersonArgs),
+    /// Erase a person for good, from every app and from the Organization
+    ErasePerson(OrgErasePersonArgs),
     /// The backups Forgeron Cloud keeps of an Organization: one a night, for 30 days
     Backups(OrgHandleArgs),
     /// Back up an Organization now
@@ -1053,6 +1061,43 @@ pub struct OrgPlaceArgs {
     pub org: OrgArgs,
     #[command(flatten)]
     pub instance: InstanceArg,
+}
+
+#[derive(Debug, Args)]
+pub struct ExportPerson {
+    /// Who, by address or id (`per_…`)
+    pub person: String,
+    /// The file to write (default: person.json)
+    #[arg(long, short, value_name = "FILE")]
+    pub out: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+pub struct ErasePerson {
+    /// Who, by address or id (`per_…`)
+    pub person: String,
+    /// Go on without the apps that cannot
+    #[arg(long)]
+    pub force: bool,
+    /// Who again; without it, only say what would go
+    #[arg(long, value_name = "PERSON")]
+    pub confirm: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct OrgExportPersonArgs {
+    #[command(flatten)]
+    pub of: ExportPerson,
+    #[command(flatten)]
+    pub at: OrgPlaceArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct OrgErasePersonArgs {
+    #[command(flatten)]
+    pub of: ErasePerson,
+    #[command(flatten)]
+    pub at: OrgPlaceArgs,
 }
 
 #[derive(Debug, Args)]

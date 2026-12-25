@@ -651,6 +651,18 @@ fn deploys_an_app_then_rolls_it_back() {
     let (code, events) = stackforge(&cloud, home.path(), dir, &["org", "removed"]);
     assert_eq!(code, 0, "{events:?}");
     assert_eq!(end(&events)["apps"], serde_json::json!([]));
+    // Whoever joined nothing has nothing to copy, nor to erase.
+    let nobody = "claire@moreau.test";
+    for args in [
+        vec!["org", "export-person", nobody],
+        vec!["org", "erase-person", nobody],
+        vec!["org", "erase-person", nobody, "--confirm", nobody],
+    ] {
+        let (code, events) = stackforge(&cloud, home.path(), dir, &args);
+        assert_ne!(code, 0, "{events:?}");
+        let said = format!("{events:?}");
+        assert!(said.contains("There is no claire@moreau.test"), "{said}");
+    }
     // The Organization joins the Developer Program; Forgeron granted nothing in advance.
     let args = ["developer", "join", "--org", "moreau", "--name", "Moreau"];
     let (code, events) = stackforge(&cloud, home.path(), dir, &args);
