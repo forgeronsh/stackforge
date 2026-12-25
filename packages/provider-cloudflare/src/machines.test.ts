@@ -144,7 +144,7 @@ it("refuses a change that makes no sense, and keeps nothing of it", async () => 
   const created = (name: string, access: object) =>
     change({ do: "create", name, access, days: 30 });
   expect(await created("x", {})).toHaveProperty("refused");
-  expect((await created("typo", { crm: ["raed"] })).refused).toContain("no access level raed");
+  expect((await created("typo", { crm: ["fly"] })).refused).toContain("no access level fly");
   expect((await created("typo", { crn: ["read"] })).refused).toBe("There is no app crn.");
   expect(await seen("typo")).toBeUndefined();
   await created("twice", {});
