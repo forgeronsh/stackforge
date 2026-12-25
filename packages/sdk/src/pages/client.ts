@@ -72,13 +72,21 @@ export async function query<D = unknown>(
   return (await reply(response)) as ResultOf<D>;
 }
 
-/** Runs an action. `action<typeof sayHello>("greetings.sayHello", { name: "Ada" })`. */
-export async function action<D = unknown>(name: string, input?: InputOf<D>): Promise<ResultOf<D>> {
+/**
+ * Runs an action. `action<typeof sayHello>("greetings.sayHello", { name: "Ada" })`. With
+ * `{ keepalive: true }` the call outlives the page: for what is sent while the person leaves it.
+ */
+export async function action<D = unknown>(
+  name: string,
+  input?: InputOf<D>,
+  init: { keepalive?: boolean } = {},
+): Promise<ResultOf<D>> {
   const response = await fetch(withBase(`/api/${encodeURIComponent(name)}`), {
     method: "POST",
     headers: { accept: "application/json", "content-type": "application/json" },
     credentials: "same-origin",
     body: JSON.stringify(input ?? {}),
+    ...(init.keepalive ? { keepalive: true } : {}),
   });
   return (await reply(response)) as ResultOf<D>;
 }
