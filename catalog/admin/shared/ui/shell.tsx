@@ -27,10 +27,11 @@ import {
   WorkspaceShell,
   type WorkspaceLink,
 } from "@stackforge/ui/blocks/workspace";
+import { AppSearch } from "@stackforge/ui/search";
 import { Blueprint, type BlueprintScene } from "@stackforge/ui/blueprint";
 import { PixelLoader } from "@stackforge/ui/pixel-loader";
 import "@stackforge/ui/styles.css";
-import { Link, useLauncher, useLocation } from "@stackforge/sdk/pages";
+import { Link, navigate, searchApps, useLauncher, useLocation } from "@stackforge/sdk/pages";
 import type { ReactNode } from "react";
 
 import "./admin.css";
@@ -123,6 +124,16 @@ export function Shell(props: { title: ReactNode; tools?: ReactNode; children: Re
           current={launcher?.current ?? "admin"}
           hub={launcher?.hub}
         />
+      }
+      tools={
+        launcher ? (
+          <AppSearch
+            apps={launcher.apps}
+            current={launcher.current}
+            search={searchApps}
+            navigate={navigate}
+          />
+        ) : null
       }
       nav={(admin ? PLACES : MEMBER_PLACES).map((section) => ({
         // The first places carry no heading: the app's name is just above them.

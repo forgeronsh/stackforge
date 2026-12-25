@@ -1,0 +1,232 @@
+/* The search window (search.tsx), on the kit's command palette and its variables. */
+.fg-dialog.fg-cmd-dialog.sf-find {
+  position: fixed;
+  inset: 96px auto auto 50%;
+  width: min(640px, calc(100vw - 32px));
+  max-width: none;
+  margin: 0;
+  transform: translateX(-50%);
+  translate: none;
+  border-radius: 16px;
+}
+.sf-find .fg-cmdk {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: min(620px, calc(100dvh - 120px));
+}
+.sf-find .fg-palette-head {
+  flex: none;
+  height: 52px;
+  padding: 0 14px 0 18px;
+  border: 0;
+}
+.sf-find .fg-palette-input {
+  font-size: 16px;
+}
+.sf-find button:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 1px;
+}
+.sf-find-key {
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--ink-3);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.sf-find-key:hover {
+  background: var(--fill-1);
+  color: var(--ink);
+}
+.sf-find-close {
+  display: none;
+}
+.sf-find-apps {
+  flex: none;
+  display: flex;
+  gap: 2px;
+  padding: 0 10px 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.sf-find-apps button {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.sf-find-apps button:hover {
+  background: var(--fill-1);
+}
+.sf-find-apps button[aria-pressed="true"] {
+  background: var(--sel);
+  color: var(--ink);
+}
+.sf-find-apps i {
+  color: var(--ink-3);
+  font-style: normal;
+}
+.sf-find .fg-palette-list.sf-find-list {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+  padding: 0 8px 8px;
+}
+.sf-find-head {
+  display: flex;
+  justify-content: space-between;
+}
+.sf-find-head button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.sf-find-head button:hover {
+  color: var(--ink);
+  text-decoration: underline;
+}
+.sf-find .fg-palette-list .fg-pop-row.sf-find-row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  height: auto;
+  min-height: 48px;
+  padding: 6px 10px;
+  border-radius: 9px;
+}
+.sf-find .fg-palette-list .fg-pop-row.sf-find-short {
+  min-height: 36px;
+}
+.sf-find-mark {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+}
+.sf-find-text {
+  flex: 1;
+  display: grid;
+  min-width: 0;
+}
+.sf-find-text > * {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sf-find-text > b {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+}
+.sf-find-text > span,
+.sf-find-end {
+  color: var(--ink-3);
+  font-size: 13px;
+  line-height: 18px;
+}
+.sf-find-end,
+.sf-find-keys {
+  flex: none;
+}
+.sf-find-keys {
+  display: inline-flex;
+  gap: 4px;
+}
+.sf-find mark {
+  border-radius: 1px;
+  background: none;
+  box-shadow: inset 0 -0.42em 0 color-mix(in srgb, var(--brand) 26%, transparent);
+  color: inherit;
+}
+.sf-find-note {
+  margin: 6px 10px 2px;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+.sf-find-none {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  padding: 40px 20px;
+  text-align: center;
+}
+.sf-find-none b {
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 500;
+}
+.sf-find-none p {
+  margin: 0 0 12px;
+  color: var(--ink-2);
+}
+.sf-find-foot {
+  flex: none;
+  display: flex;
+  gap: 16px;
+  padding: 9px 18px 11px;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+.sf-find-foot > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.sf-find-foot-end {
+  margin-left: auto;
+}
+/* On a phone the window is the screen, and a key closes it. */
+@media (max-width: 760px) {
+  .fg-dialog.fg-cmd-dialog.sf-find {
+    inset: 0;
+    width: 100vw;
+    height: 100dvh;
+    max-height: none;
+    transform: none;
+    border-radius: 0;
+  }
+  .sf-find .fg-cmdk {
+    height: 100%;
+    max-height: none;
+  }
+  .sf-find .fg-kbd,
+  .sf-find-foot > span:not(.sf-find-foot-end),
+  .sf-find-key:not(.sf-find-close) {
+    display: none;
+  }
+  .sf-find-close {
+    display: block;
+    height: 36px;
+    font-size: 14px;
+  }
+  .sf-find-apps button {
+    height: 36px;
+    font-size: 14px;
+  }
+  .sf-find .fg-palette-list .fg-pop-row.sf-find-row {
+    min-height: 56px;
+  }
+  .sf-find-foot-end {
+    margin: 0 auto;
+  }
+}

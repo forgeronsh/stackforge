@@ -515,6 +515,7 @@ pub(crate) fn boot(b: &Ground, spec: &AppConfig) -> Result<(Arc<LiveApp>, Arc<Fr
             Arc::new(AppGate {
                 app: spec.name.clone(),
                 org: Arc::clone(org),
+                bridges: Arc::downgrade(&b.bridges),
             }) as Arc<dyn sf_front::Gate>
         }),
         tickets: Arc::clone(&live.tickets) as Arc<dyn sf_core::host::TicketIssuer>,

@@ -19,10 +19,11 @@ import {
   WorkspaceShell,
   type WorkspaceLink,
 } from "@stackforge/ui/blocks/workspace";
+import { AppSearch } from "@stackforge/ui/search";
 import { Blueprint, type BlueprintScene } from "@stackforge/ui/blueprint";
 import { PixelLoader } from "@stackforge/ui/pixel-loader";
 import "@stackforge/ui/styles.css";
-import { Link, useLauncher, useLocation } from "@stackforge/sdk/pages";
+import { Link, navigate, searchApps, useLauncher, useLocation } from "@stackforge/sdk/pages";
 import type { ReactNode } from "react";
 
 import "./tasks.css";
@@ -87,6 +88,16 @@ export function Shell(props: {
           current={launcher?.current ?? "tasks"}
           hub={launcher?.hub}
         />
+      }
+      tools={
+        launcher ? (
+          <AppSearch
+            apps={launcher.apps}
+            current={launcher.current}
+            search={searchApps}
+            navigate={navigate}
+          />
+        ) : null
       }
       nav={PLACES.map((section) => ({
         ...("title" in section ? { title: section.title } : {}),

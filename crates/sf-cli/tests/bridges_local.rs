@@ -134,7 +134,7 @@ fn request(port: &str, url: &str, method: &str, cookie: &str, kind: &str, body: 
         .unwrap();
     write!(
         stream,
-        "{method} /{path} HTTP/1.0\r\nHost: {host}\r\nCookie: {cookie}\r\nContent-Type: {kind}\r\nAccept: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        "{method} /{path} HTTP/1.0\r\nHost: {host}\r\nCookie: {cookie}\r\nContent-Type: {kind}\r\nAccept: application/json\r\nX-Stackforge-Request: 1\r\nContent-Length: {}\r\n\r\n{body}",
         body.len()
     )
     .unwrap();
@@ -303,5 +303,40 @@ fn notes_files_an_issue_in_tasks_through_the_bridge() {
         issue["result"]["issue"]["creatorId"], ready["admin"],
         "{issue} {ready}"
     );
+
+    // From Notes, a search finds it in Tasks, as Camille and with the address it opens at.
+    let found = request(
+        &port,
+        &format!("{notes_url}_sf/search"),
+        "POST",
+        &in_notes,
+        JSON,
+        &json!({ "text": "reorder lable" }).to_string(),
+    );
+    assert_eq!(found.status, 200, "{}", found.body);
+    let lines: Vec<Value> = found
+        .body
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect();
+    assert_eq!(lines[0], json!({ "apps": ["tasks"] }), "{}", found.body);
+    assert_eq!(lines[1]["app"], "tasks", "{}", found.body);
+    assert_eq!(lines[1]["hits"][0]["detail"], "OPS-1", "{}", found.body);
+    assert_eq!(lines[1]["hits"][0]["approximate"], true, "{}", found.body);
+    assert_eq!(
+        lines[1]["hits"][0]["url"],
+        format!("{tasks_url}issues/OPS-1").as_str(),
+        "{}",
+        found.body
+    );
+    let signed_out = request(
+        &port,
+        &format!("{notes_url}_sf/search"),
+        "POST",
+        "",
+        JSON,
+        &json!({ "text": "reorder" }).to_string(),
+    );
+    assert_eq!(signed_out.status, 401, "{}", signed_out.body);
     server.stop();
 }

@@ -6,6 +6,8 @@ import { bridge } from "@stackforge/sdk";
 export const tasksBridge = bridge({
   major: 1,
   provides: {
+    // What the search of the Organization runs here, as the person who searches.
+    search: { action: "issues.find", version: "1.0.0" },
     "file-issue": { action: "issues.file", version: "1.0.0" },
   },
 });
