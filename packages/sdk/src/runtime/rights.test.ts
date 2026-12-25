@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
-import { action, app, many, one, query, table } from "../index.ts";
+import { action, app, bridge, job, many, one, query, table } from "../index.ts";
 import { testApp } from "../testing.ts";
 
 /* A small HR app: people read the names, a manager their team's pay, HR everything. */
@@ -346,4 +346,46 @@ it("refuses at the start a field that cannot be hidden", () => {
   expect(() => table("a", { row }, { ...everyone, fields: { gone: {} } as never })).toThrow(
     /does not have it/,
   );
+});
+
+describe("an app with nobody behind it", () => {
+  it("is held by the rights, as a person is; a job is not", async () => {
+    const counted: number[] = [];
+    const count = job(
+      { name: "count", cron: "0 2 * * *", timezone: "UTC" },
+      async (_, ctx: any) => {
+        counted.push((await ctx.employees.list({})).length);
+      },
+    );
+    const open = bridge({
+      major: 1,
+      provides: {
+        read: { action: "run.read", version: "1.0.0", unattended: true },
+        write: { action: "run.write", version: "1.0.0", unattended: true },
+      },
+    });
+    const t = testApp({
+      app: hr,
+      definitions: [employees, teams, leaves, reads, writes, count, open],
+    });
+    await t.seed(teams, { id: "shop", name: "Shop", secret: false });
+    await t.seed(teams, { id: "deal", name: "Deal room", secret: true });
+    const one = { personId: "p", managerId: null, salary: 1, note: "n" };
+    await t.seed(employees, { ...one, id: "ana", name: "Ana", teamId: "shop" });
+    await t.seed(employees, { ...one, id: "cat", name: "Cat", teamId: "deal" });
+
+    const caller = t.as({ app: "forgeron.crm" });
+    const run = (definition: any, body: (ctx: any) => any) =>
+      caller.run(definition, { body: bodies.push(body) - 1 } as never) as Promise<any>;
+    const seen = await run(reads, (ctx) => ctx.employees.list({}));
+    expect(seen.map((r: any) => [r.id, r.salary])).toEqual([["ana", null]]);
+    await expect(
+      run(writes, async (ctx) =>
+        ctx.employees.update({ ...(await ctx.employees.get("ana")), name: "Eve" }),
+      ),
+    ).rejects.toMatchObject(forbidden);
+
+    await t.runJob(count);
+    expect(counted).toEqual([2]);
+  });
 });

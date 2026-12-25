@@ -121,6 +121,8 @@ export interface Version {
   actions?: Record<string, unknown>;
   /** The organization whose app it is, by handle; `org` otherwise. */
   owner?: string;
+  /** The owner is a person no certificate proves, as in a bundle a service key sent. */
+  unproven?: boolean;
 }
 
 /** A bundle sealed by the organization and the build, its files in base64 by path. */
@@ -173,7 +175,10 @@ export async function sealedBundle(
       predicate: {
         app: { id: v.app, version: v.version },
         distribution: "internal",
-        owner: { kind: "organization", handle: v.owner ?? v.org },
+        owner: {
+          kind: v.unproven === true ? "person" : "organization",
+          handle: v.owner ?? v.org,
+        },
         signedFor: v.org,
         signer: { identity: `${v.org}-root`, via: "build-worker" },
         manifest: { digest: digestOf(files.get("manifest.json")!), permissions: digestOf("{}") },

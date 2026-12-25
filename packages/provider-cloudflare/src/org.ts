@@ -2820,7 +2820,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
 
   /**
    * Whether a bridge still joins the apps of the same two developers as when it was approved. The
-   * first time, it is kept; a developer no seal proves is not compared.
+   * first time, it is kept. From then on, a developer no seal proves is another one.
    */
   #samePeers(consumer: Release, provider: Release): boolean {
     const names = [consumer.appId, provider.appId] as const;
@@ -2830,7 +2830,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       ...names,
     )[0];
     const kept = now.map((developer, i) => row?.[i] ?? developer);
-    if (now.some((developer, i) => developer !== null && developer !== kept[i])) return false;
+    if (now.some((developer, i) => developer !== kept[i])) return false;
     if (row === undefined || kept.some((developer, i) => developer !== row[i]))
       this.ctx.storage.sql.exec(
         `INSERT OR REPLACE INTO sf_bridge_peer (app, peer, app_developer, peer_developer)
@@ -2927,7 +2927,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       return { ok: false, kind: "unavailable", message: `${from} is not installed here.` };
     if (!this.#samePeers(caller, live))
       return refused(
-        `${consumed.app} or ${from} now comes from another developer than when their bridge was approved: an admin has to approve ${from} again.`,
+        `${consumed.app} or ${from} now comes from another developer than when their bridge was approved, or from one no seal proves: an admin has to approve ${from} again.`,
       );
     const where = {
       ok: true as const,

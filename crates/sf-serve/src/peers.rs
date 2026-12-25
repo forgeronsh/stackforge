@@ -50,7 +50,8 @@ impl Peers {
     }
 
     /// Whether the bridge still joins the apps of the same two developers as when it was
-    /// approved. The first time, they are kept; a developer no seal proves is not compared.
+    /// approved. The first time, they are kept. From then on, a developer no seal proves is
+    /// another one.
     ///
     /// # Errors
     /// When what it learnt cannot be written.
@@ -68,7 +69,7 @@ impl Peers {
                 approved: consumer.approved_at.clone(),
                 ..Pair::default()
             });
-        let differs = |now: &Option<String>, then: &Option<String>| matches!((now, then), (Some(now), Some(then)) if now != then);
+        let differs = |now: &Option<String>, then: &Option<String>| then.is_some() && now != then;
         if differs(&consumer.developer, &kept.app) || differs(&provider.developer, &kept.peer) {
             return Ok(false);
         }
@@ -128,18 +129,29 @@ mod tests {
                 .same(("a.notes", &notes), ("b.tasks", &taken))
                 .unwrap()
         );
-        // Kept across a restart; what no seal proves is not compared.
+        // Kept across a restart. Once known, a developer no seal proves is another one.
         let peers = Peers::open(path).unwrap();
         assert!(
             !peers
                 .same(("a.notes", &notes), ("b.tasks", &taken))
                 .unwrap()
         );
+        let unproven = side(None, "2026-12-01T00:00:00Z");
         assert!(
-            peers
-                .same(("a.notes", &notes), ("b.tasks", &side(None, "")))
+            !peers
+                .same(("a.notes", &notes), ("b.tasks", &unproven))
                 .unwrap()
         );
+        assert!(
+            !peers
+                .same(("a.notes", &unproven), ("b.tasks", &tasks))
+                .unwrap()
+        );
+        // Never known: accepted, then kept as soon as a seal proves it.
+        for (provider, joined) in [(&unproven, true), (&tasks, true), (&unproven, false)] {
+            let same = peers.same(("a.notes", &notes), ("c.crm", provider));
+            assert_eq!(same.unwrap(), joined);
+        }
         // The consumer approved again, and then an older version of it put back.
         let again = side(Some("official"), "2026-12-10T00:00:00Z");
         assert!(

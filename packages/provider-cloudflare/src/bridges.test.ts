@@ -125,10 +125,11 @@ const NOTES_TABLE: [string, string] = [
 ];
 
 const EVENT_HASH = `sha256:${"e".repeat(64)}`;
-const tasks = (version: string, { hash = HASH, owner = "acme" } = {}) =>
+const tasks = (version: string, { hash = HASH, owner = "acme", unproven = false } = {}) =>
   sealedBundle({
     org: "acme",
     owner,
+    unproven,
     app: "local.tasks",
     version,
     migrations: [NOTES_TABLE],
@@ -253,6 +254,11 @@ describe("bridges between the apps of an Organization", () => {
     expect(await toTask(cookie, "Still works")).toMatchObject({ ok: true });
   });
 
+  /** The apps an event of Tasks goes to now. */
+  const subscribers = async () =>
+    ((await org("bridgeSubscribers", "local.tasks", "issue-filed")) as { subscribers: unknown[] })
+      .subscribers;
+
   /** What Tasks' host kept of the calls and Notes' host of the events, by who. */
   const heard = async (app: string, op: string) =>
     ((await (await worker.fetch(`/__test/audit?host=acme/${app}`)).json()) as AuditEvent[]).filter(
@@ -304,5 +310,24 @@ describe("bridges between the apps of an Organization", () => {
       await install({ files: (await notes("1.2.0")).files, update: { approval: "eve" } }),
     ).toMatchObject({ outcome: "live" });
     expect(await toTask(cookie, "Approved")).toMatchObject({ ok: true });
+  }, 60_000);
+
+  it("stops at an app whose developer no seal proves any more, calls and events", async () => {
+    const { cookie } = await signedIn("zoe");
+    expect(await toTask(cookie, "Known")).toMatchObject({ ok: true });
+    expect(await subscribers()).toHaveLength(1);
+    expect(
+      await install({ files: (await tasks("1.3.0", { unproven: true })).files }),
+    ).toMatchObject({ outcome: "live" });
+    expect(await toTask(cookie, "To nobody known")).toMatchObject({
+      ok: false,
+      error: { message: expect.stringContaining("no seal proves") },
+    });
+    expect(await subscribers()).toEqual([]);
+    expect(
+      await install({ files: (await notes("1.3.0")).files, update: { approval: "eve" } }),
+    ).toMatchObject({ outcome: "live" });
+    expect(await toTask(cookie, "Approved")).toMatchObject({ ok: true });
+    expect(await subscribers()).toHaveLength(1);
   }, 60_000);
 });

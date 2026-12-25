@@ -155,7 +155,7 @@ impl ServerBridges {
             return Err(HostError::new(
                 ErrorKind::PreconditionFailed,
                 format!(
-                    "{peer} or {from} now comes from another developer than when their bridge was approved: an admin has to approve {from} again."
+                    "{peer} or {from} now comes from another developer than when their bridge was approved, or from one no seal proves: an admin has to approve {from} again."
                 ),
             ));
         }
