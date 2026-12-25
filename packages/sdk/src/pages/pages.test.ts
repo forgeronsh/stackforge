@@ -1,3 +1,5 @@
+import { pbkdf2Sync } from "node:crypto";
+
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -54,6 +56,24 @@ describe("query and action", () => {
     expect(calls[1]?.[0]).toBe("/api/greetings.sayHello");
     expect(calls[1]?.[1]?.method).toBe("POST");
     expect(calls[1]?.[1]?.body).toBe('{"name":"Ada"}');
+  });
+
+  it("give the proof of work the public address asks for, and send the action again", async () => {
+    const target = pbkdf2Sync("37", "salt", 5000, 32, "sha256").toString("hex");
+    const challenge = `9999999999.50.salt.${target}.mac`;
+    const proofs: Array<string | null> = [];
+    vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) => {
+      const proof = new Headers(init?.headers).get("x-stackforge-proof");
+      proofs.push(proof);
+      return proof === null
+        ? Response.json(
+            { ok: false, error: { code: "PROOF_REQUIRED", message: "Work.", challenge } },
+            { status: 428 },
+          )
+        : Response.json({ ok: true, result: "sent" });
+    });
+    expect(await action("site.send", {})).toBe("sent");
+    expect(proofs).toEqual([null, `${challenge}.37`]);
   });
 
   it("turn an error reply into an ApiError with its code", async () => {

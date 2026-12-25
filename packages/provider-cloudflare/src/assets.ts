@@ -180,13 +180,51 @@ export async function serveAsset(
     if (!navigation || !("index.html" in index)) return null;
     path = "index.html";
   }
+  return fileResponse(request, digest, index, path, reader, base);
+}
+
+/** Where the build puts what the public address serves of the pages open to anyone. */
+const PUBLIC_DIR = "_sf/public/";
+
+/**
+ * Answers at the public address of the app with the pages it opens to anyone: a part of them, or
+ * the document of the page at this path. `null` when the app answers.
+ */
+export async function servePublicPage(
+  request: Request,
+  pathname: string,
+  digest: string | null,
+  open: readonly string[],
+  reader: AssetReader | undefined,
+): Promise<Response | null> {
+  if (digest === null || reader === undefined) return null;
+  if (request.method !== "GET" && request.method !== "HEAD") return null;
+  const isPart = pathname.startsWith(`/${PUBLIC_DIR}`);
+  const pages = open.filter((target) => target.startsWith("/"));
+  if (!isPart && !pages.some((page) => matchRoutePath(page, pathname) !== null)) return null;
+  const index = await reader.index(digest);
+  if (index === null) return null;
+  const path = isPart ? fileOf(pathname, index) : `${PUBLIC_DIR}index.html`;
+  // A path decoded to a file outside of it is not public.
+  if (path === null || !path.startsWith(PUBLIC_DIR) || !(path in index)) return null;
+  return fileResponse(request, digest, index, path, reader);
+}
+
+async function fileResponse(
+  request: Request,
+  digest: string,
+  index: AssetIndex,
+  path: string,
+  reader: AssetReader,
+  base = "",
+): Promise<Response | null> {
   // Under a path of the Organization's address, index.html names it (see `underBase`).
   const rewrite = base !== "" && path === "index.html";
   const etag = `"${hex(index[path] ?? "")}${rewrite ? base.replaceAll("/", "-") : ""}"`;
   const headers = new Headers({
     "content-type": typeOf(path),
     etag,
-    "cache-control": path.startsWith("_sf/pages/")
+    "cache-control": /^_sf\/(?:public\/)?pages\//.test(path)
       ? "public, max-age=31536000, immutable"
       : "no-cache",
     "x-content-type-options": "nosniff",

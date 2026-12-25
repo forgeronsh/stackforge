@@ -356,6 +356,10 @@ export class AppHostObject extends BaseAppHost {
     return codeOf(this.env as Env, digest);
   }
 
+  protected override proofMax(): number {
+    return 32;
+  }
+
   protected override requestTicketSeconds(): number {
     return Number((this.env as Env).SF_TICKET_SECONDS ?? super.requestTicketSeconds());
   }

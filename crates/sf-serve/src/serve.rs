@@ -1145,7 +1145,8 @@ fn boot_app(
     // Tickets of one app are worth nothing in another.
     let tickets = Arc::new(
         SignedTickets::new(crate::LOCAL_HOST, bundle.id.clone(), Clock::System)
-            .map_err(DevError::Random)?,
+            .map_err(DevError::Random)?
+            .with_quick_proofs(),
     );
     let people = org.map_or(sf_host::People::Local, |org| {
         let org = Arc::clone(org);
@@ -1182,6 +1183,7 @@ fn boot_app(
             )),
             mailer: mailer(mail, &spec.name),
             webhooks: bundle.webhooks.clone(),
+            open: bundle.open.clone(),
             mail_triggers: bundle.mail_triggers.clone(),
             faults: None,
         },
