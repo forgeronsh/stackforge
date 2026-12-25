@@ -1224,6 +1224,7 @@ impl<'de> ::serde::Deserialize<'de> for BridgesProvidesValueDescription {
 #[serde(deny_unknown_fields)]
 pub struct Connector {
     pub mode: ConnectorMode,
+    #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub scopes: ::std::vec::Vec<ConnectorScopesItem>,
     #[serde(rename = "type")]
     pub type_: ConnectorType,

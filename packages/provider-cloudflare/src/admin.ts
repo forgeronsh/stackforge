@@ -22,6 +22,9 @@ import {
 import {
   AppAccess,
   adminOpPermission,
+  connectionKey,
+  readConnection,
+  refusedConnection,
   isMarketplaceOp,
   isOpenMarketplaceOp,
   marketplaceOp,
@@ -38,6 +41,7 @@ import {
   type HistoryEntry,
   type InstallState,
   type Release,
+  type ConnectorDeclaration,
   type SecretDeclaration,
 } from "@stackforge/host-core/install";
 
@@ -148,6 +152,12 @@ export interface AdminOrg {
   secretsSet(app: string): Map<string, { updated: number; by: string }>;
   setSecret(app: string, name: string, value: string, by: string): Promise<number>;
   deleteSecret(app: string, name: string): boolean;
+  /** A value the Vault keeps for the app, opened: never what an op answers. */
+  secretValue(app: string, name: string): Promise<string | undefined>;
+  /** The connectors the live version of an app declares. */
+  connectorDeclarations(app: string): ConnectorDeclaration[];
+  /** The platform's own domains: no connector leads there. */
+  ownDomains(): string[];
 }
 
 /** The App Host's own answers (`logs`, `metrics`, `errors`). */
@@ -557,6 +567,46 @@ async function run(
       if (op === "admin.secrets.delete")
         return ok({ deleted: org.deleteSecret(row.app, args.name) });
       const at = await org.setSecret(row.app, args.name, args.value, by);
+      return ok({ updated_at: iso(at) });
+    }
+    case "admin.connectors.list": {
+      const row = find(org, args.app);
+      if (row === null) return refuse(`No app ${args.app} here.`);
+      const set = org.secretsSet(row.app);
+      const connectors = [];
+      for (const { name, type, why } of org.connectorDeclarations(row.app)) {
+        const key = connectionKey(name);
+        const kept = await org.secretValue(row.app, key);
+        const connection = kept === undefined ? null : readConnection(kept);
+        const given = connection === null ? undefined : set.get(key);
+        connectors.push({
+          name,
+          type,
+          why,
+          connected: connection !== null,
+          url: connection?.url ?? null,
+          auth: connection?.auth.kind ?? null,
+          updated_at: given === undefined ? null : iso(given.updated),
+          updated_by: given?.by ?? null,
+        });
+      }
+      return ok({ connectors });
+    }
+    case "admin.connectors.set":
+    case "admin.connectors.delete": {
+      const row = find(org, args.app);
+      if (row === null) return refuse(`No app ${args.app} here.`);
+      if (!org.connectorDeclarations(row.app).some((c) => c.name === args.name))
+        return refuse(`The app ${args.app} declares no connector ${args.name}.`);
+      const key = connectionKey(args.name);
+      if (op === "admin.connectors.delete") return ok({ deleted: org.deleteSecret(row.app, key) });
+      const { url, auth } = args;
+      const refused = refusedConnection(url, {
+        development: false,
+        ownDomains: org.ownDomains(),
+      });
+      if (refused !== null) return refuse(refused);
+      const at = await org.setSecret(row.app, key, JSON.stringify({ url, auth }), by);
       return ok({ updated_at: iso(at) });
     }
     case "admin.audit.search": {

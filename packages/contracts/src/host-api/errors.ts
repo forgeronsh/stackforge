@@ -23,6 +23,8 @@ export const hostErrors = {
   integrity_degraded: { code: "SF4016", status: 503, retryable: false },
   /** C10: the ticket names no person of the directory (a job, a public request, a removed member). */
   person_unknown: { code: "SF4018", status: 404, retryable: false },
+  /** The connector is declared, and nobody said yet where it leads or with which account. */
+  not_connected: { code: "SF4019", status: 409, retryable: false },
   internal: { code: "SF4099", status: 500, retryable: true },
 } as const;
 

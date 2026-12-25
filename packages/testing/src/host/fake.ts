@@ -1,6 +1,7 @@
 import {
   RecordingHeader,
   type AuditEvent,
+  type Connection,
   type HostReply,
   type QuotaName,
   type QuotaView,
@@ -138,6 +139,8 @@ export class HostFake {
       realtime?: HostDeps["realtime"];
       /** The Vault; absent, the header's `secrets` and `person_secrets`. */
       secret?: HostDeps["secret"];
+      /** Where the connectors lead; absent, the header's `connections`. */
+      connection?: (name: string) => Connection | undefined;
       /** The request ids of the test itself, whose calls no simulated failure touches. */
       own?: readonly string[];
     } = {},
@@ -217,6 +220,11 @@ export class HostFake {
           options.secret ??
           ((name, person) =>
             person === undefined ? h.secrets[name] : h.person_secrets[person]?.[name]),
+        connection: (name) => {
+          const given =
+            options.connection === undefined ? h.connections[name] : options.connection(name);
+          return given === undefined ? undefined : JSON.stringify(given);
+        },
         person,
         directory: () => ({ people: h.people, teams: h.teams }),
         sender: (appId, fromName) => ({ email: devSender(appId), name: fromName ?? appId }),

@@ -31,6 +31,7 @@ const KINDS: Partial<Record<HostError["kind"], ErrorCode>> = {
   ticket_invalid: "UNAUTHENTICATED",
   constraint_failed: "CONFLICT",
   precondition_failed: "PRECONDITION_FAILED",
+  not_connected: "NOT_CONNECTED",
   too_large: "TOO_LARGE",
   rate_limited: "RATE_LIMITED",
   timeout: "UNAVAILABLE",
@@ -72,7 +73,9 @@ export function fromHostError(op: string, error: HostError): StackforgeError {
   );
 }
 
-/** The methods of `http.fetch` that change nothing there. */
+/** The calls outside. */
+const CALLS = new Set(["http.fetch", "connector.fetch"]);
+/** The methods of a call outside that change nothing there. */
 const READING = new Set(["GET", "HEAD"]);
 
 /**
@@ -81,14 +84,14 @@ const READING = new Set(["GET", "HEAD"]);
  */
 function repeatable(op: string, args: unknown): boolean {
   if (op === "schedule.at") return (args as { key?: string }).key !== undefined;
-  if (op === "http.fetch") return READING.has((args as { method?: string }).method ?? "GET");
+  if (CALLS.has(op)) return READING.has((args as { method?: string }).method ?? "GET");
   if (op.startsWith("admin.")) return /\.(list|get|search|versions)$/.test(op);
   return !["queue.send", "queue.send_batch", "bridge.call", "approval.answer"].includes(op);
 }
 
 /** Whether a call changes nothing. The writes of the database wait, and are taken back. */
 const harmless = (op: string, args: unknown): boolean =>
-  op === "http.fetch"
+  CALLS.has(op)
     ? READING.has((args as { method?: string }).method ?? "GET")
     : /\.(get|head|list|search|query|run|status|url|upload_status)$/.test(op);
 

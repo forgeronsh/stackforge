@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { Connection } from "./connection.ts";
 import { HostReply } from "./envelope.ts";
 import { ResourceKind } from "./ops.ts";
 import { QuotaName } from "./quotas.ts";
@@ -72,6 +73,8 @@ export const RecordingHeader = z.strictObject({
   secrets: z.record(SecretName, z.string()).default({}),
   /** The values each person gave the app's person secrets, by person id then secret name. */
   person_secrets: z.record(z.string(), z.record(SecretName, z.string())).default({}),
+  /** Where the app's connectors lead, by name: one that is absent is not connected. */
+  connections: z.record(ResourceName, Connection).default({}),
   /** Trust permissions the Organization granted the app (`email.send`): what guards the ops without resource. */
   grants: z.array(z.string()).default([]),
   /**

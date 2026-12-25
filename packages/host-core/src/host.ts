@@ -29,7 +29,20 @@ import { checkFile, fileOp } from "./file-ops.ts";
 import { Failure } from "./failure.ts";
 import type { FileLimits, FileStore } from "./files.ts";
 import { stateFiles } from "./state-files.ts";
-import { outgoingHeaders, refusedAddress, type Outside } from "./http.ts";
+import {
+  connectionAddress,
+  connectionBase,
+  hiddenOf,
+  readConnection,
+  withProof,
+} from "./connectors.ts";
+import {
+  outgoingHeaders,
+  refusedAddress,
+  refusedHost,
+  type HttpHeader,
+  type Outside,
+} from "./http.ts";
 import type { Quotas } from "./quotas.ts";
 import type { HostState } from "./state.ts";
 import type { Telemetry } from "./telemetry.ts";
@@ -182,6 +195,8 @@ export interface HostDeps {
    * Undefined when it has none yet.
    */
   secret(name: string, person?: string): string | undefined | Promise<string | undefined>;
+  /** What the Vault keeps of a connector (`readConnection`); undefined, it is not connected. */
+  connection?(name: string): string | undefined | Promise<string | undefined>;
   /**
    * The address of a person the directory does not list (testApp gives every person one).
    * Listed people come from `directory`.
@@ -549,6 +564,7 @@ export class Host {
         ? deny(reply, actor, resource)
         : reply;
     }
+    if (resource.kind === "connector") return this.#connector(call, actor, resource);
     const sensitive = resource.data_domain !== undefined || call.op === "secret.get";
     if (sensitive && this.#setup.integrity === "modified") {
       return deny(
@@ -836,7 +852,7 @@ export class Host {
     const args = operations["http.fetch"].args.parse(call.args);
     const url = new URL(args.url);
     const audited: Call = { ...call, resource: url.hostname };
-    const { outside, ownDomains } = this.#deps;
+    const { ownDomains } = this.#deps;
     const refused = refusedAddress(url, this.#setup.network ?? [], {
       development: this.#setup.integrity === "development",
       ...(ownDomains === undefined ? {} : { ownDomains }),
@@ -845,6 +861,20 @@ export class Host {
       this.#record(audited, "deny", "permission_denied", actor, undefined, permission);
       return fail("permission_denied", refused, { permission });
     }
+    return this.#outside(audited, call, args, url, actor, permission, (headers) => headers);
+  }
+
+  /** The call itself, counted and audited, once its address passed the checks. */
+  async #outside(
+    audited: Call,
+    call: Call,
+    args: { method: string; headers: HttpHeader[]; body?: string | undefined },
+    url: URL,
+    actor: Actor,
+    permission: string,
+    prove: (headers: HttpHeader[]) => HttpHeader[],
+  ): Promise<HostReply> {
+    const { outside } = this.#deps;
     const body = args.body === undefined ? null : fromBase64(args.body);
     if (body !== null && body.length > limits.http_body_bytes)
       return fail(
@@ -861,11 +891,59 @@ export class Host {
       const reply = await outside({
         url: url.href,
         method: args.method,
-        headers: outgoingHeaders(args.headers),
+        headers: prove(outgoingHeaders(args.headers)),
         body,
       });
       return { status: reply.status, headers: reply.headers, body: toBase64(reply.body) };
     });
+  }
+
+  /**
+   * A call through a connector: what the admin gave says where it goes and with what proof, and
+   * the app learns neither.
+   */
+  async #connector(call: Call, actor: Actor, resource: Resource): Promise<HostReply> {
+    const permission = "connectors.use";
+    const deny = (reply: HostReply) => {
+      if (!reply.ok) this.#record(call, "deny", reply.error.kind, actor, undefined, permission);
+      return reply;
+    };
+    if (!this.#setup.grants.includes(permission))
+      return deny(
+        fail("permission_denied", `The permission \`${permission}\` is not granted to this app.`, {
+          permission,
+        }),
+      );
+    const kept = await this.#deps.connection?.(resource.name);
+    const connection = kept === undefined ? null : readConnection(kept);
+    if (call.op === "connector.status") return ok({ connected: connection !== null });
+    if (this.#setup.integrity === "modified")
+      return deny(
+        fail("integrity_degraded", "This installation was modified: calling outside is paused."),
+      );
+    const base = connection === null ? null : connectionBase(connection.url);
+    if (connection === null || base === null)
+      return fail(
+        "not_connected",
+        `The connector \`${resource.name}\` is not connected yet: an admin does it in Administration.`,
+      );
+    const args = operations["connector.fetch"].args.parse(call.args);
+    const url = connectionAddress(base, args.path);
+    const { ownDomains } = this.#deps;
+    const refused =
+      url === null
+        ? `This path leads outside the connector \`${resource.name}\`.`
+        : refusedHost(url, {
+            development: this.#setup.integrity === "development",
+            anyPort: true,
+            ...(ownDomains === undefined ? {} : { ownDomains }),
+          });
+    if (url === null || refused !== null)
+      return deny(fail("permission_denied", refused ?? "", { permission }));
+    for (const value of hiddenOf(connection.auth)) this.#deps.telemetry.hide(value);
+    return this.#outside(call, call, args, url, actor, permission, (headers) =>
+      withProof(headers, connection.auth),
+    );
   }
 
   #hello() {

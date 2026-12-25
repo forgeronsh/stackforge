@@ -243,6 +243,18 @@ export function manifestIssues(manifest: Manifest): Issue[] {
     add(["connectors"], `Connectors need the permission "connectors.use".`);
   }
 
+  for (const [name, connector] of Object.entries(manifest.connectors)) {
+    if (connector.type !== "http") {
+      if (connector.scopes.length === 0)
+        add(["connectors", name, "scopes"], `"${connector.type}" needs scopes.`);
+      continue;
+    }
+    if (connector.scopes.length > 0)
+      add(["connectors", name, "scopes"], `An "http" connector takes no scopes.`);
+    if (connector.mode !== "application")
+      add(["connectors", name, "mode"], `An "http" connector is set once, by an admin.`);
+  }
+
   const dataSeen = new Set<string>();
   manifest.data.forEach((entry, i) => {
     const key = `${entry.domain}:${entry.mode}`;

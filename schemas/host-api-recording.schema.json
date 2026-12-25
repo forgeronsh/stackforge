@@ -53,7 +53,8 @@
                       "schedule",
                       "secret",
                       "job",
-                      "realtime"
+                      "realtime",
+                      "connector"
                     ]
                   },
                   "name": {
@@ -168,6 +169,115 @@
                 "additionalProperties": {
                   "type": "string"
                 }
+              }
+            },
+            "connections": {
+              "default": {},
+              "type": "object",
+              "propertyNames": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_-]{0,62}$"
+              },
+              "additionalProperties": {
+                "type": "object",
+                "properties": {
+                  "url": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2048
+                  },
+                  "auth": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "none"
+                          }
+                        },
+                        "required": [
+                          "kind"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "bearer"
+                          },
+                          "token": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 16384,
+                            "pattern": "^[ -~]+$"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "token"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "basic"
+                          },
+                          "username": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 1024
+                          },
+                          "password": {
+                            "type": "string",
+                            "maxLength": 4096
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "username",
+                          "password"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "header"
+                          },
+                          "name": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9!#$%&'*+.^_|~-]{1,128}$"
+                          },
+                          "value": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 16384,
+                            "pattern": "^[ -~]+$"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "name",
+                          "value"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "url",
+                  "auth"
+                ],
+                "additionalProperties": false
               }
             },
             "grants": {
@@ -489,6 +599,7 @@
                             "unavailable",
                             "integrity_degraded",
                             "person_unknown",
+                            "not_connected",
                             "internal"
                           ]
                         },

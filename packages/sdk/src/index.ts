@@ -18,11 +18,14 @@ export {
 } from "./app.ts";
 export type {
   AggregateOptions,
+  AppConnectors,
   AppTables,
   Audit,
   BaseContext,
   Bridges,
   Clock,
+  Connector,
+  ConnectorInit,
   Context,
   Administration,
   Directory,

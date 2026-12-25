@@ -219,10 +219,19 @@ pub fn admin_op_permission(op: &str) -> Option<&'static str> {
         "admin.marketplace.list" | "admin.marketplace.request" => "marketplace.read",
         "admin.marketplace.install" | "admin.marketplace.dismiss" => "marketplace.write",
         "admin.audit.search" => "audit.read",
-        "admin.secrets.list" | "admin.logs.search" | "admin.logs.run" | "admin.metrics.get"
-        | "admin.errors.list" | "admin.quotas.get" | "admin.mail.blocked" => "apps.read",
+        "admin.secrets.list"
+        | "admin.connectors.list"
+        | "admin.logs.search"
+        | "admin.logs.run"
+        | "admin.metrics.get"
+        | "admin.errors.list"
+        | "admin.quotas.get"
+        | "admin.mail.blocked" => "apps.read",
         "admin.quotas.set" | "admin.mail.unblock" => "apps.write",
-        "admin.secrets.set" | "admin.secrets.delete" => "apps.secrets",
+        "admin.secrets.set"
+        | "admin.secrets.delete"
+        | "admin.connectors.set"
+        | "admin.connectors.delete" => "apps.secrets",
         _ => return None,
     })
 }

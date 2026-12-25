@@ -89,7 +89,7 @@ import { backedUpRefs } from "./files.ts";
 import { keepCode } from "./code.ts";
 import { openSecret, sealSecret, vaultKey } from "./vault.ts";
 import { dumpTables, loadTables, type TableDump } from "./dump.ts";
-import { domainsOf } from "./hosts.ts";
+import { domainsOf, ownDomainsOf } from "./hosts.ts";
 import type { AppData, AppHostObject, BridgeRoute, HostBindings, RestorePoint } from "./hosts.ts";
 import type { ListedPerson, MarketplaceApp, OutgoingNotification } from "@stackforge/host-core";
 import {
@@ -2993,6 +2993,9 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         secretsSet: (a) => this.secretsSet(a, ""),
         setSecret: (a, n, v, b) => this.setSecret(a, "", n, v, b),
         deleteSecret: (a, n) => this.deleteSecret(a, "", n),
+        secretValue: (a, n) => this.secretValue(a, n, null),
+        connectorDeclarations: (a) => this.installState(a)?.current?.connectors ?? [],
+        ownDomains: () => ownDomainsOf(this.env),
         isActive: (id) => this.person(id)?.disabled === false,
         marketplace: () => ({
           catalog: () => this.marketplaceCatalog(),

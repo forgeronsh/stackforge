@@ -21,7 +21,6 @@ pub fn not_ready(permission: &str) -> Option<&'static str> {
         "sms.send" => Some("sending SMS"),
         "chat.send" => Some("posting in a chat"),
         "ai.tokens" => Some("calling an AI model"),
-        "connectors.use" => Some("using a connector"),
         _ => None,
     }
 }
@@ -33,6 +32,7 @@ pub fn context_permission(name: &str) -> Option<&'static str> {
         "sms" => Some("sms.send"),
         "chat" => Some("chat.send"),
         "http" => Some("network.fetch"),
+        "connectors" => Some("connectors.use"),
         "ai" => Some("ai.tokens"),
         "timers" | "workflows" => Some("jobs.background"),
         "directory" => Some("directory.members.read"),

@@ -49,6 +49,7 @@
                     "unavailable",
                     "integrity_degraded",
                     "person_unknown",
+                    "not_connected",
                     "internal"
                   ]
                 },

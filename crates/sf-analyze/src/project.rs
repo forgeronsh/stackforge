@@ -1283,6 +1283,23 @@ fn check_not_ready(app: Option<&Decl<'_>>, decls: &[Decl<'_>], findings: &mut Ve
             "remove `data`; to read another app's data, consume one of its bridge operations",
         ));
     }
+    if let Some(app) = app {
+        for (name, node) in app
+            .field("connectors")
+            .and_then(Node::as_object)
+            .unwrap_or_default()
+        {
+            let kind = node.get("type").and_then(Node::as_str).unwrap_or("?");
+            if kind != "http" {
+                findings.push(not_ready(
+                    app.path,
+                    node.range,
+                    &format!("a connector of type `{kind}` (`{name}`)"),
+                    "reach the API with a connector of type `http`",
+                ));
+            }
+        }
+    }
     for d in decls {
         match d.function {
             "handler" => {
