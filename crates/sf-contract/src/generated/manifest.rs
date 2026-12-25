@@ -2305,7 +2305,7 @@ impl ::std::convert::From<::serde_json::Map<::std::string::String, ::serde_json:
         Self(value)
     }
 }
-#[doc = "`MailTrigger`"]
+#[doc = "`MailReceivedTrigger`"]
 #[derive(
     :: serde :: Deserialize,
     :: serde :: Serialize,
@@ -2318,39 +2318,154 @@ impl ::std::convert::From<::serde_json::Map<::std::string::String, ::serde_json:
     PartialOrd,
 )]
 #[serde(deny_unknown_fields)]
-pub struct MailTrigger {
+pub struct MailReceivedTrigger {
+    pub address: MailReceivedTriggerAddress,
+    #[serde(default = "defaults::mail_received_trigger_auto_replies")]
+    pub auto_replies: MailReceivedTriggerAutoReplies,
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
-    pub description: ::std::option::Option<MailTriggerDescription>,
-    pub module: MailTriggerModule,
-    pub on: MailTriggerOn,
-    pub status: ::std::vec::Vec<MailTriggerStatusItem>,
-    #[serde(
-        default,
-        deserialize_with = "::json_serde::deserialize_some",
-        skip_serializing_if = "::std::option::Option::is_none"
-    )]
-    pub tag: ::std::option::Option<MailTriggerTag>,
+    pub description: ::std::option::Option<MailReceivedTriggerDescription>,
+    #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+    pub domains: ::std::vec::Vec<MailReceivedTriggerDomainsItem>,
+    #[serde(default = "defaults::mail_received_trigger_from")]
+    pub from: MailReceivedTriggerFrom,
+    #[serde(default = "defaults::default_u64::<i64, 10000000>")]
+    pub max_bytes: i64,
+    pub module: MailReceivedTriggerModule,
+    pub on: MailReceivedTriggerOn,
+    #[serde(default = "defaults::mail_received_trigger_unverified")]
+    pub unverified: MailReceivedTriggerUnverified,
 }
-#[doc = "`MailTriggerDescription`"]
+#[doc = "`MailReceivedTriggerAddress`"]
 #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
-pub struct MailTriggerDescription(::std::string::String);
-impl ::std::ops::Deref for MailTriggerDescription {
+pub struct MailReceivedTriggerAddress(::std::string::String);
+impl ::std::ops::Deref for MailReceivedTriggerAddress {
     type Target = ::std::string::String;
     fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
-impl ::std::convert::From<MailTriggerDescription> for ::std::string::String {
-    fn from(value: MailTriggerDescription) -> Self {
+impl ::std::convert::From<MailReceivedTriggerAddress> for ::std::string::String {
+    fn from(value: MailReceivedTriggerAddress) -> Self {
         value.0
     }
 }
-impl ::std::convert::TryFrom<&str> for MailTriggerDescription {
+impl ::std::convert::TryFrom<&str> for MailReceivedTriggerAddress {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| {
+                ::regress::Regex::with_flags("^(?!r-)[a-z][a-z0-9-]{0,29}$", "u").unwrap()
+            });
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^(?!r-)[a-z][a-z0-9-]{0,29}$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for MailReceivedTriggerAddress {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for MailReceivedTriggerAddress {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for MailReceivedTriggerAddress {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for MailReceivedTriggerAddress {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`MailReceivedTriggerAutoReplies`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum MailReceivedTriggerAutoReplies {
+    #[serde(rename = "drop")]
+    #[default]
+    Drop,
+    #[serde(rename = "deliver")]
+    Deliver,
+}
+impl ::std::convert::TryFrom<&str> for MailReceivedTriggerAutoReplies {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for MailReceivedTriggerAutoReplies {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for MailReceivedTriggerAutoReplies {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Drop => f.write_str("drop"),
+            Self::Deliver => f.write_str("deliver"),
+        }
+    }
+}
+impl ::std::str::FromStr for MailReceivedTriggerAutoReplies {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "drop" => Ok(Self::Drop),
+            "deliver" => Ok(Self::Deliver),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+#[doc = "`MailReceivedTriggerDescription`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct MailReceivedTriggerDescription(::std::string::String);
+impl ::std::ops::Deref for MailReceivedTriggerDescription {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<MailReceivedTriggerDescription> for ::std::string::String {
+    fn from(value: MailReceivedTriggerDescription) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for MailReceivedTriggerDescription {
     type Error = self::error::ConversionError;
     fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         if value.chars().count() < 1usize {
@@ -2362,7 +2477,7 @@ impl ::std::convert::TryFrom<&str> for MailTriggerDescription {
         Ok(Self(value.to_string()))
     }
 }
-impl ::std::convert::TryFrom<::std::string::String> for MailTriggerDescription {
+impl ::std::convert::TryFrom<::std::string::String> for MailReceivedTriggerDescription {
     type Error = self::error::ConversionError;
     fn try_from(
         value: ::std::string::String,
@@ -2370,18 +2485,18 @@ impl ::std::convert::TryFrom<::std::string::String> for MailTriggerDescription {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
-impl ::std::fmt::Display for MailTriggerDescription {
+impl ::std::fmt::Display for MailReceivedTriggerDescription {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         self.0.fmt(f)
     }
 }
-impl ::std::str::FromStr for MailTriggerDescription {
+impl ::std::str::FromStr for MailReceivedTriggerDescription {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value)
     }
 }
-impl<'de> ::serde::Deserialize<'de> for MailTriggerDescription {
+impl<'de> ::serde::Deserialize<'de> for MailReceivedTriggerDescription {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
         D: ::serde::Deserializer<'de>,
@@ -2392,22 +2507,144 @@ impl<'de> ::serde::Deserialize<'de> for MailTriggerDescription {
             })
     }
 }
-#[doc = "`MailTriggerModule`"]
+#[doc = "`MailReceivedTriggerDomainsItem`"]
 #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
-pub struct MailTriggerModule(::std::string::String);
-impl ::std::ops::Deref for MailTriggerModule {
+pub struct MailReceivedTriggerDomainsItem(::std::string::String);
+impl ::std::ops::Deref for MailReceivedTriggerDomainsItem {
     type Target = ::std::string::String;
     fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
-impl ::std::convert::From<MailTriggerModule> for ::std::string::String {
-    fn from(value: MailTriggerModule) -> Self {
+impl ::std::convert::From<MailReceivedTriggerDomainsItem> for ::std::string::String {
+    fn from(value: MailReceivedTriggerDomainsItem) -> Self {
         value.0
     }
 }
-impl ::std::convert::TryFrom<&str> for MailTriggerModule {
+impl ::std::convert::TryFrom<&str> for MailReceivedTriggerDomainsItem {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| {
+                ::regress::Regex::with_flags(
+                    "^([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+[a-z0-9-]{2,}$",
+                    "u",
+                )
+                .unwrap()
+            });
+        if PATTERN.find(value).is_none() {
+            return Err(
+                "doesn't match pattern \"^([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+[a-z0-9-]{2,}$\""
+                    .into(),
+            );
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for MailReceivedTriggerDomainsItem {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for MailReceivedTriggerDomainsItem {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for MailReceivedTriggerDomainsItem {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for MailReceivedTriggerDomainsItem {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`MailReceivedTriggerFrom`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum MailReceivedTriggerFrom {
+    #[serde(rename = "anyone")]
+    #[default]
+    Anyone,
+    #[serde(rename = "members")]
+    Members,
+    #[serde(rename = "domains")]
+    Domains,
+}
+impl ::std::convert::TryFrom<&str> for MailReceivedTriggerFrom {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for MailReceivedTriggerFrom {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for MailReceivedTriggerFrom {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Anyone => f.write_str("anyone"),
+            Self::Members => f.write_str("members"),
+            Self::Domains => f.write_str("domains"),
+        }
+    }
+}
+impl ::std::str::FromStr for MailReceivedTriggerFrom {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "anyone" => Ok(Self::Anyone),
+            "members" => Ok(Self::Members),
+            "domains" => Ok(Self::Domains),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+#[doc = "`MailReceivedTriggerModule`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct MailReceivedTriggerModule(::std::string::String);
+impl ::std::ops::Deref for MailReceivedTriggerModule {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<MailReceivedTriggerModule> for ::std::string::String {
+    fn from(value: MailReceivedTriggerModule) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for MailReceivedTriggerModule {
     type Error = self::error::ConversionError;
     fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
@@ -2420,7 +2657,7 @@ impl ::std::convert::TryFrom<&str> for MailTriggerModule {
         Ok(Self(value.to_string()))
     }
 }
-impl ::std::convert::TryFrom<::std::string::String> for MailTriggerModule {
+impl ::std::convert::TryFrom<::std::string::String> for MailReceivedTriggerModule {
     type Error = self::error::ConversionError;
     fn try_from(
         value: ::std::string::String,
@@ -2428,18 +2665,18 @@ impl ::std::convert::TryFrom<::std::string::String> for MailTriggerModule {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
-impl ::std::fmt::Display for MailTriggerModule {
+impl ::std::fmt::Display for MailReceivedTriggerModule {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         self.0.fmt(f)
     }
 }
-impl ::std::str::FromStr for MailTriggerModule {
+impl ::std::str::FromStr for MailReceivedTriggerModule {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value)
     }
 }
-impl<'de> ::serde::Deserialize<'de> for MailTriggerModule {
+impl<'de> ::serde::Deserialize<'de> for MailReceivedTriggerModule {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
         D: ::serde::Deserializer<'de>,
@@ -2450,7 +2687,7 @@ impl<'de> ::serde::Deserialize<'de> for MailTriggerModule {
             })
     }
 }
-#[doc = "`MailTriggerOn`"]
+#[doc = "`MailReceivedTriggerOn`"]
 #[derive(
     :: serde :: Deserialize,
     :: serde :: Serialize,
@@ -2463,17 +2700,17 @@ impl<'de> ::serde::Deserialize<'de> for MailTriggerModule {
     PartialEq,
     PartialOrd,
 )]
-pub enum MailTriggerOn {
-    #[serde(rename = "status")]
-    Status,
+pub enum MailReceivedTriggerOn {
+    #[serde(rename = "received")]
+    Received,
 }
-impl ::std::convert::TryFrom<&str> for MailTriggerOn {
+impl ::std::convert::TryFrom<&str> for MailReceivedTriggerOn {
     type Error = self::error::ConversionError;
     fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         value.parse()
     }
 }
-impl ::std::convert::TryFrom<::std::string::String> for MailTriggerOn {
+impl ::std::convert::TryFrom<::std::string::String> for MailReceivedTriggerOn {
     type Error = self::error::ConversionError;
     fn try_from(
         value: ::std::string::String,
@@ -2481,14 +2718,259 @@ impl ::std::convert::TryFrom<::std::string::String> for MailTriggerOn {
         value.parse()
     }
 }
-impl ::std::fmt::Display for MailTriggerOn {
+impl ::std::fmt::Display for MailReceivedTriggerOn {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Received => f.write_str("received"),
+        }
+    }
+}
+impl ::std::str::FromStr for MailReceivedTriggerOn {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "received" => Ok(Self::Received),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+#[doc = "`MailReceivedTriggerUnverified`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum MailReceivedTriggerUnverified {
+    #[serde(rename = "flag")]
+    #[default]
+    Flag,
+    #[serde(rename = "reject")]
+    Reject,
+}
+impl ::std::convert::TryFrom<&str> for MailReceivedTriggerUnverified {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for MailReceivedTriggerUnverified {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for MailReceivedTriggerUnverified {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Flag => f.write_str("flag"),
+            Self::Reject => f.write_str("reject"),
+        }
+    }
+}
+impl ::std::str::FromStr for MailReceivedTriggerUnverified {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "flag" => Ok(Self::Flag),
+            "reject" => Ok(Self::Reject),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+#[doc = "`MailStatusTrigger`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct MailStatusTrigger {
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub description: ::std::option::Option<MailStatusTriggerDescription>,
+    pub module: MailStatusTriggerModule,
+    pub on: MailStatusTriggerOn,
+    pub status: ::std::vec::Vec<MailStatusTriggerStatusItem>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub tag: ::std::option::Option<MailStatusTriggerTag>,
+}
+#[doc = "`MailStatusTriggerDescription`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct MailStatusTriggerDescription(::std::string::String);
+impl ::std::ops::Deref for MailStatusTriggerDescription {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<MailStatusTriggerDescription> for ::std::string::String {
+    fn from(value: MailStatusTriggerDescription) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for MailStatusTriggerDescription {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 2000usize {
+            return Err("longer than 2000 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for MailStatusTriggerDescription {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for MailStatusTriggerDescription {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for MailStatusTriggerDescription {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for MailStatusTriggerDescription {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`MailStatusTriggerModule`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct MailStatusTriggerModule(::std::string::String);
+impl ::std::ops::Deref for MailStatusTriggerModule {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<MailStatusTriggerModule> for ::std::string::String {
+    fn from(value: MailStatusTriggerModule) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for MailStatusTriggerModule {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| {
+                ::regress::Regex::with_flags("^[a-z][a-z0-9-]{0,39}$", "u").unwrap()
+            });
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^[a-z][a-z0-9-]{0,39}$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for MailStatusTriggerModule {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for MailStatusTriggerModule {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for MailStatusTriggerModule {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for MailStatusTriggerModule {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`MailStatusTriggerOn`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum MailStatusTriggerOn {
+    #[serde(rename = "status")]
+    Status,
+}
+impl ::std::convert::TryFrom<&str> for MailStatusTriggerOn {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for MailStatusTriggerOn {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for MailStatusTriggerOn {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
             Self::Status => f.write_str("status"),
         }
     }
 }
-impl ::std::str::FromStr for MailTriggerOn {
+impl ::std::str::FromStr for MailStatusTriggerOn {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         match value {
@@ -2497,7 +2979,7 @@ impl ::std::str::FromStr for MailTriggerOn {
         }
     }
 }
-#[doc = "`MailTriggerStatusItem`"]
+#[doc = "`MailStatusTriggerStatusItem`"]
 #[derive(
     :: serde :: Deserialize,
     :: serde :: Serialize,
@@ -2510,7 +2992,7 @@ impl ::std::str::FromStr for MailTriggerOn {
     PartialEq,
     PartialOrd,
 )]
-pub enum MailTriggerStatusItem {
+pub enum MailStatusTriggerStatusItem {
     #[serde(rename = "delivered")]
     Delivered,
     #[serde(rename = "bounced")]
@@ -2522,13 +3004,13 @@ pub enum MailTriggerStatusItem {
     #[serde(rename = "failed")]
     Failed,
 }
-impl ::std::convert::TryFrom<&str> for MailTriggerStatusItem {
+impl ::std::convert::TryFrom<&str> for MailStatusTriggerStatusItem {
     type Error = self::error::ConversionError;
     fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         value.parse()
     }
 }
-impl ::std::convert::TryFrom<::std::string::String> for MailTriggerStatusItem {
+impl ::std::convert::TryFrom<::std::string::String> for MailStatusTriggerStatusItem {
     type Error = self::error::ConversionError;
     fn try_from(
         value: ::std::string::String,
@@ -2536,7 +3018,7 @@ impl ::std::convert::TryFrom<::std::string::String> for MailTriggerStatusItem {
         value.parse()
     }
 }
-impl ::std::fmt::Display for MailTriggerStatusItem {
+impl ::std::fmt::Display for MailStatusTriggerStatusItem {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
             Self::Delivered => f.write_str("delivered"),
@@ -2547,7 +3029,7 @@ impl ::std::fmt::Display for MailTriggerStatusItem {
         }
     }
 }
-impl ::std::str::FromStr for MailTriggerStatusItem {
+impl ::std::str::FromStr for MailStatusTriggerStatusItem {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         match value {
@@ -2560,22 +3042,22 @@ impl ::std::str::FromStr for MailTriggerStatusItem {
         }
     }
 }
-#[doc = "`MailTriggerTag`"]
+#[doc = "`MailStatusTriggerTag`"]
 #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
-pub struct MailTriggerTag(::std::string::String);
-impl ::std::ops::Deref for MailTriggerTag {
+pub struct MailStatusTriggerTag(::std::string::String);
+impl ::std::ops::Deref for MailStatusTriggerTag {
     type Target = ::std::string::String;
     fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
-impl ::std::convert::From<MailTriggerTag> for ::std::string::String {
-    fn from(value: MailTriggerTag) -> Self {
+impl ::std::convert::From<MailStatusTriggerTag> for ::std::string::String {
+    fn from(value: MailStatusTriggerTag) -> Self {
         value.0
     }
 }
-impl ::std::convert::TryFrom<&str> for MailTriggerTag {
+impl ::std::convert::TryFrom<&str> for MailStatusTriggerTag {
     type Error = self::error::ConversionError;
     fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
@@ -2588,7 +3070,7 @@ impl ::std::convert::TryFrom<&str> for MailTriggerTag {
         Ok(Self(value.to_string()))
     }
 }
-impl ::std::convert::TryFrom<::std::string::String> for MailTriggerTag {
+impl ::std::convert::TryFrom<::std::string::String> for MailStatusTriggerTag {
     type Error = self::error::ConversionError;
     fn try_from(
         value: ::std::string::String,
@@ -2596,18 +3078,18 @@ impl ::std::convert::TryFrom<::std::string::String> for MailTriggerTag {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
-impl ::std::fmt::Display for MailTriggerTag {
+impl ::std::fmt::Display for MailStatusTriggerTag {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         self.0.fmt(f)
     }
 }
-impl ::std::str::FromStr for MailTriggerTag {
+impl ::std::str::FromStr for MailStatusTriggerTag {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value)
     }
 }
-impl<'de> ::serde::Deserialize<'de> for MailTriggerTag {
+impl<'de> ::serde::Deserialize<'de> for MailStatusTriggerTag {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
         D: ::serde::Deserializer<'de>,
@@ -2616,6 +3098,33 @@ impl<'de> ::serde::Deserialize<'de> for MailTriggerTag {
             .map_err(|e: self::error::ConversionError| {
                 <D::Error as ::serde::de::Error>::custom(e.to_string())
             })
+    }
+}
+#[doc = "`MailTrigger`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(untagged)]
+pub enum MailTrigger {
+    StatusTrigger(MailStatusTrigger),
+    ReceivedTrigger(MailReceivedTrigger),
+}
+impl ::std::convert::From<MailStatusTrigger> for MailTrigger {
+    fn from(value: MailStatusTrigger) -> Self {
+        Self::StatusTrigger(value)
+    }
+}
+impl ::std::convert::From<MailReceivedTrigger> for MailTrigger {
+    fn from(value: MailReceivedTrigger) -> Self {
+        Self::ReceivedTrigger(value)
     }
 }
 #[doc = "manifest.json, stackforge.manifest/4"]
@@ -6870,6 +7379,25 @@ impl<'de> ::serde::Deserialize<'de> for WebhookSignaturePrefix {
             .map_err(|e: self::error::ConversionError| {
                 <D::Error as ::serde::de::Error>::custom(e.to_string())
             })
+    }
+}
+#[doc = " Generation of default values for serde."]
+pub mod defaults {
+    pub(super) fn default_u64<T, const V: u64>() -> T
+    where
+        T: ::std::convert::TryFrom<u64>,
+        <T as ::std::convert::TryFrom<u64>>::Error: ::std::fmt::Debug,
+    {
+        T::try_from(V).unwrap()
+    }
+    pub(super) fn mail_received_trigger_auto_replies() -> super::MailReceivedTriggerAutoReplies {
+        super::MailReceivedTriggerAutoReplies::Drop
+    }
+    pub(super) fn mail_received_trigger_from() -> super::MailReceivedTriggerFrom {
+        super::MailReceivedTriggerFrom::Anyone
+    }
+    pub(super) fn mail_received_trigger_unverified() -> super::MailReceivedTriggerUnverified {
+        super::MailReceivedTriggerUnverified::Flag
     }
 }
 #[doc = " Error types."]

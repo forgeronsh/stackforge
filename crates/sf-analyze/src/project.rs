@@ -135,6 +135,15 @@ fn literal_fields(function: &str) -> &'static [&'static str] {
             "signature",
         ],
         "mail" => &["name", "description", "status", "tag"],
+        "receivedMail" => &[
+            "name",
+            "description",
+            "address",
+            "from",
+            "unverified",
+            "autoReplies",
+            "maxBytes",
+        ],
         "trigger" => &["name", "description"],
         "message" => &["name", "description"],
         "page" => &["name", "path", "title", "access"],
@@ -174,6 +183,7 @@ fn required_fields(function: &str) -> &'static [&'static str] {
         "handler" => &["name", "event"],
         "webhook" => &["name", "secret"],
         "mail" => &["name", "status"],
+        "receivedMail" => &["name", "address"],
         "trigger" => &["name", "on"],
         "message" => &["name", "payload"],
         "page" => &["name", "path", "title", "access"],
@@ -195,7 +205,7 @@ fn family_folder(function: &str) -> Option<&'static [&'static str]> {
         "query" => &["queries/"],
         "job" | "schedule" => &["triggers/", "jobs/"],
         "handler" => &["triggers/", "handlers/"],
-        "webhook" | "mail" | "trigger" => &["triggers/"],
+        "webhook" | "mail" | "receivedMail" | "trigger" => &["triggers/"],
         "importer" => &["imports/"],
         "exporter" => &["exports/"],
         "workflow" => &["workflows/"],
@@ -228,7 +238,7 @@ fn skeleton_kind(function: &str) -> Option<&'static str> {
         "event" => "event",
         "schedule" => "schedule",
         "webhook" => "webhook",
-        "mail" => "mail",
+        "mail" | "receivedMail" => "mail",
         "workflow" => "workflow",
         "bridge" => "bridge",
         _ => return None,
@@ -497,7 +507,7 @@ fn check_fields(decls: &[Decl<'_>], findings: &mut Vec<Finding>) {
                             on.range,
                             "trigger() must say in place what starts it".to_owned(),
                         )
-                        .help("write `on: on.cron(...)`, `on.event(...)`, `on.timer(...)`, `on.webhook(...)` or `on.mailStatus(...)`, with plain values"),
+                        .help("write `on: on.cron(...)`, `on.event(...)`, `on.timer(...)`, `on.webhook(...)`, `on.mail(...)` or `on.mailStatus(...)`, with plain values"),
                     );
                 }
                 for key in required_fields(d.function) {
@@ -1188,6 +1198,14 @@ fn check_permissions(app: Option<&Decl<'_>>, decls: &[Decl<'_>], findings: &mut 
                     "on.mailStatus()".to_owned(),
                 ));
             }
+            "receivedMail" => {
+                uses.push((
+                    "email.receive",
+                    d.path,
+                    d.name_range,
+                    "on.mail()".to_owned(),
+                ));
+            }
             _ => {}
         }
         for u in &d.call.context {
@@ -1830,6 +1848,31 @@ fn build_manifest(
                 m.insert("status".to_owned(), status);
                 for k in ["description", "tag"] {
                     insert_opt(&mut m, k, d.field(k));
+                }
+                mail.insert(name, Json::Object(m));
+            }
+            "receivedMail" => {
+                let mut m = Map::new();
+                m.insert("module".to_owned(), json!(d.folder));
+                m.insert("on".to_owned(), json!("received"));
+                match d.field("from").and_then(Node::to_json) {
+                    Some(domains @ Json::Array(_)) => {
+                        m.insert("from".to_owned(), json!("domains"));
+                        m.insert("domains".to_owned(), domains);
+                    }
+                    Some(from) => {
+                        m.insert("from".to_owned(), from);
+                    }
+                    None => {}
+                }
+                for (key, option) in [
+                    ("description", "description"),
+                    ("address", "address"),
+                    ("unverified", "unverified"),
+                    ("auto_replies", "autoReplies"),
+                    ("max_bytes", "maxBytes"),
+                ] {
+                    insert_opt(&mut m, key, d.field(option));
                 }
                 mail.insert(name, Json::Object(m));
             }

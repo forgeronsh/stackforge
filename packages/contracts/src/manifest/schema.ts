@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { DigestSchema, OwnedIdSchema, SemverSchema, TextSchema } from "../common.ts";
+import { DigestSchema, MAIL_ADDRESS, OwnedIdSchema, SemverSchema, TextSchema } from "../common.ts";
 import { ROUTE_PATH } from "./route-path.ts";
 
 // C2, `stackforge.manifest/4`: what an app exposes and asks for. The build writes it with every
@@ -222,7 +222,7 @@ export const WebhookSchema = z
 export const MAIL_ENDS = ["delivered", "bounced", "complained", "blocked", "failed"] as const;
 
 /** Code that runs on what became of a mail the app sent (`email.send`). */
-export const MailTriggerSchema = z
+export const MailStatusTriggerSchema = z
   .strictObject({
     module: NameSchema,
     description: TextSchema.optional(),
@@ -234,6 +234,37 @@ export const MailTriggerSchema = z
       .regex(/^[a-z][a-z0-9_.-]{0,63}$/)
       .optional(),
   })
+  .meta({ id: "MailStatusTrigger" });
+
+/** Code that runs on each mail received at an address of the app. */
+export const MailReceivedTriggerSchema = z
+  .strictObject({
+    module: NameSchema,
+    description: TextSchema.optional(),
+    on: z.literal("received"),
+    address: z.string().regex(MAIL_ADDRESS),
+    /** Who may write: `anyone`, the `members` of the organization, or the domains `domains` lists. */
+    from: z.enum(["anyone", "members", "domains"]).default("anyone"),
+    domains: z
+      .array(z.string().regex(/^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z0-9-]{2,}$/))
+      .min(1)
+      .max(100)
+      .optional(),
+    /** A mail whose sender is not proven: handed over and flagged, or refused. */
+    unverified: z.enum(["flag", "reject"]).default("flag"),
+    /** Absence messages and other mails nobody wrote. */
+    auto_replies: z.enum(["drop", "deliver"]).default("drop"),
+    /** The largest mail taken, attachments included. */
+    max_bytes: z.int().min(1024).max(26_214_400).default(10_000_000),
+  })
+  .refine((t) => (t.from === "domains") === (t.domains !== undefined), {
+    message: `"domains" goes with \`from: "domains"\`, and it alone`,
+  })
+  .meta({ id: "MailReceivedTrigger" });
+
+/** Code a mail starts: one received, or what became of one sent. */
+export const MailTriggerSchema = z
+  .discriminatedUnion("on", [MailStatusTriggerSchema, MailReceivedTriggerSchema])
   .meta({ id: "MailTrigger" });
 
 export const EventsSchema = z
@@ -451,6 +482,8 @@ export const ManifestShapeSchema = z
 export type Manifest = z.infer<typeof ManifestShapeSchema>;
 export type Webhook = z.infer<typeof WebhookSchema>;
 export type MailTrigger = z.infer<typeof MailTriggerSchema>;
+export type MailStatusTrigger = z.infer<typeof MailStatusTriggerSchema>;
+export type MailReceivedTrigger = z.infer<typeof MailReceivedTriggerSchema>;
 export type Action = z.infer<typeof ActionSchema>;
 export type PermissionRequest = z.infer<typeof PermissionRequestSchema>;
 export type DataAccess = z.infer<typeof DataAccessSchema>;

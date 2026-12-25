@@ -208,13 +208,15 @@ function webhooksOf(manifest: Record<string, unknown>): Record<string, Webhook> 
   return webhooks;
 }
 
-/** The triggers of its mails: none without the permission to send some. */
+/** The triggers of its mails: none without the permission to send some, or to receive some. */
 function mailOf(manifest: Record<string, unknown>): Record<string, MailTrigger> {
-  if (objectOr(manifest.permissions)["email.send"] === undefined) return {};
+  const permissions = objectOr(manifest.permissions);
   const triggers: Record<string, MailTrigger> = {};
   for (const [name, value] of Object.entries(objectOr(manifest.mail))) {
     const trigger = MailTriggerSchema.safeParse(value);
-    if (trigger.success) triggers[name] = trigger.data;
+    if (!trigger.success) continue;
+    const needed = trigger.data.on === "status" ? "email.send" : "email.receive";
+    if (permissions[needed] !== undefined) triggers[name] = trigger.data;
   }
   return triggers;
 }

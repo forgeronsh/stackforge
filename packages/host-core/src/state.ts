@@ -48,6 +48,12 @@ const SCHEMA = [
     status TEXT NOT NULL, at TEXT NOT NULL, reason TEXT, PRIMARY KEY (mail, email))`,
   // The id of a mail that did not leave since its key had already sent `mail`.
   `CREATE TABLE IF NOT EXISTS sf_mail_alias (id TEXT PRIMARY KEY, mail TEXT NOT NULL)`,
+  // The mails received in the last 30 days: what an answer to one needs, never their content.
+  `CREATE TABLE IF NOT EXISTS sf_mail_in (id TEXT PRIMARY KEY, at TEXT NOT NULL, box TEXT NOT NULL,
+    sender TEXT NOT NULL, message_id TEXT, refs TEXT)`,
+  // The addresses of the subjects of the app. Backed up, unlike the traces: people have them.
+  `CREATE TABLE IF NOT EXISTS sf_reply_address (secret TEXT PRIMARY KEY, box TEXT NOT NULL,
+    thread TEXT NOT NULL, UNIQUE (box, thread))`,
   `CREATE TABLE IF NOT EXISTS sf_preference (person TEXT PRIMARY KEY, value TEXT NOT NULL)`,
   // `until`: when (ms) the calls counted in this row stop counting.
   `CREATE TABLE IF NOT EXISTS sf_rate (key TEXT NOT NULL, until INTEGER NOT NULL,
@@ -791,6 +797,69 @@ export class HostState {
         move.reason,
         row,
       ]);
+  }
+
+  /** Notes a mail received; one that came again keeps its first date. */
+  addReceived(mail: {
+    id: string;
+    box: string;
+    sender: string;
+    messageId: string | null;
+    references: string | null;
+  }): void {
+    const now = this.#clock.now();
+    this.#sql.exec("DELETE FROM sf_mail_in WHERE at < ?", [plusSeconds(now, -30 * 86_400)]);
+    this.#sql.exec(
+      `INSERT OR IGNORE INTO sf_mail_in (id, at, box, sender, message_id, refs)
+        VALUES (?, ?, ?, ?, ?, ?)`,
+      [mail.id, now, mail.box, mail.sender, mail.messageId, mail.references],
+    );
+  }
+
+  /** A mail received in the last 30 days, as an answer to it needs it; null when unknown. */
+  received(
+    id: string,
+  ): { box: string; sender: string; messageId: string | null; references: string | null } | null {
+    const [row] = this.#sql.exec(
+      "SELECT box, sender, message_id, refs FROM sf_mail_in WHERE id = ?",
+      [id],
+    ).rows;
+    return row === undefined
+      ? null
+      : {
+          box: String(row[0]),
+          sender: String(row[1]),
+          messageId: text(row[2] ?? null),
+          references: text(row[3] ?? null),
+        };
+  }
+
+  /** The secret of the address of `thread` at `box`, the same each time. */
+  replySecret(box: string, thread: string): string {
+    // 100 bits, in letters and digits that a person can read out: nobody guesses one.
+    const secret = Array.from(crypto.getRandomValues(new Uint8Array(20)), (n) =>
+      "0123456789abcdefghjkmnpqrstvwxyz".charAt(n % 32),
+    ).join("");
+    this.#sql.exec(
+      "INSERT OR IGNORE INTO sf_reply_address (secret, box, thread) VALUES (?, ?, ?)",
+      [secret, box, thread],
+    );
+    return String(
+      scalar(
+        this.#sql.exec("SELECT secret FROM sf_reply_address WHERE box = ? AND thread = ?", [
+          box,
+          thread,
+        ]),
+      ),
+    );
+  }
+
+  /** What the address of a secret stands for; null when nobody was given it. */
+  repliedTo(secret: string): { box: string; thread: string } | null {
+    const [row] = this.#sql.exec("SELECT box, thread FROM sf_reply_address WHERE secret = ?", [
+      secret,
+    ]).rows;
+    return row === undefined ? null : { box: String(row[0]), thread: String(row[1]) };
   }
 
   /** A person's preferences for this app, as canonical JSON. */

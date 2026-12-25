@@ -175,7 +175,16 @@ export function manifestIssues(manifest: Manifest): Issue[] {
 
   for (const [name, mail] of Object.entries(manifest.mail))
     module(["mail", name, "module"], mail.module);
-  if (Object.keys(manifest.mail).length > 0 && !("email.send" in manifest.permissions))
+  const received = new Set<string>();
+  for (const [name, mail] of Object.entries(manifest.mail)) {
+    if (mail.on === "status") continue;
+    if (received.has(mail.address))
+      add(["mail", name, "address"], `Two triggers receive the mails of "${mail.address}".`);
+    received.add(mail.address);
+  }
+  if (received.size > 0 && !("email.receive" in manifest.permissions))
+    add(["mail"], `To receive mails, an app needs the permission "email.receive".`);
+  if (received.size < Object.keys(manifest.mail).length && !("email.send" in manifest.permissions))
     add(["mail"], `To follow its mails, an app needs the permission "email.send".`);
 
   for (const [name, event] of Object.entries(manifest.events.emits)) {

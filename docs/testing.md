@@ -109,6 +109,31 @@ export const returned = trigger(
 );
 ```
 
+An app that receives mail has the permission `email.receive` and an address in a trigger. `t.inbox`
+writes to it, or answers a mail of the app:
+
+```ts
+export const support = trigger(
+  { name: "support-mail", on: on.mail({ address: "support" }) },
+  async ({ data: mail }, { email, tickets }) => {
+    if (mail.thread) return tickets.addMessage(mail.thread, { text: mail.reply });
+    const ticket = await tickets.open({ from: mail.from.email, subject: mail.subject });
+    await email.reply(mail, { text: "We have it.", thread: ticket.id });
+  },
+);
+
+await t.inbox.receive({ to: "support", from: "lea@client.example", subject: "Down", text: "Help" });
+await t.inbox.reply(t.outbox.email[0], { text: "Still down" }); // comes back with the same `thread`
+```
+
+- `from` is anyone, `{ person: "lea" }` for a member, and `verified: false` is a forged sender.
+- `t.inbox.receive` gives what the sender's server is told: `{ accepted: true }`, or
+  `{ accepted: false, reason }` for a mail sent back.
+- `mail.reply` is the text without the conversation quoted under it. `mail.html` runs and loads
+  nothing. `mail.attachments` are files of the app, by their `key`, when `resources.blob` takes them.
+- `t.inbox.receive({ to: await email.address({ to: "support", thread: "project-7" }), ... })` writes
+  to the address of one subject.
+
 After a `bounce` or a `complain`, no mail leaves for that address any more: the next ones are
 `blocked`, for every app of the Organization, until an admin unblocks it.
 

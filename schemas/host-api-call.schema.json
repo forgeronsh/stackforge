@@ -40,6 +40,7 @@
             "realtime.publish",
             "email.send",
             "email.get",
+            "email.address",
             "notification.send",
             "http.fetch",
             "people.get",
