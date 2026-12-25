@@ -64,6 +64,22 @@
         "vitest": "5.0.5",
       },
     },
+    "catalog/requests": {
+      "name": "requests",
+      "version": "0.1.0",
+      "dependencies": {
+        "@forgeron/icons": "https://github.com/forgeronsh/icons/releases/download/v0.2.1/forgeron-icons-0.2.1.tgz",
+        "@stackforge/sdk": "workspace:*",
+        "@stackforge/ui": "workspace:*",
+        "react": "19.3.1",
+      },
+      "devDependencies": {
+        "@stackforge/build": "workspace:*",
+        "@types/node": "24.19.2",
+        "@types/react": "19.3.0",
+        "vitest": "5.0.5",
+      },
+    },
     "catalog/tasks": {
       "name": "tasks",
       "version": "0.3.2",
@@ -781,6 +797,8 @@
     "rechoir": ["rechoir@0.8.0", "", { "dependencies": { "resolve": "^1.20.0" } }, "sha512-/vxpCXddiX8NGfGO/mTafwjq4aFa/71pvamip0++IQk3zG8cbCj0fifNPrjjF1XMXUne91jL9OoxmdykoEtifQ=="],
 
     "regexp-tree": ["regexp-tree@0.1.27", "", { "bin": { "regexp-tree": "bin/regexp-tree" } }, "sha512-iETxpjK6YoRWJG5o6hXLwvjYAoW+FEZn9os0PD/b6AP6xQwsa/Y7lCVgIixBbUPMfhu+i2LtdeAqVTgGlQarfA=="],
+
+    "requests": ["requests@workspace:catalog/requests"],
 
     "require-from-string": ["require-from-string@2.0.2", "", {}, "sha512-Xf0nWe6RseziFMu+Ap9biiUbmplq6S9/p+7w7YXP/JBHhrUDDUhwa+vANyubuqfZWTveU//DYVGsDG7RKL/vEw=="],
 
