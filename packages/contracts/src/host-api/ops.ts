@@ -263,7 +263,16 @@ const AdminPerson = z.strictObject({
   kind: z.enum(["member", "guest"]),
   teams: z.array(TeamId),
   disabled: z.boolean(),
+  /** When one of their sessions was last used, to the hour; null when they never signed in. */
+  last_seen_at: Timestamp.nullable().optional(),
+  /** Whether a Forgeron account is linked, which signs them in. */
+  linked: z.boolean().optional(),
+  /** How many passkeys they made here. */
+  passkeys: z.int().nonnegative().optional(),
 });
+
+/** The ways to sign in an admin turns on or off (a passkey and a mailed code always work). */
+const SignInSettings = z.strictObject({ forgeron: z.boolean() });
 
 const AdminInvitation = z.strictObject({
   id: z.string(),
@@ -273,8 +282,8 @@ const AdminInvitation = z.strictObject({
   expires_at: Timestamp,
 });
 
-/** Who an app's access line is for: `team:<id>` (or `everyone`, `admins`, the built-in teams). */
-const AccessSubject = z.string().min(1).max(64);
+/** Who an app's access line is for: `everyone`, `team:<id>` or `person:<id>`. */
+const AccessSubject = z.string().min(1).max(135);
 
 /** What a subject gets in an app: every level, a profile the app declares, chosen levels, nothing. */
 const AccessGrant = z.discriminatedUnion("kind", [
@@ -1195,6 +1204,24 @@ export const operations = {
     args: z.strictObject({ person: PersonId, disabled: z.boolean() }),
     result: z.strictObject({}),
   },
+  /** Withdraws a waiting invitation: its link stops working. */
+  "admin.members.cancel_invitation": {
+    kind: "admin",
+    args: z.strictObject({ invitation: z.string().min(1).max(64) }),
+    result: z.strictObject({}),
+  },
+  /** Mails a new link, valid 7 days, in place of a waiting invitation's. */
+  "admin.members.renew_invitation": {
+    kind: "admin",
+    args: z.strictObject({ invitation: z.string().min(1).max(64) }),
+    result: z.strictObject({ invitation: AdminInvitation }),
+  },
+  /** Ends every session of a person, on every device: they sign in again. */
+  "admin.members.sign_out": {
+    kind: "admin",
+    args: z.strictObject({ person: PersonId }),
+    result: z.strictObject({}),
+  },
   /** Every team with its people. */
   "admin.teams.list": {
     kind: "admin",
@@ -1209,10 +1236,43 @@ export const operations = {
     args: z.strictObject({ id: TeamId, name: z.string().min(1).max(64) }),
     result: z.strictObject({}),
   },
+  /** Deletes a team: its people stay, what it opened closes. Never a built-in one. */
+  "admin.teams.delete": {
+    kind: "admin",
+    args: z.strictObject({ id: TeamId }),
+    result: z.strictObject({}),
+  },
   /** Puts a person in a team (`member: true`) or takes them out. */
   "admin.teams.set_member": {
     kind: "admin",
     args: z.strictObject({ team: TeamId, person: PersonId, member: z.boolean() }),
+    result: z.strictObject({}),
+  },
+  /** The ways to sign in besides a passkey and a mailed code, under `system.members.manage`. */
+  "admin.sign_in.get": { kind: "admin", args: z.strictObject({}), result: SignInSettings },
+  /** Turns Sign in with Forgeron on or off. The accounts already linked are kept. */
+  "admin.sign_in.set": { kind: "admin", args: SignInSettings, result: SignInSettings },
+  /** The assistants people connected to the Organization's MCP address, the latest first. */
+  "admin.assistants.list": {
+    kind: "admin",
+    args: z.strictObject({}),
+    result: z.strictObject({
+      connections: z.array(
+        z.strictObject({
+          id: z.string(),
+          person: PersonId,
+          /** The name the assistant gave itself. */
+          client: z.string(),
+          created_at: Timestamp,
+          last_used_at: Timestamp,
+        }),
+      ),
+    }),
+  },
+  /** Ends one of them: it stops working at once, and its person can connect it again. */
+  "admin.assistants.disconnect": {
+    kind: "admin",
+    args: z.strictObject({ connection: z.string().min(1).max(64) }),
     result: z.strictObject({}),
   },
   /** The apps of the Organization, their roles and who gets which, under `system.roles.manage`. */
@@ -1238,7 +1298,14 @@ export const operations = {
               default: z.boolean(),
             }),
           ),
-          access: z.array(z.strictObject({ subject: AccessSubject, grant: AccessGrant })),
+          access: z.array(
+            z.strictObject({
+              subject: AccessSubject,
+              grant: AccessGrant,
+              /** When it ends by itself; absent when it does not. */
+              until: Timestamp.optional(),
+            }),
+          ),
           /** Installed from sealed bundles: it has versions, and can wait for approval. */
           installed: z.boolean(),
           waiting: z.boolean(),
@@ -1246,10 +1313,15 @@ export const operations = {
       ),
     }),
   },
-  /** Gives a subject a role (or levels, or nothing) in an app. */
+  /** Gives a subject a role (or levels, or nothing) in an app, for good or `until` a time. */
   "admin.apps.set_access": {
     kind: "admin",
-    args: z.strictObject({ app: AppId, subject: AccessSubject, grant: AccessGrant }),
+    args: z.strictObject({
+      app: AppId,
+      subject: AccessSubject,
+      grant: AccessGrant,
+      until: Timestamp.optional(),
+    }),
     result: z.strictObject({}),
   },
   /** The versions of an installed app, and the one waiting with its permission diff. */
@@ -1544,8 +1616,16 @@ export const permissionOps = {
   "admin.members.list": "system.members.manage",
   "admin.members.invite": "system.members.manage",
   "admin.members.set_disabled": "system.members.manage",
+  "admin.members.cancel_invitation": "system.members.manage",
+  "admin.members.renew_invitation": "system.members.manage",
+  "admin.members.sign_out": "system.members.manage",
+  "admin.sign_in.get": "system.members.manage",
+  "admin.sign_in.set": "system.members.manage",
+  "admin.assistants.list": "system.members.manage",
+  "admin.assistants.disconnect": "system.members.manage",
   "admin.teams.list": "system.members.manage",
   "admin.teams.put": "system.members.manage",
+  "admin.teams.delete": "system.members.manage",
   "admin.teams.set_member": "system.members.manage",
   "admin.apps.list": "system.roles.manage",
   "admin.apps.set_access": "system.roles.manage",

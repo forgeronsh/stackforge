@@ -12,12 +12,14 @@ import {
   type OpResult,
 } from "@stackforge/contracts/host-api";
 import {
+  ADMIN_TEAM,
   BUILT_IN_TEAMS,
   Failure,
   adminOpPermission,
   isMarketplaceOp,
   isOpenMarketplaceOp,
   marketplaceOp,
+  parseSubject,
   platformPermissionsOf,
   type MarketplaceApp,
   type MarketplaceRequest,
@@ -33,6 +35,11 @@ export interface OrgPerson {
   kind?: "member" | "guest";
   teams?: string[];
   disabled?: boolean;
+  /** When one of their sessions was last used (ISO); null when they never signed in. */
+  last_seen_at?: string | null;
+  /** Whether a Forgeron account is linked. */
+  linked?: boolean;
+  passkeys?: number;
 }
 
 export interface OrgVersion {
@@ -49,8 +56,10 @@ export interface OrgApp {
   name: string;
   levels?: string[];
   profiles?: Record<string, { label?: string; levels: string[]; default?: boolean }>;
-  /** Subject (`team:<id>`, `everyone`) to grant. */
+  /** Subject (`everyone`, `team:<id>`, `person:<id>`) to grant. */
   access?: Record<string, Grant>;
+  /** When a grant ends by itself (ISO), by subject. */
+  until?: Record<string, string>;
   /** Installed from sealed bundles: the live version, older ones newest first, the one waiting. */
   live?: OrgVersion;
   kept?: OrgVersion[];
@@ -73,6 +82,8 @@ export interface OrgFakeOptions {
   /** The addresses the apps no longer write to, latest first. */
   blockedMail?: OpResult<"admin.mail.blocked">["addresses"];
   now?: () => string;
+  /** The assistants people connected, the latest first. */
+  connections?: OpResult<"admin.assistants.list">["connections"];
   /** The Forgeron apps the Marketplace offers; installing one puts it in `apps`. */
   marketplace?: MarketplaceApp[];
 }
@@ -130,6 +141,10 @@ export class OrgFake {
     invited_by: string | null;
     expires_at: string;
   }[] = [];
+  /** The ways to sign in besides a passkey and a mailed code. */
+  signIn = { forgeron: true };
+  /** The assistants people connected, the latest first. */
+  readonly connections: OpResult<"admin.assistants.list">["connections"];
   readonly marketplaceApps: MarketplaceApp[];
   /** The addresses the apps no longer write to, latest first. */
   readonly blockedMail: OpResult<"admin.mail.blocked">["addresses"];
@@ -138,6 +153,7 @@ export class OrgFake {
   readonly #telemetry: Record<string, Telemetry>;
   readonly #quotas: Record<string, AppQuotas>;
   readonly #now: () => string;
+  #invited = 0;
 
   constructor(options: OrgFakeOptions = {}) {
     this.people = new Map(
@@ -149,6 +165,9 @@ export class OrgFake {
           kind: p.kind ?? "member",
           teams: [...(p.teams ?? [])],
           disabled: p.disabled ?? false,
+          last_seen_at: p.last_seen_at ?? null,
+          linked: p.linked ?? false,
+          passkeys: p.passkeys ?? 0,
         },
       ]),
     );
@@ -159,6 +178,7 @@ export class OrgFake {
       this.teams.set(id, { name: t.name, permissions: [...(t.permissions ?? [])] });
     this.apps = new Map(Object.entries(options.apps ?? {}));
     this.marketplaceApps = options.marketplace ?? [];
+    this.connections = [...(options.connections ?? [])];
     this.blockedMail = [...(options.blockedMail ?? [])];
     this.#audit = options.audit ?? (() => []);
     this.#telemetry = options.telemetry ?? {};
@@ -205,18 +225,34 @@ export class OrgFake {
         if ([...this.people.values()].some((p) => p.email === email))
           return refuse("precondition_failed", `${email} is already a person here.`);
         for (const team of args.teams as string[]) this.#team(team);
-        const at = new Date(Date.parse(this.#now()) + 7 * 86_400_000).toISOString();
-        const invitation = {
-          id: `inv_${this.invitations.length + 1}`,
-          email,
-          teams: args.teams as string[],
-          invited_by: by,
-          expires_at: at,
-        };
-        this.invitations.push(invitation);
-        return { invitation };
+        return { invitation: this.#invite(email, args.teams as string[], by) };
+      }
+      case "admin.members.cancel_invitation":
+        this.#withdraw(args.invitation);
+        return {};
+      case "admin.members.renew_invitation": {
+        const { email, teams } = this.#withdraw(args.invitation);
+        const known = teams.filter((t) => this.teams.has(t));
+        return { invitation: this.#invite(email, known, by) };
+      }
+      case "admin.members.sign_out":
+        this.#person(args.person);
+        return {};
+      case "admin.sign_in.get":
+        return { ...this.signIn };
+      case "admin.sign_in.set":
+        this.signIn = { forgeron: args.forgeron === true };
+        return { ...this.signIn };
+      case "admin.assistants.list":
+        return { connections: [...this.connections] };
+      case "admin.assistants.disconnect": {
+        const at = this.connections.findIndex((c) => c.id === args.connection);
+        if (at < 0) return refuse("precondition_failed", "This assistant is no longer connected.");
+        this.connections.splice(at, 1);
+        return {};
       }
       case "admin.members.set_disabled":
+        if (args.disabled === true) this.#keepsAnAdmin(args.person);
         this.#person(args.person).disabled = args.disabled as boolean;
         return {};
       case "admin.teams.list":
@@ -232,9 +268,20 @@ export class OrgFake {
         this.teams.set(args.id, { name: args.name, permissions: existing?.permissions ?? [] });
         return {};
       }
+      case "admin.teams.delete": {
+        this.#team(args.id);
+        if (BUILT_IN_TEAMS.some((t) => t.id === args.id))
+          return refuse("precondition_failed", `The team \`${args.id}\` is built in: it stays.`);
+        this.teams.delete(args.id);
+        for (const p of this.people.values()) p.teams = p.teams.filter((t) => t !== args.id);
+        for (const app of this.apps.values())
+          if (app.access) app.access = without(app.access, `team:${args.id}`) as typeof app.access;
+        return {};
+      }
       case "admin.teams.set_member": {
         this.#team(args.team);
         const p = this.#person(args.person);
+        if (args.member !== true && args.team === ADMIN_TEAM) this.#keepsAnAdmin(args.person);
         p.teams = p.teams.filter((t) => t !== args.team);
         if (args.member === true) p.teams.push(args.team);
         return {};
@@ -253,7 +300,10 @@ export class OrgFake {
               levels: p.levels,
               default: p.default ?? false,
             })),
-            access: Object.entries(a.access ?? {}).map(([subject, grant]) => ({ subject, grant })),
+            access: Object.entries(a.access ?? {}).map(([subject, grant]) => {
+              const until = a.until?.[subject];
+              return { subject, grant, ...(until === undefined ? {} : { until }) };
+            }),
             installed: a.live !== undefined,
             waiting: a.waiting !== undefined,
           })),
@@ -263,6 +313,13 @@ export class OrgFake {
         const grant = args.grant as Grant;
         if (grant.kind === "profile" && app.profiles?.[grant.profile] === undefined)
           return refuse("precondition_failed", `${args.app} has no role \`${grant.profile}\`.`);
+        if (parseSubject(args.subject) === null)
+          return refuse("precondition_failed", `\`${args.subject}\` is not a subject.`);
+        if (args.subject.startsWith("person:")) this.#person(args.subject.slice(7));
+        if (args.until !== undefined && args.until <= this.#now())
+          return refuse("precondition_failed", "The access would end in the past.");
+        app.until = without(app.until ?? {}, args.subject) as Record<string, string>;
+        if (args.until !== undefined && grant.kind !== "none") app.until[args.subject] = args.until;
         const access = { ...app.access };
         if (grant.kind === "none") delete access[args.subject];
         else access[args.subject] = grant;
@@ -448,6 +505,32 @@ export class OrgFake {
         ? r.value
         : refuse(r.kind === "unknown_op" ? "unknown_op" : "precondition_failed", r.message),
     );
+  }
+
+  #invite(email: string, teams: string[], by: string) {
+    this.#invited += 1;
+    const invitation = {
+      id: `inv_${this.#invited}`,
+      email,
+      teams,
+      invited_by: by,
+      expires_at: new Date(Date.parse(this.#now()) + 7 * 86_400_000).toISOString(),
+    };
+    this.invitations.push(invitation);
+    return invitation;
+  }
+
+  #withdraw(id: string) {
+    const at = this.invitations.findIndex((i) => i.id === id);
+    const [gone] = at < 0 ? [] : this.invitations.splice(at, 1);
+    return gone ?? refuse("precondition_failed", "This invitation no longer waits for an answer.");
+  }
+
+  /** Refuses what would leave the Organization without an active admin. */
+  #keepsAnAdmin(person: string) {
+    const admins = [...this.people].filter(([, p]) => !p.disabled && p.teams.includes(ADMIN_TEAM));
+    if (admins.length === 1 && admins[0]?.[0] === person)
+      refuse("precondition_failed", "The Organization needs at least one admin.");
   }
 
   #person(id: string) {

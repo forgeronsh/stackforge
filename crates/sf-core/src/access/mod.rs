@@ -26,7 +26,7 @@ pub use invitation::{Invitation, InvitationRefusal, InvitationStatus};
 pub use session::{
     Assurance, Method, OrgSession, SessionPolicy, SessionRefusal, app_session_expiry,
 };
-pub use subject::{ADMIN_TEAM, DEVELOPER_TEAM, Subject, subjects_of};
+pub use subject::{ADMIN_TEAM, DEVELOPER_TEAM, Subject, subjects_of, subjects_of_person};
 
 #[cfg(test)]
 mod parity;

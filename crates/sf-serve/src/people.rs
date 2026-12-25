@@ -18,7 +18,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
-use sf_core::access::{AppAccess, Grant, Grants, Subject, subjects_of};
+use sf_core::access::{AppAccess, Grant, Grants, Subject, subjects_of_person};
 use sf_core::host::Actor;
 use sf_host::{Directory, Mailbox, People, Person, PersonKind};
 
@@ -136,7 +136,7 @@ impl DevPeople {
                     .iter()
                     .map(|(subject, grant)| {
                         let s = Subject::parse(subject).ok_or_else(|| {
-                            format!("access.{subject} is not everyone or team:<id>")
+                            format!("access.{subject} is not everyone, team:<id> or person:<id>")
                         })?;
                         let g = Grant::from_json(grant)
                             .ok_or_else(|| format!("access.{subject} is not a grant"))?;
@@ -187,7 +187,7 @@ impl DevPeople {
             .person(id)
             .ok_or_else(|| PeopleError::UnknownPerson(wanted.to_owned()))?;
         let grants = self.access.clone().unwrap_or_else(|| app.default_grants());
-        let subjects = subjects_of(person.teams.iter().map(String::as_str));
+        let subjects = subjects_of_person(id, person.teams.iter().map(String::as_str));
         let header = json!({
             "kind": "user",
             "id": id,

@@ -330,6 +330,18 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
         "admin.members.list" => typed::<ops::HostOpsAdminMembersListArgs>(args),
         "admin.members.invite" => typed::<ops::HostOpsAdminMembersInviteArgs>(args),
         "admin.members.set_disabled" => typed::<ops::HostOpsAdminMembersSetDisabledArgs>(args),
+        "admin.members.cancel_invitation" => {
+            typed::<ops::HostOpsAdminMembersCancelInvitationArgs>(args)
+        }
+        "admin.members.renew_invitation" => {
+            typed::<ops::HostOpsAdminMembersRenewInvitationArgs>(args)
+        }
+        "admin.members.sign_out" => typed::<ops::HostOpsAdminMembersSignOutArgs>(args),
+        "admin.sign_in.get" => typed::<ops::HostOpsAdminSignInGetArgs>(args),
+        "admin.sign_in.set" => typed::<ops::HostOpsAdminSignInSetArgs>(args),
+        "admin.assistants.list" => typed::<ops::HostOpsAdminAssistantsListArgs>(args),
+        "admin.assistants.disconnect" => typed::<ops::HostOpsAdminAssistantsDisconnectArgs>(args),
+        "admin.teams.delete" => typed::<ops::HostOpsAdminTeamsDeleteArgs>(args),
         "admin.teams.list" => typed::<ops::HostOpsAdminTeamsListArgs>(args),
         "admin.teams.put" => typed::<ops::HostOpsAdminTeamsPutArgs>(args),
         "admin.teams.set_member" => typed::<ops::HostOpsAdminTeamsSetMemberArgs>(args),

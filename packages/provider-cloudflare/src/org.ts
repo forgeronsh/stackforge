@@ -748,6 +748,17 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     }));
   }
 
+  /** Deletes a team: its people stay in the Organization, and what it opened closes. */
+  deleteTeam(id: string): void {
+    this.#requireTeam(id);
+    this.ctx.storage.transactionSync(() => {
+      this.ctx.storage.sql.exec("DELETE FROM app_access WHERE subject = ?", `team:${id}`);
+      this.ctx.storage.sql.exec("DELETE FROM team_member WHERE team = ?", id);
+      this.ctx.storage.sql.exec("DELETE FROM team_grant WHERE team = ?", id);
+      this.ctx.storage.sql.exec("DELETE FROM team WHERE id = ? AND built_in = 0", id);
+    });
+  }
+
   #requireTeam(team: string): void {
     if (this.#rows("SELECT 1 FROM team WHERE id = ?", team).length === 0)
       throw new Error(`unknown_team: no team \`${team}\`.`);
@@ -1441,7 +1452,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
        LEFT JOIN sf_app_code c ON c.app = a.app LEFT JOIN sf_install i ON i.app = a.app
        ORDER BY a.app`,
     );
-    const subjects = subjectsOf(this.#teams(person));
+    const subjects = subjectsOf(this.#teams(person), person);
     let hub: InstalledApp | null = null;
     const apps: Launcher["apps"] = [];
     for (const row of rows) {
@@ -1475,6 +1486,26 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       hub,
       apps,
     };
+  }
+
+  /** When each person last used a session (seconds), those who ever signed in. */
+  lastSeen(): Map<string, number> {
+    return new Map(
+      this.#rows("SELECT person, MAX(touched) FROM org_session GROUP BY person").map((r) => [
+        String(r[0]),
+        Number(r[1]),
+      ]),
+    );
+  }
+
+  /** How many passkeys each person made here, those with one. */
+  passkeyCounts(): Map<string, number> {
+    return new Map(
+      this.#rows("SELECT person, COUNT(*) FROM sf_passkey GROUP BY person").map((r) => [
+        String(r[0]),
+        Number(r[1]),
+      ]),
+    );
   }
 
   /** The open sessions of `person`, newest first, with the names of the apps each opened. */
@@ -1520,8 +1551,11 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     return which === "others" || ending.length > 0;
   }
 
-  /** What a subject is given in an app; `null` takes it away. */
-  setGrant(app: string, subject: string, grant: Grant | null): void {
+  /**
+   * What a subject is given in an app, for good or `until` a time (seconds); `null` takes it
+   * away. The time is kept beside the grant: past it, the grant gives nothing.
+   */
+  setGrant(app: string, subject: string, grant: Grant | null, until?: number): void {
     if (parseSubject(subject) === null) throw new Error(`\`${subject}\` is not a subject.`);
     if (grant === null)
       this.ctx.storage.sql.exec(
@@ -1535,34 +1569,46 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
          ON CONFLICT (app, subject) DO UPDATE SET grant_json = excluded.grant_json`,
         app,
         subject,
-        JSON.stringify(grant),
+        JSON.stringify(until === undefined ? grant : { ...grant, until }),
       );
   }
 
-  #app(app: string): { access: AppAccess; grants: Grants } | null {
+  #app(
+    app: string,
+  ): { access: AppAccess; grants: Grants; until: Partial<Record<Subject, number>> } | null {
     const row = this.#rows("SELECT access FROM sf_app WHERE app = ?", app)[0];
     if (!row) return null;
     const grants: Grants = {};
-    for (const [subject, grant] of this.#rows(
+    const until: Partial<Record<Subject, number>> = {};
+    const now = nowSeconds();
+    for (const [subject, kept] of this.#rows(
       "SELECT subject, grant_json FROM app_access WHERE app = ?",
       app,
-    ))
-      grants[String(subject) as Subject] = JSON.parse(String(grant)) as Grant;
-    return { access: AppAccess.fromManifest(JSON.parse(String(row[0]))), grants };
+    )) {
+      const { until: end, ...grant } = JSON.parse(String(kept)) as Grant & { until?: number };
+      if (end !== undefined && end <= now) continue;
+      grants[String(subject) as Subject] = grant;
+      if (end !== undefined) until[String(subject) as Subject] = end;
+    }
+    return { access: AppAccess.fromManifest(JSON.parse(String(row[0]))), grants, until };
   }
 
   /** What an app declares to grant from (its manifest's `access`) and who has what. */
-  appAccess(app: string): { access: unknown; grants: Grants } | null {
+  appAccess(
+    app: string,
+  ): { access: unknown; grants: Grants; until: Partial<Record<Subject, number>> } | null {
     const row = this.#rows("SELECT access FROM sf_app WHERE app = ?", app)[0];
     const found = this.#app(app);
-    return row && found ? { access: JSON.parse(String(row[0])), grants: found.grants } : null;
+    return row && found
+      ? { access: JSON.parse(String(row[0])), grants: found.grants, until: found.until }
+      : null;
   }
 
   /** Whether a person may use what requires `level` in an app, and why. */
   decide(person: string, app: string, level: string): Decision {
     const found = this.#app(app);
     if (!found) return { decision: "deny", missing: level };
-    return found.access.decide(subjectsOf(this.#teams(person)), found.grants, level);
+    return found.access.decide(subjectsOf(this.#teams(person), person), found.grants, level);
   }
 
   // --- sessions ---
@@ -1767,7 +1813,10 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         kind: "user",
         id: org.person,
         session: org.id,
-        levels: found.access.levelsOf(subjectsOf(this.#teams(org.person)), found.grants),
+        levels: found.access.levelsOf(
+          subjectsOf(this.#teams(org.person), org.person),
+          found.grants,
+        ),
         assurance: org.s.assurance,
         about: this.#about(org.person),
       },
@@ -1929,7 +1978,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
   ): ResolvedPerson | null {
     const found = this.#app(app);
     if (!found) return null;
-    const levels = found.access.levelsOf(subjectsOf(this.#teams(person)), found.grants);
+    const levels = found.access.levelsOf(subjectsOf(this.#teams(person), person), found.grants);
     if (levels.length === 0) return null;
     return { kind: "user", id: person, session, levels, assurance, about: this.#about(person) };
   }
@@ -2984,6 +3033,16 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         person: (id) => this.person(id),
         teams: () => this.teams(),
         putTeam: (id, name) => this.putTeam(id, name),
+        deleteTeam: (id) => this.deleteTeam(id),
+        endSessionsOf: (p) => this.endSessionsOf(p),
+        revokeInvitation: (id) => this.revokeInvitation(id),
+        lastSeen: () => this.lastSeen(),
+        passkeyCounts: () => this.passkeyCounts(),
+        accountLinks: () => this.accountLinks(),
+        signInMethods: () => this.signInMethods(),
+        setSignInMethod: (method, on) => this.setSignInMethod(method, on),
+        mcpConnections: () => this.mcpConnections(),
+        revokeMcpConnection: (id, by) => this.revokeMcpConnection(id, by),
         addToTeam: (p, t) => this.addToTeam(p, t),
         removeFromTeam: (p, t) => this.removeFromTeam(p, t),
         setActive: (p, a) => this.setActive(p, a),
@@ -2992,7 +3051,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         memberByEmail: (e) => this.memberByEmail(e),
         apps: () => this.apps(),
         appAccess: (a) => this.appAccess(a),
-        setGrant: (a, s, g) => this.setGrant(a, s, g),
+        setGrant: (a, s, g, until) => this.setGrant(a, s, g, until),
         onlyTrusted: () => this.onlyTrusted(),
         setOnlyTrusted: (v) => this.setOnlyTrusted(v),
         officialBuildsOnly: () => this.officialBuildsOnly(),
