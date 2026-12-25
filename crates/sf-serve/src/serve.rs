@@ -796,6 +796,7 @@ impl Server {
                 production.revocations.clone(),
                 move |event| told(ServeEvent::Server(ServerEvent::Revocations(event))),
             ));
+            beside.push(tokio::spawn(Arc::clone(&floor).erase_removed()));
             beside.push(tokio::spawn(Arc::clone(&revoker).run()));
             beside.push(tokio::spawn(Arc::clone(&revoker).watch_pauses()));
             let served =

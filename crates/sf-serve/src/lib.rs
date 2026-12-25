@@ -34,6 +34,7 @@ mod older;
 mod outside;
 pub mod people;
 pub mod private;
+pub mod removed;
 pub mod revoke;
 mod runs;
 pub mod serve;
