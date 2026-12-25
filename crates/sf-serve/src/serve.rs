@@ -682,7 +682,6 @@ impl Server {
         let mut beside = Vec::new();
         let mut floor = None;
         if let Some(install) = &config.install {
-            let always_on = config.apps.iter().filter(|a| a.always_on);
             let trust = ServerTrust::open(install.policy.clone(), &config.state_dir)
                 .map(Arc::new)
                 .map_err(|source| ServeError::App {
@@ -695,6 +694,7 @@ impl Server {
             if let Some(admin) = &admin {
                 admin.set_trust(Arc::clone(&trust));
             }
+            let always_on = config.apps.iter().filter(|a| a.always_on);
             let opened = Arc::new(Floor::new(
                 Ground {
                     instance: production
@@ -791,6 +791,7 @@ impl Server {
                 move |event| told(ServeEvent::Server(ServerEvent::Revocations(event))),
             ));
             beside.push(tokio::spawn(Arc::clone(&revoker).run()));
+            beside.push(tokio::spawn(Arc::clone(&revoker).watch_pauses()));
             let served =
                 install::serve_admin(&socket, floor, install, trust, revoker, Arc::clone(&gauges));
             match served {
@@ -1250,6 +1251,7 @@ fn boot_app(
             let host = Arc::clone(&opened.host);
             move || Some(Arc::clone(&host))
         }))),
+        paused: None,
         runs: Some(Arc::new(crate::runs::HostRuns::new({
             let host = Arc::clone(&opened.host);
             move || Some(Arc::clone(&host))

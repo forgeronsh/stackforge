@@ -21,6 +21,7 @@ import {
 import type { dismissRequests } from "../../actions/dismiss-requests.action.ts";
 import type { installApp } from "../../actions/install-app.action.ts";
 import type { requestApp } from "../../actions/request-app.action.ts";
+import type { listMembers } from "../../../people/index.ts";
 import type { listMarketplace } from "../../queries/list-marketplace.query.ts";
 
 const LEVEL = { sensitive: "warning", system: "danger" } as const;
@@ -30,6 +31,13 @@ function Marketplace() {
   const install = useAction<typeof installApp>("marketplace.install");
   const ask = useAction<typeof requestApp>("marketplace.request");
   const dismiss = useAction<typeof dismissRequests>("marketplace.dismiss");
+  // Refused to anyone but an admin, whose list alone holds other people's requests.
+  const members = useQuery<typeof listMembers>("people.members", {});
+  const nameOf = (id: string) => {
+    const person = members.data?.people.find((m) => m.id === id);
+    if (person) return person.name || person.email;
+    return members.data ? "Someone who left" : members.error ? "You" : "…";
+  };
   const [open, setOpen] = useState<string | null>(null);
   const [note, setNote] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -154,7 +162,7 @@ function Marketplace() {
               style={{ justifyContent: "space-between" }}
             >
               <span>
-                <span className="fg-mono">{r.person}</span> asked for{" "}
+                <b>{nameOf(r.person)}</b> asked for{" "}
                 <b>{apps.find((a) => a.app_id === r.app_id)?.name ?? r.app_id}</b>
                 {r.note ? <span className="fg-muted">: {r.note}</span> : null}
                 <span className="fg-faint"> · {when(r.requested_at)}</span>

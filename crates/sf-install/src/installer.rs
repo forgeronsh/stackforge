@@ -838,16 +838,18 @@ impl Installer {
     }
 
     /// What `next`, a revocation list just taken, takes down of the live version that `held`, the
-    /// one before, did not. The version keeps serving; the history says why it was revoked.
+    /// one before, did not. `stopped`: it brings a stop order against the live version, told even
+    /// when that was revoked already. The history says why it was revoked.
     pub fn flag_revoked(
         &self,
         held: &[Revocation],
         next: &[Revocation],
+        stopped: bool,
         now: DateTime<Utc>,
     ) -> Option<(String, Revocation)> {
         let live = self.state.current.as_ref()?;
         let entry = revocation_of(live, next)?;
-        if revocation_of(live, held).is_some() {
+        if !stopped && revocation_of(live, held).is_some() {
             return None;
         }
         self.log(
@@ -862,6 +864,13 @@ impl Installer {
             }),
         );
         Some((live.version.clone(), entry.clone()))
+    }
+
+    /// Keeps in the history that someone paused the live version, or let it run again.
+    pub fn note_pause(&self, action: &str, about: Value, now: DateTime<Utc>) {
+        if let Some(live) = &self.state.current {
+            self.log(now, action, &live.version, about);
+        }
     }
 
     /// The history, oldest first.
