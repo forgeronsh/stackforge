@@ -49,11 +49,13 @@ export {
   fileLimits,
   parseSize,
   typeAccepted,
+  typeOfName,
   type FileInfo,
   type FileLimits,
   type FileStore,
   type SentPart,
 } from "./files.ts";
+export { checkFile } from "./file-ops.ts";
 export { Failure } from "./failure.ts";
 export {
   GUEST_CODE,
@@ -313,6 +315,7 @@ export {
   type Attempt,
   type DueRun,
   type Start,
+  type LeasedCompute,
   type LeasedRun,
   follows,
   stepsAtRest,

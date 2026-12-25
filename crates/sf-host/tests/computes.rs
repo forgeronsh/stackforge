@@ -65,7 +65,8 @@ fn put(host: &Host, key: &str) {
 
 /// Starts a workflow that waits for a compute.
 fn ask(host: &Host, name: &str) -> Result<Value, sf_core::host::HostError> {
-    let start = json!({ "start": [{ "id": "wf_1", "kind": "workflow", "name": "forecast", "input": {} }] });
+    let start =
+        json!({ "start": [{ "id": "wf_1", "kind": "workflow", "name": "forecast", "input": {} }] });
     batch(host, &start)?;
     let run = host.lease_runs()?.remove(0);
     batch(

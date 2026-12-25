@@ -672,6 +672,13 @@
                 "type": "string"
               }
             },
+            "computes": {
+              "default": [],
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
             "webhooks_out": {
               "default": {},
               "type": "object",

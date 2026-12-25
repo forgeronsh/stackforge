@@ -741,11 +741,8 @@ impl Runtime for Switch<'_> {
     fn resume(&mut self, release: &Path, version: &Release) -> Result<Vec<String>, String> {
         let _guard = self.handle.enter();
         // The version already here starts even when Docker is down: its jobs wait for it.
-        if self
-            .app
-            .live()
-            .is_none_or(|live| live.digest != version.digest)
-        {
+        let live = self.app.live_dir().canonicalize().ok();
+        if live.is_none() || live != release.canonicalize().ok() {
             let bundle = AppBundle::read(release).map_err(|e| e.to_string())?;
             if !bundle.computes.is_empty() {
                 let integrity = self.app.integrity.current();

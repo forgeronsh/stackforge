@@ -15,6 +15,7 @@ export type DefinitionKind =
   | "job"
   | "schedule"
   | "workflow"
+  | "compute"
   | "handler"
   | "webhook"
   | "mail"

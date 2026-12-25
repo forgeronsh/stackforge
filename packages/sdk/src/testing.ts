@@ -85,6 +85,18 @@ export interface TestConnection {
 
 export type { TestDatabase };
 
+/** What stands for the script of a `compute()` in a test. */
+export type TestCompute = (
+  input: any,
+  files: Readonly<Record<string, Uint8Array>>,
+) => ComputeLeft | Promise<ComputeLeft>;
+export interface ComputeLeft {
+  /** What it would write in `output.json`. */
+  output?: unknown;
+  /** The files it would leave, by name. */
+  files?: Readonly<Record<string, Uint8Array | string>>;
+}
+
 export interface TestAppOptions {
   /** The default export of app.ts. */
   app: AppOptions & Branded;
@@ -170,6 +182,12 @@ export interface TestAppOptions {
   webhooks?: Record<string, readonly string[]>;
   /** What the models answer (`script`); without it the Organization has no AI set up. */
   ai?: AiScript;
+  /**
+   * What each `compute()` leaves, by its name, as no script runs in a test:
+   * `{ "sales.forecast": ({ month }, files) => ({ output: { next: 5 }, files: { "next.csv": "a,b" } }) }`.
+   * `files` are those it starts with, by name. Throw for a script that fails.
+   */
+  compute?: Record<string, TestCompute>;
   /**
    * What the app may use, to see what it does at the limit (`{ http_calls: 2 }`): past it, a call
    * is refused as the platform refuses it. Absent, nothing is limited.
@@ -772,6 +790,7 @@ export function testApp(options: TestAppOptions): TestApp {
       ...(options.ai === undefined ? {} : { ai: options.ai.service }),
       outside: world.outside,
       leaving: [...registry.events.values()].filter((e) => e.webhook).map((e) => e.name),
+      computes: [...registry.computes.keys()],
       webhooks: recordedWebhooks(addressesOf(options.webhooks ?? {})),
       database: testDatabases(databases),
       realtime: pages.publish,
@@ -907,6 +926,27 @@ export function testApp(options: TestAppOptions): TestApp {
         : []),
     ],
     runs: () => host.runs,
+    compute: () =>
+      host.compute(async ({ name, input }, files) => {
+        const stands = options.compute?.[name];
+        if (stands === undefined)
+          throw new Error(
+            `no script runs in a test: say what \`${name}\` leaves in testApp({ compute })`,
+          );
+        const { output, files: left = {} } = await stands(input, files);
+        const missing = registry.computes.get(name)?.options.outputs?.find((f) => !(f in left));
+        if (missing !== undefined) throw new Error(`it left no \`${missing}\``);
+        const text = new TextEncoder();
+        return {
+          output: JSON.parse(JSON.stringify(output ?? null)) as never,
+          files: Object.fromEntries(
+            Object.entries(left).map(([file, body]) => [
+              file,
+              typeof body === "string" ? text.encode(body) : body,
+            ]),
+          ),
+        };
+      }),
     advance: (leased) =>
       clock.stoppable(leased.run.name, transport, (reached) =>
         engine.advance(leased, {

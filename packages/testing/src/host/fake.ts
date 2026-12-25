@@ -1,6 +1,7 @@
 import {
   RecordingHeader,
   type AuditEvent,
+  type ComputeAnswer,
   type HostReply,
   type QuotaName,
   type QuotaView,
@@ -9,6 +10,7 @@ import type { MailTrigger } from "@stackforge/contracts/manifest";
 import {
   answerFile,
   aiLines,
+  checkFile,
   AppDatabase,
   Guests,
   invitationMail,
@@ -29,7 +31,9 @@ import {
   recordedOutside,
   recordedWebhooks,
   scalar,
+  typeOfName,
   type Actor,
+  type LeasedCompute,
   type FileLimits,
   type FileUrlGrant,
   type HostDeps,
@@ -53,6 +57,7 @@ import {
   type SqlDriver,
 } from "@stackforge/host-core";
 import { resizeHere } from "@stackforge/host-core/images";
+import type { Json } from "@stackforge/contracts/realtime";
 import type { z } from "zod";
 
 import { Faults } from "./faults.ts";
@@ -78,6 +83,12 @@ export interface CapturedMail {
   request_id: string | null;
   actor: Actor;
 }
+
+/** What a script would leave: its `output.json`, and its files by name. */
+export type ComputeRun = (
+  asked: LeasedCompute,
+  files: Record<string, Uint8Array>,
+) => Promise<{ output: Json; files: Record<string, Uint8Array> }>;
 
 /** The quotas of one app, as an admin reads and sets them. */
 export interface AppQuotas {
@@ -156,6 +167,7 @@ export class HostFake {
   readonly #now: () => string;
   #runs: WorkStore | undefined;
   readonly #files: FileLimits | undefined;
+  readonly #now: () => string;
   /** Tickets issued by `ticket`, beside the header's. */
   readonly #tickets = new Map<string, Actor>();
   /** The request ids the test itself calls the host with. */
@@ -198,6 +210,8 @@ export class HostFake {
       connection?: NonNullable<HostDeps["connection"]>;
       /** The events that may leave, and who listens to them; absent, what the header says. */
       leaving?: readonly string[];
+      /** The computes the app declares: whoever holds the fake runs them (`runs.leaseComputes`). */
+      computes?: readonly string[];
       webhooks?: NonNullable<HostDeps["webhooks"]>;
       /** What was given to its settings and flags; absent, the header's `settings`. */
       settings?: NonNullable<HostDeps["settings"]>;
@@ -276,6 +290,7 @@ export class HostFake {
         bridges: options.bridges ?? h.bridges,
         leaving: options.leaving ?? h.leaving,
         mail: options.mail ?? {},
+        computes: options.computes ?? h.computes,
       },
       {
         state,
@@ -489,6 +504,47 @@ export class HostFake {
     if (!driver.transaction(() => holdRow(driver, { ...what, ...reason })))
       throw new TypeError(`\`${what.table}\` has no row \`${what.row}\`.`);
     return () => void driver.transaction(() => releaseRow(driver, what.table, what.row));
+  }
+
+  /**
+   * Does the computes that are due, as `run` says, and says how many there were. The files are
+   * those of the app; what `run` throws is a script that failed.
+   */
+  async compute(run: ComputeRun): Promise<number> {
+    const now = () => Date.parse(this.#now());
+    const due = this.runs.leaseComputes(now());
+    for (const one of due) {
+      let answer: ComputeAnswer;
+      try {
+        answer = await this.#computed(one, run);
+      } catch (error) {
+        const why = error instanceof Error ? error.message : String(error);
+        answer = { status: "failed", error: why, log: "" };
+      }
+      this.runs.endCompute(one, answer, now());
+    }
+    return due.length;
+  }
+
+  async #computed(one: LeasedCompute, run: ComputeRun): Promise<ComputeAnswer> {
+    const { files } = this.#host;
+    const given: Record<string, Uint8Array> = {};
+    for (const [name, key] of Object.entries(one.files)) {
+      const found = await files.get(WORK_DATABASE, key);
+      if (found === null) throw new Error(`The file \`${key}\` does not exist.`);
+      given[name] = found.body;
+    }
+    const left = await run(one, given);
+    const saved = Object.entries(one.save).map(([name, key]) => {
+      const body = left.files[name];
+      if (body === undefined) throw new Error(`it left no \`${name}\``);
+      checkFile(this.#files, body.length, typeOfName(name));
+      return { name, file: { key, body, contentType: typeOfName(name), metadata: {} } };
+    });
+    // All of them, or none.
+    for (const { file } of saved) await files.put(WORK_DATABASE, file);
+    const sizes = saved.map(({ name, file }) => [name, file.body.length]);
+    return { status: "done", output: left.output, files: Object.fromEntries(sizes) };
   }
 
   /** Answers one call. Never rejects for a refusal: every failure is a HostReply. */

@@ -471,6 +471,73 @@ fn a_rate_limit_the_host_would_refuse_is_told_at_build() {
 }
 
 #[test]
+fn a_compute_is_in_the_manifest_or_told_why_it_cannot_run() {
+    let file = |fields: &str| {
+        let text = format!(
+            "import {{ compute, z }} from \"@stackforge/sdk\";\nexport const forecast = compute({{ name: \"deals.forecast\", input: z.object({{}}), files: () => ({{}}), {fields} }});\n"
+        );
+        vec![
+            SourceFile {
+                path: "app.ts".to_owned(),
+                text: "import { app } from \"@stackforge/sdk\";\nexport default app({ id: \"a.b\", name: \"A\", modules: [\"deals\"] });\n".to_owned(),
+            },
+            SourceFile {
+                path: "modules/deals/computes/forecast.compute.ts".to_owned(),
+                text,
+            },
+        ]
+    };
+    let read = |fields: &str| analyze_sources(&file(fields)).unwrap();
+    let good = read(
+        r#"tools: "python", script: "compute/forecast.py", size: "large", timeout: "1.5h", outputs: ["next.csv"]"#,
+    );
+    assert_eq!(
+        good.manifest["resources"]["computes"]["deals.forecast"],
+        json!({
+            "tools": "python", "script": "worker/compute/forecast.py", "size": "large",
+            "timeoutSeconds": 5400, "outputs": ["next.csv"],
+        })
+    );
+    let told = serde_json::to_string(&good.diagnostics).unwrap();
+    assert!(told.contains("compute.run"), "{told}");
+    let plain = read(r#"tools: "python", script: "compute/forecast.py""#);
+    let plain = &plain.manifest["resources"]["computes"]["deals.forecast"];
+    assert_eq!(
+        (&plain["size"], &plain["timeoutSeconds"]),
+        (&json!("small"), &json!(600))
+    );
+    let script = r#"script: "compute/forecast.py""#;
+    let python = r#"tools: "python""#;
+    for (bad, what) in [
+        (format!(r#"tools: "media", {script}"#), "`tools`"),
+        (format!(r#"{python}, script: "forecast.py""#), "`script`"),
+        (
+            format!(r#"{python}, script: "compute/../app.py""#),
+            "`script`",
+        ),
+        (format!(r#"{python}, {script}, size: "huge""#), "`size`"),
+        (format!(r#"{python}, {script}, timeout: "7h""#), "`timeout`"),
+        (
+            format!(r#"{python}, {script}, outputs: ["a/b.csv"]"#),
+            "`outputs`",
+        ),
+    ] {
+        let found = read(&bad);
+        let found: Vec<_> = found
+            .diagnostics
+            .iter()
+            .map(|d| serde_json::to_value(d).unwrap())
+            .filter(|d| d["code"] == "SF1042")
+            .collect();
+        assert_eq!(found.len(), 1, "{bad}");
+        assert!(
+            found[0]["message"].as_str().unwrap().contains(what),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
 fn a_workflow_is_a_job_of_the_app_that_reads_its_steps() {
     let files = |permission: &str| {
         let app = format!(

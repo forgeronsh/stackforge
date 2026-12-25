@@ -1,5 +1,6 @@
 import type { z } from "zod";
 
+import type { Computed, ComputeDefinition } from "./compute.ts";
 import type { ApprovalAnswer, Context } from "./context.ts";
 import type { EventDefinition } from "./declarations.ts";
 import { brand, splitOptions, type Branded } from "./definition.ts";
@@ -86,6 +87,18 @@ export interface Step {
    * never who started the workflow, unless `self` says so.
    */
   approval(name: string, options: ApprovalOptions): Promise<Approved>;
+  /**
+   * Runs a `compute()` in a box of its own, and stops until it is over. Nothing of it is kept
+   * unless it ended well: then the files named in `save` are among those of the app, each at its
+   * key. A script that fails, or takes too long, is not tried again: the step throws, with the
+   * end of what the script wrote in `details.data.log`. One the server cut off starts again.
+   */
+  compute<I extends z.ZodType, O extends z.ZodType | undefined, F extends string>(
+    name: string,
+    definition: ComputeDefinition<I, O, F>,
+    input: z.input<I>,
+    options?: { save?: Partial<Record<F, string>> },
+  ): Promise<Computed<O, F>>;
 }
 
 /** Someone, or whoever is in a team when they answer. */

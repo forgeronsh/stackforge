@@ -1,11 +1,11 @@
-import type { OpArgs, OpResult, RunAdvance } from "@stackforge/contracts/host-api";
+import type { ComputeAnswer, OpArgs, OpResult, RunAdvance } from "@stackforge/contracts/host-api";
 import type { Json } from "@stackforge/contracts/realtime";
 import type { z } from "zod";
 
 import type { Context } from "../context.ts";
 import { ERROR_CODES, StackforgeError, isStackforgeError, type ErrorCode } from "../errors.ts";
 import type { Approved, Approver, Duration, Step, StepInfo } from "../workflow.ts";
-import { decode } from "./codec.ts";
+import { decode, toJson } from "./codec.ts";
 import { WriteConflict } from "./database.ts";
 
 /*
@@ -19,7 +19,7 @@ import { WriteConflict } from "./database.ts";
 
 type SavedStep = RunAdvance["steps"][number];
 type Wait = NonNullable<NonNullable<OpArgs<"database.batch">["work"]>["waits"]>[number];
-type Kind = "run" | "sleep" | "event" | "approval";
+type Kind = "run" | "sleep" | "event" | "approval" | "compute";
 /** How far the code goes with the steps it was given (`run.replay`). */
 export type Replayed = { next: { name: string; kind: Kind }[]; unknown: string[] };
 
@@ -228,6 +228,43 @@ export class Course {
       });
       const { status, answers } = value as unknown as ApprovalValue;
       return { status, answers: answers.map(answerOf) };
+    },
+    compute: async (name, { name: compute, options }, input, { save = {} } = {}) => {
+      const parsed = options.input.parse(input);
+      const keys = save as Record<string, string>;
+      const unknown = Object.keys(keys).find((file) => !options.outputs?.includes(file as never));
+      if (unknown !== undefined)
+        throw new StackforgeError(
+          "INTERNAL",
+          `The compute \`${compute}\` leaves no \`${unknown}\`: name it in its \`outputs\`.`,
+        );
+      const { value } = await this.#ask(name, "compute", (step) => {
+        this.#waits.push({
+          step,
+          compute: {
+            name: compute,
+            input: toJson(parsed) as Json,
+            files: { ...options.files?.(parsed as never) },
+            save: { ...keys },
+          },
+        });
+      });
+      const answer = value as unknown as ComputeAnswer;
+      if (answer.status === "failed")
+        throw new StackforgeError(
+          "INTERNAL",
+          `The compute \`${compute}\` failed: ${answer.error}`,
+          answer.log === "" ? {} : { data: { log: answer.log } },
+        );
+      const files = Object.entries(answer.files).map(([file, size]) => [
+        file,
+        { key: keys[file] ?? "", size },
+      ]);
+      const { output } = options;
+      return {
+        output: output === undefined ? null : output.parse(decode(answer.output, output)),
+        files: Object.fromEntries(files),
+      } as never;
     },
   };
 

@@ -224,6 +224,7 @@ export {
 export { readSheet, sheetNames, writeSheet } from "./sheet.ts";
 export type { Sheet, SheetCell, SheetColumn, SheetRow } from "./sheets.ts";
 export type { ExporterOptions, ImportedRow, ImporterOptions } from "./transfers.ts";
+export { compute, type ComputeDefinition, type ComputeOptions, type Computed } from "./compute.ts";
 export {
   workflow,
   type Approved,

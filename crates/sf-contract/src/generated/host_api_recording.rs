@@ -152,6 +152,8 @@ pub enum HostRecordingLine {
             HostRecordingLineVariant0BridgesKey,
             HostRecordingLineVariant0BridgesValue,
         >,
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        computes: ::std::vec::Vec<::std::string::String>,
         #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
         connections: ::std::collections::HashMap<
             HostRecordingLineVariant0ConnectionsKey,
