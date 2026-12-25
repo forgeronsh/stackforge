@@ -19,7 +19,7 @@ pub const MANIFEST_FORMAT: &str = "stackforge.manifest/4";
 const MAX_LINES: usize = 300;
 /// The longest window of a rate limit, `rate_window_seconds` of host-api/1: a year.
 const RATE_WINDOW_SECONDS: i64 = 31_536_000;
-const MESSAGE_CHANNELS: &[&str] = &["in-app", "email", "sms", "chat"];
+const MESSAGE_CHANNELS: &[&str] = &["in-app", "push", "email", "sms", "chat"];
 
 /// Where a file stands in the project.
 #[derive(Clone, Debug, PartialEq, Eq)]
