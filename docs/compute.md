@@ -4,8 +4,7 @@
 for an action. The script gets files and an input, and leaves files and an output. It has no
 Internet, no secret and no access to the app's data: only what the workflow gives it.
 
-It runs on [your own server](self-host.md#heavy-work) and in `stackforge dev`. Forgeron Cloud does not
-run it yet, and refuses to install an app that has one.
+It runs on Forgeron Cloud, on [your own server](self-host.md#heavy-work) and in `stackforge dev`.
 
 ## Write it
 
@@ -40,7 +39,9 @@ json.dump({"total": float(sales["next"].sum())}, open("output.json", "w"))
 - The script starts in a folder that holds `input.json` and the files of `files` (name in the folder,
   key in the app's files). It writes `output.json`, and every file that `outputs` names.
 - `python` comes with numpy, pandas and openpyxl. A script cannot install anything else.
-- `timeout` goes up to six hours.
+- `timeout` goes up to six hours, and up to one hour on Forgeron Cloud, where an app has one hour of
+  computes a day in all. An app that asks for more there is not installed, and a compute past the hour of the
+  day waits for its turn.
 
 | `size`   | Processors | Memory |
 | -------- | ---------- | ------ |
