@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { SettingNameSchema } from "../common.ts";
+import { Timestamp } from "./values.ts";
 
 export const SettingName = SettingNameSchema;
 
@@ -20,4 +21,11 @@ export const GivenSetting = z.strictObject({
   /** Of everyone: nothing closer to a person counts. */
   locked: z.boolean().optional(),
 });
+/** The same, as an admin reads it under the setting it was given to. */
+export const SetValue = GivenSetting.omit({ name: true }).extend({
+  updated_at: Timestamp,
+  updated_by: z.string(),
+});
+export type SetValue = z.infer<typeof SetValue>;
+
 export type GivenSetting = z.infer<typeof GivenSetting>;

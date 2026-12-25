@@ -99,6 +99,8 @@ pub struct AppInfo {
     pub connectors: Vec<crate::manifest::ConnectorDecl>,
     /// Its events that leave it.
     pub leaving: Vec<String>,
+    /// Its settings and flags (`declared_settings`); `None` when it has none.
+    pub settings: Option<serde_json::Value>,
 }
 
 impl AppInfo {
@@ -113,6 +115,7 @@ impl AppInfo {
             secrets: bundle.secrets.clone(),
             connectors: bundle.connectors.clone(),
             leaving: bundle.leaving.clone(),
+            settings: bundle.settings.clone(),
         }
     }
 }
@@ -198,6 +201,7 @@ impl Org {
         for (name, info) in &apps {
             members.install_app(name, &info.access)?;
             members.keep_webhook_events(name, &info.leaving)?;
+            members.keep_settings(name, info.settings.as_ref())?;
         }
         Ok(Self {
             members: Mutex::new(members),
@@ -234,6 +238,7 @@ impl Org {
             let members = self.members();
             members.install_app(name, &info.access)?;
             members.keep_webhook_events(name, &info.leaving)?;
+            members.keep_settings(name, info.settings.as_ref())?;
         }
         self.apps
             .write()
@@ -245,6 +250,7 @@ impl Org {
     /// The app of an address was removed: it leaves the launcher.
     pub(crate) fn forget_app(&self, name: &str) {
         let _forgotten = self.members().forget_app_of_machines(name);
+        let _forgotten = self.members().undeclare_settings(name);
         let webhooks = self.members().forget_app_webhooks(name);
         if let (Ok(ids), Ok(vault)) = (webhooks, self.vault()) {
             for id in ids {

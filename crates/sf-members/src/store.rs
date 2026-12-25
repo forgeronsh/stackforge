@@ -188,6 +188,7 @@ impl Members {
         conn.execute_batch(SCHEMA)?;
         conn.execute_batch(crate::machines::SCHEMA)?;
         conn.execute_batch(crate::webhooks::SCHEMA)?;
+        conn.execute_batch(crate::settings::SCHEMA)?;
         for team in BUILT_IN_TEAMS {
             conn.execute(
                 "INSERT OR IGNORE INTO team (id, name, built_in) VALUES (?1, ?2, 1)",
@@ -501,13 +502,15 @@ impl Members {
         Ok(())
     }
 
-    /// Forgets who had access to an app that is erased, what it told them, and its machines.
+    /// Forgets who had access to an app that is erased, its settings, what it told them, and its
+    /// machines.
     ///
     /// # Errors
     /// When the store fails.
     pub fn forget_app(&self, app: &str) -> Result<(), MemberError> {
         for table in [
             "app_access",
+            "app_setting",
             "app_session",
             "handshake_code",
             "notification",

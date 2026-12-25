@@ -621,14 +621,15 @@ impl Runtime {
 
     /// Tells the developer of a name of `.stackforge/settings.json` the app does not declare.
     fn check_settings(&mut self, bundle: &AppBundle) {
-        let message = match DevSettings::of(&self.config.project_root).unknown(&bundle.settings) {
-            Ok(names) if names.is_empty() => return,
-            Ok(names) => format!(
-                "The app has no setting or flag named {}: see .stackforge/settings.json.",
-                names.into_iter().collect::<Vec<_>>().join(", ")
-            ),
-            Err(why) => format!(".stackforge/settings.json cannot be read: {why}."),
-        };
+        let message =
+            match DevSettings::of(&self.config.project_root).unknown(bundle.settings.as_ref()) {
+                Ok(names) if names.is_empty() => return,
+                Ok(names) => format!(
+                    "The app has no setting or flag named {}: see .stackforge/settings.json.",
+                    names.into_iter().collect::<Vec<_>>().join(", ")
+                ),
+                Err(why) => format!(".stackforge/settings.json cannot be read: {why}."),
+            };
         if self.told.insert(message.clone()) {
             (self.sink)(DevEvent::Warning { message });
         }

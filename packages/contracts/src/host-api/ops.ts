@@ -3,7 +3,7 @@ import { z } from "zod";
 import { MAIL_ADDRESS } from "../common.ts";
 import { Connection, connectionAuthKinds, OAuthClient, oauthProviders } from "./connection.ts";
 import { QuotaName, QuotaView } from "./quotas.ts";
-import { GivenSetting } from "./settings.ts";
+import { GivenSetting, SettingName, SettingSubject, SetValue } from "./settings.ts";
 import {
   AiGenerateArgs,
   AiGenerateResult,
@@ -1661,6 +1661,63 @@ export const operations = {
     result: z.strictObject({ deleted: z.boolean() }),
   },
   /**
+   * The settings and flags of an app, with what was given to each: the teams in the order that
+   * counts. A value kept under the name it had before is shown under the one it has now.
+   */
+  "admin.settings.list": {
+    kind: "admin",
+    args: z.strictObject({ app: AppId }),
+    result: z.strictObject({
+      settings: z.array(
+        z.strictObject({
+          name: SettingName,
+          label: z.string(),
+          description: z.string().nullable(),
+          scope: z.enum(["instance", "team", "person"]),
+          /** It has no default: reading it fails until it has a value. */
+          required: z.boolean(),
+          /** The JSON Schema of its values, with the default of the code. */
+          schema: z.json(),
+          values: z.array(SetValue),
+        }),
+      ),
+      flags: z.array(
+        z.strictObject({
+          name: SettingName,
+          description: z.string(),
+          default: z.boolean(),
+          until: z.string().nullable(),
+          values: z.array(SetValue),
+        }),
+      ),
+    }),
+  },
+  /**
+   * Gives a setting or a flag its value for everyone, a team or a person, in place of the one
+   * before. A flag turned off for good is `false`, for everyone, `locked`.
+   */
+  "admin.settings.set": {
+    kind: "admin",
+    args: z.strictObject({ app: AppId, ...GivenSetting.shape }),
+    result: z.strictObject({}),
+  },
+  /** Takes a value away: the next one that counts does, or the default of the code. */
+  "admin.settings.delete": {
+    kind: "admin",
+    args: z.strictObject({ app: AppId, name: SettingName, to: SettingSubject }),
+    result: z.strictObject({ deleted: z.boolean() }),
+  },
+  /** Says which team counts first for somebody who is in several. */
+  "admin.settings.order": {
+    kind: "admin",
+    args: z.strictObject({
+      app: AppId,
+      name: SettingName,
+      teams: z.array(z.string().max(120)).max(200),
+    }),
+    result: z.strictObject({}),
+  },
+  /**
    * The connectors an app declares, and where each leads. What proves who calls is never shown
    * again once set: only its kind.
    */
@@ -1916,6 +1973,10 @@ export const permissionOps = {
   "admin.secrets.list": "system.apps.manage",
   "admin.secrets.set": "system.apps.manage",
   "admin.secrets.delete": "system.apps.manage",
+  "admin.settings.list": "system.apps.manage",
+  "admin.settings.set": "system.apps.manage",
+  "admin.settings.delete": "system.apps.manage",
+  "admin.settings.order": "system.apps.manage",
   "admin.connectors.list": "system.apps.manage",
   "admin.connectors.set": "system.apps.manage",
   "admin.connectors.connect": "system.apps.manage",

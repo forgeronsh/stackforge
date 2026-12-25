@@ -7,14 +7,14 @@ use sf_core::host::{Actor, HostError, OpResult};
 
 use crate::people::People;
 
-/// Where the values of an app are kept.
+/// Where the values of one app are kept.
 pub trait SettingSource: Send + Sync {
-    /// Everything given to the settings and flags of `app`, the teams of each in the order an
+    /// Everything given to its settings and flags, the teams of each in the order an
     /// admin chose: `{ name, to, value, percent?, locked? }`.
     ///
     /// # Errors
     /// When they cannot be read.
-    fn given(&self, app: &str) -> Result<Vec<Value>, HostError>;
+    fn given(&self) -> Result<Vec<Value>, HostError>;
 }
 
 /// The values for `actor`: their own, those of their teams and those of everyone.

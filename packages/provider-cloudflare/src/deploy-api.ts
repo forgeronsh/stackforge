@@ -38,6 +38,8 @@
  *   POST /v1/orgs/{org}/isolation {on, allow}  its owner turns it on or off
  *   GET  /v1/orgs/{org}/ai?month=<YYYY-MM>     its AI: sources, models, budgets, what was spent
  *   POST /v1/orgs/{org}/ai {sources, models, budgets, ...}   its owner changes the fields given
+ *   GET  /v1/orgs/{org}/settings?app=<app>     the settings and flags of an app, what was given
+ *   POST /v1/orgs/{org}/settings {app, change}   its owner makes one change (`SettingChange`)
  *   GET  /v1/orgs/{org}/blocked-mail?search=<text>   the addresses its apps no longer write to
  *   DELETE /v1/orgs/{org}/blocked-mail/{email}       they write to it again
  *   GET  /v1/orgs/{org}/domains                its own domains, and the DNS lines they need
@@ -66,6 +68,7 @@ import {
 } from "@stackforge/contracts/deploy";
 import { MetricsFilter, RunFilter, operations } from "@stackforge/contracts/host-api";
 import { MachineChange } from "@stackforge/contracts/machines";
+import { SettingChange } from "@stackforge/contracts/settings";
 import { WebhookChange } from "@stackforge/contracts/webhooks-out";
 import { isExceptional } from "@stackforge/contracts/manifest";
 import { preAuthEncoding } from "@stackforge/contracts/trust";
@@ -537,6 +540,24 @@ export async function deployApi(
       return "refused" in done
         ? apiError(409, "SF7001", done.refused)
         : ok({ webhooks: await host.webhooksOut(), ...(done.made === null ? {} : done.made) });
+    }
+    if (parts[2] === "settings" && parts.length === 3) {
+      const place = await placed();
+      if (place === null) return noInstance();
+      const host = door.orgHost(place.storage);
+      const post = request.method === "POST";
+      if (!post && request.method !== "GET")
+        return apiError(405, "SF7001", "GET, or POST a change.");
+      const app = post ? String(given.app) : (url.searchParams.get("app") ?? "");
+      if (post) {
+        const change = SettingChange.safeParse(given.change);
+        if (!change.success)
+          return apiError(400, "SF7001", `The change is malformed: ${change.error.message}`);
+        const made = await host.changeSetting(app, change.data, signed.account);
+        if ("refused" in made) return apiError(409, "SF7001", made.refused);
+      }
+      const view = await host.settings(app);
+      return view === null ? apiError(404, "SF7001", `There is no app ${app}.`) : ok(view);
     }
     if (parts[2] === "blocked-mail") {
       const place = await placed();

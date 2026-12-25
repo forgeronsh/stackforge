@@ -54,7 +54,7 @@ export {
   type OpResult,
 } from "./ops.ts";
 export { QuotaName, QuotaView, quotaWindows } from "./quotas.ts";
-export { GivenSetting, SettingName, SettingSubject } from "./settings.ts";
+export { GivenSetting, SettingName, SettingSubject, SetValue } from "./settings.ts";
 export {
   RecordingExchange,
   RecordingHeader,

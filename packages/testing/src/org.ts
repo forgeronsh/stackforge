@@ -11,6 +11,7 @@ import {
   type AuditEvent,
   type OpResult,
 } from "@stackforge/contracts/host-api";
+import type { SettingChange } from "@stackforge/contracts/settings";
 import {
   Accounts,
   BUILT_IN_TEAMS,
@@ -23,6 +24,10 @@ import {
   marketplaceOp,
   platformPermissionsOf,
   recordedOutside,
+  SETTING_SCHEMA,
+  SettingRefused,
+  SettingStore,
+  type DeclaredSettings,
   type ConnectorDeclaration,
   type MarketplaceApp,
   type Outside,
@@ -32,6 +37,9 @@ import {
 } from "@stackforge/host-core";
 
 import type { AppQuotas } from "./host/fake.ts";
+import { memorySqlite } from "./host/sqlite.ts";
+
+const NO_SETTINGS: DeclaredSettings = { settings: {}, flags: {} };
 
 export interface OrgPerson {
   email: string;
@@ -63,6 +71,8 @@ export interface OrgApp {
   waiting?: OrgVersion & { added?: string[] };
   /** The secrets it declares (`resources.secrets`), by name with why. */
   secrets?: Record<string, string>;
+  /** What the manifest declares: `declaredSettings(manifest)`. */
+  settings?: DeclaredSettings;
   /** The connectors it declares, by name. */
   connectors?: Record<string, Omit<ConnectorDeclaration, "name">>;
 }
@@ -128,6 +138,8 @@ export class OrgFake {
   onlyTrusted = false;
   /** The Vault: values by `<app>/<name>`, with who set them and when. Tests may read it. */
   readonly vault = new Map<string, { value: string; at: string; by: string }>();
+  /** What was given to the settings and flags of the apps. Tests may read it. */
+  readonly settings: SettingStore;
   officialBuildsOnly = false;
   isolation: { on: boolean; allow: string[] } = { on: false, allow: [] };
   readonly people: Map<string, Required<Omit<OrgPerson, "name">> & { name: string | null }>;
@@ -176,6 +188,9 @@ export class OrgFake {
     this.#telemetry = options.telemetry ?? {};
     this.#quotas = options.quotas ?? {};
     this.#now = options.now ?? (() => new Date().toISOString());
+    const sql = memorySqlite();
+    sql.exec(SETTING_SCHEMA);
+    this.settings = new SettingStore(sql);
     const at = (app: string, person: string, name: string) =>
       person === "" ? `${app}/${name}` : `${app}/${person}/${name}`;
     const flows = new Map<string, string>();
@@ -409,6 +424,16 @@ export class OrgFake {
         this.vault.set(key, { value: String(args.value), at, by });
         return { updated_at: at };
       }
+      case "admin.settings.list":
+        return this.settings.view(args.app, this.#app(args.app).settings ?? NO_SETTINGS);
+      case "admin.settings.set":
+      case "admin.settings.delete":
+      case "admin.settings.order": {
+        const { app, ...change } = args;
+        const kind = { set: "set", delete: "unset", order: "order" }[op.slice(15)];
+        const changed = this.#changeSetting(app, { do: kind, ...change } as SettingChange, by);
+        return op === "admin.settings.delete" ? { deleted: changed } : {};
+      }
       case "admin.audit.search": {
         const matching = this.#audit()
           .filter(
@@ -510,6 +535,21 @@ export class OrgFake {
 
   #app(id: string) {
     return this.apps.get(id) ?? refuse("precondition_failed", `No app ${id} here.`);
+  }
+
+  #changeSetting(id: string, change: SettingChange, by: string): boolean {
+    try {
+      return this.settings.change(id, change, {
+        declared: this.#app(id).settings ?? NO_SETTINGS,
+        known: (kind, one) => (kind === "team" ? this.teams : this.people).has(one),
+        called: id,
+        by,
+        now: Math.floor(Date.parse(this.#now()) / 1000),
+      });
+    } catch (error) {
+      if (error instanceof SettingRefused) return refuse("precondition_failed", error.message);
+      throw error;
+    }
   }
 
   #installed(id: string) {
