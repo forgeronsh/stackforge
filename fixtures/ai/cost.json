@@ -1,0 +1,90 @@
+[
+  {
+    "price": {
+      "input": 100000,
+      "output": 500000,
+      "cached": 10000,
+      "cache_write": 125000,
+      "above": {
+        "tokens": 100000,
+        "input": 500000,
+        "output": 2500000,
+        "cached": 50000,
+        "cache_write": 625000
+      }
+    },
+    "tokens": {
+      "input": 1000,
+      "output": 100,
+      "cached": 0,
+      "written": 0
+    },
+    "cost": 150
+  },
+  {
+    "price": {
+      "input": 100000,
+      "output": 500000,
+      "cached": 10000,
+      "cache_write": 125000,
+      "above": {
+        "tokens": 100000,
+        "input": 500000,
+        "output": 2500000,
+        "cached": 50000,
+        "cache_write": 625000
+      }
+    },
+    "tokens": {
+      "input": 1000,
+      "output": 100,
+      "cached": 900,
+      "written": 100
+    },
+    "cost": 72
+  },
+  {
+    "price": {
+      "input": 100000,
+      "output": 500000,
+      "cached": 10000,
+      "cache_write": 125000,
+      "above": {
+        "tokens": 100000,
+        "input": 500000,
+        "output": 2500000,
+        "cached": 50000,
+        "cache_write": 625000
+      }
+    },
+    "tokens": {
+      "input": 100001,
+      "output": 1000,
+      "cached": 1,
+      "written": 0
+    },
+    "cost": 52501
+  },
+  {
+    "price": {
+      "input": 100000,
+      "output": 500000,
+      "cached": 10000,
+      "cache_write": 125000,
+      "above": {
+        "tokens": 100000,
+        "input": 500000,
+        "output": 2500000,
+        "cached": 50000,
+        "cache_write": 625000
+      }
+    },
+    "tokens": {
+      "input": 1,
+      "output": 0,
+      "cached": 0,
+      "written": 0
+    },
+    "cost": 1
+  }
+]

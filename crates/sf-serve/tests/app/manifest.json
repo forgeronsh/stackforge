@@ -13,6 +13,7 @@
   },
   "permissions": {
     "notifications.in-app": { "level": "standard" },
+    "ai.tokens": { "level": "sensitive" },
     "webhooks.receive": { "level": "sensitive" }
   },
   "jobs": {},
