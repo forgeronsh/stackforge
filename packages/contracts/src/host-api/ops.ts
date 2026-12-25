@@ -227,6 +227,14 @@ const Mailbox = z.strictObject({
  */
 const Recipient = z.union([Mailbox, z.strictObject({ person: z.string().min(1).max(128) })]);
 
+const GuestId = z.string().regex(/^gst_[0-9A-Z]{26}$/);
+const GuestView = z.strictObject({
+  id: GuestId,
+  email: z.string(),
+  created_at: Timestamp,
+  /** The day of their last visit, or when they were invited. */
+  seen_at: Timestamp,
+});
 /** The SDK draws it before the mail leaves, so that the app can keep it with its own rows. */
 const MailId = z.string().regex(/^eml_[A-Za-z0-9_-]{1,64}$/);
 const MailThread = z.string().min(1).max(200);
@@ -1180,6 +1188,49 @@ export const operations = {
     result: z.strictObject({ people: z.array(PersonView) }),
   },
   /**
+   * Makes a guest of the app out of an address, and mails it the way in: a page of the public
+   * address, where they sign in with a code. An address that is a guest already keeps its id and
+   * gets the mail again, 5 times an hour at most (`rate_limited`).
+   */
+  "guests.invite": {
+    kind: "guests",
+    args: z.strictObject({
+      email: EmailAddress,
+      /** The page the mail leads to. */
+      path: z
+        .string()
+        .max(2048)
+        .regex(/^\/(?![/\\])[!-[\]-~]*$/)
+        .default("/"),
+    }),
+    result: z.strictObject({ id: GuestId }),
+  },
+  /** A guest of the app; null when there is none, or they left. */
+  "guests.get": {
+    kind: "guests",
+    args: z.strictObject({ id: GuestId }),
+    result: z.strictObject({
+      guest: GuestView.nullable(),
+    }),
+  },
+  /** The guests of the app, in the order of their ids: those after `after`, `limit` at most. */
+  "guests.list": {
+    kind: "guests",
+    args: z.strictObject({
+      after: GuestId.optional(),
+      /** Only those who did not come since. */
+      seen_before: Timestamp.optional(),
+      limit: z.int().min(1).max(100).default(50),
+    }),
+    result: z.strictObject({ guests: z.array(GuestView) }),
+  },
+  /** Signs a guest out everywhere and forgets them. Their rows are the app's to delete. */
+  "guests.remove": {
+    kind: "guests",
+    args: z.strictObject({ id: GuestId }),
+    result: z.strictObject({ removed: z.boolean() }),
+  },
+  /**
    * Calls an operation another app publishes (Bridges v1). The resource is the name under which
    * the manifest consumes it (`bridges.consumes`); the op is guarded by the Trust permission
    * `bridges.consume` and needs the ticket of a person, since the provider runs the operation
@@ -1743,6 +1794,10 @@ export const permissionOps = {
   "people.get": "directory.members.read",
   "people.search": "directory.members.read",
   "teams.list": "directory.teams.read",
+  "guests.invite": "guests.sign-in",
+  "guests.get": "guests.sign-in",
+  "guests.list": "guests.sign-in",
+  "guests.remove": "guests.sign-in",
   "ai.generate": "ai.tokens",
   "ai.models": "ai.tokens",
   "admin.members.list": "system.members.manage",

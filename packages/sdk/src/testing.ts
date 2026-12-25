@@ -265,8 +265,8 @@ export interface TestApp {
   ): Promise<Row>;
   rows(table: string | TableDefinition): Promise<Record<string, unknown>[]>;
   /**
-   * What the host does each night, now: it empties the trash and forgets the old history.
-   * `clock.advance` does it too.
+   * What the host does each night, now: it empties the trash, forgets the old history and
+   * erases the guests who no longer come. `clock.advance` does it too.
    */
   nightly(): Promise<void>;
   runJob(job: JobDefinition, run?: { runId?: string }): Promise<void>;
@@ -643,6 +643,7 @@ export function testApp(options: TestAppOptions): TestApp {
       teams: options.teams ?? {},
       network: registry.app.permissions?.["network.fetch"]?.targets ?? [],
       quotas: options.quotas ?? {},
+      ...(registry.app.guests === undefined ? {} : { guests: registry.app.guests }),
     },
     {
       now: () => now().toISOString(),
@@ -754,8 +755,9 @@ export function testApp(options: TestAppOptions): TestApp {
         cron,
         timezone,
       })),
-      // As at install: the host empties the trash and forgets the old history.
-      ...([...registry.tables.values()].some((t) => (t.trash ?? t.history) !== undefined)
+      // As at install: the host empties the trash, forgets the old history and the guests gone.
+      ...(registry.app.guests !== undefined ||
+      [...registry.tables.values()].some((t) => (t.trash ?? t.history) !== undefined)
         ? [NIGHTLY_CRON]
         : []),
     ],

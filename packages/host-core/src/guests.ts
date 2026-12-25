@@ -33,6 +33,8 @@ export const GUEST_CODE = {
   seconds: 600,
   attempts: 5,
   perHour: 5,
+  /** The mails one address gets in an hour because it is invited. */
+  invitationsPerHour: 5,
   /** The codes one visitor asks for in an hour, whatever the addresses. */
   perVisitor: 20,
 } as const;
@@ -40,6 +42,12 @@ export const GUEST_CODE = {
 const GUEST_SESSION_SECONDS = 30 * 24 * 3600;
 
 const EMAIL = /^[^\s@<>()",;:]{1,64}@[^\s@<>()",;:]{1,189}$/;
+
+/** The mail that invites a guest. It gives no right: they sign in with a code there. */
+export const invitationMail = (app: string, url: string): { subject: string; text: string } => ({
+  subject: `You are invited to ${app}`,
+  text: `Hello,\n\nYou are invited to ${app}: ${url}\n\nSign in there with this address: we mail you a code, there is no password.\n`,
+});
 
 /** An address as it is kept, or null when it is none. */
 const addressOf = (email: string): string | null => {
@@ -61,6 +69,12 @@ export interface Guest {
   email: string;
 }
 
+/** `created` and `seen` in seconds. */
+interface KnownGuest extends Guest {
+  created: number;
+  seen: number;
+}
+
 export class Guests {
   readonly #sql: SqlDriver;
   readonly #now: () => number;
@@ -76,6 +90,22 @@ export class Guests {
   invite(email: string): Guest | null {
     const address = addressOf(email);
     if (address === null) return null;
+    return this.#sql.transaction(() => this.#made(address));
+  }
+
+  /** The same for an invitation by mail; null when this address got too many of them. */
+  inviteByMail(email: string): Guest | null {
+    const address = addressOf(email);
+    if (address === null) return null;
+    const now = this.#now();
+    return this.#sql.transaction(() => {
+      this.#sql.exec("DELETE FROM sf_guest_rate WHERE since <= ?", [now - 3600]);
+      if (!this.#count(`invite:${address}`, GUEST_CODE.invitationsPerHour, now)) return null;
+      return this.#made(address);
+    });
+  }
+
+  #made(address: string): Guest | null {
     const now = this.#now();
     this.#sql.exec(
       "INSERT INTO sf_guest (id, email, created, seen) VALUES (?, ?, ?, ?) ON CONFLICT (email) DO NOTHING",
@@ -123,7 +153,7 @@ export class Guests {
       if (right.rows.length === 0) return null;
       this.#sql.exec("DELETE FROM sf_guest_code WHERE email = ?", [address]);
       // Removed since the code left, or never invited: only an open app takes them.
-      const guest = this.#byEmail(address) ?? (open ? this.invite(address) : null);
+      const guest = this.#byEmail(address) ?? (open ? this.#made(address) : null);
       if (guest === null) return null;
       const token = toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
       const expires = now + GUEST_SESSION_SECONDS;
@@ -170,10 +200,34 @@ export class Guests {
     });
   }
 
-  get(id: string): Guest | null {
-    const { rows } = this.#sql.exec("SELECT id, email FROM sf_guest WHERE id = ?", [id]);
-    const [found] = rows;
-    return found === undefined ? null : { id: String(found[0]), email: String(found[1]) };
+  get(id: string): KnownGuest | null {
+    return this.#known("WHERE id = ?", [id])[0] ?? null;
+  }
+
+  /** `limit` guests at most, by id, after `after`; `before`: those last seen before, in seconds. */
+  list({
+    after = "",
+    before = Number.MAX_SAFE_INTEGER,
+    limit,
+  }: {
+    after?: string | undefined;
+    before?: number | undefined;
+    limit: number;
+  }): KnownGuest[] {
+    return this.#known("WHERE id > ? AND seen < ? ORDER BY id LIMIT ?", [after, before, limit]);
+  }
+
+  #known(which: string, params: (string | number)[]): KnownGuest[] {
+    const { rows } = this.#sql.exec(
+      `SELECT id, email, created, seen FROM sf_guest ${which}`,
+      params,
+    );
+    return rows.map(([id, email, created, seen]) => ({
+      id: String(id),
+      email: String(email),
+      created: Number(created),
+      seen: Number(seen),
+    }));
   }
 
   /** One more code for `who` this hour, an address or a visitor: false past `max`. */

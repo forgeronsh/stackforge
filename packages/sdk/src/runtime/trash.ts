@@ -25,7 +25,7 @@ interface Link {
 }
 
 /** What points at a table with this `onDelete`. */
-function pointing(tables: Tables, to: string, onDelete: OnDelete): Link[] {
+export function pointing(tables: Tables, to: string, onDelete: OnDelete): Link[] {
   return [...tables.values()].flatMap((from) =>
     Object.values(from.relations)
       .filter((r): r is One => r.kind === "one" && r.to === to && r.onDelete === onDelete)

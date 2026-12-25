@@ -140,6 +140,10 @@ export const orgOrigin = (org: string, domain: string) => `https://${org}.${doma
 /** The address name an app gets by default: `crm` for `moreau.crm`, `mycrm` for `moreau.my-crm`. */
 export const defaultAddress = (app: string) => app.slice(app.indexOf(".") + 1).replaceAll("-", "");
 
+/** The origin of what an app opens to its guests and to anyone. */
+export const publicOrigin = (app: string, org: string, domain: string) =>
+  `https://${app}-${PUBLIC}${org}.${domain}`;
+
 /** The address of an app of an Organization. */
 export const appOrigin = (app: string, org: string, domain: string) =>
   `https://${app}-${org}.${domain}`;

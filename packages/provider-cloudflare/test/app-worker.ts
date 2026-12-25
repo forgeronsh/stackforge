@@ -399,6 +399,10 @@ export class AppHostObject extends BaseAppHost {
     return codeOf(this.env as Env, digest);
   }
 
+  protected override async platformMail(org: string, message: PlatformMail): Promise<void> {
+    outbox.push({ org, ...message });
+  }
+
   protected override proofMax(): number {
     return 32;
   }
@@ -520,8 +524,11 @@ export default {
     const host = env.SF_APP_HOST.get(env.SF_APP_HOST.idFromName(hostName));
     if (url.pathname === "/__test/open") {
       const body = (await request.json()) as RecordingHeader &
-        Pick<AppHostConfig, "crons" | "webhooks" | "mail" | "guests" | "digest">;
-      const { crons, webhooks, mail, guests, digest } = body;
+        Pick<
+          AppHostConfig,
+          "crons" | "webhooks" | "mail" | "guests" | "digest" | "address" | "slug"
+        >;
+      const { crons, webhooks, mail, guests, digest, address, slug } = body;
       await host.configure({
         ...configFromHeader(body),
         name: hostName,
@@ -529,6 +536,8 @@ export default {
         webhooks,
         mail,
         ...(guests === undefined ? {} : { guests }),
+        ...(address === undefined ? {} : { address }),
+        ...(slug === undefined ? {} : { slug }),
         ...(digest === undefined ? {} : { digest }),
       });
       return Response.json({ ok: true });

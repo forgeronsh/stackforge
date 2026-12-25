@@ -65,6 +65,7 @@ import { tableRepo } from "./table-repo.ts";
 import { dropFields } from "./fields.ts";
 import { forget, opening } from "./history.ts";
 import { giveInside } from "./inside.ts";
+import { eraseRows, keptSince, rowsOf } from "./guests.ts";
 import { NIGHTLY_JOB, purge } from "./trash.ts";
 import type { LogEntry, RunRecorder, RunSink } from "./telemetry.ts";
 import { Course, answerOf, isFinal, type Replayed } from "./workflow.ts";
@@ -552,7 +553,7 @@ export class Engine {
     caller.recorder?.fail(outcome.error);
   }
 
-  /** Deletes what was kept long enough: trash, history, custom fields removed. */
+  /** Deletes what was kept long enough: trash, history, custom fields removed, guests gone. */
   async nightly(run: { scheduledAt: Date }, caller: Caller, own?: OwnRun): Promise<void> {
     const scope = this.#scope(NIGHTLY_JOB, caller, "batch", undefined, own);
     await purge(this.registry.tables, scope.writes, run.scheduledAt, (table, rows) =>
@@ -560,7 +561,36 @@ export class Engine {
     );
     await forget(this.registry.tables, scope.writes, run.scheduledAt);
     await dropFields(this.registry.tables, scope.writes, run.scheduledAt);
+    await this.#forgetGuests(scope, run.scheduledAt);
     await this.#commit(scope, own === undefined ? {} : { end: true });
+  }
+
+  /** Erases the guests who did not come for as long as the app keeps them, one by one. */
+  async #forgetGuests(scope: Scope, at: Date): Promise<void> {
+    const { guests } = this.registry.app;
+    if (guests === undefined) return;
+    const seen_before = keptSince(guests.keep, at).toISOString();
+    let after: string | undefined;
+    for (;;) {
+      const gone = await scope.session.call<OpResult<"guests.list">>("guests.list", null, {
+        seen_before,
+        ...(after === undefined ? {} : { after }),
+      });
+      if (gone.guests.length === 0) return;
+      for (const { id } of gone.guests) {
+        after = id;
+        scope.writes.forgetReads();
+        await eraseRows(this.registry.tables, scope.writes, id);
+        try {
+          await scope.writes.flush();
+        } catch (error) {
+          if (!(error instanceof StackforgeError) || error.code !== "CONFLICT") throw error;
+          this.#log(scope, "error", "A guest is kept: other rows still point at theirs.", { id });
+          continue;
+        }
+        await scope.session.call("guests.remove", null, { id });
+      }
+    }
   }
 
   /** Runs a cron job, as the host fires it. */
@@ -1150,6 +1180,42 @@ export class Engine {
                 teams: { id: string; name: string; members: number }[];
               }>("teams.list", null, {})
             ).teams;
+          },
+        };
+      },
+      guests: () => {
+        const call = <T>(op: string, args: Record<string, unknown>) => {
+          this.#require("guests.sign-in", op, scope.caller);
+          return scope.session.call<T>(op, null, args);
+        };
+        type View = OpResult<"guests.list">["guests"][number];
+        const shown = ({ id, email, created_at, seen_at }: View) => ({
+          id,
+          email,
+          createdAt: new Date(created_at),
+          seenAt: new Date(seen_at),
+        });
+        const get = async (id: string) => {
+          const { guest } = await call<OpResult<"guests.get">>("guests.get", { id });
+          return guest === null ? null : shown(guest);
+        };
+        return {
+          invite: (to: { email: string; path?: string }) =>
+            call<OpResult<"guests.invite">>("guests.invite", { ...to }),
+          get,
+          list: async (options: { after?: string; limit?: number } = {}) =>
+            (await call<OpResult<"guests.list">>("guests.list", options)).guests.map(shown),
+          export: async (id: string) => {
+            const guest = await get(id);
+            if (guest === null) return null;
+            return { guest, rows: await rowsOf(this.registry.tables, scope.writes, id) };
+          },
+          remove: async (id: string) => {
+            if ((await get(id)) === null) return false;
+            await eraseRows(this.registry.tables, scope.writes, id);
+            // Until their rows are gone, the night still finds them.
+            scope.afterCommit.push(async () => void (await call("guests.remove", { id })));
+            return true;
           },
         };
       },

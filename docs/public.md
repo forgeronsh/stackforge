@@ -2,7 +2,8 @@
 
 An app answers the members of your Organization, at `notes.<your domain>`. What it opens to anyone,
 without an account, answers at a second address, `notes-public.<your domain>`, and only there.
-Nothing is open until you write it, and an admin approves it at install.
+Nothing is open until you write it, and an admin approves it at install. To know who comes, let them
+sign in as [guests](guests.md).
 
 ```ts
 export const sendRequest = action(

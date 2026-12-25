@@ -1,8 +1,9 @@
 //! The public address of an app, `<app>-public`: what its live version opens to anyone, for
-//! whoever asks. No session is read there and none is ever opened, so another site's page gains
-//! nothing by calling it. The app checks who asks too, by who the ticket is for. The cloud's door
+//! whoever asks, and what it opens to its guests, for those who signed in. The only session read
+//! there is a guest's, which another site's page cannot use. The app checks who asks too, by who the ticket is for. The cloud's door
 //! follows the same rules (`publicApp` of `door.ts`).
 
+use std::fmt::Write as _;
 use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -10,12 +11,15 @@ use std::time::Instant;
 
 use axum::body::Body;
 use axum::extract::Request;
-use axum::http::{HeaderMap, HeaderValue, Method, Response, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, Method, Response, StatusCode, Uri, header};
 use axum::response::IntoResponse as _;
 use http_body_util::{BodyExt, LengthLimitError, Limited};
 use sf_core::host::Actor;
 
-use crate::{Front, Served, assets, forward, live, routes, strip_own_cookies};
+use crate::{
+    Front, GUEST_COOKIE, GUEST_PATH, GuestDoor, Served, assets, cookie, forward, from_own_pages,
+    live, routes, strip_own_cookies,
+};
 
 /// What follows the app's label in its public address.
 const SUFFIX: &str = "-public";
@@ -106,16 +110,40 @@ pub(crate) async fn visit(front: &Arc<Front>, request: Request) -> Response<Body
     response
 }
 
-/// The file of the pages open to anyone that answers `path`, if one does: a part of them, or the
+/// Whether `path` is a page of `targets`.
+fn is_page(targets: &[String], path: &str) -> bool {
+    let mut pages = targets.iter().filter(|target| target.starts_with('/'));
+    pages.any(|page| routes::takes(page, path))
+}
+
+/// Sends a browser without a guest's session to sign in, and back to `from` then.
+fn to_sign_in(from: &Uri) -> Response<Body> {
+    let back = from.path_and_query().map_or("/", |p| p.as_str());
+    let mut query = String::new();
+    for byte in back.bytes() {
+        if byte.is_ascii_alphanumeric() || b"/-_.~".contains(&byte) {
+            query.push(char::from(byte));
+        } else {
+            let _written = write!(query, "%{byte:02X}");
+        }
+    }
+    let mut response = StatusCode::SEE_OTHER.into_response();
+    let headers = response.headers_mut();
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    if let Ok(to) = HeaderValue::from_str(&format!("{GUEST_PATH}?return={query}")) {
+        headers.insert(header::LOCATION, to);
+    }
+    response
+}
+
+/// The file of the pages open there that answers `path`, if one does: a part of them, or the
 /// document of the page declared there.
 fn page_file(front: &Front, open: &[String], path: &str) -> Option<PathBuf> {
     let root = front.assets.as_deref()?;
     if path.starts_with(assets::PUBLIC_PREFIX) {
         return assets::file_for(root, path);
     }
-    let mut pages = open.iter().filter(|target| target.starts_with('/'));
-    pages
-        .any(|page| routes::takes(page, path))
+    is_page(open, path)
         .then(|| root.join("_sf/public/index.html"))
         .filter(|document| document.is_file())
 }
@@ -130,7 +158,8 @@ async fn answer(front: &Front, request: Request) -> Response<Body> {
             "Nothing is open at this address.",
         )
     };
-    if open.is_empty() {
+    let to_guests = front.open_to_guests();
+    if open.is_empty() && to_guests.is_empty() {
         return nothing();
     }
     // Why is for the members.
@@ -144,19 +173,40 @@ async fn answer(front: &Front, request: Request) -> Response<Body> {
     if let (Some(reloads), true) = (&front.live_reload, path == live::RELOAD_PATH) {
         return live::events(reloads.clone());
     }
-    let method = request.method();
-    if matches!(*method, Method::GET | Method::HEAD)
-        && let Some(file) = page_file(front, &open, &path)
+    let visitor = front.tickets.visitor(&network(request.headers()));
+    let door = front.guests.as_ref().filter(|_| !to_guests.is_empty());
+    let signing = path.strip_prefix(GUEST_PATH);
+    if signing.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        && let (Some(door), Some(visitor)) = (door, &visitor)
     {
+        return door.answer(visitor.clone(), request).await;
+    }
+    let token = door.and_then(|_| cookie(request.headers(), GUEST_COOKIE));
+    let known = |door: &Arc<dyn GuestDoor>| door.known(token.as_ref()?);
+    let guest = door.and_then(known);
+    let method = request.method();
+    let read = matches!(*method, Method::GET | Method::HEAD);
+    if read && guest.is_none() && is_page(&to_guests, &path) {
+        return to_sign_in(request.uri());
+    }
+    let opens = [open.as_slice(), &to_guests].concat();
+    if read && let Some(file) = page_file(front, &opens, &path) {
         let inject = front.live_reload.as_ref().map(|_| live::RELOAD_SCRIPT);
         return assets::serve(&file, &path, method, request.headers(), inject).await;
     }
     let reserved = assets::is_app_path(&path) || path == "/_sf" || path.starts_with("/_sf/");
     let called = path.strip_prefix("/api/");
-    if reserved && !open.iter().any(|name| Some(name.as_str()) == called) {
+    if reserved && !opens.iter().any(|name| Some(name.as_str()) == called) {
         return nothing();
     }
-    let Some(id) = front.tickets.visitor(&network(request.headers())) else {
+    if token.is_some() && !from_own_pages(&request) {
+        return refuse(
+            StatusCode::FORBIDDEN,
+            "FORBIDDEN",
+            "Send this from the app's own pages.",
+        );
+    }
+    let Some(visitor) = visitor else {
         return refuse(
             StatusCode::NOT_FOUND,
             "NOT_FOUND",
@@ -182,10 +232,18 @@ async fn answer(front: &Front, request: Request) -> Response<Body> {
             );
         }
     };
-    let actor = Actor::Anyone(id.clone());
+    let (kind, id) = match &guest {
+        Some(guest) => ("guest", guest.clone()),
+        None => ("anyone", visitor),
+    };
+    let actor = match guest {
+        Some(guest) => Actor::Guest(guest),
+        None => Actor::Anyone(id.clone()),
+    };
     let given = parts.headers.remove(PROOF_HEADER);
     if parts.method == Method::POST
-        && let Some(action) = called
+        && kind == "anyone"
+        && let Some(action) = called.filter(|name| open.iter().any(|o| o == name))
         && let given = given.as_ref().and_then(|v| v.to_str().ok())
         && let Some(challenge) = front.tickets.challenge(action, given)
     {
@@ -206,7 +264,7 @@ async fn answer(front: &Front, request: Request) -> Response<Body> {
     }
     parts.headers.remove(header::TRANSFER_ENCODING);
     strip_own_cookies(&mut parts.headers);
-    let who = serde_json::json!({ "kind": "anyone", "id": id, "levels": [] }).to_string();
+    let who = serde_json::json!({ "kind": kind, "id": id, "levels": [] }).to_string();
     let request = Request::from_parts(parts, Body::from(body));
     forward(front, request, actor, Some(who), None).await
 }

@@ -1185,6 +1185,7 @@ fn boot_app(
             mailer: mailer(mail, &spec.name),
             webhooks: bundle.webhooks.clone(),
             open: bundle.open.clone(),
+            guests: org.and_then(|org| crate::guests::entry(org, &spec.name, &bundle)),
             mail_triggers: bundle.mail_triggers.clone(),
             mailboxes: None,
             faults: None,
@@ -1257,6 +1258,10 @@ fn boot_app(
             })) as Arc<dyn sf_front::OwnRight>
         }),
         hooks: Some(Arc::new(crate::hooks::HostHooks::new({
+            let host = Arc::clone(&opened.host);
+            move || Some(Arc::clone(&host))
+        }))),
+        guests: Some(Arc::new(crate::guests::HostGuests::new({
             let host = Arc::clone(&opened.host);
             move || Some(Arc::clone(&host))
         }))),
