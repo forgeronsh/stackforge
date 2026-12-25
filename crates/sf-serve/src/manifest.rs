@@ -53,6 +53,8 @@ pub struct AppBundle {
     pub crons: Vec<CronJob>,
     /// What other services may post to it, by name (`webhooks`): none without the permission.
     pub webhooks: BTreeMap<String, sf_host::Webhook>,
+    /// The heavy work it may ask for, by name: none without the permission.
+    pub computes: BTreeMap<String, sf_host::Compute>,
     /// The events that leave the app for the addresses an owner gives (`events.emits`, marked
     /// `webhook`).
     pub leaving: Vec<String>,
@@ -375,6 +377,26 @@ impl AppBundle {
             .transpose()
             .map_err(|e| invalid(&manifest_path, &format!("webhooks: {e}")))?
             .unwrap_or_default();
+        let mut computes: BTreeMap<String, sf_host::Compute> = manifest
+            .pointer("/resources/computes")
+            .filter(|_| manifest.pointer("/permissions/compute.run").is_some())
+            .map(|computes| serde_json::from_value(computes.clone()))
+            .transpose()
+            .map_err(|e| invalid(&manifest_path, &format!("computes: {e}")))?
+            .unwrap_or_default();
+        for compute in computes.values_mut() {
+            let inside = compute
+                .script
+                .components()
+                .all(|part| matches!(part, std::path::Component::Normal(_)));
+            compute.script = dir.join(&compute.script);
+            if !inside || !compute.script.is_file() {
+                return Err(invalid(
+                    &compute.script,
+                    "the script of a compute is missing",
+                ));
+            }
+        }
         let leaving = manifest
             .pointer("/events/emits")
             .and_then(Value::as_object)
@@ -453,6 +475,7 @@ impl AppBundle {
             resources,
             crons,
             webhooks,
+            computes,
             leaving,
             mail_triggers,
             permissions,

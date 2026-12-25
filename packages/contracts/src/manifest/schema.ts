@@ -415,6 +415,32 @@ export const AccessSchema = z
 
 const Why = { why: TextSchema.optional() };
 
+/** A file in the folder of a compute: no folder, no hidden file. */
+export const ComputeFileSchema = z
+  .string()
+  .regex(/^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/)
+  .meta({ id: "ComputeFile" });
+
+/**
+ * Heavy work done apart from the app (`compute()`), in a box with no Internet: a script of the app
+ * that reads the files it is given and leaves others.
+ */
+const ComputeSchema = z
+  .strictObject({
+    description: TextSchema.optional(),
+    /** What the script finds in its box. */
+    tools: z.enum(["python"]),
+    /** The script, in the bundle: signed with the rest of the app. */
+    script: z.string().regex(/^worker\/compute\/[A-Za-z0-9_@-][A-Za-z0-9._@-]*$/),
+    /** 0.5, 2 or 4 processors; 4, 8 or 12 GiB of memory. */
+    size: z.enum(["small", "medium", "large"]),
+    /** It is stopped after that long, for good. */
+    timeoutSeconds: z.int().min(1).max(21_600),
+    /** The files it must leave. */
+    outputs: z.array(ComputeFileSchema).max(20),
+  })
+  .meta({ id: "Compute" });
+
 /** The app's own resources. Declaring one is asking for it; all are standard. */
 export const ResourcesSchema = z
   .strictObject({
@@ -437,6 +463,8 @@ export const ResourcesSchema = z
     schedules: z.record(NameSchema, z.strictObject(Why)),
     /** Work in steps that can wait for days (`workflow()`). The host starts no other. */
     workflows: z.record(NameSchema, z.strictObject(Why)).optional(),
+    /** Only in the manifest of an app that has some. */
+    computes: z.record(ActionNameSchema, ComputeSchema).optional(),
     /** Secrets the organization admin sets for the app, by name. */
     secrets: z.record(SecretNameSchema, z.strictObject(Why)),
     /** Secrets each person gives the app (their own API key). */
@@ -584,6 +612,7 @@ export const ManifestShapeSchema = z
 
 export type Manifest = z.infer<typeof ManifestShapeSchema>;
 export type Webhook = z.infer<typeof WebhookSchema>;
+export type Compute = z.infer<typeof ComputeSchema>;
 export type GuestRules = z.infer<typeof GuestsSchema>;
 export type MailTrigger = z.infer<typeof MailTriggerSchema>;
 export type MailStatusTrigger = z.infer<typeof MailStatusTriggerSchema>;

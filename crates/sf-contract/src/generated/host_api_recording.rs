@@ -3418,6 +3418,8 @@ pub enum HostRecordingLineVariant0QuotasKey {
     MailRecipients,
     #[serde(rename = "jobs")]
     Jobs,
+    #[serde(rename = "compute_seconds")]
+    ComputeSeconds,
     #[serde(rename = "database_bytes")]
     DatabaseBytes,
     #[serde(rename = "file_bytes")]
@@ -3446,6 +3448,7 @@ impl ::std::fmt::Display for HostRecordingLineVariant0QuotasKey {
             Self::HttpCalls => f.write_str("http_calls"),
             Self::MailRecipients => f.write_str("mail_recipients"),
             Self::Jobs => f.write_str("jobs"),
+            Self::ComputeSeconds => f.write_str("compute_seconds"),
             Self::DatabaseBytes => f.write_str("database_bytes"),
             Self::FileBytes => f.write_str("file_bytes"),
         }
@@ -3461,6 +3464,7 @@ impl ::std::str::FromStr for HostRecordingLineVariant0QuotasKey {
             "http_calls" => Ok(Self::HttpCalls),
             "mail_recipients" => Ok(Self::MailRecipients),
             "jobs" => Ok(Self::Jobs),
+            "compute_seconds" => Ok(Self::ComputeSeconds),
             "database_bytes" => Ok(Self::DatabaseBytes),
             "file_bytes" => Ok(Self::FileBytes),
             _ => Err("invalid value".into()),

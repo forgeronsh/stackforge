@@ -1232,6 +1232,7 @@
                   "http_calls",
                   "mail_recipients",
                   "jobs",
+                  "compute_seconds",
                   "database_bytes",
                   "file_bytes"
                 ]

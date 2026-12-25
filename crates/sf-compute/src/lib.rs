@@ -485,12 +485,14 @@ struct Guard<'a> {
 impl Drop for Guard<'_> {
     fn drop(&mut self) {
         if let Some(name) = self.name.take() {
-            let _started = std::process::Command::new(self.docker)
+            let mut remove = std::process::Command::new(self.docker);
+            remove
                 .args(["rm", "--force", &name])
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn();
+                .stderr(Stdio::null());
+            // Nobody waits for it, but a process nobody waits for stays in the table.
+            std::thread::spawn(move || remove.status());
         }
     }
 }

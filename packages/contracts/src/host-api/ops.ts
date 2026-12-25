@@ -503,10 +503,45 @@ const Answer = z.strictObject({
   signed: z.literal(true).optional(),
 });
 
+/** A file in the folder of a compute, as the manifest writes them. */
+const ComputeFile = z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/);
+
+/** A compute of the manifest to run, apart from the app. */
+const ComputeAsk = z.strictObject({
+  name: z.string().min(1).max(128),
+  /** Given to it as `input.json`. */
+  input: z.json(),
+  /** The files of the app put in its folder, by the name they have there. */
+  files: z.record(ComputeFile, BlobKey),
+  /** Where the files it leaves go among those of the app. The others are lost. */
+  save: z.record(ComputeFile, BlobKey),
+});
+
 /**
- * What a run waits for, under the name of the step that waits: a time, an event, an approval, or
- * one of these two until a time. The host then saves the step: the payload of the event, `null`
- * once it is late; for an approval its `status` and its `answers`.
+ * What the step of a compute gives. The files are kept once it ended well, all of them or none. A
+ * failure is final: what the script would do again. The host tries again by itself what is its own.
+ */
+export const ComputeAnswer = z.discriminatedUnion("status", [
+  z.strictObject({
+    status: z.literal("done"),
+    /** What it wrote in `output.json`; null when it wrote none. */
+    output: z.json(),
+    /** The files kept, by the name they had in its folder, with their size in bytes. */
+    files: z.record(z.string(), z.int().nonnegative()),
+  }),
+  z.strictObject({
+    status: z.literal("failed"),
+    error: z.string(),
+    /** The end of what it wrote on its error output. */
+    log: z.string(),
+  }),
+]);
+export type ComputeAnswer = z.infer<typeof ComputeAnswer>;
+
+/**
+ * What a run waits for, under the name of the step that waits: a time, an event, an approval, one
+ * of these two until a time, or a compute. The host then saves the step: the payload of the event,
+ * `null` once it is late; for an approval its `status` and its `answers`; a `ComputeAnswer`.
  */
 const RunWait = z
   .strictObject({
@@ -522,13 +557,15 @@ const RunWait = z
       })
       .optional(),
     approval: Approval.optional(),
+    compute: ComputeAsk.optional(),
   })
   .refine(
     (w) =>
-      (w.at ?? w.event ?? w.approval) !== undefined &&
-      (w.event === undefined || w.approval === undefined),
+      (w.at ?? w.event ?? w.approval ?? w.compute) !== undefined &&
+      [w.event, w.approval, w.compute].filter((one) => one !== undefined).length < 2 &&
+      (w.compute === undefined || w.at === undefined),
     {
-      message: "give a time, an event or an approval, or one of these two and a time",
+      message: "give a time, an event, an approval or a compute; a time goes with the first two",
       path: ["at"],
     },
   );

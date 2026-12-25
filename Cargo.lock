@@ -3526,6 +3526,7 @@ dependencies = [
  "serde_json",
  "sf-ai",
  "sf-bundle",
+ "sf-compute",
  "sf-contract",
  "sf-core",
  "sf-front",
