@@ -1,0 +1,725 @@
+/* Block: the inside of an app's page, the same in every app (Tasks is the reference): list, side
+   panel, reader, detail, filters, settings. Layout only, every value is a token.
+   The rule on lines: ONE line, between two regions that scroll apart (a list and its panel).
+   Rows, groups, bars and sections are told apart by space and a ground on hover, never by a line. */
+.fg-ap-fill {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.fg-ap-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 8px 88px;
+}
+
+/* ---- list */
+.fg-ap-group + .fg-ap-group {
+  margin-top: 10px;
+}
+.fg-ap-gh {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 32px;
+  padding: 0 6px 0 10px;
+  background: var(--surface);
+  font: 600 13px/1 var(--ui);
+}
+.fg-ap-gh button.fg-ap-gt {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.fg-ap-gh .fg-ap-n {
+  font-weight: 400;
+  color: var(--ink-3);
+}
+.fg-ap-gh .fg-iconbtn {
+  margin-left: auto;
+  opacity: 0;
+}
+.fg-ap-group:hover .fg-ap-gh .fg-iconbtn,
+.fg-ap-gh .fg-iconbtn:focus-visible {
+  opacity: 1;
+}
+.fg-ap-caret {
+  color: var(--ink-3);
+  rotate: -90deg;
+}
+.fg-ap-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 34px;
+  padding: 0 8px 0 10px;
+  border-radius: var(--r2);
+  cursor: default;
+  scroll-margin: 40px 0 60px;
+}
+.fg-ap-row:hover {
+  background: var(--fill-1);
+}
+.fg-ap-row[data-cur] {
+  background: var(--fill-1);
+}
+.fg-ap-row[data-open],
+.fg-ap-row[data-sel] {
+  background: var(--sel);
+}
+.fg-ap-row .fg-ap-id {
+  width: 58px;
+  flex: none;
+  font: 12px var(--mono);
+  color: var(--ink-3);
+}
+.fg-ap-row:has(> .fg-ap-t:focus-visible) {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+}
+.fg-ap-row .fg-ap-t:focus-visible {
+  outline: 0;
+}
+.fg-ap-row .fg-ap-t {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+  cursor: inherit;
+  flex: 1;
+  min-width: 60px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fg-ap-row .fg-ap-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+  color: var(--ink-3);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.fg-ap-row .fg-ap-meta .fg-badge {
+  font-weight: 400;
+}
+.fg-ap-row .fg-check {
+  margin: 0 -2px 0 -2px;
+}
+.fg-ap-row:not(:hover):not([data-sel]):not([data-cur]) .fg-check {
+  opacity: 0;
+}
+.fg-ap-anysel .fg-ap-row .fg-check {
+  opacity: 1 !important;
+}
+/* a mark you can press in a row: the glyph alone, a ground under the pointer */
+.fg-ap-pick {
+  display: inline-flex;
+}
+.fg-ap-pick .fg-selm-trigger,
+.fg-ap-pick .fg-datepick,
+.fg-ap-pick button {
+  min-width: 0;
+  height: 22px;
+  padding: 0 4px;
+  margin: 0 -4px;
+  gap: 0;
+  border-color: transparent;
+  background: none;
+  box-shadow: none;
+  font-size: 13px;
+}
+.fg-ap-pick button:hover,
+.fg-ap-pick button[data-popup-open] {
+  background: var(--fill-2);
+}
+.fg-ap-pick button > .fg-selm-caret {
+  display: none;
+}
+
+/* ---- filters: a line of their own only while there are some */
+.fg-ap-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 0 18px 8px;
+}
+.fg-ap-fchip {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  border-radius: 7px;
+  background: var(--fill-1);
+  font-size: 13px;
+}
+.fg-ap-fchip > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 100%;
+  padding: 0 4px 0 9px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+}
+.fg-ap-fchip > button:hover {
+  background: var(--fill-2);
+}
+.fg-ap-fchip > button:last-child {
+  padding: 0 7px;
+  color: var(--ink-3);
+}
+.fg-ap-fchip i {
+  font-style: normal;
+  color: var(--ink-3);
+}
+.fg-ap-disp {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.fg-ap-disp-r {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 28px;
+}
+.fg-ap-disp-r > .fg-selm {
+  width: 140px;
+}
+.fg-ap-disp-p {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.fg-ap-l {
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+/* ---- the side panel: opens over the bar, full height, one line on its left */
+.fg-ap-side {
+  position: absolute;
+  z-index: 5;
+  inset: 0 0 0 auto;
+  width: var(--fg-ap-side, 460px);
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border-left: 1px solid var(--line);
+}
+.fg-main:has(.fg-ap-side) > .fg-tb {
+  padding-right: calc(var(--fg-ap-side, 460px) + 10px);
+}
+.fg-main:has(.fg-ap-side) .fg-ap-main {
+  margin-right: var(--fg-ap-side, 460px);
+}
+.fg-ap-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-line);
+  height: 44px;
+  flex: none;
+  padding: 0 10px 0 18px;
+}
+.fg-ap-bar-id {
+  font: 12px var(--mono);
+  color: var(--ink-3);
+}
+.fg-ap-end {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* ---- list and reader (inbox, triage, conversations): the list keeps its width, the reader the rest */
+.fg-ap-read {
+  --fg-ap-list: 348px;
+}
+.fg-main:has(.fg-ap-read) {
+  --fg-ap-list: 348px;
+}
+.fg-main:has(.fg-ap-read) > .fg-tb {
+  width: var(--fg-ap-list);
+}
+.fg-ap-read {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.fg-ap-read-l {
+  width: var(--fg-ap-list);
+  flex: none;
+  overflow: auto;
+  padding: 0 8px 24px;
+}
+.fg-ap-read-r {
+  position: absolute;
+  inset: 0 0 0 var(--fg-ap-list);
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--line);
+  background: var(--surface);
+}
+.fg-ap-note {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  gap: 1px 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--r2);
+  background: none;
+  color: var(--ink);
+  font: 14px/20px var(--ui);
+  text-align: left;
+  cursor: pointer;
+}
+.fg-ap-note:hover {
+  background: var(--fill-1);
+}
+.fg-ap-note[data-on] {
+  background: var(--sel);
+}
+.fg-ap-note > .fg-avatar,
+.fg-ap-note > .fg-ap-note-i {
+  grid-row: span 2;
+}
+.fg-ap-note-i {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  color: var(--ink-2);
+}
+.fg-ap-note b {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fg-ap-note[data-read] b {
+  font-weight: 400;
+  color: var(--ink-2);
+}
+.fg-ap-note time {
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.fg-ap-note small {
+  grid-column: 2 / 4;
+  font-size: 13px;
+  color: var(--ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fg-ap-note small[data-warn] {
+  color: var(--warn);
+}
+
+/* ---- detail: what it is, its properties, what happened, one place to answer */
+.fg-ap-d {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 6px 18px 24px;
+}
+.fg-ap-d-col {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 680px;
+}
+.fg-ap-title {
+  margin: 0;
+  font: 700 18px/24px var(--px);
+  outline: 0;
+  text-wrap: pretty;
+}
+.fg-ap-desc {
+  margin: 0;
+  line-height: 22px;
+  outline: 0;
+}
+.fg-ap-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 2px;
+  margin: -4px 0 -4px -7px;
+}
+.fg-ap-chips .fg-selm-trigger,
+.fg-ap-chips button {
+  height: 28px;
+  padding: 0 7px;
+  border-color: transparent;
+  background: none;
+  box-shadow: none;
+}
+.fg-ap-chips .fg-selm-trigger:hover,
+.fg-ap-chips button:hover,
+.fg-ap-chips button[data-popup-open] {
+  background: var(--fill-2);
+}
+.fg-ap-chips .fg-selm-caret {
+  display: none;
+}
+.fg-ap-chips .fg-ap-none,
+.fg-ap-propc .fg-ap-none {
+  color: var(--ink-3);
+}
+.fg-ap-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.fg-ap-sec-h {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  font-weight: 600;
+}
+.fg-ap-sec-h .fg-btn {
+  font-weight: 400;
+}
+.fg-ap-sec .fg-ap-row {
+  margin: 0 -8px;
+  padding: 0 8px;
+}
+.fg-ap-foot {
+  flex: none;
+  max-width: 716px;
+  padding: 0 14px 14px;
+}
+.fg-ap-foot .fg-composer,
+.fg-ap-page .fg-composer {
+  display: flex;
+  align-items: flex-end;
+}
+.fg-ap-foot .fg-composer textarea,
+.fg-ap-page .fg-composer textarea {
+  flex: 1;
+  min-width: 0;
+  min-height: 40px;
+  max-height: 180px;
+  padding: 9px 4px 9px 12px;
+  line-height: 22px;
+  field-sizing: content;
+}
+.fg-ap-late,
+.fg-ap-late [data-slot="icon"] {
+  color: var(--bad);
+}
+.fg-ap-soon,
+.fg-ap-soon [data-slot="icon"] {
+  color: var(--warn);
+}
+.fg-ap-act {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.fg-ap-ev {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: 10px;
+  color: var(--ink-3);
+  font-size: 13px;
+  line-height: 20px;
+}
+.fg-ap-ev b {
+  font-weight: 500;
+  color: var(--ink-2);
+}
+.fg-ap-ev > [data-slot="icon"] {
+  margin: 4px;
+}
+.fg-ap-msg {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: 0 10px;
+  line-height: 20px;
+}
+.fg-ap-msg b {
+  font-weight: 600;
+}
+.fg-ap-msg time {
+  margin-left: 6px;
+  font-size: 13px;
+  color: var(--ink-3);
+}
+.fg-ap-msg p {
+  grid-column: 2;
+  margin: 2px 0 0;
+  line-height: 22px;
+}
+.fg-ap-msg mark {
+  background: none;
+  color: var(--info);
+  font-weight: 500;
+}
+.fg-ap-page {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 272px;
+}
+.fg-ap-page .fg-ap-d {
+  padding: 18px 40px 40px;
+}
+.fg-ap-page .fg-ap-d-col {
+  margin: 0 auto;
+  gap: 20px;
+}
+.fg-ap-page .fg-ap-title {
+  font-size: 20px;
+  line-height: 28px;
+}
+.fg-ap-props {
+  overflow: auto;
+  padding: 16px 16px 24px 0;
+}
+.fg-ap-propc {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  align-items: center;
+  gap: 2px 4px;
+  margin: 0;
+}
+.fg-ap-propc dt {
+  color: var(--ink-3);
+  font-size: 13px;
+}
+.fg-ap-propc dd {
+  margin: 0;
+  min-width: 0;
+  min-height: 30px;
+  display: flex;
+  align-items: center;
+}
+.fg-ap-propc .fg-selm-trigger,
+.fg-ap-propc dd button {
+  max-width: 100%;
+  height: 28px;
+  padding: 0 7px;
+  border-color: transparent;
+  background: none;
+  box-shadow: none;
+}
+.fg-ap-propc .fg-selm-trigger:hover,
+.fg-ap-propc dd button:hover,
+.fg-ap-propc dd button[data-popup-open] {
+  background: var(--fill-2);
+}
+.fg-ap-propc .fg-selm-caret {
+  display: none;
+}
+
+/* ---- a page in one column: a project, settings */
+.fg-ap-col {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 18px 24px 80px;
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+.fg-ap-lead {
+  margin: 4px 0 0;
+  color: var(--ink-2);
+  line-height: 22px;
+}
+.fg-ap-set {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 48px;
+  padding: 6px 0;
+}
+.fg-ap-set > div:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.fg-ap-set b {
+  display: block;
+  font-weight: 500;
+}
+.fg-ap-set small {
+  display: block;
+  font-size: 13px;
+  color: var(--ink-3);
+}
+.fg-ap-empty {
+  margin: auto;
+  padding: 48px 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  text-align: center;
+  color: var(--ink-2);
+}
+.fg-ap-empty b {
+  font: 700 16px/24px var(--px);
+  color: var(--ink);
+}
+.fg-ap-empty p {
+  margin: 0 0 10px;
+}
+.fg-ap-only-phone {
+  display: none !important;
+}
+
+.fg-ap-mi [data-slot="icon"]:not(:last-child),
+.fg-ap-mi .fg-avatar,
+.fg-ap-mi .fg-swatch-mark {
+  margin-right: 9px;
+}
+.fg-ap-row .fg-check {
+  min-height: 0;
+}
+.fg-ap-sel {
+  display: inline-flex;
+  align-items: center;
+}
+
+@media (max-width: 1180px) {
+  .fg-main {
+    --fg-ap-side: 400px;
+  }
+}
+@media (max-width: 1000px) {
+  .fg-ap-page {
+    display: flex;
+    flex-direction: column;
+    overflow: auto;
+  }
+  .fg-ap-page .fg-ap-d {
+    flex: none;
+    overflow: visible;
+    padding: 14px 24px 24px;
+  }
+  .fg-ap-props {
+    order: 1;
+    flex: none;
+    overflow: visible;
+    padding: 8px 24px 0;
+  }
+  .fg-main {
+    --fg-ap-side: 360px;
+  }
+}
+/* On a narrow window and a phone, one region at a time: the panel and the reader cover the list. */
+@media (max-width: 900px) {
+  .fg-main {
+    --fg-ap-side: 100%;
+  }
+  .fg-ap-side {
+    width: 100%;
+    border-left: 0;
+  }
+  .fg-main:has(.fg-ap-side) > .fg-tb {
+    padding-right: 10px;
+  }
+  .fg-main:has(.fg-ap-side) .fg-ap-main {
+    margin-right: 0;
+  }
+  .fg-main:has(.fg-ap-read) > .fg-tb {
+    width: auto;
+  }
+  .fg-ap-read-l {
+    width: 100%;
+  }
+  .fg-ap-read-r {
+    inset: 0;
+    border-left: 0;
+  }
+  .fg-ap-read:not([data-reading]) .fg-ap-read-r {
+    display: none;
+  }
+  .fg-ap-only-phone {
+    display: inline-flex !important;
+  }
+}
+@media (max-width: 760px) {
+  .fg-tb .fg-ap-word {
+    display: none;
+  }
+  .fg-ap-not-phone {
+    display: none !important;
+  }
+  .fg-ap-row {
+    height: 44px;
+  }
+  .fg-ap-row-2 {
+    height: auto;
+    min-height: 52px;
+    flex-wrap: wrap;
+    gap: 0 9px;
+    padding: 7px 8px;
+    align-content: center;
+  }
+  .fg-ap-row-2 .fg-ap-sel {
+    display: none;
+  }
+  .fg-ap-row-2 .fg-ap-t {
+    flex: 1 1 calc(100% - 60px);
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    line-height: 20px;
+  }
+  .fg-ap-row-2 .fg-ap-id {
+    order: 3;
+    width: auto;
+    margin-left: 42px;
+  }
+  .fg-ap-row-2 .fg-ap-meta {
+    order: 4;
+    margin-left: auto;
+    min-height: 22px;
+  }
+  .fg-ap-gh .fg-iconbtn {
+    opacity: 1;
+  }
+  .fg-ap-note {
+    padding: 10px;
+  }
+  .fg-ap-propc {
+    grid-template-columns: 84px 1fr;
+  }
+  .fg-ap-page .fg-ap-d {
+    padding: 10px 18px 24px;
+  }
+  .fg-ap-props {
+    padding: 0 18px 24px;
+  }
+  .fg-ap-col {
+    padding: 14px 18px 60px;
+  }
+}
