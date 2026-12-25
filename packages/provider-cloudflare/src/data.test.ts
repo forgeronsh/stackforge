@@ -8,7 +8,7 @@ import { bundle, entryOf, root } from "../test/bundle.ts";
 import { startWorkerd, type Workerd } from "./testing.ts";
 
 const APP = `
-import { action, app, exporter, importer, many, one, query, table, z } from ${JSON.stringify(join(root, "packages/sdk/src/index.ts"))};
+import { action, app, exporter, importer, many, one, query, readSheet, table, writeSheet, z } from ${JSON.stringify(join(root, "packages/sdk/src/index.ts"))};
 
 export const crm = app({ id: "local.crm", name: "CRM", modules: ["deals"], permissions: { "jobs.background": {}, "guests.sign-in": { level: "sensitive", why: "Orders." } }, guests: { signUp: "invited", keep: "12 months" } });
 
@@ -38,6 +38,16 @@ export const load = importer(
 );
 export const unload = exporter(
   { name: "companies.export", description: "Exports companies.", access: "read", from: "companies", filter: ["last"], columns: { Name: "name", Last: "last" } },
+);
+export const sheet = action(
+  { name: "deals.sheet", description: "Puts an Excel file, or reads one.", access: "write", input: z.object({ key: z.string(), rows: z.int().optional() }), output: z.any() },
+  async ({ key, rows }, { files }) => {
+    const body = function* () { for (let n = 0; n < rows; n += 1) yield ["S" + n, n === 7 ? "x" : n, new Date(0)]; };
+    if (rows !== undefined) return files.put(key, writeSheet({ name: "Companies", columns: ["Name", "Last", "Day"], rows: body() }));
+    const seen = [];
+    for await (const row of readSheet(await files.stream(key))) seen.push(row);
+    return { count: seen.length, last: seen.at(-1) };
+  },
 );
 export const add = action(
   { name: "deals.addCompany", description: "Adds a company.", access: "write", input: z.object({ id: z.string() }) },
@@ -307,6 +317,34 @@ describe("the tables of an app in workerd", () => {
     expect(await over("companies.export", out.body.id)).toMatchObject({ state: "done", rows: 101 });
   }, 60_000);
 
+  it("imports an Excel file and exports one", async () => {
+    const over = async (name: string, id: string) => {
+      for (;;) {
+        const { body } = await run(name, { do: "status", id });
+        if (body.state !== "running") return body;
+        await worker.fetch("/__test/wake");
+      }
+    };
+    // No address to send a file to in this test: the app puts the real one in its place.
+    const { id } = (await run("companies.import", { do: "upload", text: "Name" })).body;
+    await run("deals.sheet", { key: `imports/${id}/source`, rows: 1100 });
+    expect((await run("companies.import", { do: "read", id })).body.sheets).toEqual(["Companies"]);
+    await run("companies.import", { do: "start", id });
+    expect(await over("companies.import", id)).toMatchObject({
+      ...{ state: "done", total: 1100, created: 1099, refused: 1 },
+      reasons: [{ line: 9, reason: 'last: "x" is not a number.' }],
+    });
+    const { cells } = (await run("deals.sheet", { key: `imports/${id}/refused.xlsx` })).body.last;
+    expect(cells.slice(0, 4)).toEqual(["S7", "x", "1970-01-01T00:00:00.000Z", 9]);
+
+    const out = await run("companies.export", {
+      ...{ do: "start", format: "xlsx", where: { last: { in: [1098, 1099] } } },
+    });
+    await over("companies.export", out.body.id);
+    const file = await run("deals.sheet", { key: `exports/${out.body.id}/file.xlsx` });
+    expect(file.body).toMatchObject({ count: 5, last: { line: 5 } });
+  }, 60_000);
+
   it("numbers without a hole", async () => {
     const answers = await Promise.all(
       Array.from({ length: 30 }, (_, i) => run("deals.number", { fail: i % 3 === 0 })),
@@ -322,8 +360,8 @@ describe("the tables of an app in workerd", () => {
     expect(await trash()).toMatchObject({ live: [], trash: [{ id: "n1" }] });
     await wake();
     await open("2027-02-08T06:00:00Z");
-    // The night, and what deletes the files of the import and of the export.
-    expect(await wake()).toMatchObject({ runs: 3 });
+    // The night, and what deletes the files of the imports and of the exports.
+    expect(await wake()).toMatchObject({ runs: 5 });
     expect((await trash()).trash).toHaveLength(1);
     await open("2027-02-10T06:00:00Z");
     expect(await wake()).toMatchObject({ runs: 1 });

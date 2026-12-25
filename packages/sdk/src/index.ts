@@ -217,6 +217,8 @@ export {
   type ExporterDefinition,
   type ImporterDefinition,
 } from "./importer.ts";
+export { readSheet, sheetNames, writeSheet } from "./sheet.ts";
+export type { Sheet, SheetCell, SheetColumn, SheetRow } from "./sheets.ts";
 export type { ExporterOptions, ImportedRow, ImporterOptions } from "./transfers.ts";
 export {
   workflow,
