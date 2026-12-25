@@ -65,6 +65,16 @@ pub fn run(term: &Term, args: &HostArgs) -> Result<Exit, Failure> {
             let done = socket.json("POST", &path, &json!({ "force": of.force }))?;
             crate::person::erased(term, of, &done)
         }
+        HostCommand::Retention(args) => {
+            let (socket, path) = (
+                Socket::of(path)?,
+                format!("/v1/apps/{}/retention", args.app.app),
+            );
+            crate::retention::run(term, &args.app.app, &args.keep, |set| match set {
+                Some(set) => socket.json("POST", &path, set),
+                None => socket.json("GET", &path, &Value::Null),
+            })
+        }
         HostCommand::PutBack(app) => put_back(term, &Socket::of(path)?, app),
         HostCommand::Invite(invite) => self::invite(term, &Socket::of(path)?, invite),
         HostCommand::Backup => back_up(term, path),

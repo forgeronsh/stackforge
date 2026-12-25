@@ -92,6 +92,11 @@ export const note = action(
   { name: "deals.dropNote", description: "Writes a note and deletes it.", access: "write", input: z.object({ id: z.string() }) },
   async ({ id }, { notes }) => { await notes.insert({ id }); await notes.delete(id); },
 );
+export const visits = table("visits", { row: z.object({ id: z.string(), day: z.iso.date() }), retain: { days: 30, after: "day" } });
+export const visit = action(
+  { name: "deals.visit", description: "Writes a visit down.", access: "write", input: z.object({ id: z.string(), day: z.iso.date() }), output: z.any() },
+  async (visit, { visits }) => { await visits.insert(visit); return (await visits.list()).map((v) => v.id); },
+);
 export const thrown = query(
   { name: "deals.trash", description: "The trash.", access: "read", input: z.object({}), output: z.any() },
   async (_i, { notes }) => ({ live: await notes.list(), trash: await notes.list({ trash: "only" }) }),
@@ -132,6 +137,8 @@ CREATE UNIQUE INDEX "deals_companyId_number_unique" ON "deals" ("companyId", "nu
 CREATE TABLE "notes" ("id" TEXT PRIMARY KEY NOT NULL,
   "createdAt" TEXT NOT NULL, "updatedAt" TEXT NOT NULL, "createdBy" TEXT,
   "deletedAt" TEXT, "deletedBy" TEXT, "deletedWith" TEXT);
+CREATE TABLE "visits" ("id" TEXT PRIMARY KEY NOT NULL, "day" TEXT NOT NULL,
+  "createdAt" TEXT NOT NULL, "updatedAt" TEXT NOT NULL, "createdBy" TEXT);
 CREATE TABLE "places" ("id" TEXT PRIMARY KEY NOT NULL, "custom" TEXT NOT NULL DEFAULT '{}',
   "createdAt" TEXT NOT NULL, "updatedAt" TEXT NOT NULL, "createdBy" TEXT);
 `;
@@ -159,7 +166,13 @@ const open = (now: string) =>
       now,
       app: { id: "local.crm", version: "0.1.0" },
       resources: [
-        { kind: "database", name: "main", migrations: [MIGRATION], history: { deals: {} } },
+        {
+          kind: "database",
+          name: "main",
+          migrations: [MIGRATION],
+          history: { deals: {} },
+          retain: { visits: { days: 30, after: "day" } },
+        },
         { kind: "job", name: "_sf.nightly" },
         { kind: "job", name: "companies-import" },
         { kind: "job", name: "companies-export" },
@@ -362,5 +375,33 @@ describe("the tables of an app in workerd", () => {
     await open("2027-02-10T06:00:00Z");
     expect(await wake()).toMatchObject({ runs: 1 });
     expect((await trash()).trash).toEqual([]);
+  });
+
+  it("erases at night the rows kept long enough, as an admin set it, also after a backup", async () => {
+    const at = (day: string) => open(`${day}T06:00:00Z`);
+    const wake = () => worker.fetch("/__test/wake");
+    await at("2027-03-01");
+    expect((await run("deals.visit", { id: "v1", day: "2027-03-01" })).body).toEqual(["v1"]);
+    await wake();
+    expect(await appHost("retention")).toEqual([
+      { table: "visits", after: "day", declared: 30, days: 30, chosen: false, waiting: 0 },
+    ]);
+    const saved = await appHost("exportData");
+    expect(await appHost("setRetention", "deals", 9, true)).toBeNull();
+    expect(await appHost("setRetention", "visits", 90, false)).toBe(0);
+    // The backup knew 30 days: the 90 stay.
+    await appHost("importData", saved);
+    await at("2027-04-20");
+    await wake();
+    expect((await run("deals.visit", { id: "v2", day: "2027-04-20" })).body).toEqual(["v1", "v2"]);
+    expect(await appHost("setRetention", "visits", 45, false)).toBe(1);
+    expect(await appHost("retention")).toMatchObject([{ days: 90, chosen: true }]);
+    expect(await appHost("setRetention", "visits", 45, true)).toBe(1);
+    await at("2027-04-22");
+    await wake();
+    expect((await run("deals.visit", { id: "v3", day: "2027-04-22" })).body).toEqual(["v2", "v3"]);
+    await appHost("importData", saved);
+    await at("2027-04-22");
+    expect((await run("deals.visit", { id: "v4", day: "2027-04-22" })).body).toEqual(["v4"]);
   });
 });

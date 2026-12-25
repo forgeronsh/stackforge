@@ -43,6 +43,9 @@ import {
   type SmsState,
   type MailChoice,
   type OutgoingNotification,
+  type Retention,
+  retentionOf,
+  setRetention,
   type SqlDriver,
 } from "@stackforge/host-core";
 import type { z } from "zod";
@@ -144,6 +147,7 @@ export class HostFake {
   readonly #blocked = new Set<string>();
   /** The database that keeps the app's runs, beside its tables. */
   #work: SqlDriver | undefined;
+  readonly #now: () => string;
   #runs: WorkStore | undefined;
   readonly #files: FileLimits | undefined;
   /** Tickets issued by `ticket`, beside the header's. */
@@ -199,6 +203,7 @@ export class HostFake {
     const h = RecordingHeader.parse(header);
     this.#files = options.files;
     const now = options.now ?? (() => h.now);
+    this.#now = now;
     const person = options.person ?? (() => undefined);
     let counter = 0;
     const nextId = (prefix: string) => {
@@ -214,7 +219,7 @@ export class HostFake {
       if (resource.kind !== "database") continue;
       const driver = memorySqlite();
       if (resource.name === WORK_DATABASE) this.#work = driver;
-      AppDatabase.migrate(driver, resource.migrations ?? [], resource.history);
+      AppDatabase.migrate(driver, resource.migrations ?? [], resource.history, resource.retain);
       drivers.push(driver);
       databases.set(
         resource.name,
@@ -437,6 +442,20 @@ export class HostFake {
   get runs(): WorkStore {
     if (this.#work === undefined) throw new TypeError("This host has no database to keep runs.");
     return (this.#runs ??= new WorkStore(this.#work));
+  }
+
+  /** How long the tables keep their rows, as an admin reads and sets it. */
+  get retention(): {
+    list(): Retention[];
+    set(table: string, days: number | null | "declared"): number | null;
+  } {
+    const driver = this.#work;
+    if (driver === undefined) throw new TypeError("This host has no database.");
+    const now = Date.parse(this.#now());
+    return {
+      list: () => retentionOf(driver, now),
+      set: (table, days) => setRetention(driver, table, days, { now, sure: true }),
+    };
   }
 
   /** Answers one call. Never rejects for a refusal: every failure is a HostReply. */

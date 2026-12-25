@@ -3539,6 +3539,11 @@ pub struct HostRecordingLineVariant0ResourcesItem {
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub migrations: ::std::vec::Vec<::std::string::String>,
     pub name: ::std::string::String,
+    #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
+    pub retain: ::std::collections::HashMap<
+        ::std::string::String,
+        HostRecordingLineVariant0ResourcesItemRetainValue,
+    >,
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -3701,6 +3706,28 @@ impl ::std::str::FromStr for HostRecordingLineVariant0ResourcesItemKind {
             _ => Err("invalid value".into()),
         }
     }
+}
+#[doc = "`HostRecordingLineVariant0ResourcesItemRetainValue`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostRecordingLineVariant0ResourcesItemRetainValue {
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub after: ::std::option::Option<::std::string::String>,
+    pub days: ::std::num::NonZeroU64,
 }
 #[doc = "`HostRecordingLineVariant0ResourcesItemScope`"]
 #[derive(

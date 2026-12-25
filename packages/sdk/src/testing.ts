@@ -57,6 +57,7 @@ import {
   type Grants,
   type IncomingMail,
   type MailAnswer,
+  type Retention,
   recordedWebhooks,
 } from "@stackforge/host-core";
 import { hostError } from "@stackforge/contracts/host-api";
@@ -316,10 +317,16 @@ export interface TestApp {
   ): Promise<Row>;
   rows(table: string | TableDefinition): Promise<Record<string, unknown>[]>;
   /**
-   * What the host does each night, now: it empties the trash, forgets the old history and
+   * What the host does each night, now: it erases what is over (`retain`), empties the trash, forgets the old history and
    * erases the guests who no longer come. `clock.advance` does it too.
    */
   nightly(): Promise<void>;
+  /** How long the tables that say so (`retain`) keep their rows, as an admin sees and sets it. */
+  retention: {
+    list(): Retention[];
+    /** Some days, null for no end, or `declared` for what the table asks. */
+    set(table: string | TableDefinition, days: number | null | "declared"): void;
+  };
   /** What the host does when a person asks for what is held of them, or leaves for good. */
   people: {
     /** What `erase` would do. Nothing changes. */
@@ -702,6 +709,11 @@ export function testApp(options: TestAppOptions): TestApp {
               .filter((t) => t.history !== undefined)
               .map((t) => [t.name, { except: [...t.history!.except] }]),
           ),
+          retain: Object.fromEntries(
+            [...registry.tables.values()]
+              .filter((t) => t.retain !== undefined)
+              .map((t) => [t.name, { ...t.retain! }]),
+          ),
         },
         { kind: "kv", name: MAIN },
         { kind: "blob", name: MAIN },
@@ -883,9 +895,9 @@ export function testApp(options: TestAppOptions): TestApp {
         cron,
         timezone,
       })),
-      // As at install: the host empties the trash, forgets the old history and the guests gone.
+      // As at install: the host erases what is over, and the guests gone.
       ...(registry.app.guests !== undefined ||
-      [...registry.tables.values()].some((t) => (t.trash ?? t.history) !== undefined)
+      [...registry.tables.values()].some((t) => (t.trash ?? t.retain ?? t.history) !== undefined)
         ? [NIGHTLY_CRON]
         : []),
     ],
@@ -1084,6 +1096,14 @@ export function testApp(options: TestAppOptions): TestApp {
             },
           ),
         ),
+      retention: {
+        list: () => host.retention.list(),
+        set: (table, days) => {
+          const { name } = tableOf(table);
+          if (host.retention.set(name, days) === null)
+            throw new TypeError(`\`${name}\` has no \`retain\`.`);
+        },
+      },
       people: {
         plan: (person) => engine.erasePerson(person, forPerson(), { plan: true }),
         erase: (person) => settled(engine.erasePerson(person, forPerson())),
