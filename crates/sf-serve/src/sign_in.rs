@@ -15,7 +15,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock, Weak};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::body::Body;
@@ -124,6 +124,9 @@ pub enum SignInError {
     NoDomain,
 }
 
+/// The host of an app and the tickets it accepts.
+type AppHost = (Weak<sf_host::Host>, Arc<sf_host::SignedTickets>);
+
 /// The members of the Organization and how they sign in: one per server.
 pub struct Org {
     members: Mutex<Members>,
@@ -133,6 +136,8 @@ pub struct Org {
     port: OnceLock<String>,
     /// Each app, by its label: given at boot, or by an installed version when it starts.
     apps: RwLock<BTreeMap<String, AppInfo>>,
+    /// The host of each app that runs, by its label.
+    hosts: RwLock<BTreeMap<String, AppHost>>,
     outbox: PathBuf,
     /// Who sends the mails; none: they stay in `outbox`.
     mail: OnceLock<Arc<crate::smtp::MailQueue>>,
@@ -174,6 +179,7 @@ impl Org {
             domain: domain.trim_end_matches('.').to_ascii_lowercase(),
             port: OnceLock::new(),
             apps: RwLock::new(apps),
+            hosts: RwLock::new(BTreeMap::new()),
             outbox: state_dir.join("outbox"),
             mail: OnceLock::new(),
             state_dir: state_dir.to_path_buf(),
@@ -203,6 +209,52 @@ impl Org {
             .unwrap_or_else(PoisonError::into_inner)
             .insert(name.to_owned(), info);
         Ok(())
+    }
+
+    /// The host of the version of `name` that serves: what the front asks of an app for a person.
+    pub(crate) fn serve_host(
+        &self,
+        name: &str,
+        host: &Arc<sf_host::Host>,
+        tickets: &Arc<sf_host::SignedTickets>,
+    ) {
+        self.hosts
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(name.to_owned(), (Arc::downgrade(host), Arc::clone(tickets)));
+    }
+
+    /// Calls the host of an app as a person, with a ticket of its own: the checks and the audit
+    /// are those of a call the app makes for them.
+    pub(crate) fn call_as(
+        &self,
+        name: &str,
+        person: &str,
+        op: &str,
+        args: &serde_json::Value,
+    ) -> sf_core::host::OpResult {
+        use sf_core::host::TicketIssuer as _;
+        use sf_core::host::{ErrorKind, HostError};
+        let found = self
+            .hosts
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(name)
+            .and_then(|(host, tickets)| Some((host.upgrade()?, Arc::clone(tickets))));
+        let unavailable = || HostError::new(ErrorKind::Unavailable, "This app does not answer.");
+        let (host, tickets) = found.ok_or_else(unavailable)?;
+        let ticket = tickets
+            .issue(Actor::User(person.to_owned()))
+            .ok_or_else(unavailable)?;
+        let call = json!({
+            "op": op,
+            "resource": "main",
+            "args": args,
+            "ctx": { "request_id": "front", "ticket": ticket },
+        });
+        let result = tokio::task::block_in_place(|| host.call(&call, true));
+        tickets.revoke(&ticket);
+        result
     }
 
     /// The app of an address was removed: it leaves the launcher.
@@ -538,10 +590,10 @@ impl Gate for AppGate {
             .as_deref()
             .and_then(|t| org.members().app_session(t, &self.app, now()).ok());
         if let (Some(info), true) = (&session, crate::hub::takes_body(&self.app, request)) {
-            // A secret of the person's own: the front hands the whole request, body included.
+            // A form of the person's own: the front hands the whole request, body included.
             let (org, info) = (Arc::clone(org), info.clone());
             return Admission::Take(Box::new(move |request| {
-                Box::pin(async move { crate::hub::secret_form(&org, &info, request).await })
+                Box::pin(async move { crate::hub::form(&org, &info, request).await })
             }));
         }
         if crate::hub::is_own_path(path) {

@@ -7700,6 +7700,10 @@ pub struct HostOpsApprovalListResult {
 pub struct HostOpsApprovalListResultApprovalsItem {
     pub answers: ::std::vec::Vec<HostOpsApprovalListResultApprovalsItemAnswersItem>,
     pub asked_at: ::chrono::DateTime<::chrono::offset::Utc>,
+    #[serde(deserialize_with = "::std::option::Option::deserialize")]
+    pub asked_by: ::std::option::Option<::std::string::String>,
+    #[serde(deserialize_with = "::std::option::Option::deserialize")]
+    pub link: ::std::option::Option<::std::string::String>,
     pub name: ::std::string::String,
     pub need: i64,
     pub run: ::std::string::String,
@@ -12618,6 +12622,12 @@ pub struct HostOpsDatabaseBatchArgsWorkWaitsItemApproval {
         deserialize_with = "::json_serde::deserialize_some",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
+    pub link: ::std::option::Option<HostOpsDatabaseBatchArgsWorkWaitsItemApprovalLink>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
     pub need: ::std::option::Option<::std::num::NonZeroU64>,
     #[serde(
         rename = "self",
@@ -12631,6 +12641,71 @@ pub struct HostOpsDatabaseBatchArgsWorkWaitsItemApproval {
         ::std::collections::HashMap<HostOpsDatabaseBatchArgsWorkWaitsItemApprovalShowKey, Schema1>,
     pub title: HostOpsDatabaseBatchArgsWorkWaitsItemApprovalTitle,
     pub to: ::std::vec::Vec<HostOpsDatabaseBatchArgsWorkWaitsItemApprovalToItem>,
+}
+#[doc = "`HostOpsDatabaseBatchArgsWorkWaitsItemApprovalLink`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsDatabaseBatchArgsWorkWaitsItemApprovalLink(::std::string::String);
+impl ::std::ops::Deref for HostOpsDatabaseBatchArgsWorkWaitsItemApprovalLink {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsDatabaseBatchArgsWorkWaitsItemApprovalLink>
+    for ::std::string::String
+{
+    fn from(value: HostOpsDatabaseBatchArgsWorkWaitsItemApprovalLink) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsDatabaseBatchArgsWorkWaitsItemApprovalLink {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 1024usize {
+            return Err("longer than 1024 characters".into());
+        }
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| {
+                ::regress::Regex::with_flags("^\\/([^\\s/\\\\][^\\s\\\\]*)?$", "u").unwrap()
+            });
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^\\/([^\\s/\\\\][^\\s\\\\]*)?$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostOpsDatabaseBatchArgsWorkWaitsItemApprovalLink
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsDatabaseBatchArgsWorkWaitsItemApprovalLink {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsDatabaseBatchArgsWorkWaitsItemApprovalLink {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsDatabaseBatchArgsWorkWaitsItemApprovalLink {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
 }
 #[doc = "`HostOpsDatabaseBatchArgsWorkWaitsItemApprovalShowKey`"]
 #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -18898,6 +18973,12 @@ pub struct HostOpsNotificationSendArgs {
         deserialize_with = "::json_serde::deserialize_some",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
+    pub by: ::std::option::Option<HostOpsNotificationSendArgsBy>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
     pub link: ::std::option::Option<HostOpsNotificationSendArgsLink>,
     pub person: HostOpsNotificationSendArgsPerson,
     #[serde(
@@ -18952,6 +19033,63 @@ impl ::std::str::FromStr for HostOpsNotificationSendArgsBody {
     }
 }
 impl<'de> ::serde::Deserialize<'de> for HostOpsNotificationSendArgsBody {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsNotificationSendArgsBy`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsNotificationSendArgsBy(::std::string::String);
+impl ::std::ops::Deref for HostOpsNotificationSendArgsBy {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsNotificationSendArgsBy> for ::std::string::String {
+    fn from(value: HostOpsNotificationSendArgsBy) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsNotificationSendArgsBy {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 128usize {
+            return Err("longer than 128 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsNotificationSendArgsBy {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsNotificationSendArgsBy {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsNotificationSendArgsBy {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsNotificationSendArgsBy {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
         D: ::serde::Deserializer<'de>,

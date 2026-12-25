@@ -1149,13 +1149,16 @@ export class Engine {
             MAIN,
             {},
           );
-          return approvals.map(({ name, asked_at, until, answers, ...asked }): PendingApproval => ({
-            ...asked,
-            workflow: name,
-            askedAt: new Date(asked_at),
-            until: until === null ? null : new Date(until),
-            answers: answers.map(answerOf),
-          }));
+          return approvals.map(
+            ({ name, asked_at, asked_by, until, answers, ...asked }): PendingApproval => ({
+              ...asked,
+              workflow: name,
+              askedBy: asked_by,
+              askedAt: new Date(asked_at),
+              until: until === null ? null : new Date(until),
+              answers: answers.map(answerOf),
+            }),
+          );
         },
         answer: async (
           { run, step }: { run: string; step: string },
@@ -1473,6 +1476,7 @@ export class Engine {
         this.#notifyInApp(scope, {
           person: to,
           ...(render(value) as { title: string; body?: string; link?: string }),
+          ...(scope.caller.person.kind === "user" ? { by: scope.caller.person.id } : {}),
           tag: tagOf(message.name),
         });
         continue;

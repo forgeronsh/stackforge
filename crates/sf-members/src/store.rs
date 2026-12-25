@@ -183,6 +183,15 @@ impl Members {
 
     fn init(conn: Connection, policy: SessionPolicy) -> Result<Self, MemberError> {
         conn.execute_batch(SCHEMA)?;
+        // A column that came after the table.
+        let known: bool = conn.query_row(
+            "SELECT count(*) > 0 FROM pragma_table_info('notification') WHERE name = 'actor'",
+            [],
+            |row| row.get(0),
+        )?;
+        if !known {
+            conn.execute_batch("ALTER TABLE notification ADD COLUMN actor TEXT")?;
+        }
         for team in BUILT_IN_TEAMS {
             conn.execute(
                 "INSERT OR IGNORE INTO team (id, name, built_in) VALUES (?1, ?2, 1)",

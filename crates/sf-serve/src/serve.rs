@@ -1182,6 +1182,9 @@ fn boot_app(
         },
     )?;
     integrity.adopt(&opened.host);
+    if let Some(org) = org {
+        org.serve_host(&spec.name, &opened.host, &tickets);
+    }
     let launch = app::launch(
         &config.fence(),
         &config.js_runtime,

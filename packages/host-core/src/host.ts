@@ -85,6 +85,8 @@ export interface OutgoingNotification {
   body: string | null;
   /** A path of the app. */
   link: string | null;
+  /** Whose action it comes from, as the app says. */
+  by: string | null;
   tag: string | null;
 }
 
@@ -1089,8 +1091,8 @@ export class Host {
         hostError("precondition_failed", `No person \`${a.person}\` in this organization.`),
       );
     }
-    const { body = null, link = null, tag = null } = a;
-    const id = await this.#deps.notify?.({ person: a.person, title: a.title, body, link, tag });
+    const { body = null, link = null, by = null, tag = null } = a;
+    const id = await this.#deps.notify?.({ person: a.person, title: a.title, body, link, by, tag });
     return id === undefined
       ? { id: this.#deps.nextId("ntf"), status: "captured" }
       : { id, status: "delivered" };

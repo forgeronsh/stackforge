@@ -972,6 +972,10 @@ export interface PendingApproval {
   workflow: string;
   title: string;
   show: Record<string, unknown>;
+  /** Where they see what it is about: a path of the app. */
+  link: string | null;
+  /** Who started the workflow; null when nobody did. */
+  askedBy: string | null;
   askedAt: Date;
   /** After it, it is too late to answer. */
   until: Date | null;

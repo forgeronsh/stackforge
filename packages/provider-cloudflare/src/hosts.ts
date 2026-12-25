@@ -19,6 +19,7 @@ import {
   type RunPage,
   type HostError,
   type HostReply,
+  type OpArgs,
   type RecordingHeader,
 } from "@stackforge/contracts/host-api";
 import {
@@ -1785,6 +1786,25 @@ export class AppHostObject extends DurableObject<HostBindings> {
     if (refused) return { refused };
     if (run !== undefined) this.#telemetry.open(run);
     return this.#issue(actor, requestId, this.requestTicketSeconds());
+  }
+
+  /**
+   * The approvals of this app for a person at the front door, on the page that lists those of every
+   * app: the same op, checks and audit as when they answer in the app.
+   */
+  async approvalsFor<Op extends "approval.list" | "approval.answer">(
+    person: Extract<TicketActor, { kind: "user" }>,
+    op: Op,
+    args: OpArgs<Op>,
+  ): Promise<HostReply> {
+    if (!this.#open())
+      return {
+        ok: false,
+        error: hostError("unavailable", "No app is installed on this host yet."),
+      };
+    const request_id = crypto.randomUUID();
+    const ticket = await this.#issue(person, request_id, this.requestTicketSeconds());
+    return this.call({ op, resource: "main", args, ctx: { request_id, ticket } });
   }
 
   /** The tests make it short. */

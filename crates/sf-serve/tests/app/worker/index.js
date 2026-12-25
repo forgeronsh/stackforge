@@ -32,6 +32,10 @@ export default {
           { statements, work: { run: { id: run.id, attempt: run.attempt }, ...work } },
           { request_id: run.id, ticket },
         );
+      if (run.input.ask && steps.length === 0) {
+        await batch([], { waits: [{ step: "chief", approval: run.input.ask }], park: true });
+        return json({ state: "done" });
+      }
       if (steps.length === 0) {
         const insert = {
           sql: "INSERT INTO notes (text) VALUES (?)",

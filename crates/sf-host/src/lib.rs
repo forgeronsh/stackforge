@@ -459,6 +459,8 @@ pub struct Notification {
     pub body: Option<String>,
     /// A path of the app.
     pub link: Option<String>,
+    /// Whose action it comes from, as the app says.
+    pub by: Option<String>,
     pub tag: Option<String>,
 }
 
@@ -724,6 +726,7 @@ impl Host {
                         quota_text(name, limit)
                     )),
                     link: None,
+                    by: None,
                     tag: Some(format!("quota.{name}")),
                 });
             }
@@ -1398,6 +1401,7 @@ impl Host {
             title: text("title").unwrap_or_default(),
             body: text("body"),
             link: text("link"),
+            by: text("by"),
             tag: text("tag"),
         };
         if self.setup.people.person(&notification.person).is_none() {

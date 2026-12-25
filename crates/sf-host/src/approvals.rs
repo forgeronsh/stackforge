@@ -15,6 +15,9 @@ pub(crate) struct Member {
 
 /// Who started a run: their ticket said so, else the app did (a run that a job started).
 const STARTER: &str = "coalesce(r.starter, r.person ->> '$.id')";
+/// The same, when it is a person: a run that nobody started has the name of its job there.
+const ASKER: &str =
+    "coalesce(r.starter, CASE WHEN r.person ->> '$.kind' = 'user' THEN r.person ->> '$.id' END)";
 const NOT_ASKED: &str = "This approval does not exist, or is not for this person.";
 
 /// An open approval as its row reads: what decides who may answer.
@@ -69,8 +72,8 @@ impl Work<'_> {
             ));
         }
         self.exec(
-            "INSERT INTO _sf_approval (run, step, title, show, who, need, self, asked_at, until, state)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'open')",
+            "INSERT INTO _sf_approval (run, step, title, show, who, need, self, asked_at, until, link, state)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'open')",
             params![
                 run,
                 text(wait, "step"),
@@ -81,6 +84,7 @@ impl Work<'_> {
                 approval.get("self").and_then(Value::as_bool) == Some(true),
                 now,
                 text(wait, "at").and_then(millis),
+                text(approval, "link"),
             ],
         )?;
         Ok(())
@@ -106,7 +110,7 @@ impl Work<'_> {
         let open = self.rows(
             &format!(
                 "SELECT a.run, a.step, r.name, a.title, a.show, a.asked_at, a.until, a.need, a.who,
-                   a.self, {STARTER} FROM _sf_approval a JOIN _sf_run r ON r.id = a.run
+                   a.self, {STARTER}, {ASKER}, a.link FROM _sf_approval a JOIN _sf_run r ON r.id = a.run
                  WHERE a.state = 'open' AND NOT EXISTS (SELECT 1 FROM _sf_answer
                    WHERE run = a.run AND step = a.step AND person = ?1) ORDER BY a.asked_at, a.rowid"
             ),
@@ -124,6 +128,8 @@ impl Work<'_> {
                     "name": row.get::<_, String>(2)?,
                     "title": row.get::<_, String>(3)?,
                     "show": parsed(&row.get::<_, String>(4)?),
+                    "link": row.get::<_, Option<String>>(12)?,
+                    "asked_by": row.get::<_, Option<String>>(11)?,
                     "asked_at": iso(row.get(5)?),
                     "until": row.get::<_, Option<i64>>(6)?.map(iso),
                     "need": row.get::<_, i64>(7)?,

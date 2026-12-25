@@ -688,7 +688,7 @@ fn the_hub_and_the_launcher_list_the_apps_of_each_member() {
     // Notes tells Ada something: it waits in her inbox, which every address of hers reads.
     let hub_session = format!("__Host-sf_session={hub_cookie}");
     let notify = |person: &str, title: &str| -> Value {
-        let args = serde_json::json!({ "person": person, "title": title, "link": "/n/1" });
+        let args = serde_json::json!({ "person": person, "title": title, "link": "/n/1", "by": bob, "tag": "n" });
         let sent = request(
             &url,
             &notes,
@@ -719,6 +719,11 @@ fn the_hub_and_the_launcher_list_the_apps_of_each_member() {
         format!("http://{notes}/n/1")
     );
     assert_eq!(page["notifications"][0]["appName"], "Notes");
+    assert_eq!(
+        page["notifications"][0]["by"],
+        serde_json::json!({ "id": bob, "name": "Bob" })
+    );
+    assert_eq!(page["notifications"][0]["tag"], "n");
     let second = page["notifications"][0]["id"].as_str().unwrap();
     assert_eq!(
         inbox(&format!("?before={second}"))["notifications"][0]["title"],
@@ -732,6 +737,9 @@ fn the_hub_and_the_launcher_list_the_apps_of_each_member() {
     assert_eq!(mark(&format!("{second}/read"), ""), 403);
     assert_eq!(mark(&format!("{second}/read"), from_page), 200);
     assert_eq!(inbox("")["unread"], 1);
+    assert_eq!(mark(&format!("{second}/unread"), from_page), 200);
+    assert_eq!(inbox("")["unread"], 2);
+    assert_eq!(mark(&format!("{second}/read"), from_page), 200);
     let bobs = org
         .members()
         .inbox(&bob, &["notes".to_owned()], None)
@@ -742,6 +750,67 @@ fn the_hub_and_the_launcher_list_the_apps_of_each_member() {
     assert_eq!(inbox("")["unread"], 0);
     let nobody = request(&url, &hub, "GET", "/_sf/notifications", "", "");
     assert_eq!(nobody.status, 401);
+
+    // Bob asks Ada for a yes in Notes: she finds it from the hub, and answers there.
+    let (_, bob_token) = org
+        .members()
+        .start_session(&bob, sf_core::access::Method::EmailCode, now())
+        .unwrap();
+    let (_, _, bob_cookie) = follow(&url, &sign_in, &bob_token, &notes, "/actor");
+    let bob_session = format!("__Host-sf_session={}", bob_cookie.unwrap());
+    let ask = serde_json::json!({ "ask": {
+        "title": "Buy a desk", "show": { "Amount": "420 EUR" }, "link": "/spend/1",
+        "to": [{ "person": ada }, { "person": bob }],
+    } });
+    let asked = request(&url, &notes, "POST", "/run", &bob_session, &ask.to_string());
+    assert_eq!(asked.status, 200, "{}", asked.body);
+    let waiting = |host: &str, session: &str| -> Vec<Value> {
+        let reply = request(&url, host, "GET", "/_sf/waiting", session, "");
+        assert_eq!(reply.status, 200, "{}", reply.body);
+        let body: Value = serde_json::from_str(&reply.body).unwrap();
+        body["waiting"].as_array().unwrap().clone()
+    };
+    let mut found = Vec::new();
+    for _ in 0..100 {
+        found = waiting(&hub, &hub_session);
+        if !found.is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let one = found.first().expect("the approval waits for Ada");
+    assert_eq!(one["app"], "notes");
+    assert_eq!(one["title"], "Buy a desk");
+    assert_eq!(one["show"]["Amount"], "420 EUR");
+    assert_eq!(one["url"], format!("http://{notes}/spend/1"));
+    assert_eq!(one["by"], serde_json::json!({ "id": bob, "name": "Bob" }));
+    assert_eq!(
+        (&one["need"], &one["approved"], &one["until"]),
+        (&Value::from(1), &Value::from(0), &Value::Null)
+    );
+    assert!(waiting(&notes, &bob_session).is_empty(), "he asked for it");
+    let answer = |host: &str, session: &str, app: &str, header: &str| {
+        let body = serde_json::json!({ "run": one["run"], "step": one["step"], "approved": true });
+        let path = format!("/_sf/waiting/{app}");
+        request_with(
+            &url,
+            host,
+            "POST",
+            &path,
+            session,
+            &body.to_string(),
+            header,
+        )
+    };
+    assert_eq!(answer(&hub, &hub_session, "notes", "").status, 403);
+    assert_eq!(answer(&hub, &hub_session, "tasks", from_page).status, 404);
+    assert_eq!(answer(&notes, &bob_session, "notes", from_page).status, 403);
+    let said = answer(&hub, &hub_session, "notes", from_page);
+    assert_eq!(said.status, 200, "{}", said.body);
+    let said: Value = serde_json::from_str(&said.body).unwrap();
+    assert_eq!(said["status"], "approved");
+    assert_eq!(answer(&hub, &hub_session, "notes", from_page).status, 409);
+    assert!(waiting(&hub, &hub_session).is_empty());
 
     // The account, on the hub only: Ada sees her sessions and signs the other one out.
     let (_phone, _) = org

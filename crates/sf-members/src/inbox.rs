@@ -22,6 +22,8 @@ pub struct Notice<'a> {
     pub body: Option<&'a str>,
     /// A path of the app.
     pub link: Option<&'a str>,
+    /// Whose action it comes from.
+    pub by: Option<&'a str>,
     pub tag: Option<&'a str>,
 }
 
@@ -33,6 +35,9 @@ pub struct NoticeRow {
     pub title: String,
     pub body: Option<String>,
     pub link: Option<String>,
+    /// Whose action it comes from, with their name when the directory has it.
+    pub by: Option<(String, Option<String>)>,
+    pub tag: Option<String>,
     pub created: i64,
     pub read: bool,
 }
@@ -54,7 +59,7 @@ impl Members {
     /// When the person is unknown or the store fails.
     pub fn notify(&self, notice: &Notice<'_>, now: i64) -> Result<i64, MemberError> {
         self.conn.execute(
-            "INSERT INTO notification (person, app, tag, title, body, link, created) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT INTO notification (person, app, tag, title, body, link, created, actor) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 notice.person,
                 notice.app,
@@ -62,7 +67,8 @@ impl Members {
                 notice.title,
                 notice.body,
                 notice.link,
-                now
+                now,
+                notice.by
             ],
         )?;
         let id = self.conn.last_insert_rowid();
@@ -91,7 +97,8 @@ impl Members {
             |row| row.get(0),
         )?;
         let mut statement = self.conn.prepare_cached(
-            "SELECT id, app, title, body, link, created, read FROM notification
+            "SELECT id, app, title, body, link, created, read, tag, actor,
+               (SELECT name FROM person WHERE id = notification.actor) FROM notification
              WHERE person = ?1 AND app IN (SELECT value FROM json_each(?2)) AND id < ?3
              ORDER BY id DESC LIMIT ?4",
         )?;
@@ -106,6 +113,11 @@ impl Members {
                         title: row.get(2)?,
                         body: row.get(3)?,
                         link: row.get(4)?,
+                        by: row
+                            .get::<_, Option<String>>(8)?
+                            .map(|id| Ok::<_, rusqlite::Error>((id, row.get(9)?)))
+                            .transpose()?,
+                        tag: row.get(7)?,
                         created: row.get(5)?,
                         read: row.get::<_, Option<i64>>(6)?.is_some(),
                     })
@@ -120,6 +132,19 @@ impl Members {
             notices,
             next,
         })
+    }
+
+    /// Puts one notification of the person's back among the unread. `false` when there is no such
+    /// notification in their inbox.
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub fn mark_unread(&self, person: &str, id: i64) -> Result<bool, MemberError> {
+        let changed = self.conn.execute(
+            "UPDATE notification SET read = NULL WHERE person = ?1 AND id = ?2",
+            params![person, id],
+        )?;
+        Ok(changed > 0)
     }
 
     /// Marks one notification of the person's read, or all of them (`None`). `false` when there
@@ -160,6 +185,7 @@ mod tests {
             title,
             body: None,
             link: Some("/x"),
+            by: None,
             tag: None,
         }
     }
@@ -214,6 +240,10 @@ mod tests {
         assert!(members.mark_read(&ada, Some(first), 3).unwrap());
         let page = members.inbox(&ada, &notes, None).unwrap();
         assert_eq!((page.unread, page.notices[0].read), (0, true));
+        assert!(members.mark_read(&ada, None, 4).unwrap());
+        assert!(!members.mark_unread(&bob, first).unwrap());
+        assert!(members.mark_unread(&ada, first).unwrap());
+        assert_eq!(members.inbox(&ada, &notes, None).unwrap().unread, 1);
         assert!(members.mark_read(&ada, None, 4).unwrap());
         let both = ["notes".to_owned(), "crm".to_owned()];
         assert_eq!(members.inbox(&ada, &both, None).unwrap().unread, 0);

@@ -199,7 +199,7 @@ export class Course {
       const payload = event.payload as z.ZodType;
       return value === null ? null : (payload.parse(decode(value, payload)) as never);
     },
-    approval: async (name, { to, title, show, need, within, self }) => {
+    approval: async (name, { to, title, show, link, need, within, self }) => {
       const { value } = await this.#ask(name, "approval", (step) => {
         this.#waits.push({
           step,
@@ -208,6 +208,7 @@ export class Course {
             title,
             to: Array.isArray(to) ? [...(to as readonly Approver[])] : [to as Approver],
             ...(show === undefined ? {} : { show: { ...show } }),
+            ...(link === undefined ? {} : { link }),
             ...(need === undefined ? {} : { need }),
             ...(self === undefined ? {} : { self }),
           },

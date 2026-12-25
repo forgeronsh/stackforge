@@ -667,6 +667,11 @@
                                   "$ref": "#/$defs/__schema1"
                                 }
                               },
+                              "link": {
+                                "type": "string",
+                                "maxLength": 1024,
+                                "pattern": "^\\/([^\\s/\\\\][^\\s\\\\]*)?$"
+                              },
                               "to": {
                                 "minItems": 1,
                                 "maxItems": 50,
@@ -1466,6 +1471,18 @@
                           "$ref": "#/$defs/__schema6"
                         }
                       },
+                      "link": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "asked_by": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
                       "asked_at": {
                         "type": "string",
                         "format": "date-time",
@@ -1527,6 +1544,8 @@
                       "name",
                       "title",
                       "show",
+                      "link",
+                      "asked_by",
                       "asked_at",
                       "until",
                       "need",
@@ -3644,6 +3663,11 @@
                   "type": "string",
                   "maxLength": 1024,
                   "pattern": "^\\/([^\\s/\\\\][^\\s\\\\]*)?$"
+                },
+                "by": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
                 },
                 "tag": {
                   "type": "string",
