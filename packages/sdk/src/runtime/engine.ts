@@ -16,13 +16,13 @@ import { z } from "zod";
 
 import type {
   Context,
+  CallerInfo,
   DirectoryPerson,
   JobRun,
   Mail,
   SentMail,
   MailAddress,
   PendingApproval,
-  Person,
   RunState,
 } from "../context.ts";
 
@@ -45,7 +45,7 @@ import {
 import type { WorkflowDefinition } from "../workflow.ts";
 import { definitionOf, type Branded } from "../definition.ts";
 import { ERROR_CODES, StackforgeError, isStackforgeError, type ErrorCode } from "../errors.ts";
-import type { OperationDefinition, RateLimit } from "../operations.ts";
+import type { Openness, OperationDefinition, RateLimit } from "../operations.ts";
 import type { MailStatusDelivery, WebhookDelivery } from "../trigger.ts";
 import { decode, toJson } from "./codec.ts";
 import { aiOf } from "./ai.ts";
@@ -57,6 +57,7 @@ import { finished, inputOf, readRequest, routeFor } from "./routes.ts";
 import { Registry, type Source } from "./registry.ts";
 import { Rights } from "./rights.ts";
 import { sequencesOf } from "./sequences.ts";
+import { CLOSED_OUTSIDE, outsideRepo } from "./outside.ts";
 import { tableRepo } from "./table-repo.ts";
 import { dropFields } from "./fields.ts";
 import { forget, opening } from "./history.ts";
@@ -72,7 +73,7 @@ import { Course, answerOf, isFinal, type Replayed } from "./workflow.ts";
 
 export interface Caller {
   person: {
-    kind: Person["kind"];
+    kind: CallerInfo["kind"];
     id: string;
     levels: readonly string[];
     name?: string | null;
@@ -164,6 +165,10 @@ interface Scope {
   /** What to tell once the writes are saved: a run that saved nothing emitted nothing. */
   onCommit: (() => void)[];
   afterCommit: (() => Promise<void>)[];
+  /** Why this code may use `ctx.asApp`, when it said so. */
+  asApp?: string | undefined;
+  /** What `ctx.asApp` gives: nothing is closed. */
+  inside?: true;
   /** The action that the history names. */
   action: string;
   /** Business events (`ctx.audit.record`): kept once the writes are. */
@@ -199,7 +204,8 @@ const MAX_TURN_MS = 2000;
 
 /** Who a run is for, as the host keeps it with the run. */
 const personOf = ({ person: { kind, id, levels, name, teams } }: Caller) => ({
-  kind,
+  // Later, it is the work of the app: nobody is left to answer.
+  kind: kind === "anyone" ? ("none" as const) : kind,
   id,
   levels: [...levels],
   name: name ?? null,
@@ -261,7 +267,7 @@ export class Engine {
       throw new StackforgeError("NOT_FOUND", `No action or query named \`${name}\`.`);
     }
     const options = definition.options;
-    this.#allow(definition, caller);
+    this.#allow(definition, caller, `No action or query named \`${name}\`.`);
     const given = this.#input(name, options.input, input);
     if (options.rateLimit !== undefined) await this.#limit(name, options.rateLimit, caller);
     const { result, scope } = await this.#transact(
@@ -272,6 +278,8 @@ export class Engine {
           caller,
           definition.effect === "write" ? "batch" : "forbid",
           options.emits ?? [],
+          undefined,
+          options.asApp,
         ),
       async (own) => definition.run(given as never, this.context(own)),
     );
@@ -281,7 +289,15 @@ export class Engine {
     return value;
   }
 
-  #allow({ name, options }: { name: string; options: { access: string } }, caller: Caller): void {
+  #allow(
+    { name, options }: { name: string; options: Openness & { access: string } },
+    caller: Caller,
+    /** What is told to somebody it is not open to: the same as when it does not exist. */
+    unknown: string,
+  ): void {
+    const { kind } = caller.person;
+    if (options.audience === "public" && kind !== "none") return;
+    if (kind === "anyone") throw new StackforgeError("NOT_FOUND", unknown);
     if (caller.person.levels.includes(options.access)) return;
     throw new StackforgeError(
       "FORBIDDEN",
@@ -311,7 +327,7 @@ export class Engine {
     if (found === null) return null;
     const { definition, params } = found;
     const { name, options } = definition;
-    this.#allow(definition, caller);
+    this.#allow(definition, caller, `Nothing at ${pathname}.`);
     const again = await readRequest(request);
     const input =
       options.input === undefined
@@ -320,7 +336,15 @@ export class Engine {
     if (options.rateLimit !== undefined) await this.#limit(name, options.rateLimit, caller);
     const { result, scope } = await this.#transact(
       name,
-      () => this.#scope(name, caller, options.method === "GET" ? "forbid" : "batch"),
+      () =>
+        this.#scope(
+          name,
+          caller,
+          options.method === "GET" ? "forbid" : "batch",
+          undefined,
+          undefined,
+          options.asApp,
+        ),
       async (own) => {
         const call = (operation: OperationDefinition, given: unknown) => {
           // Its writes are its own: a second run of the route would do them again.
@@ -353,7 +377,7 @@ export class Engine {
       caller.ticket,
     );
     const reply = await session.reply("rate.take", null, {
-      key: limit.per === "person" ? `${name}:${kind}:${id}` : name,
+      key: limit.per === "app" ? name : `${name}:${kind}:${id}`,
       max: limit.max,
       window_seconds: windowSeconds(limit.window),
     });
@@ -366,7 +390,7 @@ export class Engine {
     }
     const { allowed, retry_after } = reply.result as OpResult<"rate.take">;
     if (allowed) return;
-    const whose = limit.per === "person" ? "per person" : "for the whole app";
+    const whose = limit.per === "app" ? "for the whole app" : "per person";
     throw new StackforgeError(
       "RATE_LIMITED",
       `\`${name}\` allows ${limit.max} ${limit.max === 1 ? "call" : "calls"} every ${limit.window} ${whose}: try again in ${retry_after} s.`,
@@ -624,6 +648,7 @@ export class Engine {
     mode: "batch" | "forbid",
     emits?: readonly string[],
     run?: OwnRun,
+    asApp?: string,
   ): Scope {
     const session = new HostSession(
       caller.transport ?? this.#options.transport,
@@ -633,6 +658,7 @@ export class Engine {
     const scope: Scope = {
       caller,
       run,
+      asApp,
       session,
       action: name,
       writes: new Writes(
@@ -919,11 +945,18 @@ export class Engine {
   context(scope: Scope, extra: Record<string, unknown> = {}): Context {
     const cache = new Map<string, unknown>();
     const registry = this.registry;
-    const person = scope.caller.person;
+    const caller = scope.caller.person;
+    const outsider = caller.kind === "anyone" && scope.inside !== true;
+    const person =
+      caller.kind === "anyone"
+        ? { kind: "none" as const, id: "anonymous", levels: [] as string[] }
+        : { ...caller, kind: caller.kind };
     const at = () => this.now().toISOString();
-    // A job is the work of the app itself: no person, no rights to hold it to.
+    // A job, like `asApp`, is the work of the app itself: no person, no rights to hold it to.
     const rights =
-      person.kind === "job" ? undefined : new Rights(registry.tables, () => ctx.person);
+      person.kind === "job" || scope.inside === true
+        ? undefined
+        : new Rights(registry.tables, () => ctx.person);
     const builtins: Record<string, () => unknown> = {
       clock: () => ({
         now: () => this.now(),
@@ -947,7 +980,7 @@ export class Engine {
             at: at(),
             event,
             details,
-            actor: { kind: person.kind, id: person.id },
+            actor: { kind: caller.kind, id: caller.id },
             requestId: scope.caller.requestId,
           }),
       }),
@@ -970,6 +1003,29 @@ export class Engine {
             },
           }),
         }),
+      caller: () =>
+        Object.freeze({
+          kind: caller.kind,
+          id: caller.id,
+          levels: Object.freeze([...caller.levels]),
+          has: (l: string) => caller.levels.includes(l),
+        }),
+      asApp: () => {
+        if (scope.asApp === undefined)
+          throw new StackforgeError(
+            "INTERNAL",
+            "Say why this code needs the context of the app: `asApp` in the options of the action, query or route.",
+          );
+        if (scope.inside === true) return ctx;
+        scope.records.push({
+          at: at(),
+          event: "app.acts-as-itself",
+          details: { reason: scope.asApp },
+          actor: { kind: caller.kind, id: caller.id },
+          requestId: scope.caller.requestId,
+        });
+        return this.context({ ...scope, inside: true }, extra);
+      },
       instance: () => {
         const name = scope.caller.instance ?? "main";
         return Object.freeze({ name, main: name === "main" });
@@ -1317,12 +1373,21 @@ export class Engine {
       const service = registry.services.get(name);
       // These came after the first apps: a table or a service of that name keeps it.
       const own =
-        ["telemetry", "workflows", "approvals", "ai"].includes(name) &&
+        ["telemetry", "workflows", "approvals", "ai", "caller", "asApp"].includes(name) &&
         (table !== undefined || service !== undefined);
-      if (Object.hasOwn(builtins, name) && !own) value = builtins[name]!();
-      else if (table !== undefined) {
-        const stamp = () => ({ now: at(), by: person.id });
-        value = tableRepo(table, registry.tables, scope.writes, stamp, rights);
+      if (Object.hasOwn(builtins, name) && !own) {
+        if (outsider && CLOSED_OUTSIDE.has(name))
+          throw new StackforgeError(
+            "FORBIDDEN",
+            `\`${name}\` is closed to a caller who is no member: say why this code needs it with \`asApp\`, and use \`ctx.asApp\`.`,
+          );
+        value = builtins[name]!();
+      } else if (table !== undefined) {
+        const stamp = () => ({ now: at(), by: caller.id });
+        // A visitor has what `outside` opens; the rights are those of a person.
+        value = outsider
+          ? outsideRepo(table, registry.tables, scope.writes, stamp)
+          : tableRepo(table, registry.tables, scope.writes, stamp, rights);
       } else if (service !== undefined) value = service.create(ctx);
       else {
         throw new StackforgeError(

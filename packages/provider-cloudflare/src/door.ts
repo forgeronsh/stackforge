@@ -6,6 +6,7 @@
  * Organization session and answers with a one-time code; the app's address trades it for its
  * cookie. The app never sees a cookie of the platform, nor a header it did not get from here.
  */
+import { RESERVED_PAGE_PATHS } from "@stackforge/contracts/manifest";
 import { REALTIME_PATH } from "@stackforge/contracts/realtime";
 import { WEBHOOK_BYTES, WEBHOOKS_PATH } from "@stackforge/host-core";
 import { pauseText } from "@stackforge/host-core/install";
@@ -179,6 +180,7 @@ export async function frontDoor(request: Request, door: Door): Promise<Response>
     }
     return signIn(request, url, door, place);
   }
+  if (address.kind === "public") return publicApp(request, url, door, place, address.app);
   const routed = await org.routeApp(address.app, request.headers.get("cookie"));
   const installed = routed.installed;
   if (!installed) return json(404, "NOT_FOUND", "No such app in this Organization.");
@@ -251,6 +253,71 @@ function signInPath(url: URL): boolean {
   if (SIGN_IN_PATHS.has(url.pathname) || url.pathname.startsWith("/passkey/")) return true;
   // The handshake's first half: `/?app=<slug>` hands a code to an app.
   return url.pathname === "/" && url.searchParams.has("app");
+}
+
+/** What a visitor may send at most. */
+const VISITOR_BYTES = 1 << 20;
+
+/** The apps read a moment ago for a public address: no visitor makes the Org Host work. */
+const opened = new Map<string, { installed: InstalledApp | null; until: number }>();
+
+async function openedApp(door: Door, place: Place, slug: string): Promise<InstalledApp | null> {
+  const key = `${place.storage}/${slug}`;
+  const now = Date.now();
+  const known = opened.get(key);
+  if (known !== undefined && known.until > now) return known.installed;
+  const found = await door.orgHost(place.storage).appAt(slug);
+  const live = found !== null && (found.digest !== null || found.paused !== undefined);
+  const installed = live && found.open.length > 0 ? found : null;
+  if (opened.size > 1000) opened.clear();
+  opened.set(key, { installed, until: now + LISTED_FOR_MS });
+  return installed;
+}
+
+/**
+ * A request at the public address of an app, for whoever asks: no session is read, and no cookie
+ * of the platform is ever set there, so another site's page gains nothing by calling it. Only
+ * what the live version opens answers; the app checks it too, by who the ticket is for.
+ */
+async function publicApp(
+  request: Request,
+  url: URL,
+  door: Door,
+  place: Place,
+  slug: string,
+): Promise<Response> {
+  const nothing = () => json(404, "NOT_FOUND", "Nothing is open at this address.", NO_STORE);
+  const installed = await openedApp(door, place, slug);
+  if (installed === null) return nothing();
+  const { pathname } = url;
+  const reserved = RESERVED_PAGE_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
+  if (reserved && !installed.open.some((name) => pathname === `/api/${name}`)) return nothing();
+  if (installed.paused !== undefined) return pausedAnswer("This app is paused: try again later.");
+  let body: Uint8Array | null = null;
+  if (request.body !== null) {
+    body = await bodyUpTo(request, VISITOR_BYTES);
+    if (body.length > VISITOR_BYTES)
+      return json(413, "TOO_LARGE", "A visitor sends 1 MiB at most.", NO_STORE);
+  }
+  const hostName = `${place.storage}/${installed.app}`;
+  return ownCookies(
+    await dispatch({
+      request: new Request(url, {
+        method: request.method,
+        headers: withoutPlatformCookies(request),
+        body: body as Uint8Array<ArrayBuffer> | null,
+        redirect: "manual",
+      }),
+      host: door.appHost(hostName),
+      hostName,
+      address: place.address,
+      capability: door.capability,
+      code: door.code(place.storage, installed.app, installed.digest),
+      // Cloudflare writes it, whatever the client sent; without it, all are one visitor.
+      person: { visitor: request.headers.get("cf-connecting-ip") ?? "" },
+      later: door.later,
+    }),
+  );
 }
 
 /**

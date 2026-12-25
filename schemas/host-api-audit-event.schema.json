@@ -51,7 +51,8 @@
               "enum": [
                 "user",
                 "job",
-                "none"
+                "none",
+                "anyone"
               ]
             },
             "id": {

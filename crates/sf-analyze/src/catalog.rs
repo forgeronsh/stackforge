@@ -21,6 +21,7 @@ pub fn not_ready(permission: &str) -> Option<&'static str> {
         "sms.send" => Some("sending SMS"),
         "chat.send" => Some("posting in a chat"),
         "connectors.use" => Some("using a connector"),
+        "public.expose" => Some("a public address"),
         _ => None,
     }
 }

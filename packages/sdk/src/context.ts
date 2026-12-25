@@ -75,6 +75,18 @@ export interface Person {
   };
 }
 
+/**
+ * Who calls, a member or not. `person` is a member, or a job of the app; for anyone else it is
+ * `none`, and this is who they are.
+ */
+export interface CallerInfo {
+  readonly kind: Person["kind"] | "anyone";
+  /** For `anyone`, a name the host gives them for the day: not who they are, but not twice counted. */
+  readonly id: string;
+  readonly levels: readonly string[];
+  has(level: string): boolean;
+}
+
 /** A person of the Organization as an app sees them: never an address (mail them with `{ person }`). */
 export interface DirectoryPerson {
   readonly id: string;
@@ -1091,6 +1103,9 @@ export interface BaseContext {
   readonly telemetry: AppTelemetry;
   readonly audit: Audit;
   readonly person: Person;
+  readonly caller: CallerInfo;
+  /** The context of the app itself, for an `audience` that is not the members: see `asApp`. */
+  readonly asApp: Context;
   /** The instance this runs in: an app can say that it is not the main one. */
   readonly instance: Instance;
   readonly requestId: string;

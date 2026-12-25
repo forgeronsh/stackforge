@@ -3,6 +3,7 @@ import type { z } from "zod";
 
 import type { Context, JobRun, Person } from "./context.ts";
 import { brand, splitOptions, type Branded } from "./definition.ts";
+import type { Audience } from "./operations.ts";
 
 /*
  * The other declarations, all of the same shape: literal options first, code after. Each has its
@@ -203,6 +204,8 @@ export interface PageOptions<P extends z.ZodType | undefined> {
   path: string;
   title: string;
   access: string;
+  /** `public` opens the page to anyone, at the public address of the app. */
+  audience?: Audience;
   params?: P;
 }
 

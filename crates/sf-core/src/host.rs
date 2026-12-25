@@ -577,6 +577,8 @@ pub fn is_secret_name(name: &str) -> bool {
 pub enum Actor {
     User(String),
     Job(String),
+    /// Whoever asks at the public address of an app, by the name the door made for the day.
+    Anyone(String),
     None,
 }
 
@@ -586,6 +588,7 @@ impl Actor {
         match self {
             Self::User(id) => json!({ "kind": "user", "id": id }),
             Self::Job(id) => json!({ "kind": "job", "id": id }),
+            Self::Anyone(id) => json!({ "kind": "anyone", "id": id }),
             Self::None => json!({ "kind": "none", "id": null }),
         }
     }
@@ -593,7 +596,7 @@ impl Actor {
     #[must_use]
     pub fn id(&self) -> Option<&str> {
         match self {
-            Self::User(id) | Self::Job(id) => Some(id),
+            Self::User(id) | Self::Job(id) | Self::Anyone(id) => Some(id),
             Self::None => None,
         }
     }
