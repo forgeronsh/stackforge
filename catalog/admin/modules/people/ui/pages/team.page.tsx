@@ -1,95 +1,178 @@
-// One team: its people (add, take out). The role the team gets in each app is given on the
-// app's page (Apps, Access), where the app's roles are.
-import { Button } from "@stackforge/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@stackforge/ui/card";
-import { SelectMenu } from "@stackforge/ui/overlays";
+// One team: the role it has in each app, and who is in it.
+import { Add01Icon, Cancel01Icon, Edit02Icon, MoreHorizontalIcon } from "@forgeron/icons";
 import { page } from "@stackforge/sdk";
-import { Link, useAction, useParams, useQuery } from "@stackforge/sdk/pages";
+import { navigate, useAction, useParams } from "@stackforge/sdk/pages";
+import { ActionMenu } from "@stackforge/ui/action-menu";
+import { Avatar } from "@stackforge/ui/avatar";
+import { Button } from "@stackforge/ui/button";
+import { Icon } from "@stackforge/ui/icon";
+import { IconButton } from "@stackforge/ui/identity";
 import { useState } from "react";
 
-import { Loading, Shell, failure, Crumbs, Head } from "../../../../shared/ui/shell.tsx";
+import {
+  ADMIN_TEAM,
+  BUILT_IN,
+  EVERYONE,
+  aboutOf,
+  active,
+  givenApps,
+  grantOf,
+  inTeam,
+  nameOf,
+  personName,
+  roleName,
+} from "../../../../shared/ui/org.ts";
+import { Block, Mark, RolePick, Row } from "../../../../shared/ui/parts.tsx";
+import { Empty } from "../../../../shared/ui/patterns.tsx";
+import { Administration, Page, useChange, useHere } from "../../../../shared/ui/shell.tsx";
+import { useSetAccess } from "../../../../shared/ui/access.ts";
 import type { setTeamMember } from "../../actions/set-team-member.action.ts";
-import type { listMembers } from "../../queries/list-members.query.ts";
-import type { listTeams } from "../../queries/list-teams.query.ts";
+import { TeamName } from "../team-name.tsx";
 
 function Team() {
-  const { id } = useParams<{ id: string }>();
-  const teams = useQuery<typeof listTeams>("people.teams", {});
-  const members = useQuery<typeof listMembers>("people.members", {});
-  const member = useAction<typeof setTeamMember>("people.setTeamMember");
-  const [adding, setAdding] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const team = teams.data?.teams.find((t) => t.id === id);
-  const people = members.data?.people ?? [];
-  const inTeam = people.filter((p) => team?.people.includes(p.id));
-  const others = people.filter((p) => !team?.people.includes(p.id) && !p.disabled);
-  const report = (e: unknown) => setError(failure(e));
+  const { org, me } = useHere();
+  const { id = "" } = useParams<{ id?: string }>();
+  const change = useChange();
+  const setAccess = useSetAccess();
+  const setTeam = useAction<typeof setTeamMember>("people.setTeamMember");
+  const [renaming, setRenaming] = useState(false);
+  const team = org.teams.find((t) => t.id === id);
+  const up = { label: "Teams", to: "/teams" };
+  if (!team)
+    return (
+      <Page title="Not found" up={up} layout="list">
+        <Empty
+          scene="lost"
+          title="No such team"
+          text="It may have another address now."
+          action={<Button onClick={() => navigate("/teams")}>See the teams</Button>}
+        />
+      </Page>
+    );
+  const members = inTeam(org, id);
+  const others = active(org).filter((p) => !p.teams.includes(id));
+  const admins = id === ADMIN_TEAM;
+  const put = (person: string, member: boolean) => () => setTeam.run({ team: id, person, member });
   return (
-    <Shell title={<Crumbs parts={[["Teams", "/teams"], [team?.name ?? id]]} />}>
-      <Head
-        title={team?.name ?? id}
-        sub="The people of this team. Its roles in apps are set on each app."
-      />
-      <Loading error={teams.error} loading={teams.loading && !teams.data} />
-      {error ? <p className="fg-ws-error">{error}</p> : null}
-      <div className="fg-ws-stack">
-        <Card className="adm-flat">
-          <CardHeader>
-            <CardTitle>People</CardTitle>
-          </CardHeader>
-          <CardContent>
-            {inTeam.length === 0 ? <p className="fg-faint">Nobody yet.</p> : null}
-            {inTeam.map((p) => (
-              <div key={p.id} className="adm-row" style={{ justifyContent: "space-between" }}>
-                <span>
-                  {p.name ?? p.email} {p.name ? <span className="fg-faint">{p.email}</span> : null}
-                </span>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={member.pending}
-                  onClick={() =>
-                    void member.run({ team: id, person: p.id, member: false }).catch(report)
-                  }
-                >
-                  Take out
-                </Button>
-              </div>
-            ))}
-            <div className="fg-ws-line" style={{ marginTop: 12 }}>
-              <SelectMenu
-                label="Add a person"
-                placeholder="Add a person"
-                options={others.map((p) => ({ value: p.id, label: p.name ?? p.email }))}
-                value={adding}
-                onChange={setAdding}
-              />
-              <Button
-                size="sm"
-                disabled={adding === null || member.pending}
-                onClick={() =>
-                  adding &&
-                  void member
-                    .run({ team: id, person: adding, member: true })
-                    .then(() => setAdding(null))
-                    .catch(report)
-                }
-              >
+    <Page
+      title={team.name}
+      up={up}
+      tools={
+        BUILT_IN.has(id) ? null : (
+          <ActionMenu
+            trigger={<IconButton icon={MoreHorizontalIcon} label="More" />}
+            label="More"
+            align="end"
+            items={[{ id: "rename", label: "Rename", icon: Edit02Icon }]}
+            onSelect={() => setRenaming(true)}
+          />
+        )
+      }
+    >
+      <Block
+        title="Apps"
+        about={
+          admins
+            ? "Admins open every app, and manage the Organization."
+            : "What every member of the team can open."
+        }
+      >
+        {givenApps(org).map((app) => {
+          const grant = grantOf(app, `team:${id}`);
+          const everyone = grantOf(app, EVERYONE);
+          return (
+            <Row
+              key={app.id}
+              mark={<Mark app={app} size={24} />}
+              title={app.name}
+              text={aboutOf(org, app)}
+              end={
+                admins && grant?.kind === "all" ? (
+                  <span className="ad-q">Full access</span>
+                ) : (
+                  <RolePick
+                    app={app}
+                    label={`${team.name} in ${app.name}`}
+                    grant={grant}
+                    none={everyone ? `${roleName(app, everyone)}, like everyone` : "No access"}
+                    onChange={(next) => setAccess(app, `team:${id}`, next)}
+                  />
+                )
+              }
+            />
+          );
+        })}
+      </Block>
+      <Block
+        title="Members"
+        end={
+          <ActionMenu
+            trigger={
+              <Button size="sm" disabled={others.length === 0}>
+                <Icon icon={Add01Icon} size={12} variant="mono" />
                 Add
               </Button>
-            </div>
-          </CardContent>
-        </Card>
-        <p className="fg-faint">
-          Give this team a role in an app from <Link to="/apps">Apps</Link>, on the app's Access
-          tab.
-        </p>
-      </div>
-    </Shell>
+            }
+            label="Add a member"
+            align="end"
+            items={others.map((p) => ({
+              id: p.id,
+              label: personName(p),
+              glyph: <Avatar name={personName(p)} size={16} />,
+            }))}
+            onSelect={(person) =>
+              void change(
+                put(person, true),
+                `${nameOf(org, person)} joined ${team.name}`,
+                put(person, false),
+              )
+            }
+          />
+        }
+      >
+        {members.map((p) => (
+          <Row
+            key={p.id}
+            mark={<Avatar name={personName(p)} size={24} />}
+            title={personName(p)}
+            text={p.name ? p.email : null}
+            onClick={() => navigate(`/members/${p.id}`)}
+            end={
+              admins && p.id === me ? null : (
+                <IconButton
+                  icon={Cancel01Icon}
+                  size="sm"
+                  label={`Remove ${personName(p)}`}
+                  onClick={() =>
+                    void change(
+                      put(p.id, false),
+                      `${personName(p)} left ${team.name}`,
+                      put(p.id, true),
+                    )
+                  }
+                />
+              )
+            }
+          />
+        ))}
+        {members.length ? null : (
+          <Empty
+            scene="tray"
+            title="Nobody in this team yet"
+            text="Add the first member, they get the apps above at once."
+          />
+        )}
+      </Block>
+      {renaming ? <TeamName team={team} onClose={() => setRenaming(false)} /> : null}
+    </Page>
   );
 }
 
 export const teamPage = page(
   { name: "team", path: "/teams/:id", title: "Team", access: "read" },
-  Team,
+  () => (
+    <Administration title="Team">
+      <Team />
+    </Administration>
+  ),
 );
