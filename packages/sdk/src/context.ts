@@ -925,6 +925,42 @@ export interface Files {
   cancelUpload(id: string): Promise<boolean>;
 }
 
+/** What {@link Images.resize} is asked. */
+export interface ResizeOptions {
+  /** The key the smaller picture is kept under: a file there is replaced. */
+  save: string;
+  /** In pixels, 4096 at most. With one of the two, the other follows. */
+  width?: number;
+  height?: number;
+  /**
+   * With both: `inside` (the default) keeps the whole picture within them, `cover` fills them and
+   * cuts what goes past, on both sides alike.
+   */
+  fit?: "inside" | "cover";
+  /** Without it, a PNG when the picture lets something show through, a JPEG otherwise. */
+  format?: "jpeg" | "png" | "webp";
+  /** Of a JPEG, from 1 to 100: 80 without it. */
+  quality?: number;
+  metadata?: Record<string, string>;
+}
+
+/** A picture the app keeps, with its size in pixels. */
+export interface ImageInfo extends FileInfo {
+  width: number;
+  height: number;
+}
+
+/** The pictures among the files of the app: JPEG, PNG and WebP. */
+export interface Images {
+  /**
+   * Makes the picture `key` smaller and keeps it under `save`; its bytes never pass through the
+   * app. It is never made larger than it is. A photo is turned the way it was held, and what the
+   * phone wrote in it (where, when, with what) is left out. A file that is not a picture is a
+   * CONFLICT, one with too many pixels TOO_LARGE.
+   */
+  resize(key: string, options: ResizeOptions): Promise<ImageInfo>;
+}
+
 export interface Audit {
   /**
    * A business event worth keeping (who approved a discount): kept in the audit log of the app
@@ -1450,6 +1486,7 @@ export interface BaseContext {
   readonly connectors: Readonly<AppConnectors & Record<string, Connector & SqlConnector>>;
   readonly kv: Kv;
   readonly files: Files;
+  readonly images: Images;
   readonly ai: Ai;
   readonly realtime: Realtime;
   /** The public API of the modules this one `uses`, by module name. */

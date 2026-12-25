@@ -25,7 +25,8 @@
     "contracts:rust": "bun scripts/contracts-rust.ts",
     "catalog-versions": "bun scripts/catalog-versions.ts",
     "sign-in-css": "bun scripts/sign-in-css.ts",
-    "codemode-runner": "bun scripts/codemode-runner.ts"
+    "codemode-runner": "bun scripts/codemode-runner.ts",
+    "image-module": "bun scripts/image-module.ts"
   },
   "devDependencies": {
     "@forgeron/ui": "https://github.com/forgeronsh/ui/releases/download/ui-v0.8.0/forgeron-ui-0.8.0.tgz",

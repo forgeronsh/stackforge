@@ -217,6 +217,7 @@ class FakeRuntime implements InstallRuntime {
   serving: string | null = null;
   restores = 0;
   consumers?: InstallRuntime["consumers"];
+  lostSettings?: InstallRuntime["lostSettings"];
   async restorePoint() {
     return { ran: [...this.ran], rows: [...this.rows] };
   }
@@ -312,6 +313,23 @@ describe("the installer of the Organization Host", () => {
       "waiting-approval",
       "live",
     ]);
+  });
+
+  it("asks an admin before a version stops counting a setting they gave", async () => {
+    const { runtime, installer } = setup();
+    const lost = "setting approval.above: 800 given to everyone is no longer accepted";
+    runtime.lostSettings = (from, next) =>
+      from.version === "1.0.0" && next.version === "1.1.0" ? [lost] : [];
+    const install = async (version: string, at: string) =>
+      installer.receive(await bundle({ version, migrations: [NOTES] }), {}, policy(), at);
+    expect(await install("1.0.0", NOW)).toMatchObject({ kind: "live" });
+    expect(await install("1.1.0", later(1))).toMatchObject({
+      kind: "waiting-approval",
+      added: [lost],
+    });
+    expect(runtime.serving).toBe("1.0.0");
+    // The next one takes it: nobody is asked.
+    expect(await install("1.2.0", later(2))).toMatchObject({ kind: "live" });
   });
 
   it("goes back by switching code: the data and its added column stay", async () => {

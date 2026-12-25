@@ -7,6 +7,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./bytes": "./src/bytes.ts",
+    "./images": "./src/images/index.ts",
     "./ids": "./src/access/ids.ts",
     "./install": "./src/install/index.ts",
     "./mail-read": "./src/mail-read.ts"

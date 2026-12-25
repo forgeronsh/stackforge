@@ -197,6 +197,7 @@ import {
   CONNECTED_PATH,
   Failure,
   outsideFetch,
+  type DeclaredSettings,
   COMPANY_PATH,
   SCIM_PATH,
   ScimRefusal,
@@ -351,6 +352,8 @@ const SCHEMA = [
     detail TEXT NOT NULL)`,
 ];
 
+/** Of an app that declares none. */
+const NO_SETTINGS: DeclaredSettings = { settings: {}, flags: {} };
 /** What this host holds of one app, by its id: what leaves with it when it is removed. */
 const APP_TABLES = [
   "sf_app",
@@ -1826,9 +1829,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
   settings(name: string): OpResult<"admin.settings.list"> | null {
     const app = this.apps().find((a) => a.slug === name || a.app === name)?.app;
     const declared = app === undefined ? undefined : this.installState(app)?.current?.settings;
-    return app === undefined
-      ? null
-      : this.#settings().view(app, declared ?? { settings: {}, flags: {} });
+    return app === undefined ? null : this.#settings().view(app, declared ?? NO_SETTINGS);
   }
 
   /** Makes a change to them; its host reads it at the next request. */
@@ -1842,7 +1843,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     let changed: boolean;
     try {
       changed = this.#settings().change(app, change, {
-        declared: this.installState(app)?.current?.settings ?? { settings: {}, flags: {} },
+        declared: this.installState(app)?.current?.settings ?? NO_SETTINGS,
         known: (kind, id) =>
           kind === "team" ? this.teams().some((t) => t.id === id) : this.person(id) !== null,
         called: name,
@@ -3939,6 +3940,8 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         return ran === 0 ? [] : release.migrations.slice(-ran).map((m) => m.name);
       },
       consumers: () => this.#consumers(app),
+      lostSettings: (from, next) =>
+        this.#settings().lost(app, from.settings ?? NO_SETTINGS, next.settings ?? NO_SETTINGS),
     };
   }
 

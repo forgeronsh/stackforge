@@ -233,6 +233,11 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
             }
         }
         "blob.put" => typed::<ops::HostOpsBlobPutArgs>(args),
+        "blob.resize" => {
+            typed::<ops::HostOpsBlobResizeArgs>(args)?;
+            let side = |name| within(int(args, name), 1, limits::IMAGE_SIDE);
+            ok(side("width") && side("height") && within(int(args, "quality"), 1, 100))
+        }
         "blob.url" => {
             typed::<ops::HostOpsBlobUrlArgs>(args)?;
             match args.get("expires_seconds") {

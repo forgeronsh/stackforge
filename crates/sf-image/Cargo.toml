@@ -1,0 +1,25 @@
+[package]
+name = "sf-image"
+version = "0.0.0"
+description = "Makes a picture smaller: the same bytes on a server and, through sf-image-wasm, in the cloud."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+fast_image_resize.workspace = true
+# Compresses a PNG. `zip` brings this feature into the server: without it here, the module of the
+# cloud would write other bytes.
+flate2 = { workspace = true, features = ["zlib-rs"] }
+image.workspace = true
+jpeg-decoder.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+
+[lints]
+workspace = true

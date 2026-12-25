@@ -22,6 +22,7 @@
             "blob.head",
             "blob.get",
             "blob.put",
+            "blob.resize",
             "blob.url",
             "blob.upload",
             "blob.upload_status",
