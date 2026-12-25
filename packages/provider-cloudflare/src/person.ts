@@ -53,13 +53,16 @@ export function memberCopy(storage: DurableObjectStorage, id: string): Record<st
       "SELECT app, title, body, link, created, read FROM notification WHERE person = ? ORDER BY id",
     ),
     mails: of("SELECT app, message, mail FROM message_mail WHERE person = ? ORDER BY app, message"),
+    settings: of(
+      "SELECT app, name, value, updated FROM app_setting WHERE subject = 'person:' || ? ORDER BY app, name",
+    ),
     requests: of("SELECT app, note, requested FROM sf_app_request WHERE person = ?"),
   };
 }
 
 /**
  * Erases a person from the Organization itself, in one transaction of the caller: who they are,
- * their phone, teams, sessions, passkeys, connections, secrets, notifications and mail choices. What they made for the
+ * their phone, teams, sessions, passkeys, connections, secrets, settings, notifications and mail choices. What they made for the
  * others (an invitation, a machine) stays, made by a former member.
  */
 export function forgetMember(storage: DurableObjectStorage, id: string): void {
@@ -70,9 +73,11 @@ export function forgetMember(storage: DurableObjectStorage, id: string): void {
   storage.sql.exec("DELETE FROM sign_in_rate WHERE email = ?", `phone:${id}`);
   for (const table of ["sf_vault", "sf_mcp_log", "message_mail"])
     storage.sql.exec(`DELETE FROM ${table} WHERE person = ?`, id);
+  storage.sql.exec("DELETE FROM app_setting WHERE subject = ?", `person:${id}`);
   for (const [table, column] of [
     ["invitation", "invited_by"],
     ["sf_vault", "updated_by"],
+    ["app_setting", "updated_by"],
     ["machine", "created_by"],
     ["machine_key", "created_by"],
     ["webhook_out", "created_by"],

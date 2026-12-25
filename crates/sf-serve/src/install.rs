@@ -736,6 +736,12 @@ impl Runtime for Switch<'_> {
         self.app.start_version(release, version)
     }
 
+    fn lost_settings(&self, next: &Value) -> Vec<String> {
+        let org = self.app.org.as_ref();
+        let lost = org.and_then(|org| org.members().settings_lost(&self.app.name, next).ok());
+        lost.unwrap_or_default()
+    }
+
     fn in_use(&self) -> Vec<String> {
         let host = self.app.current_host();
         host.and_then(|host| host.versions_in_use().ok())

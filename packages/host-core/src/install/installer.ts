@@ -155,6 +155,8 @@ export interface InstallRuntime {
    * of them is refused. Absent, nothing is checked (a server with one app).
    */
   consumers?(): readonly { app: string; consumes: Record<string, ConsumedBridge> }[];
+  /** What an admin gave to the settings that `next` would no longer count (`SettingStore.lost`). */
+  lostSettings?(from: Release, next: Release): string[];
 }
 
 /** What an install package asks, beside the bundle (C7, `install-package`). */
@@ -378,7 +380,13 @@ export class Installer {
       destructive: ruled.destructive,
     };
     // The first install of an app is approved when the admin installs it.
-    const added = s.current ? addedAccess(s.current, release) : [];
+    // What an admin gave to a setting and the version no longer takes is theirs to decide too.
+    const added = s.current
+      ? [
+          ...addedAccess(s.current, release),
+          ...(this.runtime.lostSettings?.(s.current, release) ?? []),
+        ]
+      : [];
     if (added.length > 0 && update.approval === undefined) {
       if (s.pending)
         this.#log(now, "superseded", s.pending.release.version, {
