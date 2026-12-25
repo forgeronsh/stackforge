@@ -112,7 +112,7 @@ pub enum MailEvent {
 
 /// An address the apps no longer write to.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Blocked {
+pub struct Blocked {
     pub email: String,
     /// `bounced`: it does not exist; `complained`: its owner reported a mail as spam.
     pub why: String,
@@ -205,6 +205,63 @@ fn transport(config: &SmtpConfig, hello: &str) -> Result<SmtpTransport, MailErro
 /// Seconds since the epoch, as the queue counts time.
 fn now() -> i64 {
     crate::sign_in::now()
+}
+
+fn blocked_in(db: &Connection, search: &str, limit: usize) -> Result<Vec<Blocked>, MailError> {
+    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+    let found = db
+        .prepare(
+            "SELECT email, why, reason, app, at FROM blocked WHERE instr(email, ?1) > 0
+             ORDER BY at DESC, email LIMIT ?2",
+        )?
+        .query_map(params![search.to_lowercase(), limit], |r| {
+            Ok(Blocked {
+                email: r.get(0)?,
+                why: r.get(1)?,
+                reason: r.get(2)?,
+                app: r.get(3)?,
+                at: r.get(4)?,
+            })
+        })?
+        .collect::<Result<_, _>>()?;
+    Ok(found)
+}
+
+fn unblock_in(db: &Connection, email: &str) -> Result<bool, MailError> {
+    let email = email.to_lowercase();
+    Ok(db.execute("DELETE FROM blocked WHERE email = ?1", params![email])? > 0)
+}
+
+/// The queue of the server whose state is in `state_dir`, which may be running; `None` when it
+/// never sent a mail.
+fn existing(state_dir: &Path) -> Result<Option<Connection>, MailError> {
+    let file = state_dir.join(DB_FILE);
+    if !file.is_file() {
+        return Ok(None);
+    }
+    let db = Connection::open(file)?;
+    db.busy_timeout(Duration::from_secs(5))?;
+    Ok(Some(db))
+}
+
+/// The addresses the apps of a server no longer write to, latest first.
+///
+/// # Errors
+/// When its queue cannot be read.
+pub fn read_blocked(
+    state_dir: &Path,
+    search: &str,
+    limit: usize,
+) -> Result<Vec<Blocked>, MailError> {
+    existing(state_dir)?.map_or_else(|| Ok(Vec::new()), |db| blocked_in(&db, search, limit))
+}
+
+/// Lets the apps of a server write to an address again; false when it was not blocked.
+///
+/// # Errors
+/// When its queue cannot be written.
+pub fn unblock(state_dir: &Path, email: &str) -> Result<bool, MailError> {
+    existing(state_dir)?.map_or(Ok(false), |db| unblock_in(&db, email))
 }
 
 impl MailQueue {
@@ -677,24 +734,7 @@ impl MailQueue {
     /// # Errors
     /// When the store fails.
     pub(crate) fn blocked(&self, search: &str, limit: usize) -> Result<Vec<Blocked>, MailError> {
-        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
-        let found = self
-            .db()
-            .prepare(
-                "SELECT email, why, reason, app, at FROM blocked WHERE instr(email, ?1) > 0
-                 ORDER BY at DESC, email LIMIT ?2",
-            )?
-            .query_map(params![search.to_lowercase(), limit], |r| {
-                Ok(Blocked {
-                    email: r.get(0)?,
-                    why: r.get(1)?,
-                    reason: r.get(2)?,
-                    app: r.get(3)?,
-                    at: r.get(4)?,
-                })
-            })?
-            .collect::<Result<_, _>>()?;
-        Ok(found)
+        blocked_in(&self.db(), search, limit)
     }
 
     /// Lets the apps write to an address again; false when it was not blocked.
@@ -702,11 +742,7 @@ impl MailQueue {
     /// # Errors
     /// When the store fails.
     pub(crate) fn unblock(&self, email: &str) -> Result<bool, MailError> {
-        let removed = self.db().execute(
-            "DELETE FROM blocked WHERE email = ?1",
-            params![email.to_lowercase()],
-        )?;
-        Ok(removed > 0)
+        unblock_in(&self.db(), email)
     }
 
     /// Sends the queue until the task is aborted: at once when a mail arrives, else when the
@@ -1074,6 +1110,9 @@ mod tests {
             (blocked[0].why.as_str(), blocked[0].app.as_str()),
             ("bounced", "notes")
         );
+        // The command reads the same list, beside the server.
+        assert_eq!(read_blocked(&dir, "", 10).unwrap(), blocked);
+        assert!(!unblock(&dir, "other@acme.test").unwrap());
         assert!(queue.unblock("Gone@acme.test").unwrap());
         assert!(!queue.unblock("Gone@acme.test").unwrap());
         let _cleaned = std::fs::remove_dir_all(dir);

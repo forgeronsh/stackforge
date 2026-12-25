@@ -69,6 +69,9 @@ pub enum Command {
     Errors(ErrorsArgs),
     /// What an app may use (requests, mails, calls outside, storage), and what it used
     Quotas(QuotasArgs),
+    /// The mails of an app, and the addresses the apps no longer write to
+    #[command(subcommand)]
+    Mail(MailCommand),
     /// Export the audit log, or check an export offline
     #[command(subcommand)]
     Audit(AuditCommand),
@@ -240,6 +243,73 @@ pub struct QuotasArgs {
     /// Takes a limit away: the platform's own applies again (may be repeated)
     #[arg(long, value_name = "NAME")]
     pub reset: Vec<String>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum MailCommand {
+    /// What the app sent and received in the last 30 days, with what became of each
+    List(MailListArgs),
+    /// The addresses no app writes to any more: they do not exist, or their owner complained
+    #[command(subcommand)]
+    Blocked(BlockedCommand),
+}
+
+#[derive(Debug, Args)]
+pub struct MailListArgs {
+    #[command(flatten)]
+    pub at: WhereArgs,
+
+    /// How many, the latest first
+    #[arg(long, short = 'n', default_value_t = 50, value_parser = clap::value_parser!(u32).range(1..=500))]
+    pub limit: u32,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum BlockedCommand {
+    /// The addresses, the latest first, and why
+    List(BlockedListArgs),
+    /// Let the apps write to an address again
+    Remove(BlockedRemoveArgs),
+}
+
+/// Which server: one on this computer, or an Organization's on Forgeron Cloud.
+#[derive(Debug, Args)]
+pub struct ServerArgs {
+    /// The state folder of the server (default: .stackforge/serve; `stackforge host` keeps its
+    /// own in /var/lib/stackforge)
+    #[arg(long, value_name = "DIR", conflicts_with_all = ["cloud", "org", "instance"])]
+    pub state: Option<PathBuf>,
+
+    /// Your Organization on Forgeron Cloud
+    #[arg(long)]
+    pub cloud: bool,
+
+    /// The Organization on Forgeron Cloud (default: your account's only one)
+    #[arg(long, value_name = "HANDLE")]
+    pub org: Option<String>,
+
+    /// The instance of that Organization (default: STACKFORGE_INSTANCE, or the only one)
+    #[arg(long, value_name = "NAME")]
+    pub instance: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct BlockedListArgs {
+    #[command(flatten)]
+    pub at: ServerArgs,
+
+    /// Only the addresses that hold this text (`@client.fr`)
+    #[arg(long, value_name = "TEXT")]
+    pub search: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct BlockedRemoveArgs {
+    /// The address
+    pub email: String,
+
+    #[command(flatten)]
+    pub at: ServerArgs,
 }
 
 #[derive(Debug, Args)]

@@ -123,6 +123,7 @@ import type {
   OutgoingNotification,
   Outside,
   Started,
+  MailLogLine,
 } from "@stackforge/host-core";
 import {
   ALGORITHMS,
@@ -3255,6 +3256,14 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
   ): Promise<unknown> {
     const row = this.apps().find((a) => a.app === app || a.slug === app);
     return row === undefined ? null : telemetryOp(this.#telemetryOf(row.app), op, args);
+  }
+
+  /** The mails an app sent and received, for the same people; null when the app is not here. */
+  async appMails(app: string, limit: number): Promise<MailLogLine[] | null> {
+    const row = this.apps().find((a) => a.app === app || a.slug === app);
+    return row === undefined
+      ? null
+      : await this.#appHost(this.#place().storage, row.app).mailLog(limit);
   }
 
   #quotasOf(app: string): AppQuotas {

@@ -61,6 +61,7 @@ import {
   receivedAddresses,
   type IncomingMail,
   type MailAnswer,
+  type MailLogLine,
   type MailNews,
   type Start,
   receiveWebhook,
@@ -1513,6 +1514,12 @@ export class AppHostObject extends DurableObject<HostBindings> {
     if (id === null) return false;
     await this.mailNews(id, news);
     return true;
+  }
+
+  /** The mails of the app, sent and received, latest first; never their content. */
+  mailLog(limit: number): MailLogLine[] {
+    this.#open();
+    return this.#state?.mailLog(limit) ?? [];
   }
 
   /** A mail for one of the app's addresses; accepted once its trigger is sure to run. */
