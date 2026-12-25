@@ -162,6 +162,17 @@ export function manifestIssues(manifest: Manifest): Issue[] {
     add(["jobs"], `Jobs, schedules and workflows need the permission "jobs.background".`);
   }
 
+  for (const [name, webhook] of Object.entries(manifest.webhooks)) {
+    const path = ["webhooks", name];
+    module([...path, "module"], webhook.module);
+    if (!(webhook.secret in manifest.resources.secrets))
+      add([...path, "secret"], `The secret "${webhook.secret}" is not one the app declares.`);
+    if ((webhook.provider === "hmac") !== (webhook.signature !== undefined))
+      add([...path, "signature"], `"signature" goes with the provider "hmac", and it alone.`);
+  }
+  if (Object.keys(manifest.webhooks).length > 0 && !("webhooks.receive" in manifest.permissions))
+    add(["webhooks"], `Webhooks need the permission "webhooks.receive".`);
+
   for (const [name, event] of Object.entries(manifest.events.emits)) {
     ref(["events", "emits", name, "payload"], event.payload);
   }

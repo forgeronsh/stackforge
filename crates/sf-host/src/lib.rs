@@ -25,6 +25,7 @@ mod store;
 mod telemetry;
 mod tickets;
 mod uploads;
+mod webhooks;
 mod work;
 
 use std::collections::BTreeMap;
@@ -55,6 +56,7 @@ pub use telemetry::{AppError, HostCallSeen, RunEnd, RunStart, TELEMETRY_FILE, Te
 pub use tickets::{
     IssueError, JOB_TICKET_SECONDS, SignedTickets, TicketBook, TicketProblem, USER_TICKET_SECONDS,
 };
+pub use webhooks::{Delivery, Received, WEBHOOK_BYTES, Webhook, WebhookAnswer};
 pub use work::{Attempt, LeasedRun, PARALLEL_RUNS, WaitingTimer};
 
 /// The run that sends what an action or a step asked to send (`SEND_RUN` of the contract): no
@@ -299,6 +301,7 @@ pub struct Host {
     mail_dir: Option<PathBuf>,
     /// Who sends the mails; `None`: they are kept, never sent.
     mailer: Option<Arc<dyn Mailer>>,
+    webhooks: BTreeMap<String, Webhook>,
     listener: Option<Box<dyn Fn(HostEvent) + Send + Sync>>,
     /// For a development version (C9): past this time (RFC 3339), every call is refused.
     expires_at: Option<String>,
@@ -553,6 +556,7 @@ impl Host {
             telemetry: Arc::new(telemetry),
             mail_dir,
             mailer: None,
+            webhooks: BTreeMap::new(),
             listener: None,
             expires_at: None,
             file_urls: None,
@@ -742,6 +746,11 @@ impl Host {
     /// then refused and audited, its data kept for the next version (C9, SF6009).
     pub fn expire_at(&mut self, at: impl Into<String>) {
         self.expires_at = Some(at.into());
+    }
+
+    /// What other services may post to the app, by name (`webhooks` of the manifest).
+    pub fn serve_webhooks(&mut self, webhooks: BTreeMap<String, Webhook>) {
+        self.webhooks = webhooks;
     }
 
     /// Sends the app's mails through `mailer` instead of keeping them as files.
@@ -1503,6 +1512,45 @@ impl Host {
     /// When the database fails.
     pub fn start_cron(&self, name: &str, scheduled_at: &str) -> Result<(), HostError> {
         self.work(|work, now| work.start(&cron_run(name, scheduled_at), now))
+    }
+
+    /// What another service posted at `/_sf/hooks/<name>`. It hears "received" once the delivery
+    /// is kept; the app gets it right after, and again later when it fails.
+    #[must_use]
+    pub fn webhook(&self, name: &str, delivery: &Delivery) -> WebhookAnswer {
+        let Some(webhook) = self.webhooks.get(name) else {
+            return WebhookAnswer::new(404, "No webhook at this address.");
+        };
+        if self.integrity() == Integrity::Modified {
+            return WebhookAnswer::new(503, "This installation was modified: webhooks are paused.");
+        }
+        let resource = Resource::new(ResourceKind::Secret, webhook.secret.clone());
+        let secret = self.secret(&resource, None);
+        let Some(secret) = secret.as_ref().ok().and_then(|v| v.get("value")?.as_str()) else {
+            return WebhookAnswer::new(503, "The secret of this webhook is not set yet.");
+        };
+        let now = work::millis(&self.setup.clock.now()).unwrap_or_default();
+        let mut answer = webhooks::receive(webhook, secret, delivery, now);
+        if let Some(Received { id, event, data }) = answer.received.take() {
+            let Ok(run_id) = disk::random_name() else {
+                return WebhookAnswer::new(503, "This delivery cannot be kept now.");
+            };
+            let run = json!({
+                "id": run_id,
+                "kind": "webhook",
+                "name": name,
+                "key": id,
+                "input": { "id": id, "event": event, "data": data },
+            });
+            if let Err(error) = self.work(|work, now| work.start(&run, now)) {
+                let status = match error.kind {
+                    ErrorKind::TooLarge => 413,
+                    _ => 503,
+                };
+                return WebhookAnswer::new(status, error.message);
+            }
+        }
+        answer
     }
 
     /// Starts a cron now and takes its run at once.

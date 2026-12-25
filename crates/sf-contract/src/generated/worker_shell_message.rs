@@ -226,6 +226,8 @@ pub enum ShellMessageVariant1SkeletonDefinitionsItemKind {
     Event,
     #[serde(rename = "schedule")]
     Schedule,
+    #[serde(rename = "webhook")]
+    Webhook,
     #[serde(rename = "workflow")]
     Workflow,
     #[serde(rename = "bridge")]
@@ -261,6 +263,7 @@ impl ::std::fmt::Display for ShellMessageVariant1SkeletonDefinitionsItemKind {
             Self::ValueObject => f.write_str("value_object"),
             Self::Event => f.write_str("event"),
             Self::Schedule => f.write_str("schedule"),
+            Self::Webhook => f.write_str("webhook"),
             Self::Workflow => f.write_str("workflow"),
             Self::Bridge => f.write_str("bridge"),
         }
@@ -281,6 +284,7 @@ impl ::std::str::FromStr for ShellMessageVariant1SkeletonDefinitionsItemKind {
             "value_object" => Ok(Self::ValueObject),
             "event" => Ok(Self::Event),
             "schedule" => Ok(Self::Schedule),
+            "webhook" => Ok(Self::Webhook),
             "workflow" => Ok(Self::Workflow),
             "bridge" => Ok(Self::Bridge),
             _ => Err("invalid value".into()),

@@ -10,6 +10,7 @@ import {
   bundleDigest,
 } from "@stackforge/contracts/bundle";
 
+import { WebhookSchema, type Webhook } from "@stackforge/contracts/manifest";
 import type { RealtimeChannelRule } from "@stackforge/contracts/realtime";
 
 import type { HistoryRules } from "../history.ts";
@@ -58,6 +59,7 @@ export interface Parsed {
   bridges: unknown;
   resources: DeclaredResource[];
   crons: CronJob[];
+  webhooks: Record<string, Webhook>;
   secrets: SecretDeclaration[];
   /** The realtime channels the manifest declares, by name (`resources.realtime`). */
   realtime: Record<string, RealtimeChannelRule>;
@@ -117,6 +119,7 @@ export async function parseRelease(
       permissions: objectOr(manifest.permissions),
       bridges: manifest.bridges ?? null,
       ...resourcesOf(manifest),
+      webhooks: webhooksOf(manifest),
     },
   };
 }
@@ -185,6 +188,17 @@ function resourcesOf(manifest: Record<string, unknown>): {
     crons.push(NIGHTLY_CRON);
   }
   return { resources, crons, secrets, realtime: realtimeOf(declared.realtime) };
+}
+
+/** The webhooks of the manifest: none without the permission, which an admin approves. */
+function webhooksOf(manifest: Record<string, unknown>): Record<string, Webhook> {
+  if (objectOr(manifest.permissions)["webhooks.receive"] === undefined) return {};
+  const webhooks: Record<string, Webhook> = {};
+  for (const [name, value] of Object.entries(objectOr(manifest.webhooks))) {
+    const webhook = WebhookSchema.safeParse(value);
+    if (webhook.success) webhooks[name] = webhook.data;
+  }
+  return webhooks;
 }
 
 /** The tables that keep a history, as the host makes their triggers. */

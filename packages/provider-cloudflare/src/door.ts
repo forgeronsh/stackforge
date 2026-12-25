@@ -7,6 +7,7 @@
  * cookie. The app never sees a cookie of the platform, nor a header it did not get from here.
  */
 import { REALTIME_PATH } from "@stackforge/contracts/realtime";
+import { WEBHOOK_BYTES, WEBHOOKS_PATH } from "@stackforge/host-core";
 
 import { addressOf, consoleOrigin, mainPlace, orgOrigin, type Place } from "./address.ts";
 import { REALTIME_PERSON_HEADER } from "./realtime.ts";
@@ -19,6 +20,7 @@ import type { AppCode, AppHostObject, CapabilityProps } from "./hosts.ts";
 import {
   appCookie,
   cookie,
+  NO_STORE,
   fromOwnPages,
   json,
   ownCookies,
@@ -220,6 +222,25 @@ const SIGN_IN_PATHS = new Set([
   "/forgeron/callback",
 ]);
 
+/** The body of a request, read no further than just past `most` bytes. */
+async function bodyUpTo(request: Request, most: number): Promise<Uint8Array> {
+  const pieces: Uint8Array[] = [];
+  let size = 0;
+  if (request.body !== null)
+    for await (const piece of request.body as ReadableStream<Uint8Array>) {
+      pieces.push(piece);
+      size += piece.length;
+      if (size > most) break;
+    }
+  const body = new Uint8Array(size);
+  let at = 0;
+  for (const piece of pieces) {
+    body.set(piece, at);
+    at += piece.length;
+  }
+  return body;
+}
+
 /** The paths a browser asks for a tab icon at, when the page names none. */
 const FAVICON = /^\/favicon\.(?:ico|png|svg)$/;
 
@@ -290,6 +311,28 @@ async function app(
     return host.id.toString() === claims.h
       ? serveFileUrl(request, claims, door.files.bucket, host)
       : json(403, "FORBIDDEN", "This file address is another app's.");
+  }
+
+  // Another service posts here: no session either, its signature says who it is.
+  if (url.pathname.startsWith(WEBHOOKS_PATH)) {
+    const body = await bodyUpTo(request, WEBHOOK_BYTES);
+    const { status, text } = await door
+      .appHost(`${place.storage}/${installed.app}`)
+      .webhook(url.pathname.slice(WEBHOOKS_PATH.length), {
+        method: request.method,
+        query: url.search.slice(1),
+        headers: Object.fromEntries(request.headers),
+        body,
+      });
+    return new Response(text, {
+      status,
+      headers: {
+        ...NO_STORE,
+        "content-type": "text/plain; charset=utf-8",
+        // It can repeat what the caller wrote (`validationToken`).
+        "x-content-type-options": "nosniff",
+      },
+    });
   }
 
   const token = cookie(request, sessionCookie);

@@ -229,6 +229,19 @@ async function fromDefinitions(
         }),
       (d) => d.name,
     ),
+    webhooks: named(
+      "webhook",
+      (d) =>
+        optional({
+          module: d.module,
+          description: text(d.options["description"]),
+          provider: d.options["provider"],
+          secret: d.options["secret"],
+          events: d.options["events"],
+          signature: d.options["signature"],
+        }),
+      (d) => d.name,
+    ),
     events: {
       emits: eventEmits,
       handlers: named(

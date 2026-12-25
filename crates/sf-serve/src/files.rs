@@ -17,7 +17,7 @@ use http_body::Frame;
 use http_body_util::BodyExt as _;
 use serde_json::{Value, json};
 use sf_core::host::{ErrorKind, HostError};
-use sf_front::{BoxFuture, Files};
+use sf_front::{BoxFuture, OwnRight};
 use sf_host::{FileGrant, Host, Incoming, IncomingPart, StoredFile};
 use tokio::sync::mpsc;
 
@@ -420,7 +420,7 @@ async fn upload_parts(host: Arc<Host>, id: String, request: Request) -> Answer {
     }
 }
 
-impl Files for HostFiles {
+impl OwnRight for HostFiles {
     fn answer(&self, token: String, request: Request) -> BoxFuture<'_, Response<Body>> {
         Box::pin(async move {
             let Some(host) = (self.host)() else {
