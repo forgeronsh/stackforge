@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "host": "inst-moreau-1",
+  "app": "moreau.crm",
+  "rid": "req_01",
+  "actor": {
+    "kind": "app",
+    "app": "moreau.invoices"
+  },
+  "iat": 1797498000,
+  "exp": 1797498900
+}

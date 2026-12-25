@@ -191,6 +191,9 @@ pub struct Verified {
     pub sealed_by: Vec<String>,
     /// The developer whose device sealed it, when their Identity certificate proves it.
     pub publisher: Option<Publisher>,
+    /// Whose app it is, so that another one that takes its identifier is told apart: `official`,
+    /// `organization:<handle>` or `person:<account>`. `None` when no seal proves it.
+    pub developer: Option<String>,
     /// What the release stands on, as revocations name it (`<kind>:<subject>`): the bundle, the
     /// authorities, the certificate, the device, the Clearances. One of them revoked, and it no
     /// longer installs, nor comes back (SF6005).
@@ -902,12 +905,23 @@ pub fn verify(
     if policy.only_trusted && level == TrustLevel::Developer {
         return Err(only_trusted_refusal(asks));
     }
+    let developer = if official {
+        Some("official".to_owned())
+    } else if matches!(
+        predicate.owner.kind,
+        ReleasePredicateOwnerKind::Organization
+    ) {
+        Some(format!("organization:{}", predicate.owner.handle.as_str()))
+    } else {
+        publisher.as_ref().map(|p| format!("person:{}", p.account))
+    };
     Ok(Verified {
         level,
         level_note,
         distribution,
         sealed_by,
         publisher,
+        developer,
         relies: relies.into_iter().collect(),
         partner,
         expires_at: expires_at.map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)),
@@ -1102,6 +1116,7 @@ fn unverified(
         distribution: Distribution::Unverified,
         sealed_by: Vec::new(),
         publisher: None,
+        developer: None,
         relies: vec![format!("bundle:{digest}")],
         partner: None,
         expires_at: None,

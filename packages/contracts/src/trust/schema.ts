@@ -510,6 +510,9 @@ const JobActorSchema = z.strictObject({
   onBehalfOf: idOf("per").optional(),
 });
 
+/** Another app of the organization that calls this one by itself: no person is behind it. */
+const AppActorSchema = z.strictObject({ kind: z.literal("app"), app: OwnedIdSchema });
+
 /**
  * The claims inside a ticket. The host front issues it for each request, job run or delivery;
  * the app copies it as `ctx.ticket`; the host checks the MAC, the expiry and that `app` is the
@@ -522,7 +525,9 @@ export const TicketClaimsSchema = z
     host: z.string().min(1).max(64),
     app: OwnedIdSchema,
     rid: z.string().min(1).max(128),
-    actor: z.discriminatedUnion("kind", [UserActorSchema, JobActorSchema]),
+    actor: z.discriminatedUnion("kind", [UserActorSchema, JobActorSchema, AppActorSchema]),
+    /** How many apps led each other to this work; absent, none did. */
+    hops: z.int().min(0).max(64).optional(),
     /** Seconds since the epoch. */
     iat: z.int().min(0),
     exp: z.int().min(0),

@@ -128,11 +128,17 @@
                     "type": "string",
                     "enum": [
                       "user",
-                      "job"
+                      "job",
+                      "app"
                     ]
                   },
                   "id": {
                     "type": "string"
+                  },
+                  "hops": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
                   }
                 },
                 "required": [
@@ -675,6 +681,14 @@
                   },
                   "hash": {
                     "type": "string"
+                  },
+                  "event": {
+                    "type": "boolean",
+                    "const": true
+                  },
+                  "unattended": {
+                    "type": "boolean",
+                    "const": true
                   }
                 },
                 "required": [
@@ -684,6 +698,19 @@
                   "hash"
                 ],
                 "additionalProperties": false
+              }
+            },
+            "publishes": {
+              "default": {},
+              "type": "object",
+              "propertyNames": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_-]{0,62}$"
+              },
+              "additionalProperties": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
               }
             },
             "providers": {
@@ -709,6 +736,13 @@
                     "action": {
                       "type": "string"
                     },
+                    "event": {
+                      "type": "string"
+                    },
+                    "unattended": {
+                      "type": "boolean",
+                      "const": true
+                    },
                     "output": {
                       "$ref": "#/$defs/__schema0"
                     },
@@ -731,8 +765,7 @@
                   },
                   "required": [
                     "version",
-                    "hash",
-                    "action"
+                    "hash"
                   ],
                   "additionalProperties": false
                 }

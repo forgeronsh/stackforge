@@ -66,6 +66,10 @@ export const PERMISSIONS = {
     level: "sensitive",
     summary: "Read or change data of another app through a declared bridge",
   },
+  "bridges.unattended": {
+    level: "sensitive",
+    summary: "Call other apps by itself, with nobody signed in behind it",
+  },
   "connectors.use": {
     level: "sensitive",
     summary: "Reach an outside account (Google, Microsoft) on behalf of people",

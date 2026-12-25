@@ -27,13 +27,19 @@ import { Failure } from "./failure.ts";
 import { WEBHOOK_BYTES } from "./webhooks.ts";
 
 export type Work = NonNullable<z.output<(typeof operations)["database.batch"]["args"]>["work"]>;
-export type Start = Omit<NonNullable<Work["start"]>[number], "kind"> & { kind: DueRun["kind"] };
+export type Start = Omit<NonNullable<Work["start"]>[number], "kind"> & {
+  kind: DueRun["kind"];
+  /** How many apps led each other to this run: the host says it, never the app. */
+  hops?: number;
+};
 
 /** A run handed to the app, as the callback `run.advance` carries it. */
 export type DueRun = RunAdvance["run"];
 export interface LeasedRun {
   run: DueRun;
   steps: RunAdvance["steps"];
+  /** For the ticket of the run: what it starts, calls or tells is as far. */
+  hops: number;
 }
 /** A person, with the teams they are in now. */
 export interface Member {
@@ -89,6 +95,8 @@ const ADDED = [
   ["_sf_run", "sequence", "TEXT"],
   // Who started it, as their ticket says: what they started, a run it starts is theirs too.
   ["_sf_run", "starter", "TEXT"],
+  // How many apps led each other to it, as the ticket that started it says.
+  ["_sf_run", "hops", "INTEGER NOT NULL DEFAULT 0"],
   ["_sf_step", "kind", "TEXT NOT NULL DEFAULT 'run'"],
   ["_sf_step", "failed", "INTEGER NOT NULL DEFAULT 0"],
 ] as const;
@@ -170,7 +178,7 @@ export class WorkStore {
   }
 
   /** Saves the work of a batch, in the batch's own transaction. */
-  apply(work: Work, now: number, by: string | null = null): void {
+  apply(work: Work, now: number, by: string | null = null, hops = 0): void {
     const { run, step, waits, park, end, cancel = [], start = [], signal = [] } = work;
     if (run !== undefined) this.#holds(run);
     else if (step !== undefined || waits !== undefined || park === true || end === true)
@@ -202,7 +210,8 @@ export class WorkStore {
       (run === undefined
         ? null
         : scalar(this.#sql.exec("SELECT starter FROM _sf_run WHERE id = ?", [run.id])));
-    this.start(start, now, from === null ? null : String(from));
+    const started = start.map((s) => ({ ...s, hops }));
+    this.start(started, now, from === null ? null : String(from));
     for (const { name, payload } of signal) this.#signal(name, payload, now);
   }
 
@@ -514,8 +523,8 @@ export class WorkStore {
         ).rows.length > 0;
       this.#sql.exec(
         `INSERT OR IGNORE INTO _sf_run (id, kind, name, key, input, person, state, wake, due_at,
-          sequence, starter, since)
-         VALUES (?, ?, ?, ?, ?, ?, 'ready', ?, ?, ?, ?,
+          sequence, starter, hops, since)
+         VALUES (?, ?, ?, ?, ?, ?, 'ready', ?, ?, ?, ?, ?,
            coalesce((SELECT max(seq) FROM _sf_signal), 0))`,
         [
           run.id,
@@ -528,6 +537,7 @@ export class WorkStore {
           at,
           order,
           by,
+          run.hops ?? 0,
         ],
       );
     }
@@ -558,11 +568,11 @@ export class WorkStore {
   lease(now: number): LeasedRun[] {
     const room = Math.max(0, PARALLEL_RUNS - this.running());
     const due = this.#sql.exec(
-      `SELECT id, kind, name, input, person, attempt, tries, due_at FROM _sf_run
+      `SELECT id, kind, name, input, person, attempt, tries, due_at, hops FROM _sf_run
        WHERE wake <= ? ORDER BY wake, seq LIMIT ?`,
       [now, room],
     ).rows;
-    return due.map(([id, kind, name, input, person, last, tries, dueAt]) => {
+    return due.map(([id, kind, name, input, person, last, tries, dueAt, hops]) => {
       // Grows even when the database goes back to an older copy: no number serves twice.
       const attempt = Math.max(Number(last) + 1, now);
       this.#sql.exec(
@@ -581,6 +591,7 @@ export class WorkStore {
           tries: Number(tries) + 1,
           scheduled_at: iso(Number(dueAt)),
         },
+        hops: Number(hops),
         steps: this.#sql
           .exec("SELECT name, value, kind, failed FROM _sf_step WHERE run = ? ORDER BY rowid", [
             id ?? null,

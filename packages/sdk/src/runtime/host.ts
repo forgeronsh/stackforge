@@ -89,6 +89,7 @@ function repeatable(op: string, args: unknown): boolean {
   if (op === "http.fetch") return READING.has((args as { method?: string }).method ?? "GET");
   if (op === "ai.generate") return (args as { key?: string }).key !== undefined;
   if (op.startsWith("admin.")) return /\.(list|get|search|versions)$/.test(op);
+  // An event is told once for its id.
   return !["queue.send", "queue.send_batch", "bridge.call", "approval.answer"].includes(op);
 }
 

@@ -61,6 +61,8 @@ pub enum HostRecordingLine {
             >,
         >,
         #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
+        publishes: ::std::collections::HashMap<HostRecordingLineVariant0PublishesKey, i64>,
+        #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
         quotas: ::std::collections::HashMap<HostRecordingLineVariant0QuotasKey, i64>,
         recording: HostRecordingLineVariant0Recording,
         resources: ::std::vec::Vec<HostRecordingLineVariant0ResourcesItem>,
@@ -930,9 +932,21 @@ impl<'de> ::serde::Deserialize<'de> for HostRecordingLineVariant0BridgesKey {
 #[serde(deny_unknown_fields)]
 pub struct HostRecordingLineVariant0BridgesValue {
     pub app: ::std::string::String,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub event: ::std::option::Option<bool>,
     pub hash: ::std::string::String,
     pub major: i64,
     pub operation: ::std::string::String,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub unattended: ::std::option::Option<bool>,
 }
 #[doc = "`HostRecordingLineVariant0Integrity`"]
 #[derive(
@@ -1262,13 +1276,24 @@ impl<'de> ::serde::Deserialize<'de> for HostRecordingLineVariant0PersonSecretsVa
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HostRecordingLineVariant0ProvidersValueValue {
-    pub action: ::std::string::String,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub action: ::std::option::Option<::std::string::String>,
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub error: ::std::option::Option<HostRecordingLineVariant0ProvidersValueValueError>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub event: ::std::option::Option<::std::string::String>,
     pub hash: ::std::string::String,
     #[serde(
         default,
@@ -1276,6 +1301,12 @@ pub struct HostRecordingLineVariant0ProvidersValueValue {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub output: ::std::option::Option<Schema0>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub unattended: ::std::option::Option<bool>,
     pub version: ::std::string::String,
 }
 #[doc = "`HostRecordingLineVariant0ProvidersValueValueError`"]
@@ -1294,6 +1325,64 @@ pub struct HostRecordingLineVariant0ProvidersValueValue {
 pub struct HostRecordingLineVariant0ProvidersValueValueError {
     pub code: ::std::string::String,
     pub message: ::std::string::String,
+}
+#[doc = "`HostRecordingLineVariant0PublishesKey`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostRecordingLineVariant0PublishesKey(::std::string::String);
+impl ::std::ops::Deref for HostRecordingLineVariant0PublishesKey {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostRecordingLineVariant0PublishesKey> for ::std::string::String {
+    fn from(value: HostRecordingLineVariant0PublishesKey) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostRecordingLineVariant0PublishesKey {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| {
+                ::regress::Regex::with_flags("^[a-z][a-z0-9_-]{0,62}$", "u").unwrap()
+            });
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^[a-z][a-z0-9_-]{0,62}$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostRecordingLineVariant0PublishesKey {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostRecordingLineVariant0PublishesKey {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostRecordingLineVariant0PublishesKey {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostRecordingLineVariant0PublishesKey {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
 }
 #[doc = "`HostRecordingLineVariant0QuotasKey`"]
 #[derive(
@@ -1732,6 +1821,12 @@ pub struct HostRecordingLineVariant0TeamsValue {
 )]
 #[serde(deny_unknown_fields)]
 pub struct HostRecordingLineVariant0TicketsValue {
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub hops: ::std::option::Option<i64>,
     pub id: ::std::string::String,
     pub kind: HostRecordingLineVariant0TicketsValueKind,
 }
@@ -1753,6 +1848,8 @@ pub enum HostRecordingLineVariant0TicketsValueKind {
     User,
     #[serde(rename = "job")]
     Job,
+    #[serde(rename = "app")]
+    App,
 }
 impl ::std::convert::TryFrom<&str> for HostRecordingLineVariant0TicketsValueKind {
     type Error = self::error::ConversionError;
@@ -1773,6 +1870,7 @@ impl ::std::fmt::Display for HostRecordingLineVariant0TicketsValueKind {
         match *self {
             Self::User => f.write_str("user"),
             Self::Job => f.write_str("job"),
+            Self::App => f.write_str("app"),
         }
     }
 }
@@ -1782,6 +1880,7 @@ impl ::std::str::FromStr for HostRecordingLineVariant0TicketsValueKind {
         match value {
             "user" => Ok(Self::User),
             "job" => Ok(Self::Job),
+            "app" => Ok(Self::App),
             _ => Err("invalid value".into()),
         }
     }

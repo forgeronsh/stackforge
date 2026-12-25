@@ -20,7 +20,7 @@ use crate::Clock;
 /// Tickets in memory, issued and revoked by the front door.
 #[derive(Debug, Default)]
 pub struct TicketBook {
-    tickets: Mutex<HashMap<String, Actor>>,
+    tickets: Mutex<HashMap<String, (Actor, u32)>>,
 }
 
 impl TicketBook {
@@ -32,8 +32,17 @@ impl TicketBook {
     /// A book that knows these tickets only (the recordings).
     #[must_use]
     pub fn with(tickets: impl IntoIterator<Item = (String, Actor)>) -> Self {
+        Self::with_hops(tickets.into_iter().map(|(t, actor)| (t, actor, 0)))
+    }
+
+    /// As [`TicketBook::with`], each with how many apps led each other to its work.
+    #[must_use]
+    pub fn with_hops(tickets: impl IntoIterator<Item = (String, Actor, u32)>) -> Self {
+        let tickets = tickets
+            .into_iter()
+            .map(|(t, actor, hops)| (t, (actor, hops)));
         Self {
-            tickets: Mutex::new(tickets.into_iter().collect()),
+            tickets: Mutex::new(tickets.collect()),
         }
     }
 
@@ -42,11 +51,19 @@ impl TicketBook {
     /// # Errors
     /// When the system has no randomness to give.
     pub fn issue(&self, actor: Actor) -> Result<String, getrandom::Error> {
+        self.issue_after(actor, 0)
+    }
+
+    /// Issues a new ticket for work that `hops` apps led each other to.
+    ///
+    /// # Errors
+    /// When the system has no randomness to give.
+    pub fn issue_after(&self, actor: Actor, hops: u32) -> Result<String, getrandom::Error> {
         let mut bytes = [0_u8; 32];
         getrandom::fill(&mut bytes)?;
         let ticket: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
         let ticket = format!("tkt_{ticket}");
-        self.map().insert(ticket.clone(), actor);
+        self.map().insert(ticket.clone(), (actor, hops));
         Ok(ticket)
     }
 
@@ -55,20 +72,24 @@ impl TicketBook {
         self.map().remove(ticket);
     }
 
-    fn map(&self) -> std::sync::MutexGuard<'_, HashMap<String, Actor>> {
+    fn map(&self) -> std::sync::MutexGuard<'_, HashMap<String, (Actor, u32)>> {
         self.tickets.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
 impl Tickets for TicketBook {
     fn resolve(&self, ticket: &str) -> Option<Actor> {
-        self.map().get(ticket).cloned()
+        self.map().get(ticket).map(|(actor, _)| actor.clone())
+    }
+
+    fn hops(&self, ticket: &str) -> u32 {
+        self.map().get(ticket).map_or(0, |(_, hops)| *hops)
     }
 }
 
 impl TicketIssuer for TicketBook {
-    fn issue(&self, actor: Actor) -> Option<String> {
-        Self::issue(self, actor).ok()
+    fn issue_after(&self, actor: Actor, hops: u32) -> Option<String> {
+        Self::issue_after(self, actor, hops).ok()
     }
 
     fn revoke(&self, ticket: &str) {
@@ -199,13 +220,14 @@ impl SignedTickets {
         actor: TicketClaimsActor,
         rid: &str,
         seconds: i64,
+        hops: u32,
     ) -> Result<String, IssueError> {
         let max = match actor {
-            TicketClaimsActor::User { .. } => USER_TICKET_SECONDS,
+            TicketClaimsActor::User { .. } | TicketClaimsActor::App { .. } => USER_TICKET_SECONDS,
             TicketClaimsActor::Job { .. } => JOB_TICKET_SECONDS,
         };
         let iat = self.now();
-        let claims = serde_json::json!({
+        let mut claims = serde_json::json!({
             "v": 1,
             "host": self.host,
             "app": self.app(),
@@ -214,6 +236,11 @@ impl SignedTickets {
             "iat": iat,
             "exp": iat + seconds.clamp(1, max),
         });
+        if hops > 0
+            && let Some(claims) = claims.as_object_mut()
+        {
+            claims.insert("hops".to_owned(), hops.into());
+        }
         // Read back through the contract's types: what is issued is what is accepted.
         let claims: TicketClaims =
             serde_json::from_value(claims).map_err(|e| IssueError::Claims(e.to_string()))?;
@@ -320,6 +347,7 @@ impl SignedTickets {
                 "assurance": { "method": "company", "at": now },
             }),
             Actor::Job(name) => serde_json::json!({ "kind": "job", "name": name, "run": rid }),
+            Actor::App(app) => serde_json::json!({ "kind": "app", "app": app }),
             Actor::None => return None,
         };
         let seconds = match actor {
@@ -348,15 +376,21 @@ impl Tickets for SignedTickets {
         Some(match claims.actor {
             TicketClaimsActor::User { person, .. } => Actor::User(person.to_string()),
             TicketClaimsActor::Job { name, .. } => Actor::Job(name.to_string()),
+            TicketClaimsActor::App { app } => Actor::App(app.to_string()),
         })
+    }
+
+    fn hops(&self, ticket: &str) -> u32 {
+        let hops = self.verify(ticket).ok().and_then(|claims| claims.hops);
+        hops.and_then(|hops| u32::try_from(hops).ok()).unwrap_or(0)
     }
 }
 
 impl TicketIssuer for SignedTickets {
-    fn issue(&self, actor: Actor) -> Option<String> {
+    fn issue_after(&self, actor: Actor, hops: u32) -> Option<String> {
         let rid = format!("req_{}", random_ulid().ok()?);
         let (actor, seconds) = Self::claims_of(&actor, &rid, self.now())?;
-        self.issue_claims(actor, &rid, seconds).ok()
+        self.issue_claims(actor, &rid, seconds, hops).ok()
     }
 
     fn revoke(&self, ticket: &str) {
@@ -451,7 +485,7 @@ mod tests {
             "kind": "job", "name": "nightly-sync", "run": "nightly-sync@2026-12-17T02:00:00Z",
         }))
         .unwrap();
-        let ticket = tickets.issue_claims(actor, "run_nightly", 3600).unwrap();
+        let ticket = tickets.issue_claims(actor, "run_nightly", 3600, 0).unwrap();
         assert_eq!(ticket, FROM_RUST);
         assert_eq!(
             tickets.resolve(&ticket),
@@ -471,6 +505,17 @@ mod tests {
         let job = tickets.issue(Actor::Job("queue:main".into())).unwrap();
         let claims = tickets.verify(&job).unwrap();
         assert_eq!(claims.exp - claims.iat, JOB_TICKET_SECONDS);
+    }
+
+    #[test]
+    fn a_ticket_says_how_many_apps_led_to_it() {
+        let tickets = signed("2026-12-17T09:00:00Z");
+        let app = Actor::App("moreau.notes".into());
+        let ticket = tickets.issue_after(app.clone(), 3).unwrap();
+        assert_eq!(tickets.resolve(&ticket), Some(app));
+        assert_eq!(tickets.hops(&ticket), 3);
+        assert_eq!(tickets.hops(FROM_TYPESCRIPT), 0);
+        assert_eq!(tickets.hops("tkt_x"), 0);
     }
 
     #[test]

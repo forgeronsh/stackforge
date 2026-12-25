@@ -109,8 +109,30 @@
                 "run"
               ],
               "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "app"
+                },
+                "app": {
+                  "$ref": "#/$defs/OwnedId"
+                }
+              },
+              "required": [
+                "kind",
+                "app"
+              ],
+              "additionalProperties": false
             }
           ]
+        },
+        "hops": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 64
         },
         "iat": {
           "type": "integer",

@@ -19,7 +19,11 @@ describe("outline of a manifest", () => {
       views: { card: { kind: "card", title: "Issue card" } },
       events: {
         emits: { "issue.created": {} },
-        handlers: { onPaid: { event: "invoice.paid", mode: "queue", from: "acme.billing" } },
+        handlers: { onIssue: { event: "issue.created", mode: "sync" } },
+      },
+      bridges: {
+        consumes: { paid: { app: "acme.billing", operation: "invoice-paid", event: true } },
+        handlers: { onPaid: { on: "paid" } },
       },
       resources: {
         schedules: { reminders: {} },
@@ -35,7 +39,8 @@ describe("outline of a manifest", () => {
     ]);
     expect(outline.views).toEqual([{ name: "card", kind: "card", title: "Issue card" }]);
     expect(outline.handlers).toEqual([
-      { name: "onPaid", event: "invoice.paid", mode: "queue", from: "acme.billing" },
+      { name: "onIssue", event: "issue.created", mode: "sync" },
+      { name: "onPaid", event: "invoice-paid", mode: "queue", from: "acme.billing" },
     ]);
     expect(outline.emits).toEqual(["issue.created"]);
     expect(outline.schedules).toEqual(["reminders"]);

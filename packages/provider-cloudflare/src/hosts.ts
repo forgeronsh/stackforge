@@ -56,6 +56,10 @@ import {
   mailRuns,
   type MailNews,
   type Start,
+  bridgeRuns,
+  type BridgeEvent,
+  type ConsumerBridges,
+  type Ticketed,
   receiveWebhook,
   type Delivery,
   type Received,
@@ -69,7 +73,6 @@ import {
   type DueMessage,
   isUploadTable,
   outsideFetch,
-  type Actor,
   type Assurance,
   type BridgeAnswer,
   type BridgeCall,
@@ -96,7 +99,7 @@ import {
   withLegacyFiles,
 } from "@stackforge/host-core";
 
-import type { ConsumedBridge, MailTrigger } from "@stackforge/contracts/manifest";
+import type { ConsumedBridge, MailTrigger, ProvidedBridges } from "@stackforge/contracts/manifest";
 import { REALTIME_PATH, type RealtimeChannelRule } from "@stackforge/contracts/realtime";
 import { RealtimeHub } from "@stackforge/host-core";
 
@@ -185,9 +188,11 @@ interface DirectoryHost extends DurableObject {
   bridgeTarget(
     from: string,
     consumed: ConsumedBridge,
-    person: string,
+    person: string | null,
     session: { session: string; assurance: Assurance } | null,
   ): Promise<BridgeRoute>;
+  /** The apps that may be told of the event `name` of the app `from`. */
+  bridgeSubscribers(from: string, name: string): Promise<BridgeSubscribers>;
 }
 
 /** What a call to a model really used. */
@@ -230,7 +235,7 @@ export interface AppHostConfig {
   /** The bundle that serves (`sha256:` of its bundle.json): where the platform finds its code. */
   digest?: string;
   now?: string;
-  tickets?: Record<string, Actor>;
+  tickets?: Record<string, Ticketed>;
   /** Fixed values (the conformance suite): an Organization's host reads its Vault instead. */
   secrets?: Record<string, string>;
   personSecrets?: Record<string, Record<string, string>>;
@@ -257,6 +262,7 @@ export function configFromHeader(header: RecordingHeader): AppHostConfig {
       integrity: header.integrity,
       network: header.network,
       bridges: header.bridges,
+      publishes: Object.keys(header.publishes ?? {}),
     },
     // The files and the database of an app have one name, `main`.
     migrations: Object.fromEntries(databases.map((r) => [r.name, r.migrations ?? []])),
@@ -703,6 +709,8 @@ export class DatabaseObject extends DurableObject<HostBindings> {
     room: Pick<DatabaseRoom, "max" | "limit"> | null = null,
     /** Who asks: the person of the ticket, whom the App Host checked. */
     by: Member | null = null,
+    /** How many apps led each other to a batch, as its ticket says. */
+    hops = 0,
   ): Promise<Outcome<unknown> & { size: number }> {
     await this.#checkAlarm();
     // A search may have its index to build.
@@ -731,7 +739,7 @@ export class DatabaseObject extends DurableObject<HostBindings> {
       }
       if (kind === "search")
         return { ok: true, result: db.search(payload as never), size: this.size() };
-      const result = db.batch(payload as never, timeOf(from), by?.person);
+      const result = db.batch(payload as never, timeOf(from), by?.person, hops);
       if ((payload as { work?: unknown }).work !== undefined) await this.#arm(from);
       return { ok: true, result, size: this.size() };
     } catch (error) {
@@ -743,7 +751,10 @@ export class DatabaseObject extends DurableObject<HostBindings> {
 
 const timeOf = (from: DatabaseCaller) =>
   from.now === undefined ? Date.now() : Date.parse(from.now);
-const attemptOf = ({ run }: LeasedRun): Attempt => ({ id: run.id, attempt: run.attempt });
+const attemptOf = ({ run }: Pick<LeasedRun, "run">): Attempt => ({
+  id: run.id,
+  attempt: run.attempt,
+});
 
 /** The App Host the alarm of a database wakes: of this database alone, never in a backup. */
 const ALARM_HOST =
@@ -1366,10 +1377,15 @@ export class AppHostObject extends DurableObject<HostBindings> {
     );
   }
 
-  /** Who runs the app's bridge calls: its Organization's other apps, when it has one. */
-  protected bridges(): HostDeps["bridge"] {
+  /** Who runs the app's bridge calls and hears its events: its Organization's other apps. */
+  protected bridges(): Pick<HostDeps, "bridge" | "publish"> {
     const org = this.#config === null ? null : this.#orgOf(this.#config);
-    return org === null ? undefined : (call) => this.#bridge(org, call);
+    return org === null
+      ? {}
+      : {
+          bridge: (call) => this.#bridge(org, call),
+          publish: (event) => this.#publish(org, event),
+        };
   }
 
   /** The mailer of this app, when it is installed in an Organization of a platform that sends. */
@@ -1448,7 +1464,8 @@ export class AppHostObject extends DurableObject<HostBindings> {
 
   /**
    * Runs a bridge call (Bridges v1): the Org Host says where it goes, then the provider's action
-   * runs as the person, through the provider's own host and ticket, as a request from the door.
+   * runs as the person, or for this app when it calls by itself, through the provider's own host
+   * and ticket, as a request from the door.
    */
   async #bridge(org: string, call: BridgeCall): Promise<BridgeAnswer> {
     const ns = this.env.SF_ORG_HOST;
@@ -1457,12 +1474,12 @@ export class AppHostObject extends DurableObject<HostBindings> {
       call.from,
       call.consumed,
       call.person,
-      this.#sessions.get(call.person) ?? null,
+      call.person === null ? null : (this.#sessions.get(call.person) ?? null),
     );
     if (!route.ok) throw new Failure(hostError(route.kind, route.message));
     if ("refused" in route) return { error: route.refused };
     const running = this.runIn(
-      route,
+      { ...route, hops: call.hops + 1 },
       new Request(`https://bridge.internal/api/${route.action}`, {
         method: "POST",
         headers: { "content-type": "application/json", accept: "application/json" },
@@ -1473,6 +1490,38 @@ export class AppHostObject extends DurableObject<HostBindings> {
       throw new Failure(hostError("unavailable", "Other apps cannot be reached from here."));
     const response = await running;
     return bridgeAnswer(response.status, await response.json().catch(() => null));
+  }
+
+  /**
+   * Tells the apps that consume an event of this one: each keeps it as a run of its own, which
+   * waits while that app is paused. When one of them does not answer, the others are told all the
+   * same, and telling again starts nothing twice.
+   */
+  async #publish(org: string, event: BridgeEvent): Promise<number> {
+    const ns = this.env.SF_ORG_HOST;
+    if (ns === undefined) return 0;
+    const { from, name } = event;
+    const { provides, subscribers } = await euStub(ns, org).bridgeSubscribers(from, name);
+    const due = subscribers.flatMap(({ host, bridges }) => {
+      const runs = bridgeRuns(bridges, event, provides);
+      return runs.length === 0 ? [] : [{ host, runs }];
+    });
+    const told = await Promise.allSettled(
+      due.map(({ host, runs }) =>
+        euStub(this.env.SF_APP_HOST, host).startBridgeRuns({ from, name }, runs),
+      ),
+    );
+    const failed = told.find((t) => t.status === "rejected");
+    if (failed !== undefined) throw new Failure(hostError("unavailable", String(failed.reason)));
+    return due.length;
+  }
+
+  /** Another app's event for this one: the runs of its triggers. */
+  async startBridgeRuns(event: Pick<BridgeEvent, "from" | "name">, runs: Start[]): Promise<void> {
+    const host = this.#open();
+    if (host === null) throw new Error("No app is installed on this host yet.");
+    await this.#database(WORK_DATABASE).startRuns(runs, this.#caller());
+    host.note("bridge.event", event.name, { kind: "app", id: event.from });
   }
 
   /** The bundle this host serves, as its last configuration said; `null` before one. */
@@ -1615,7 +1664,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
   }
 
   /** One attempt of a run: the app does it, the database keeps what became of it. */
-  async #advance(host: string, code: AppCode, { run, steps }: LeasedRun): Promise<void> {
+  async #advance(host: string, code: AppCode, { run, steps, hops }: LeasedRun): Promise<void> {
     const requestId = crypto.randomUUID();
     const end = this.#begin({
       id: requestId,
@@ -1625,6 +1674,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
     const answer = await this.#callBack(host, code, RUN_CALLBACK, {
       requestId,
       actor: { kind: "job", name: run.name, run: run.id },
+      hops,
       body: { type: "run.advance", run, steps },
     });
     let outcome: RunOutcome;
@@ -1644,14 +1694,10 @@ export class AppHostObject extends DurableObject<HostBindings> {
       // Cut by a pause, which is not its fault: it is tried again once the app runs.
       if (!outcome.ok && this.#paused() !== null)
         return await this.#database(WORK_DATABASE).releaseRuns(
-          [attemptOf({ run, steps })],
+          [attemptOf({ run })],
           Date.now() + NO_CODE_WAIT,
         );
-      await this.#database(WORK_DATABASE).finishRun(
-        attemptOf({ run, steps }),
-        outcome,
-        this.#caller(),
-      );
+      await this.#database(WORK_DATABASE).finishRun(attemptOf({ run }), outcome, this.#caller());
     } catch {
       // No longer in hand here: the database takes the run back at its next ring.
     }
@@ -1757,10 +1803,11 @@ export class AppHostObject extends DurableObject<HostBindings> {
       actor,
       body,
       requestId,
-    }: { actor: TicketActor; body: Record<string, unknown>; requestId: string },
+      hops = 0,
+    }: { actor: TicketActor; body: Record<string, unknown>; requestId: string; hops?: number },
   ): Promise<{ status: number; reply: unknown; error?: RunEnd["error"] }> {
     try {
-      const ticket = await this.#issue(actor, requestId, JOB_TICKET_SECONDS);
+      const ticket = await this.#issue(actor, requestId, JOB_TICKET_SECONDS, hops);
       const exports = (
         this.ctx as unknown as {
           exports: { HostCapability(o: { props: CapabilityProps }): unknown };
@@ -1821,14 +1868,19 @@ export class AppHostObject extends DurableObject<HostBindings> {
     actor: TicketActor,
     requestId: string,
     run?: RunStart,
+    hops = 0,
   ): Promise<string | { refused: HostError }> {
     const paused = this.#paused();
     if (paused !== null) return { refused: paused };
-    const refused =
-      this.#open() && actor.kind === "user" ? this.#quotas?.request(actor.person) : undefined;
+    const host = this.#open();
+    // An app that calls by itself counts as one person does.
+    const who = actor.kind === "user" ? actor.person : actor.kind === "app" ? actor.app : null;
+    const refused = host && who !== null ? this.#quotas?.request(who) : undefined;
     if (refused) return { refused };
+    if (actor.kind === "app")
+      host?.note("bridge.serve", run?.name ?? null, { kind: "app", id: actor.app });
     if (run !== undefined) this.#telemetry.open(run);
-    return this.#issue(actor, requestId, this.requestTicketSeconds());
+    return this.#issue(actor, requestId, this.requestTicketSeconds(), hops);
   }
 
   /** The tests make it short. */
@@ -1933,7 +1985,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
     return { max, limit };
   }
 
-  async #issue(actor: TicketActor, requestId: string, ttl: number): Promise<string> {
+  async #issue(actor: TicketActor, requestId: string, ttl: number, hops = 0): Promise<string> {
     const config = this.#open() ? this.#config : null;
     if (!config) throw new Error("No app is installed on this host yet.");
     const iat = Math.floor(Date.now() / 1000);
@@ -1944,6 +1996,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
         app: config.setup.app.id,
         rid: requestId.slice(0, 128),
         actor,
+        ...(hops === 0 ? {} : { hops }),
         iat,
         exp: iat + ttl,
       },
@@ -1969,19 +2022,20 @@ export class AppHostObject extends DurableObject<HostBindings> {
   }
 
   /** A signed ticket's actor, as host-api/1's audit names it; undefined when it does not hold. */
-  async #signedActor(ticket: string, app: string): Promise<Actor | undefined> {
+  async #signedActor(ticket: string, app: string): Promise<Ticketed | undefined> {
     const checked = await verifyTicket(ticket, await this.#ticketKey(), {
       app,
       now: Math.floor(Date.now() / 1000),
       extended: (claims) => this.#extendedUntil(claims.rid),
     });
     if (!checked.ok) return undefined;
-    const actor = checked.claims.actor;
+    const { actor, hops = 0 } = checked.claims;
     if (actor.kind === "user")
       this.#sessions.set(actor.person, { session: actor.session, assurance: actor.assurance });
-    return actor.kind === "user"
-      ? { kind: "user", id: actor.person }
-      : { kind: "job", id: actor.name };
+    if (actor.kind === "user") return { kind: "user", id: actor.person, hops };
+    return actor.kind === "app"
+      ? { kind: "app", id: actor.app, hops }
+      : { kind: "job", id: actor.name, hops };
   }
 
   /**
@@ -2197,6 +2251,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
       kind: DatabaseCall,
       payload: unknown,
       by: Member | null = null,
+      hops = 0,
     ) => {
       const outcome = (await this.#database(name).run(
         kind,
@@ -2205,6 +2260,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
         this.#caller(),
         await this.#roomOf(name),
         by,
+        hops,
       )) as Outcome<unknown> & { size: number };
       this.#databaseSizes.set(name, outcome.size);
       this.#quotas?.databaseSize([...this.#databaseSizes.values()].reduce((a, b) => a + b, 0));
@@ -2213,8 +2269,8 @@ export class AppHostObject extends DurableObject<HostBindings> {
     };
     const databases: DatabaseAccess = {
       query: (name, args) => call(name, "query", args),
-      batch: (name, args, by) =>
-        call(name, "batch", args, by === null ? null : { person: by, teams: [] }),
+      batch: (name, args, by, hops) =>
+        call(name, "batch", args, by === null ? null : { person: by, teams: [] }, hops),
       search: (name, args) => call(name, "search", args),
       run: (name, args) => call(name, "run", args),
       approvals: (name, by) => call(name, "approvals", null, by),
@@ -2245,7 +2301,6 @@ export class AppHostObject extends DurableObject<HostBindings> {
     });
     const bucket = this.env.SF_BLOB_BUCKET;
     const mailer = config.now === undefined ? this.#mailer() : null;
-    const bridge = this.bridges();
     const domains = domainsOf(this.env);
     this.#host = new Host(config.setup, {
       state: this.#state,
@@ -2279,7 +2334,13 @@ export class AppHostObject extends DurableObject<HostBindings> {
         const found = Array.from(
           sql.exec("SELECT kind, id FROM sf_ticket WHERE ticket = ?", ticket).raw(),
         )[0];
-        return found ? { kind: found[0] as "user" | "job", id: String(found[1]) } : undefined;
+        return found
+          ? {
+              kind: found[0] as "user" | "job",
+              id: String(found[1]),
+              hops: config.tickets?.[ticket]?.hops ?? 0,
+            }
+          : undefined;
       },
       secret: (name, person) => this.#secret(config, name, person),
       person: () => undefined,
@@ -2310,7 +2371,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
               return euStub(ns, org).notify(config.setup.app.id, notification);
             },
           }),
-      ...(bridge === undefined ? {} : { bridge }),
+      ...this.bridges(),
       outside: this.outside(),
       ownDomains:
         domains === null
@@ -2375,27 +2436,44 @@ export class HostCapability extends WorkerEntrypoint<HostBindings, CapabilityPro
   }
 }
 
-/** Where a bridge call goes: the provider's host (`<org>/<app>`), code and action, and the person. */
+/** An app that calls another one by itself, with the one access level of what it calls. */
+export interface CallingApp {
+  kind: "app";
+  id: string;
+  levels: string[];
+}
+
+/** Who may be told of an event, and what the app that publishes it offers. */
+export interface BridgeSubscribers {
+  provides: ProvidedBridges;
+  subscribers: { host: string; bridges: ConsumerBridges }[];
+}
+
+/** Where a bridge call goes: the provider's host (`<org>/<app>`), code and action, and for whom. */
 export interface BridgeTarget {
   host: string;
   /** The address label of the instance both apps are in. */
   address: string;
   digest: string;
   action: string;
-  person: {
-    kind: "user";
-    id: string;
-    session: string;
-    levels: string[];
-    assurance: Assurance;
-  };
+  person:
+    | {
+        kind: "user";
+        id: string;
+        session: string;
+        levels: string[];
+        assurance: Assurance;
+      }
+    | CallingApp;
+  /** How many apps led each other to this call, itself included. */
+  hops: number;
 }
 
 /** Where a bridge call goes, or why it does not (the Org Host's `bridgeTarget`). */
 export type BridgeRoute =
   | { ok: false; kind: "unavailable" | "precondition_failed"; message: string }
   | { ok: true; refused: { code: string; message: string } }
-  | ({ ok: true } & BridgeTarget);
+  | ({ ok: true } & Omit<BridgeTarget, "hops">);
 
 /** What a provider's `/api/<action>` answered, as a bridge gives it back to the caller. */
 function bridgeAnswer(status: number, body: unknown): BridgeAnswer {

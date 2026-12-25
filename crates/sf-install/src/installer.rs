@@ -74,6 +74,12 @@ pub struct Release {
     /// The developer whose device sealed it, proven by their Identity certificate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub publisher: Option<Publisher>,
+    /// Whose app it is ([`seal::Verified::developer`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub developer: Option<String>,
+    /// When an admin last said yes to the app: its first install, or a version they approved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approved_at: Option<String>,
     /// The Partner approval behind its level.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub partner: Option<PartnerGrant>,
@@ -386,6 +392,8 @@ impl Installer {
             trust_note: verified.level_note.map(str::to_owned),
             relies: verified.relies,
             publisher: verified.publisher,
+            developer: verified.developer,
+            approved_at: None,
             partner: verified.partner,
             expires_at: verified.expires_at,
             built_at: verified.built_at,
@@ -661,6 +669,10 @@ impl Installer {
         runtime
             .pause()
             .map_err(|e| Refusal::new("SF7009", "The app could not be stopped.").detail(e))?;
+        release.approved_at = match &self.state.current {
+            Some(current) if approved_by.is_none() => current.approved_at.clone(),
+            _ => Some(now_text(now)),
+        };
         let point = self.point_dir(&release);
         if let Some(before) = first_new {
             if let Err(refusal) = data::snapshot(&self.db_dir, &point) {

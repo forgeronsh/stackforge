@@ -94,6 +94,12 @@ pub struct TicketClaims {
     pub actor: TicketClaimsActor,
     pub app: OwnedId,
     pub exp: i64,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub hops: ::std::option::Option<i64>,
     pub host: TicketClaimsHost,
     pub iat: i64,
     pub rid: TicketClaimsRid,
@@ -132,6 +138,8 @@ pub enum TicketClaimsActor {
         on_behalf_of: ::std::option::Option<TicketClaimsActorOnBehalfOf>,
         run: TicketClaimsActorRun,
     },
+    #[serde(rename = "app")]
+    App { app: OwnedId },
 }
 #[doc = "`TicketClaimsActorAccessItem`"]
 #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]

@@ -20,6 +20,8 @@ pub struct Call {
     pub args: Value,
     pub request_id: Option<String>,
     pub ticket: Option<String>,
+    /// How many apps led each other to this call: the host reads it from the ticket.
+    pub hops: u32,
 }
 
 /// Reads a call, or the refusal the contract asks for.
@@ -74,6 +76,7 @@ pub fn parse(raw: &Value) -> Result<Call, HostError> {
         args,
         request_id,
         ticket,
+        hops: 0,
     })
 }
 
@@ -326,6 +329,10 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
         "bridge.call" => {
             typed::<ops::HostOpsBridgeCallArgs>(args)?;
             ok(args.get("input").is_some())
+        }
+        "bridge.publish" => {
+            typed::<ops::HostOpsBridgePublishArgs>(args)?;
+            ok(args.get("data").is_some())
         }
         "admin.members.list" => typed::<ops::HostOpsAdminMembersListArgs>(args),
         "admin.members.invite" => typed::<ops::HostOpsAdminMembersInviteArgs>(args),

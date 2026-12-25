@@ -79,6 +79,8 @@ pub enum AuditEventActorKind {
     User,
     #[serde(rename = "job")]
     Job,
+    #[serde(rename = "app")]
+    App,
     #[serde(rename = "none")]
     None,
 }
@@ -101,6 +103,7 @@ impl ::std::fmt::Display for AuditEventActorKind {
         match *self {
             Self::User => f.write_str("user"),
             Self::Job => f.write_str("job"),
+            Self::App => f.write_str("app"),
             Self::None => f.write_str("none"),
         }
     }
@@ -111,6 +114,7 @@ impl ::std::str::FromStr for AuditEventActorKind {
         match value {
             "user" => Ok(Self::User),
             "job" => Ok(Self::Job),
+            "app" => Ok(Self::App),
             "none" => Ok(Self::None),
             _ => Err("invalid value".into()),
         }

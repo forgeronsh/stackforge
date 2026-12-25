@@ -388,18 +388,6 @@ export default app({
 "#,
         ),
         (
-            "bridges/deals.bridge.ts",
-            r#"import { bridge } from "@stackforge/sdk";
-export default bridge({ major: 1, provides: { moved: { event: "deal.moved" }, move: { action: "deals.move" } } });
-"#,
-        ),
-        (
-            "modules/deals/triggers/paid.trigger.ts",
-            r#"import { on, trigger } from "@stackforge/sdk";
-export const paid = trigger({ name: "paid", on: on.event("invoice.paid", { mode: "queue", from: "acme.billing" }) }, async () => {});
-"#,
-        ),
-        (
             "modules/deals/messages/late.message.ts",
             r#"import { message, z } from "@stackforge/sdk";
 export const late = message({ name: "late", payload: z.object({}) }, { sms: () => ({ text: "x" }), chat: () => ({ text: "x" }) });
@@ -410,8 +398,6 @@ export const late = message({ name: "late", payload: z.object({}) }, { sms: () =
     for what in [
         "connectors",
         "`data`",
-        "(`moved`)",
-        "(`from`)",
         "the sms channel",
         "the chat channel",
     ] {
@@ -421,7 +407,7 @@ export const late = message({ name: "late", payload: z.object({}) }, { sms: () =
             "{what}: {found:#?}"
         );
     }
-    assert_eq!(found.len(), 6, "{found:#?}");
+    assert_eq!(found.len(), 4, "{found:#?}");
     // Asking for the permission would not help.
     assert_eq!(messages(&files, "SF1020"), Vec::<String>::new());
 }
@@ -617,6 +603,63 @@ export default app({ id: "a.b", name: "A", modules: ["deals"] });
     let found = codes(&wrong);
     for code in ["SF1010", "SF1015", "SF1027"] {
         assert!(found.iter().any(|c| c == code), "{code}: {found:?}");
+    }
+}
+
+#[test]
+fn an_app_and_the_others_tell_each_other_of_events() {
+    let files = [
+        (
+            "app.ts",
+            r#"import { app } from "@stackforge/sdk";
+export default app({ id: "a.b", name: "A", modules: ["deals"] });
+"#,
+        ),
+        (
+            "bridges/deals.bridge.ts",
+            r#"import { bridge } from "@stackforge/sdk";
+export const deals = bridge({ major: 1, provides: { dealMoved: { event: "deal.moved", version: "1.0.0" }, move: { action: "deals.move", version: "1.0.0", unattended: true } } });
+"#,
+        ),
+        (
+            "bridges/billing.consume.ts",
+            r#"import { consume, z } from "@stackforge/sdk";
+export const paid = consume({ name: "paid", app: "acme.billing", event: "invoice-paid", major: 1, payload: z.object({}) });
+export const refund = consume({ name: "refund", app: "acme.billing", operation: "refund", major: 1, input: z.object({}), output: z.object({}), unattended: true });
+export const broken = consume({ name: "broken", app: "acme.billing", event: "invoice-late", major: 1 });
+"#,
+        ),
+        (
+            "modules/deals/triggers/paid.trigger.ts",
+            r#"import { on, trigger } from "@stackforge/sdk";
+import { paid } from "../../../bridges/billing.consume.ts";
+export const onPaid = trigger({ name: "on-paid", on: on.bridge(paid) }, async () => {});
+"#,
+        ),
+    ];
+    let analysis = analyze_sources(&files.map(|(path, text)| SourceFile {
+        path: path.to_owned(),
+        text: text.to_owned(),
+    }))
+    .unwrap();
+    assert_eq!(
+        analysis.manifest["bridges"]["provides"],
+        json!({
+            "deal-moved": { "event": "deal.moved", "version": "1.0.0" },
+            "move": { "action": "deals.move", "version": "1.0.0", "unattended": true },
+        })
+    );
+    assert!(messages(&files, "SF1013").is_empty());
+    let missing = messages(&files, "SF1025");
+    assert_eq!(missing.len(), 1, "{missing:?}");
+    assert!(missing[0].contains("payload"), "{missing:?}");
+    let asked = messages(&files, "SF1020");
+    for permission in ["\"bridges.consume\"", "\"bridges.unattended\""] {
+        assert_eq!(
+            asked.iter().filter(|m| m.contains(permission)).count(),
+            1,
+            "{asked:?}"
+        );
     }
 }
 

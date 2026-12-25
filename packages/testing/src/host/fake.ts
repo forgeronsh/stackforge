@@ -26,6 +26,8 @@ import {
   recordedOutside,
   scalar,
   type Actor,
+  type Ticketed,
+  type BridgeEvent,
   type FileLimits,
   type FileUrlGrant,
   type HostDeps,
@@ -93,6 +95,8 @@ export class HostFake {
   readonly notifications: (OutgoingNotification & { id: string; at: string })[] = [];
   /** Every realtime message the app published, oldest first, whoever was connected. */
   readonly published: { channel: string; key: string | null; event: string; data: unknown }[] = [];
+  /** Every event the app told the others of, oldest first. */
+  readonly told: BridgeEvent[] = [];
   /** What the host keeps of the runs: `telemetry.search(...)` reads what the app logged. */
   readonly telemetry: Telemetry;
   /** Says what became of a mail of the outbox, as the provider of a real host does. */
@@ -109,7 +113,7 @@ export class HostFake {
   #runs: WorkStore | undefined;
   readonly #files: FileLimits | undefined;
   /** Tickets issued by `ticket`, beside the header's. */
-  readonly #tickets = new Map<string, Actor>();
+  readonly #tickets = new Map<string, Ticketed>();
   /** The request ids the test itself calls the host with. */
   readonly #own: ReadonlySet<string>;
 
@@ -132,6 +136,8 @@ export class HostFake {
       /** The manifest's `bridges.consumes`, and who answers the calls (Bridges v1). */
       bridges?: HostSetup["bridges"];
       bridge?: HostDeps["bridge"];
+      /** The names of the events the app publishes; absent, the header's. */
+      publishes?: string[];
       /** Signs the addresses of `blob.url`; absent, the fake hands out none. */
       fileUrl?: HostDeps["fileUrl"];
       /** Answers the calls outside (`http.fetch`); absent, what the header's `outside` says. */
@@ -197,6 +203,7 @@ export class HostFake {
         ...(options.files === undefined ? {} : { files: options.files }),
         network: h.network,
         bridges: options.bridges ?? h.bridges,
+        publishes: options.publishes ?? Object.keys(h.publishes),
       },
       {
         state,
@@ -227,6 +234,10 @@ export class HostFake {
         mailStatus: "captured",
         ...(options.admin === undefined ? {} : { admin: options.admin }),
         bridge: options.bridge ?? recordedBridge(h.providers),
+        publish: (event) => {
+          this.told.push(event);
+          return h.publishes[event.name] ?? 0;
+        },
         ai:
           options.ai ?? (h.ai === undefined ? undefined : recordedAi(store, h.ai, { now, nextId })),
         outside: options.outside ?? recordedOutside(h.outside),
@@ -269,8 +280,8 @@ export class HostFake {
    * Issues a ticket for an actor, as a front door does for each request: the calls that carry
    * it act for that person or job (testApp gives one to each call).
    */
-  ticket(actor: { kind: "user" | "job"; id: string }): string {
-    const ticket = `tkt_${actor.kind}_${actor.id}`;
+  ticket(actor: { kind: "user" | "job" | "app"; id: string; hops?: number }): string {
+    const ticket = `tkt_${actor.kind}_${actor.id}${actor.hops ? `_${actor.hops}` : ""}`;
     this.#tickets.set(ticket, actor);
     return ticket;
   }

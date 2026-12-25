@@ -132,8 +132,6 @@ export interface HandlerOptions {
    * so that running twice for one event does no harm.
    */
   mode: "sync" | "queue";
-  /** Another app, when the event comes through a bridge. */
-  from?: string;
 }
 
 export type HandlerDefinition = Branded & {
@@ -316,7 +314,29 @@ export interface BridgeOptions {
   /** The major version of the contract; consumers pin it. */
   major: number;
   /** Existing actions or events published under a stable name. No logic here. */
-  provides: Record<string, { action: string; version: string } | { event: string }>;
+  provides: Record<string, ProvidedAction | ProvidedEvent>;
+}
+
+export interface ProvidedAction {
+  action: string;
+  version: string;
+  description?: string;
+  /**
+   * Other apps may also call it by themselves, from a job, with nobody signed in behind them. The
+   * code then runs for that app (`ctx.person.kind` is `app`, its id the app's), with the action's
+   * own access level and no other.
+   */
+  unattended?: true;
+}
+
+export interface ProvidedEvent {
+  /**
+   * An event of the app. The apps that consume it are told once the writes that emit it are
+   * saved, whoever may read them there: publish ids rather than contents.
+   */
+  event: string;
+  version: string;
+  description?: string;
 }
 
 export type BridgeDefinition = Branded & Readonly<BridgeOptions>;
@@ -348,12 +368,34 @@ export interface ConsumeOptions<I extends z.ZodType = z.ZodType, O extends z.Zod
   input: I;
   output: O;
   description?: string;
+  /**
+   * This app also calls it by itself, from a job, a trigger or a workflow: the provider must allow
+   * it, and app.ts needs `bridges.unattended`. A person's call keeps that person's access.
+   */
+  unattended?: true;
 }
 
 export type ConsumeDefinition<
   I extends z.ZodType = z.ZodType,
   O extends z.ZodType = z.ZodType,
 > = Branded & Readonly<ConsumeOptions<I, O>> & { readonly __consumed?: [z.input<I>, z.output<O>] };
+
+export interface ConsumeEventOptions<P extends z.ZodType = z.ZodType> {
+  /** The name in `bridges.consumes` and in the code: lowercase and dashes (`issue-closed`). */
+  name: string;
+  /** The id of the app that publishes the event. */
+  app: string;
+  /** The event's name in that app's `bridges.provides` (`issue-closed`). */
+  event: string;
+  /** The major version this app is written for. */
+  major: number;
+  /** This app's copy of the event's payload, field for field. */
+  payload: P;
+  description?: string;
+}
+
+export type ConsumeEventDefinition<P extends z.ZodType = z.ZodType> = Branded &
+  Readonly<ConsumeEventOptions<P>>;
 
 /**
  * An operation of another app this app calls, in bridges/: `ctx.bridges.call(fileIssue, input)`.
@@ -363,14 +405,19 @@ export type ConsumeDefinition<
  */
 export function consume<I extends z.ZodType, O extends z.ZodType>(
   options: ConsumeOptions<I, O>,
-): ConsumeDefinition<I, O> {
-  const { literal, schemas } = splitOptions({ ...options }, ["input", "output"]);
+): ConsumeDefinition<I, O>;
+/** An event of another app: what this app does of it is a `trigger()` with `on.bridge(it)`. */
+export function consume<P extends z.ZodType>(
+  options: ConsumeEventOptions<P>,
+): ConsumeEventDefinition<P>;
+export function consume(options: ConsumeOptions | ConsumeEventOptions): Branded {
+  const { literal, schemas } = splitOptions({ ...options }, ["input", "output", "payload"]);
   return brand(Object.freeze({ ...options }), {
     kind: "consume",
     name: options.name,
     options: literal,
     schemas,
-  }) as ConsumeDefinition<I, O>;
+  });
 }
 
 // Services and public APIs

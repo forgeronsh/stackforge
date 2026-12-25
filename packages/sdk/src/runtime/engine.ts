@@ -428,6 +428,7 @@ export class Engine {
     if (run.kind === "webhook")
       return this.runWebhook(run.name, run.input as never, at, caller, own);
     if (run.kind === "mail") return this.runMail(run.name, run.input as never, at, caller, own);
+    if (run.kind === "bridge") return this.#told(run.name, run.input, at, caller, own);
     const theirs = { ...caller, person: run.person ?? caller.person };
     if (run.name === SEND_RUN) return this.#sendKept(run.input, theirs, own);
     if (run.kind === "workflow") return this.#workflow(run, steps, theirs, own);
@@ -593,6 +594,33 @@ export class Engine {
       () => this.#scope(name, caller, "batch", undefined, own),
       async (scoped) =>
         definition.run({ data, run: this.#jobRun(scoped, name, run) }, this.context(scoped)),
+    );
+    await this.#after(scope);
+  }
+
+  /** Runs the trigger of an event another app published. */
+  async #told(
+    name: string,
+    input: unknown,
+    run: { runId: string; scheduledAt: Date },
+    caller: Caller,
+    own: OwnRun,
+  ): Promise<void> {
+    const definition = this.registry.bridgeHandlers.get(name);
+    if (definition === undefined)
+      throw new StackforgeError("NOT_FOUND", `No trigger of another app named \`${name}\`.`);
+    this.#require("bridges.consume", `bridge.${name}`, caller);
+    const { id, at, data } = TOLD.parse(input);
+    const { payload } = definition;
+    const value = payload.parse(decode(data, payload));
+    const { scope } = await this.#transact(
+      name,
+      () => this.#scope(name, caller, "batch", undefined, own),
+      async (scoped) =>
+        definition.run(
+          { id, at: new Date(at), data: value, run: this.#jobRun(scoped, name, run) },
+          this.context(scoped),
+        ),
     );
     await this.#after(scope);
   }
@@ -815,7 +843,7 @@ export class Engine {
   }
 
   /**
-   * One call of an operation of another app (Bridges v1): the input checked against this app's
+   * One call of an operation of another app: the input checked against this app's
    * copy of the contract, the call through the host, the output checked on the way back. The
    * provider runs at once, outside this action's batch: its writes are its own.
    */
@@ -1379,7 +1407,7 @@ export class Engine {
     scope.onCommit.push(() => this.#options.sinks.emitted(event));
     if (this.registry.awaited.has(name)) scope.writes.signal({ name, payload: toStored(value) });
     for (const handler of this.registry.handlers.values()) {
-      if (handler.options.event !== name || handler.options.from !== undefined) continue;
+      if (handler.options.event !== name) continue;
       if (handler.options.mode === "sync") {
         scope.syncWork.push(
           Promise.resolve(handler.run(value, this.context({ ...scope, emits: undefined }))),
@@ -1388,6 +1416,24 @@ export class Engine {
         this.#queue(scope, handler, value);
       }
     }
+    for (const [published, op] of this.registry.provides)
+      if ("event" in op && op.event === name) this.#tell(scope, published, value, event.at);
+  }
+
+  /** Tells the apps that consume an event, once the writes are saved. */
+  #tell(scope: Scope, name: string, value: unknown, at: string): void {
+    const parsed = operations["bridge.publish"].args.safeParse({
+      id: this.#runId("evt"),
+      at,
+      data: toStored(value),
+    });
+    const bytes = new TextEncoder().encode(JSON.stringify(parsed.data?.data)).length;
+    if (!parsed.success || bytes > limits.queue_message_bytes)
+      throw new StackforgeError(
+        "INVALID_INPUT",
+        `The event \`${name}\` told to other apps holds at most ${limits.queue_message_bytes} bytes of JSON: publish an id, and let them read the rest.`,
+      );
+    this.#send(scope, "bridge.publish", parsed.data, name);
   }
 
   /** The handler runs later, on its own: the event is saved with the writes that emit it. */
@@ -1586,9 +1632,9 @@ export class Engine {
    * process that stops in between loses nothing, and a send that fails is tried again. One too big
    * to be kept (a mail with files) leaves from here, right after the writes.
    */
-  #send(scope: Scope, op: SendOp, given: unknown): void {
+  #send(scope: Scope, op: SendOp, given: unknown, resource: string | null = null): void {
     const args = JSON.parse(JSON.stringify(given)) as Record<string, Json>;
-    const input = { op, args };
+    const input = { op, args, ...(resource === null ? {} : { resource }) };
     const bytes = new TextEncoder().encode(JSON.stringify(input)).length;
     if (this.#options.queued === "host" && bytes <= limits.queue_message_bytes) {
       const id = this.#runId("evt");
@@ -1603,7 +1649,7 @@ export class Engine {
     }
     scope.afterCommit.push(async () => {
       try {
-        await scope.session.call(op, null, args);
+        await scope.session.call(op, resource, args);
       } catch (error) {
         this.#log(scope, "error", NOT_SENT[op], { error: describe(error) });
       }
@@ -1612,11 +1658,11 @@ export class Engine {
 
   /** Does what {@link #send} left with the writes. A refusal that would stay the same ends it. */
   async #sendKept(input: unknown, caller: Caller, own: OwnRun): Promise<void> {
-    const { op, args } = KEPT.parse(input);
+    const { op, args, resource } = KEPT.parse(input);
     const scope = this.#scope(SEND_RUN, caller, "batch", undefined, own);
     try {
-      // The mail carries its id: one whose answer was lost does not leave twice.
-      await scope.session.call(op, null, args);
+      // It carries its id: a mail or an event whose answer was lost does not leave twice.
+      await scope.session.call(op, resource, args);
     } catch (error) {
       if (!isFinal(error)) throw error;
       this.#log(scope, "error", NOT_SENT[op], { error: describe(error) });
@@ -1629,14 +1675,19 @@ export class Engine {
 const NOT_SENT = {
   "email.send": "A mail could not be sent.",
   "notification.send": "A notification could not be delivered.",
+  "bridge.publish": "An event could not be told to the other apps.",
 } as const;
 type SendOp = keyof typeof NOT_SENT;
 
 /** What a run of the name `SEND_RUN` carries. */
 const KEPT = z.object({
-  op: z.enum(["email.send", "notification.send"]),
+  op: z.enum(["email.send", "notification.send", "bridge.publish"]),
+  resource: z.string().nullable().default(null),
   args: z.record(z.string(), z.unknown()),
 });
+
+/** What a run of the kind `bridge` carries. */
+const TOLD = z.object({ id: z.string(), at: z.string(), data: z.unknown() });
 
 /** A message's name as the short label a host keeps with what it sends. */
 const tagOf = (name: string) =>

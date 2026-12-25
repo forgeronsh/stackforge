@@ -814,9 +814,6 @@
               "event": {
                 "$ref": "#/$defs/EventName"
               },
-              "from": {
-                "$ref": "#/$defs/OwnedId"
-              },
               "mode": {
                 "type": "string",
                 "enum": [
@@ -1187,6 +1184,9 @@
               "action": {
                 "$ref": "#/$defs/ActionName"
               },
+              "event": {
+                "$ref": "#/$defs/EventName"
+              },
               "version": {
                 "$ref": "#/$defs/Semver"
               },
@@ -1197,10 +1197,13 @@
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 2000
+              },
+              "unattended": {
+                "type": "boolean",
+                "const": true
               }
             },
             "required": [
-              "action",
               "version",
               "hash"
             ],
@@ -1230,6 +1233,14 @@
               },
               "hash": {
                 "$ref": "#/$defs/Digest"
+              },
+              "event": {
+                "type": "boolean",
+                "const": true
+              },
+              "unattended": {
+                "type": "boolean",
+                "const": true
               }
             },
             "required": [
@@ -1237,6 +1248,36 @@
               "operation",
               "major",
               "hash"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "handlers": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "module": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,39}$"
+              },
+              "description": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000
+              },
+              "on": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,39}$"
+              }
+            },
+            "required": [
+              "module",
+              "on"
             ],
             "additionalProperties": false
           }

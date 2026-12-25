@@ -105,6 +105,8 @@ function consoleSinks(outbox: Delivery[]): Sinks {
   };
 }
 
+const KINDS = ["user", "job", "app", "none"] as const;
+
 function actorOf(request: Request, levels: string[], dev: boolean): Caller["person"] {
   const raw = request.headers.get("x-stackforge-actor");
   if (raw !== null) {
@@ -115,7 +117,7 @@ function actorOf(request: Request, levels: string[], dev: boolean): Caller["pers
       const text = (v: unknown) => (typeof v === "string" ? v : null);
       if (typeof actor.id === "string") {
         return {
-          kind: actor.kind === "job" ? "job" : actor.kind === "none" ? "none" : "user",
+          kind: KINDS.find((kind) => kind === actor.kind) ?? "user",
           id: actor.id,
           levels: strings(actor.levels),
           name: text(actor.name),
