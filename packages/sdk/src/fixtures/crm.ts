@@ -5,13 +5,12 @@ import {
   app,
   entity,
   event,
-  handler,
-  job,
   message,
+  on,
   policy,
   query,
-  schedule,
   table,
+  trigger,
   vo,
   z,
 } from "../index.ts";
@@ -154,8 +153,8 @@ export const sneakyQuery = query(
 );
 
 export const moveCount = { total: 0 };
-export const countMoves = handler(
-  { name: "count-moves", event: "deal.moved", mode: "sync" },
+export const countMoves = trigger(
+  { name: "count-moves", on: on.event("deal.moved", { mode: "sync" }) },
   () => {
     moveCount.total += 1;
   },
@@ -173,11 +172,10 @@ export const dealStale = message(
 );
 
 export const steps: string[] = [];
-export const remindStale = job(
+export const remindStale = trigger(
   {
     name: "remind-stale",
-    cron: "0 8 * * 1-5",
-    timezone: "Europe/Paris",
+    on: on.cron("0 8 * * 1-5", { timezone: "Europe/Paris" }),
     description: "Remind owners of stale deals.",
   },
   async ({ step }, { deals, notify }) => {
@@ -194,8 +192,8 @@ export const remindStale = job(
   },
 );
 
-export const followUp = schedule(
-  { name: "deal-follow-up", input: z.object({ dealId: z.string() }) },
+export const followUp = trigger(
+  { name: "deal-follow-up", on: on.timer({ input: z.object({ dealId: z.string() }) }) },
   async ({ dealId }, { logger }) => logger.info("follow up", { dealId }),
 );
 
