@@ -112,6 +112,9 @@ const ADDED = [
   ["_sf_run", "starter", "TEXT"],
   // The version of the app that had it last: a new one takes it only when its code follows.
   ["_sf_run", "code", "TEXT"],
+  // Whether a yes is signed, and what the person signed with their passkey, to check it later.
+  ["_sf_approval", "sign", "INTEGER NOT NULL DEFAULT 0"],
+  ["_sf_answer", "signature", "TEXT"],
   ["_sf_step", "kind", "TEXT NOT NULL DEFAULT 'run'"],
   ["_sf_step", "failed", "INTEGER NOT NULL DEFAULT 0"],
 ] as const;
@@ -298,15 +301,15 @@ export class WorkStore {
       at === undefined ? null : Date.parse(at),
     ]);
     if (approval !== undefined) {
-      const { title, show = {}, to, need = 1, self } = approval;
+      const { title, show = {}, to, need = 1, self, sign } = approval;
       const text = JSON.stringify(show);
       if (byteLength(text) > limits.queue_message_bytes)
         throw new Failure(
           hostError("too_large", `An approval shows at most ${limits.queue_message_bytes} bytes.`),
         );
       this.#sql.exec(
-        `INSERT INTO _sf_approval (run, step, title, show, who, need, self, asked_at, until, state)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open')`,
+        `INSERT INTO _sf_approval (run, step, title, show, who, need, self, asked_at, until, state, sign)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)`,
         [
           run,
           step,
@@ -317,6 +320,7 @@ export class WorkStore {
           self === true ? 1 : 0,
           now,
           at === undefined ? null : Date.parse(at),
+          sign === true ? 1 : 0,
         ],
       );
     }
@@ -390,14 +394,15 @@ export class WorkStore {
   #answersOf(run: string, step: string): Answers {
     return this.#sql
       .exec(
-        "SELECT person, approved, comment, at FROM _sf_answer WHERE run = ? AND step = ? ORDER BY at, rowid",
+        "SELECT person, approved, comment, at, signature FROM _sf_answer WHERE run = ? AND step = ? ORDER BY at, rowid",
         [run, step],
       )
-      .rows.map(([person, approved, comment, at]) => ({
+      .rows.map(([person, approved, comment, at, signature]) => ({
         person: String(person),
         approved: Number(approved) === 1,
         comment: comment === null ? null : String(comment),
         at: iso(Number(at)),
+        ...(signature === null ? {} : { signed: true as const }),
       }));
   }
 
@@ -405,7 +410,7 @@ export class WorkStore {
   approvals(by: Member): OpResult<"approval.list"> {
     const open = this.#sql.exec(
       `SELECT a.run, a.step, r.name, a.title, a.show, a.asked_at, a.until, a.need, a.who, a.self,
-         ${STARTER} FROM _sf_approval a JOIN _sf_run r ON r.id = a.run
+         ${STARTER}, a.sign FROM _sf_approval a JOIN _sf_run r ON r.id = a.run
        WHERE a.state = 'open' AND NOT EXISTS (SELECT 1 FROM _sf_answer
          WHERE run = a.run AND step = a.step AND person = ?) ORDER BY a.asked_at, a.rowid`,
       [by.person],
@@ -413,7 +418,7 @@ export class WorkStore {
     return {
       approvals: open
         .filter((row) => mayAnswer(by, row[8]!, row[9]!, row[10]!) === null)
-        .map(([run, step, name, title, show, asked, until, need]) => ({
+        .map(([run, step, name, title, show, asked, until, need, , , , sign]) => ({
           run: String(run),
           step: String(step),
           name: String(name),
@@ -423,18 +428,23 @@ export class WorkStore {
           until: until === null ? null : iso(Number(until)),
           need: Number(need),
           answers: this.#answersOf(String(run), String(step)),
+          ...(Number(sign) === 1 ? { sign: true as const } : {}),
         })),
     };
   }
 
-  /** What a person says to an approval. The last answer it needs wakes the run. */
+  /**
+   * What a person says to an approval. The last answer it needs wakes the run. `signature`: what
+   * they signed with their passkey, checked by the host; `true` where nobody has to sign.
+   */
   answer(
     { run, step, approved, comment }: OpArgs<"approval.answer">,
     by: Member,
     now: number,
+    signature: string | boolean = false,
   ): OpResult<"approval.answer"> {
     const row = this.#sql.exec(
-      `SELECT a.state, a.until, a.need, a.who, a.self, ${STARTER}
+      `SELECT a.state, a.until, a.need, a.who, a.self, ${STARTER}, a.sign
        FROM _sf_approval a JOIN _sf_run r ON r.id = a.run WHERE a.run = ? AND a.step = ?`,
       [run, step],
     ).rows[0];
@@ -448,10 +458,25 @@ export class WorkStore {
     const [state, until, need] = row;
     if (state !== "open" || (until !== null && Number(until) <= now))
       throw new Failure(hostError("precondition_failed", "This approval is over."));
+    if (Number(row[6]) === 1 && approved && signature === false)
+      throw new Failure(
+        hostError(
+          "precondition_failed",
+          "A yes to this approval is signed with a passkey, at the `sign_at` it is listed with.",
+        ),
+      );
     this.#sql.exec(
-      `INSERT OR IGNORE INTO _sf_answer (run, step, person, approved, comment, at)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-      [run, step, by.person, approved ? 1 : 0, comment ?? null, now],
+      `INSERT OR IGNORE INTO _sf_answer (run, step, person, approved, comment, at, signature)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [
+        run,
+        step,
+        by.person,
+        approved ? 1 : 0,
+        comment ?? null,
+        now,
+        typeof signature === "string" ? signature : null,
+      ],
     );
     if (this.#changes() === 0)
       throw new Failure(hostError("precondition_failed", "This person has already answered."));

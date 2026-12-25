@@ -1159,6 +1159,8 @@ export interface ApprovalAnswer {
   approved: boolean;
   comment: string | null;
   at: Date;
+  /** Given with the person's passkey. */
+  signed: boolean;
 }
 
 /** What a workflow asks with `step.approval`, as those who may answer see it. */
@@ -1174,6 +1176,8 @@ export interface PendingApproval {
   until: Date | null;
   need: number;
   answers: ApprovalAnswer[];
+  /** Where the person reads it and says yes with their passkey, when it has to be signed. */
+  signAt: string | null;
 }
 
 /** The approvals of the app, for the person who acts: a job has none. */
@@ -1182,7 +1186,8 @@ export interface Approvals {
   list(): Promise<PendingApproval[]>;
   /**
    * This person's answer, given at once and once. Throws FORBIDDEN when they are not asked or
-   * started it themselves, PRECONDITION_FAILED when it is over or they already answered.
+   * started it themselves, PRECONDITION_FAILED when it is over, they already answered, or a yes
+   * has to be signed: send them to `signAt`.
    */
   answer(
     approval: { readonly run: string; readonly step: string },

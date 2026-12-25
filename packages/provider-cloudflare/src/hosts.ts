@@ -22,6 +22,8 @@ import {
   type HostReply,
   type RecordingHeader,
   RunReplayReply,
+  type OpArgs,
+  type OpResult,
   type AiModelInfo,
 } from "@stackforge/contracts/host-api";
 import {
@@ -126,7 +128,15 @@ import {
   type TableDump,
 } from "./dump.ts";
 import { BackupParts, type BackupStore, type SavedTables } from "./backup.ts";
-import { appOrigin, consoleDomainOf, defaultAddress, networkOf, type Domains } from "./address.ts";
+import {
+  APPROVE_PATH,
+  appOrigin,
+  consoleDomainOf,
+  defaultAddress,
+  networkOf,
+  orgOrigin,
+  type Domains,
+} from "./address.ts";
 import { FILE_URL_PATH, signFileUrl, type UploadAnswer } from "./file-url.ts";
 import { backUpFiles, restoreFiles, r2FileStore, type BackedUpFile } from "./files.ts";
 import { CLOUD_QUOTAS, UNLIMITED_APPS } from "./quotas.ts";
@@ -755,7 +765,8 @@ export class DatabaseObject extends DurableObject<HostBindings> {
       if (kind === "approvals")
         return { ok: true, result: db.approvals(member), size: this.size() };
       if (kind === "answer") {
-        const result = db.answer(payload as never, member, timeOf(from));
+        const { args, signature } = payload as { args: never; signature: string | boolean };
+        const result = db.answer(args, member, timeOf(from), signature);
         await this.#arm(from);
         return { ok: true, result, size: this.size() };
       }
@@ -2109,6 +2120,32 @@ export class AppHostObject extends DurableObject<HostBindings> {
     };
   }
 
+  /** Where a person signs their yes: the sign-in address, where no code of an app runs. */
+  #signAt({ run, step, sign }: { run: string; step: string; sign?: true }): { sign_at?: string } {
+    const { config, domain } = { config: this.#config, domain: this.env.SF_DOMAIN };
+    const [storage, app] = config?.name?.split("/") ?? [];
+    const org = config?.address ?? storage;
+    if (sign !== true || !org || !app || domain === undefined) return {};
+    const asked = new URLSearchParams({ app: config?.slug ?? defaultAddress(app), run, step });
+    return { sign_at: `${orgOrigin(org, domain)}${APPROVE_PATH}?${asked.toString()}` };
+  }
+
+  /**
+   * The approvals that wait for a person, or their signed answer to one, for the Org Host: it
+   * checked who they are and what they signed. Whether they may answer is checked here.
+   */
+  async approvalFor(
+    person: string,
+    signed: { args: OpArgs<"approval.answer">; signature: string } | null,
+  ): Promise<HostReply> {
+    const host = this.#open();
+    if (!host) return { ok: false, error: hostError("unavailable", "No app is installed here.") };
+    const paused = this.#paused();
+    if (paused !== null) return { ok: false, error: paused };
+    await this.#refreshDirectory(true);
+    return host.approvalFor(person, signed);
+  }
+
   /** The Organization this host belongs to, when an Org Host serves it. */
   #orgOf(config: AppHostConfig): string | null {
     const org = config.name?.split("/")[0];
@@ -2311,8 +2348,16 @@ export class AppHostObject extends DurableObject<HostBindings> {
         call(name, "batch", args, by === null ? null : { person: by, teams: [] }),
       search: (name, args) => call(name, "search", args),
       run: (name, args) => call(name, "run", args),
-      approvals: (name, by) => call(name, "approvals", null, by),
-      answer: (name, args, by) => call(name, "answer", args, by),
+      approvals: async (name, by) => {
+        const { approvals } = (await call(
+          name,
+          "approvals",
+          null,
+          by,
+        )) as OpResult<"approval.list">;
+        return { approvals: approvals.map((asked) => ({ ...asked, ...this.#signAt(asked) })) };
+      },
+      answer: (name, args, by, signature) => call(name, "answer", { args, signature }, by),
     };
     const last = () =>
       Array.from(sql.exec("SELECT seq, hash FROM sf_audit ORDER BY seq DESC LIMIT 1").raw())[0];
