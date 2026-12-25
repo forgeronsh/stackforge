@@ -467,7 +467,8 @@ fn check_placement(decls: &[Decl<'_>], files: &[File<'_>], findings: &mut Vec<Fi
     }
 }
 
-/// A file whose suffix says it holds SDK declarations.
+/// A file whose suffix says it holds SDK declarations; `.tsx` as well as `.ts`, for a document written
+/// in an action.
 fn is_declaration_file(path: &str) -> bool {
     [
         ".action.ts",
@@ -490,7 +491,7 @@ fn is_declaration_file(path: &str) -> bool {
         ".policy.ts",
     ]
     .iter()
-    .any(|s| path.ends_with(s))
+    .any(|s| path.ends_with(s) || path.strip_suffix('x').is_some_and(|p| p.ends_with(s)))
 }
 
 fn check_fields(decls: &[Decl<'_>], findings: &mut Vec<Finding>) {

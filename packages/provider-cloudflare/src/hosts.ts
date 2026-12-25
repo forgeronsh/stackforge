@@ -198,6 +198,7 @@ import {
 } from "./address.ts";
 import { FILE_URL_PATH, signFileUrl, type UploadAnswer } from "./file-url.ts";
 import type { Loader } from "./loader.ts";
+import { documents } from "./documents.ts";
 import { pictures } from "./pictures.ts";
 import { backUpFiles, prefixOf, restoreFiles, r2FileStore, type BackedUpFile } from "./files.ts";
 import {
@@ -244,7 +245,7 @@ export interface HostBindings extends ComputeBindings {
   SF_DATABASE: DurableObjectNamespace<DatabaseObject>;
   /** The European bucket of the apps' files (`blob.*`); absent, an App Host keeps them in its SQLite. */
   SF_BLOB_BUCKET?: R2Bucket;
-  /** Loads the worker that makes pictures smaller; absent, no picture is worked on. */
+  /** Loads the workers that make pictures smaller and write PDFs; absent, neither is done. */
   SF_LOADER?: Loader;
   /** The domain Organizations live under, and the platform secret that signs file addresses. */
   SF_DOMAIN?: string;
@@ -3274,6 +3275,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
       ...this.#fileUrls(config),
       ...this.#enclave(config),
       ...pictures(this.env.SF_LOADER, bucket, this.ctx.id.toString()),
+      ...documents(this.env.SF_LOADER),
       ...(bucket === undefined
         ? {}
         : { files: withLegacyFiles(r2FileStore(bucket, this.ctx.id.toString()), this.#state) }),

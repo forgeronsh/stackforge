@@ -23,7 +23,7 @@ bun run sign-in-css --check
 # A system app whose code changes needs a new version, or its release is refused (pull requests).
 bun run catalog-versions
 bun run codemode-runner --check
-bun run image-module --check
+bun run wasm-modules --check
 
 cargo fmt --all --check
 if [ "${GITHUB_ACTIONS:-}" = "true" ]; then

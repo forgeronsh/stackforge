@@ -6,7 +6,7 @@ import type { HostDeps } from "@stackforge/host-core";
 import { pictureWorker, resizeThere } from "@stackforge/host-core/images";
 
 import { prefixOf } from "./files.ts";
-import type { Loader } from "./loader.ts";
+import { engineOf, type Loader } from "./loader.ts";
 
 /** What the host of an app asks; without a loader, it works on no picture. */
 export function pictures(
@@ -17,14 +17,7 @@ export function pictures(
   if (loader === undefined) return {};
   return {
     picture: async (file, ask) => {
-      const worker = loader
-        .get(pictureWorker.id, async () => ({
-          compatibilityDate: "2026-12-01",
-          compatibilityFlags: [],
-          ...(await pictureWorker.modules()),
-          globalOutbound: null,
-        }))
-        .getEntrypoint();
+      const worker = engineOf(loader, pictureWorker);
       // From the bucket, the bytes go straight to it.
       const stored = await bucket?.get(prefixOf(host, file.resource) + file.key);
       return stored

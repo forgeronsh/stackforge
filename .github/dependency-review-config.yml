@@ -28,4 +28,10 @@ allow-licenses:
 # it that says why, who accepted it and when, for example:
 #   # Why: <reason>. Accepted by <name> on <YYYY-MM-DD>.
 #   - pkg:cargo/example-crate@1.2.3
-allow-dependencies-licenses: []
+allow-dependencies-licenses:
+  # Why: the CSS parser of the PDF engine (Takumi, in sf-pdf), under MPL-2.0, which asks to share the
+  # changes made to its own files; used unchanged. Accepted by Ely Delva on 2026-12-25.
+  - pkg:cargo/cssparser@0.38.0
+  - pkg:cargo/cssparser-macros@0.7.1
+  - pkg:cargo/dtoa-short@0.3.5
+  - pkg:cargo/selectors@0.43.0

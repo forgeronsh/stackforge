@@ -80,6 +80,12 @@ export const limits = {
   /** A picture that `blob.resize` reads, and the longest side of what it writes. */
   image_bytes: 33_554_432,
   image_side: 4096,
+  /** A document that `blob.pdf` writes: its HTML, its header or its footer, all its images and fonts. */
+  document_html_bytes: 4_194_304,
+  document_band_bytes: 65_536,
+  document_files_bytes: 16_777_216,
+  document_files: 100,
+  document_attachments: 10,
   /** Queues: messages of 128 KB, batches of 100. */
   queue_message_bytes: 131_072,
   queue_batch: 100,
@@ -944,6 +950,52 @@ export const operations = {
       width: z.int().min(1),
       height: z.int().min(1),
     }),
+  },
+  /**
+   * A document written as a PDF among the files of the app: HTML with its styles, laid out in pages
+   * by an engine that reaches no address. `constraint_failed`: what a PDF cannot hold, an image
+   * that is not one; `precondition_failed`: a file that is not there; `too_large`: past a limit.
+   */
+  "blob.pdf": {
+    kind: "blob",
+    args: z.strictObject({
+      /** Where the PDF goes, in place of the file there. */
+      to: BlobKey,
+      html: z.string().max(limits.document_html_bytes),
+      /** Repeated on every page; an element of the class `pageNumber` or `totalPages` gets the number. */
+      header: z.string().max(limits.document_band_bytes).optional(),
+      footer: z.string().max(limits.document_band_bytes).optional(),
+      size: z.enum(["A3", "A4", "A5", "Letter"]).default("A4"),
+      landscape: z.boolean().default(false),
+      /** In millimetres, on the four sides. */
+      margin: z.number().min(0).max(100).default(15),
+      title: z.string().max(500).optional(),
+      author: z.string().max(500).optional(),
+      /** A BCP 47 tag: `fr`, `en-GB`. */
+      language: z.string().max(35).optional(),
+      /** A PDF/A-3a, made to be kept for years. */
+      archive: z.boolean().default(false),
+      /** The files the `<img>` of the document name, and the fonts it is written with. */
+      images: z.array(BlobKey).max(limits.document_files).default([]),
+      fonts: z.array(BlobKey).max(limits.document_files).default([]),
+      attachments: z
+        .array(
+          z.strictObject({
+            name: z.string().min(1).max(255),
+            content_type: z.string().min(1).max(255),
+            /** Text: an electronic invoice is XML. */
+            content: z.string().max(limits.document_html_bytes),
+            description: z.string().max(500).optional(),
+            relationship: z
+              .enum(["source", "data", "alternative", "supplement"])
+              .default("supplement"),
+          }),
+        )
+        .max(limits.document_attachments)
+        .default([]),
+      metadata: Metadata.optional(),
+    }),
+    result: z.strictObject({ object: BlobObject }),
   },
   /**
    * A short-lived address a browser (or any HTTP client) can GET or PUT the file at, with no

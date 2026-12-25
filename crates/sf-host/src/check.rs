@@ -240,6 +240,23 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
             let side = |name| within(int(args, name), 1, limits::IMAGE_SIDE);
             ok(side("width") && side("height") && within(int(args, "quality"), 1, 100))
         }
+        "blob.pdf" => {
+            typed::<ops::HostOpsBlobPdfArgs>(args)?;
+            let text = |name| {
+                let text = args.get(name).and_then(Value::as_str);
+                text.map_or(0, str::len)
+            };
+            let margin = args.get("margin").and_then(Value::as_f64).unwrap_or(15.0);
+            let attached = args.get("attachments").and_then(Value::as_array);
+            let attached = attached.map(Vec::as_slice).unwrap_or_default();
+            ok(text("html") <= limits::DOCUMENT_HTML_BYTES
+                && text("header") <= limits::DOCUMENT_BAND_BYTES
+                && text("footer") <= limits::DOCUMENT_BAND_BYTES
+                && (0.0..=100.0).contains(&margin)
+                && len(args, "images") <= limits::DOCUMENT_FILES
+                && len(args, "fonts") <= limits::DOCUMENT_FILES
+                && attached.len() <= limits::DOCUMENT_ATTACHMENTS)
+        }
         "blob.url" => {
             typed::<ops::HostOpsBlobUrlArgs>(args)?;
             match args.get("expires_seconds") {

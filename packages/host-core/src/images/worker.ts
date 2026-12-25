@@ -1,6 +1,6 @@
 /**
  * What Forgeron Cloud loads beside its apps to work on pictures, alone in its isolate: the memory
- * a photo takes is not the platform's. It is bundled by `bun run image-module`, and reaches nothing.
+ * a photo takes is not the platform's. It is bundled by `bun run wasm-modules`, and reaches nothing.
  */
 import { pictureEngine, type PictureAsk } from "./engine.ts";
 

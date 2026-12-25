@@ -935,6 +935,177 @@
           }
         }
       ]
+    },
+    {
+      "id": "HA-BLOB-14",
+      "title": "A document is written as a PDF among the files, with the images of the app",
+      "steps": [
+        {
+          "call": {
+            "op": "blob.put",
+            "resource": "files",
+            "args": {
+              "key": "logo.svg",
+              "body": "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxIDEiPjxyZWN0IHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48L3N2Zz4=",
+              "content_type": "image/svg+xml"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        },
+        {
+          "call": {
+            "op": "blob.pdf",
+            "resource": "files",
+            "args": {
+              "to": "invoice.pdf",
+              "html": "<img src=\"logo.svg\" alt=\"\" width=\"40\"/><h1>Facture 1</h1>",
+              "footer": "<p><span class=\"pageNumber\"></span> / <span class=\"totalPages\"></span></p>",
+              "title": "Facture 1",
+              "language": "fr",
+              "images": ["logo.svg"],
+              "metadata": {
+                "of": "1"
+              }
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "object": {
+                "key": "invoice.pdf",
+                "content_type": "application/pdf",
+                "metadata": {
+                  "of": "1"
+                }
+              }
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "blob.head",
+            "resource": "files",
+            "args": {
+              "key": "invoice.pdf"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "object": {
+                "content_type": "application/pdf"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-BLOB-15",
+      "title": "A document that cannot be written as it is asked is refused, and nothing is written",
+      "steps": [
+        {
+          "call": {
+            "op": "blob.pdf",
+            "resource": "files",
+            "args": {
+              "to": "out.pdf",
+              "html": "<img src=\"https://example.com/a.png\"/>"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "constraint_failed"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "blob.pdf",
+            "resource": "files",
+            "args": {
+              "to": "out.pdf",
+              "html": "<p>漢字</p>"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "constraint_failed"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "blob.pdf",
+            "resource": "files",
+            "args": {
+              "to": "out.pdf",
+              "html": "<p>a</p>",
+              "images": ["missing.png"]
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "precondition_failed"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "blob.pdf",
+            "resource": "files",
+            "args": {
+              "to": "out.pdf",
+              "html": "<p>a</p>",
+              "size": "A6"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "blob.pdf",
+            "resource": "files",
+            "args": {
+              "to": "out.pdf",
+              "html": "<p>a</p>",
+              "margin": 101
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "blob.head",
+            "resource": "files",
+            "args": {
+              "key": "out.pdf"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "object": null
+            }
+          }
+        }
+      ]
     }
   ]
 }

@@ -7,6 +7,7 @@ import type {
   OpResult,
 } from "@stackforge/contracts/host-api";
 import type { Kysely } from "kysely";
+import type { ReactNode } from "react";
 import type { z } from "zod";
 
 import type { Sealed } from "./sealed.ts";
@@ -961,6 +962,51 @@ export interface Images {
   resize(key: string, options: ResizeOptions): Promise<ImageInfo>;
 }
 
+/** What {@link Documents.pdf} is asked. */
+export interface PdfOptions {
+  /** The key the PDF is kept under: a file there is replaced. */
+  save: string;
+  /** `A4` without it. */
+  size?: "A3" | "A4" | "A5" | "Letter";
+  landscape?: boolean;
+  /** In millimetres, on the four sides: 15 without it, 100 at most. */
+  margin?: number;
+  /** Repeated on every page, in the margin: `<PageNumber />` and `<TotalPages />` go here. */
+  header?: ReactNode;
+  footer?: ReactNode;
+  /** What a reader shows as the name of the document. */
+  title?: string;
+  author?: string;
+  /** Of the text, for a screen reader: `fr`, `en-GB`. */
+  language?: string;
+  /** Fonts of the app's files (TTF, OTF, WOFF2), by key, before Forgeron Text. */
+  fonts?: string[];
+  /** Writes a PDF/A-3a, made to be kept for years; it needs a `language`. */
+  archive?: boolean;
+  /** Text files inside the PDF, as electronic invoices have. */
+  attachments?: PdfAttachment[];
+  metadata?: Record<string, string>;
+}
+
+export interface PdfAttachment {
+  filename: string;
+  content: string;
+  contentType: string;
+  description?: string;
+  /** What it is to the pages: `alternative` for the XML of an invoice, `supplement` without it. */
+  relationship?: "source" | "data" | "alternative" | "supplement";
+}
+
+/** Documents made of components, as pages are. */
+export interface Documents {
+  /**
+   * Writes a PDF and keeps it under `save`. The components give HTML with inline styles or a
+   * `<style>`; they may be async, but have no hooks. The `src` of an `<img>` is the key of a file
+   * of the app: a document reaches no address. What a PDF cannot hold is a CONFLICT that says why.
+   */
+  pdf(document: ReactNode, options: PdfOptions): Promise<FileInfo>;
+}
+
 export interface Audit {
   /**
    * A business event worth keeping (who approved a discount): kept in the audit log of the app
@@ -1487,6 +1533,7 @@ export interface BaseContext {
   readonly kv: Kv;
   readonly files: Files;
   readonly images: Images;
+  readonly documents: Documents;
   readonly ai: Ai;
   readonly realtime: Realtime;
   /** The public API of the modules this one `uses`, by module name. */

@@ -1,4 +1,4 @@
-import { fromBase64 } from "../bytes.ts";
+import { packedModule } from "../wasm.ts";
 import { pictureEngine, type Picture, type PictureAsk, type PictureRefusal } from "./engine.ts";
 import { DIGEST, MODULE, WORKER } from "./module.ts";
 
@@ -8,14 +8,8 @@ declare const WebAssembly: {
   instantiate(bytes: ArrayBuffer): Promise<{ instance: { exports: unknown } }>;
 };
 
-/** The WebAssembly module of the engine. */
-async function moduleBytes(): Promise<ArrayBuffer> {
-  const packed = new Blob([fromBase64(MODULE) as Uint8Array<ArrayBuffer>]).stream();
-  return new Response(packed.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
-}
-
 const here = pictureEngine(
-  async () => (await WebAssembly.instantiate(await moduleBytes())).instance.exports,
+  async () => (await WebAssembly.instantiate(await packedModule(MODULE))).instance.exports,
 );
 
 /** Makes a picture smaller in this very process: for the tests of an app. */
@@ -36,7 +30,7 @@ export const pictureWorker = {
 import { serve } from "worker.js";
 export default serve(module);`,
       "worker.js": WORKER,
-      "sf_image.wasm": { wasm: await moduleBytes() },
+      "sf_image.wasm": { wasm: await packedModule(MODULE) },
     },
   }),
 };

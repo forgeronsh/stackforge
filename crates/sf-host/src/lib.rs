@@ -14,6 +14,7 @@ mod computes;
 mod connectors;
 mod database;
 mod disk;
+mod documents;
 mod embeds;
 mod enclave;
 mod faults;
@@ -374,6 +375,8 @@ pub struct Host {
     file_urls: Option<FileUrls>,
     /// Held while a picture is made smaller: one at a time, for the memory it takes.
     pictures: Mutex<()>,
+    /// The same for a PDF.
+    documents: Mutex<()>,
     /// Starts as the setup says, then follows the runtime's hourly self-check.
     integrity: Mutex<Integrity>,
     /// The audit chain was broken at start (SF6014).
@@ -752,6 +755,7 @@ impl Host {
             expires_at: None,
             file_urls: None,
             pictures: Mutex::new(()),
+            documents: Mutex::new(()),
             integrity,
             chain_broken,
             admin: None,
@@ -2868,6 +2872,7 @@ impl Host {
             }
             ResourceKind::Kv => lock(&self.store).kv(&call.op, &resource.name, args, &now),
             ResourceKind::Blob if call.op == "blob.resize" => self.blob_resize(resource, args),
+            ResourceKind::Blob if call.op == "blob.pdf" => self.blob_pdf(resource, args),
             ResourceKind::Blob if call.op == "blob.url" => self.blob_url(resource, args),
             ResourceKind::Blob if call.op.starts_with("blob.upload") => {
                 self.blob_upload(&call.op, resource, args)

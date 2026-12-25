@@ -58,6 +58,7 @@ import { aiOf } from "./ai.ts";
 import { WriteConflict, Writes, kyselyFor, select, type Progress } from "./database.ts";
 import { enclaveClient } from "./enclave.ts";
 import { filesOf } from "./files.ts";
+import { documentsOf } from "./documents.ts";
 import { imagesOf } from "./images.ts";
 import { HostSession, MAIN, fromHostError, toBase64, type HostTransport } from "./host.ts";
 import { connectorsOf } from "./connectors.ts";
@@ -1644,6 +1645,7 @@ export class Engine {
       }),
       files: () => filesOf(scope.session),
       images: () => imagesOf(scope.session),
+      documents: () => documentsOf(scope.session),
       ai: () => {
         this.#require("ai.tokens", "ai.generate", scope.caller);
         return aiOf(scope.session, () => ctx.files);

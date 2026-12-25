@@ -23,6 +23,7 @@
             "blob.get",
             "blob.put",
             "blob.resize",
+            "blob.pdf",
             "blob.url",
             "blob.upload",
             "blob.upload_status",

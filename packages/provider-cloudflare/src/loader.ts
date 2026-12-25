@@ -34,3 +34,17 @@ export interface Loader {
     ): { fetch(request: Request): Promise<Response> };
   };
 }
+
+/** An engine of ours (`bun run wasm-modules`), loaded as an app is but alone, and reaching nothing. */
+export const engineOf = (
+  loader: Loader,
+  engine: { id: string; modules(): Promise<WorkerModules> },
+): { fetch(request: Request): Promise<Response> } =>
+  loader
+    .get(engine.id, async () => ({
+      compatibilityDate: "2026-12-01",
+      compatibilityFlags: [],
+      ...(await engine.modules()),
+      globalOutbound: null,
+    }))
+    .getEntrypoint();

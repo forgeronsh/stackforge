@@ -258,7 +258,13 @@ export default {
       version: "1.0.0",
       migrations: [],
       worker: CACHE_APP,
-      resources: { blob: { why: "Keeps films.", maxSize: "20MB", types: ["video/*", "image/*"] } },
+      resources: {
+        blob: {
+          why: "Keeps films.",
+          maxSize: "20MB",
+          types: ["video/*", "image/*", "application/pdf"],
+        },
+      },
     });
     const done = await worker.fetch("/__test/install?org=acme", {
       method: "POST",
@@ -327,6 +333,18 @@ export default {
     expect(small).toMatchObject({ ok: true, result: { width: 60, height: 80 } });
     expect(small.result.object).toMatchObject({ size: 3092, content_type: "image/jpeg" });
     expect(again).toMatchObject({ ok: true, result: { object: { size: 3092 } } });
+
+    // A document is laid out in the worker of the documents, with a picture of the bucket.
+    const html = '<img src="photo.jpg" alt="" width="60"/><h1>Facture 1</h1>';
+    const pdf = await call("blob.pdf", { to: "1.pdf", html, images: ["photo.jpg"] });
+    expect(pdf).toMatchObject({
+      ok: true,
+      result: { object: { content_type: "application/pdf" } },
+    });
+    expect(await call("blob.pdf", { to: "2.pdf", html })).toMatchObject({
+      ok: false,
+      error: { kind: "constraint_failed" },
+    });
   }, 30_000);
 
   it("serves an installed app through the Worker Loader", async () => {

@@ -57,6 +57,7 @@ import {
   setRetention,
   type SqlDriver,
 } from "@stackforge/host-core";
+import { writeHere } from "@stackforge/host-core/documents";
 import { resizeHere } from "@stackforge/host-core/images";
 import type { Json } from "@stackforge/contracts/realtime";
 import type { z } from "zod";
@@ -321,6 +322,7 @@ export class HostFake {
         telemetry: this.telemetry,
         ...(options.fileUrl === undefined ? {} : { fileUrl: options.fileUrl }),
         picture: async (file, ask) => resizeHere(await file.read(), ask),
+        document: writeHere,
         databases: localDatabases(databases, now),
         enclave: {
           key: () => new Uint8Array(32).fill(7),

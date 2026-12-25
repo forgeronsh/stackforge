@@ -2466,6 +2466,212 @@
           ],
           "additionalProperties": false
         },
+        "blob.pdf": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "object",
+              "properties": {
+                "to": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1024
+                },
+                "html": {
+                  "type": "string",
+                  "maxLength": 4194304
+                },
+                "header": {
+                  "type": "string",
+                  "maxLength": 65536
+                },
+                "footer": {
+                  "type": "string",
+                  "maxLength": 65536
+                },
+                "size": {
+                  "default": "A4",
+                  "type": "string",
+                  "enum": [
+                    "A3",
+                    "A4",
+                    "A5",
+                    "Letter"
+                  ]
+                },
+                "landscape": {
+                  "default": false,
+                  "type": "boolean"
+                },
+                "margin": {
+                  "default": 15,
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100
+                },
+                "title": {
+                  "type": "string",
+                  "maxLength": 500
+                },
+                "author": {
+                  "type": "string",
+                  "maxLength": 500
+                },
+                "language": {
+                  "type": "string",
+                  "maxLength": 35
+                },
+                "archive": {
+                  "default": false,
+                  "type": "boolean"
+                },
+                "images": {
+                  "default": [],
+                  "maxItems": 100,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  }
+                },
+                "fonts": {
+                  "default": [],
+                  "maxItems": 100,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  }
+                },
+                "attachments": {
+                  "default": [],
+                  "maxItems": 10,
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 255
+                      },
+                      "content_type": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 255
+                      },
+                      "content": {
+                        "type": "string",
+                        "maxLength": 4194304
+                      },
+                      "description": {
+                        "type": "string",
+                        "maxLength": 500
+                      },
+                      "relationship": {
+                        "default": "supplement",
+                        "type": "string",
+                        "enum": [
+                          "source",
+                          "data",
+                          "alternative",
+                          "supplement"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "content_type",
+                      "content"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "metadata": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string",
+                    "maxLength": 128
+                  },
+                  "additionalProperties": {
+                    "type": "string",
+                    "maxLength": 1024
+                  }
+                }
+              },
+              "required": [
+                "to",
+                "html"
+              ],
+              "additionalProperties": false
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "object": {
+                  "type": "object",
+                  "properties": {
+                    "key": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 1024
+                    },
+                    "size": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "etag": {
+                      "type": "string"
+                    },
+                    "content_type": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "uploaded_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                    },
+                    "metadata": {
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string",
+                        "maxLength": 128
+                      },
+                      "additionalProperties": {
+                        "type": "string",
+                        "maxLength": 1024
+                      }
+                    }
+                  },
+                  "required": [
+                    "key",
+                    "size",
+                    "etag",
+                    "content_type",
+                    "uploaded_at",
+                    "metadata"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "object"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
         "blob.url": {
           "type": "object",
           "properties": {
@@ -12020,6 +12226,7 @@
         "blob.get",
         "blob.put",
         "blob.resize",
+        "blob.pdf",
         "blob.url",
         "blob.upload",
         "blob.upload_status",
