@@ -39,6 +39,11 @@ const SHARED_TABLES: &str =
     "CREATE TABLE IF NOT EXISTS _sf_sequence (name TEXT NOT NULL, per TEXT NOT NULL,
   n INTEGER NOT NULL, PRIMARY KEY (name, per)) WITHOUT ROWID";
 
+/// The imports and exports of an app, as the SDK writes them (`TRANSFER_TABLES` of host-core).
+const TRANSFER_TABLES: &str =
+    "CREATE TABLE IF NOT EXISTS _sf_transfer (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL,
+  by TEXT, at TEXT NOT NULL, state TEXT NOT NULL, data TEXT NOT NULL)";
+
 /// A migration of the bundle (`migrations/<timestamp>_<name>.sql`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Migration {
@@ -114,7 +119,7 @@ impl Database {
         conn.execute_batch(&format!(
             "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;
              CREATE TABLE IF NOT EXISTS {MIGRATIONS_TABLE} (name TEXT PRIMARY KEY, digest TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')));
-             {SHARED_TABLES}; {FIELD_TABLES}; {HISTORY_TABLES}"
+             {SHARED_TABLES}; {FIELD_TABLES}; {HISTORY_TABLES}; {TRANSFER_TABLES}"
         ))
         .and_then(|()| history::forget(&conn))
         .map_err(open_error)?;

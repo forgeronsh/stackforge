@@ -8,9 +8,9 @@ import { bundle, entryOf, root } from "../test/bundle.ts";
 import { startWorkerd, type Workerd } from "./testing.ts";
 
 const APP = `
-import { action, app, many, one, query, table, z } from ${JSON.stringify(join(root, "packages/sdk/src/index.ts"))};
+import { action, app, exporter, importer, many, one, query, table, z } from ${JSON.stringify(join(root, "packages/sdk/src/index.ts"))};
 
-export const crm = app({ id: "local.crm", name: "CRM", modules: ["deals"], permissions: {} });
+export const crm = app({ id: "local.crm", name: "CRM", modules: ["deals"], permissions: { "jobs.background": {} } });
 
 const Company = z.object({ id: z.string(), name: z.string(), last: z.int() });
 export const companies = table("companies", { row: Company, relations: { deals: many("deals", { by: "companyId" }) } });
@@ -30,6 +30,15 @@ export const change = action(
   },
 );
 
+export const load = importer(
+  { name: "companies.import", description: "Imports companies.", access: "write", into: "companies",
+    row: z.object({ name: z.string().min(1), last: z.int() }), match: ["name"] },
+  ({ name, last }, { companies }, { existing }) =>
+    existing ? companies.patch(existing.id, { last }) : companies.insert({ id: "i-" + name, name, last }),
+);
+export const unload = exporter(
+  { name: "companies.export", description: "Exports companies.", access: "read", from: "companies", filter: ["last"], columns: { Name: "name", Last: "last" } },
+);
 export const add = action(
   { name: "deals.addCompany", description: "Adds a company.", access: "write", input: z.object({ id: z.string() }) },
   ({ id }, { companies }) => companies.insert({ id, name: "Café " + id, last: 0 }).then(() => undefined),
@@ -136,6 +145,9 @@ const open = (now: string) =>
       resources: [
         { kind: "database", name: "main", migrations: [MIGRATION], history: { deals: {} } },
         { kind: "job", name: "_sf.nightly" },
+        { kind: "job", name: "companies-import" },
+        { kind: "job", name: "companies-export" },
+        { kind: "blob", name: "main" },
       ],
       crons: [{ name: "_sf.nightly", cron: "17 3 * * *", timezone: "UTC" }],
     }),
@@ -226,6 +238,27 @@ describe("the tables of an app in workerd", () => {
     expect(await index()).toHaveLength(1);
   });
 
+  it("imports a file and exports it, in the background", async () => {
+    const over = async (name: string, id: string) => {
+      for (;;) {
+        const { body, error } = await run(name, { do: "status", id });
+        expect(error).toBeUndefined();
+        if (body.state !== "running") return body;
+        await worker.fetch("/__test/wake");
+      }
+    };
+    const rows = Array.from({ length: 1200 }, (_, i) => `N${i};${i === 700 ? "x" : i}`);
+    const text = `Name;Last\n${rows.join("\n")}\nN1;5000`;
+    const { id } = (await run("companies.import", { do: "upload", text })).body;
+    expect((await run("companies.import", { do: "start", id })).body.state).toBe("running");
+    expect(await over("companies.import", id)).toMatchObject({
+      ...{ state: "done", total: 1201, created: 1199, updated: 1, refused: 1 },
+      reasons: [{ line: 702, reason: 'last: "x" is not a number.' }],
+    });
+    const out = await run("companies.export", { do: "start", where: { last: { gte: 1100 } } });
+    expect(await over("companies.export", out.body.id)).toMatchObject({ state: "done", rows: 101 });
+  }, 60_000);
+
   it("numbers without a hole", async () => {
     const answers = await Promise.all(
       Array.from({ length: 30 }, (_, i) => run("deals.number", { fail: i % 3 === 0 })),
@@ -241,7 +274,8 @@ describe("the tables of an app in workerd", () => {
     expect(await trash()).toMatchObject({ live: [], trash: [{ id: "n1" }] });
     await wake();
     await open("2027-02-08T06:00:00Z");
-    expect(await wake()).toMatchObject({ runs: 1 });
+    // The night, and what deletes the files of the import and of the export.
+    expect(await wake()).toMatchObject({ runs: 3 });
     expect((await trash()).trash).toHaveLength(1);
     await open("2027-02-10T06:00:00Z");
     expect(await wake()).toMatchObject({ runs: 1 });
