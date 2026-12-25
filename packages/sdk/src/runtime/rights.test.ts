@@ -74,7 +74,7 @@ const hr = app({
   id: "test.hr",
   name: "HR",
   description: "People.",
-  permissions: {},
+  permissions: { "jobs.background": { level: "normal", why: "Counts people at night." } },
   access: { levels: { hr: { label: "HR", description: "All." } } },
 } as never);
 const bodies: ((ctx: any) => unknown)[] = [];
