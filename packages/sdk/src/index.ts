@@ -165,6 +165,7 @@ export {
   isStackforgeError,
   type ErrorCode,
 } from "./errors.ts";
+export { SearchInput, SearchOutput } from "@stackforge/contracts/search";
 export { action, query, type OperationDefinition, type OperationOptions } from "./operations.ts";
 export { csv, sse, type CsvOptions, type Send } from "./responses.ts";
 export {

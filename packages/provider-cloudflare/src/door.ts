@@ -411,6 +411,22 @@ async function app(
       person: resolved.person,
       name: async () => (door.control ? await door.control().nameOf(place.address) : null),
       assets: door.assets,
+      ask: (target, asked) =>
+        dispatch({
+          request: asked,
+          host: door.appHost(target.host),
+          hostName: target.host,
+          address: target.address,
+          capability: door.capability,
+          code: door.code(
+            place.storage,
+            target.host.slice(place.storage.length + 1),
+            target.digest,
+          ),
+          person: target.person,
+          later: door.later,
+          run: { kind: "bridge", name: target.action },
+        }),
     });
 
   // Its pages and public files, by the rules of the Local Runtime's front.

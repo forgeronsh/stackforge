@@ -10,9 +10,10 @@ import {
   type WorkspaceApp,
   type WorkspaceLink,
 } from "@stackforge/ui/blocks/workspace";
+import { AppSearch } from "@stackforge/ui/search";
 import { PixelLoader } from "@stackforge/ui/pixel-loader";
 import "@stackforge/ui/styles.css";
-import { Link, type Launcher } from "@stackforge/sdk/pages";
+import { Link, searchApps, type Launcher } from "@stackforge/sdk/pages";
 import type { ReactNode } from "react";
 
 import { Grain } from "./grain.tsx";
@@ -66,7 +67,12 @@ export function HubFrame(props: { launcher: Launcher; children: ReactNode }) {
     <>
       <WorkspaceTopBar
         switcher={<Switcher launcher={props.launcher} />}
-        end={<Account launcher={props.launcher} />}
+        end={
+          <>
+            <AppSearch apps={props.launcher.apps} search={searchApps} />
+            <Account launcher={props.launcher} />
+          </>
+        }
       />
       <div className="hub-sheet">
         <Grain className="hub-corners" />
@@ -89,6 +95,7 @@ export function AccountFrame(props: { launcher: Launcher; title: ReactNode; chil
       label="Your account"
       link={RouterLink}
       switcher={<Switcher launcher={props.launcher} current={ACCOUNT_ID} />}
+      tools={<AppSearch apps={props.launcher.apps} search={searchApps} />}
       nav={[
         {
           title: "Your account",

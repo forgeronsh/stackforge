@@ -54,6 +54,7 @@ import { tidyIssues } from "./modules/issues/jobs/tidy-issues.job.ts";
 import { watchSlas } from "./modules/issues/jobs/watch-slas.job.ts";
 import { commentPolicy } from "./modules/issues/policies/comment.policy.ts";
 import { cycleProgress } from "./modules/issues/queries/cycle-progress.query.ts";
+import { findIssues } from "./modules/issues/queries/find-issues.query.ts";
 import { getIssue } from "./modules/issues/queries/get-issue.query.ts";
 import { issueActivity } from "./modules/issues/queries/issue-activity.query.ts";
 import { listIssues } from "./modules/issues/queries/list-issues.query.ts";
@@ -167,6 +168,7 @@ const definitions = [
   watchSlas,
   commentPolicy,
   cycleProgress,
+  findIssues,
   getIssue,
   issueActivity,
   listIssues,

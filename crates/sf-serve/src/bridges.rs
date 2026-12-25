@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::http::{Request, StatusCode, header};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
@@ -29,6 +29,16 @@ pub(crate) struct BridgeApp {
     pub front: Arc<Front>,
     /// The folder of the version that serves: its manifest says what it publishes now.
     pub bundle_dir: Arc<dyn Fn() -> PathBuf + Send + Sync>,
+}
+
+/// An action of a provider to run as a person.
+pub(crate) struct Call<'a> {
+    pub target: &'a BridgeApp,
+    pub action: &'a str,
+    pub person: &'a str,
+    /// The input, as JSON.
+    pub input: &'a str,
+    pub request_id: Option<&'a str>,
 }
 
 /// Every app of the server, by app id.
@@ -64,32 +74,49 @@ impl ServerBridges {
         self.apps.read().ok().and_then(|apps| apps.get(id).cloned())
     }
 
-    async fn call_async(&self, request: &BridgeRequest<'_>) -> OpResult {
-        let target = self.find(&request.consumed.app);
-        let provides = target.as_ref().map(|t| provides_of(&(t.bundle_dir)()));
-        let action = request.consumed.resolve(provides.as_ref())?;
-        let target = target.ok_or_else(|| unavailable("the provider is gone"))?;
+    /// The apps that publish the operation `name` at this major version, with the action to run.
+    pub(crate) fn publishing(&self, name: &str, major: u64) -> Vec<(BridgeApp, String)> {
+        let apps: Vec<BridgeApp> = self
+            .apps
+            .read()
+            .map(|apps| apps.values().cloned().collect())
+            .unwrap_or_default();
+        apps.into_iter()
+            .filter_map(|app| {
+                let provides = provides_of(&(app.bundle_dir)());
+                let action = published(&provides, name, major)?;
+                Some((app, action))
+            })
+            .collect()
+    }
+
+    /// Runs an action of a provider as a person, through its front as their own request would be.
+    pub(crate) async fn run(
+        &self,
+        call: &Call<'_>,
+        assurance: &Value,
+    ) -> Result<(StatusCode, Bytes), HostError> {
         let actor_header = match &self.org {
-            Some(org) => org.actor_header(request.person, &target.label, &json!({})),
+            Some(org) => org.actor_header(call.person, &call.target.label, assurance),
             // A server without members: the person acts with every level, as in development.
             None => json!({
                 "kind": "user",
-                "id": request.person,
+                "id": call.person,
                 "levels": ["read", "write", "delete", "admin"],
             })
             .to_string(),
         };
-        let http = Request::post(format!("/api/{action}"))
+        let http = Request::post(format!("/api/{}", call.action))
             .extension(sf_front::ByBridge)
             .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(request.input.to_string()))
+            .body(Body::from(call.input.to_owned()))
             .map_err(|e| unavailable(&e.to_string()))?;
         let response = sf_front::forward(
-            &target.front,
+            &call.target.front,
             http,
-            Actor::User(request.person.to_owned()),
+            Actor::User(call.person.to_owned()),
             Some(actor_header),
-            request.request_id,
+            call.request_id,
         )
         .await;
         let status = response.status();
@@ -99,6 +126,22 @@ impl ServerBridges {
             .await
             .map_err(|e| unavailable(&e.to_string()))?
             .to_bytes();
+        Ok((status, bytes))
+    }
+
+    async fn call_async(&self, request: &BridgeRequest<'_>) -> OpResult {
+        let target = self.find(&request.consumed.app);
+        let provides = target.as_ref().map(|t| provides_of(&(t.bundle_dir)()));
+        let action = request.consumed.resolve(provides.as_ref())?;
+        let target = target.ok_or_else(|| unavailable("the provider is gone"))?;
+        let call = Call {
+            target: &target,
+            action: &action,
+            person: request.person,
+            input: &request.input.to_string(),
+            request_id: request.request_id,
+        };
+        let (status, bytes) = self.run(&call, &json!({})).await?;
         if bytes.len() > ANSWER_BYTES {
             return Err(HostError::new(
                 ErrorKind::TooLarge,
@@ -125,6 +168,14 @@ fn answer_of(status: StatusCode, answer: &Value) -> Value {
         .and_then(Value::as_str)
         .map_or_else(|| format!("The provider answered {status}."), str::to_owned);
     json!({ "error": { "code": code, "message": message } })
+}
+
+/// The action a manifest's `bridges.provides` publishes as `name`, at this major version.
+fn published(provides: &Value, name: &str, major: u64) -> Option<String> {
+    let op = provides.get(name)?;
+    let version = op.get("version")?.as_str()?.split('.').next()?;
+    (version.parse::<u64>().ok()? == major).then_some(())?;
+    op.get("action")?.as_str().map(str::to_owned)
 }
 
 fn provides_of(dir: &std::path::Path) -> Value {
@@ -170,6 +221,21 @@ impl Bridges for NoProviders {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_operation_is_found_by_name_and_major() {
+        let provides = json!({
+            "search": { "action": "issues.find", "version": "1.4.0" },
+            "moved": { "event": "issue.moved" },
+        });
+        assert_eq!(
+            published(&provides, "search", 1).as_deref(),
+            Some("issues.find")
+        );
+        assert_eq!(published(&provides, "search", 2), None);
+        assert_eq!(published(&provides, "moved", 1), None);
+        assert_eq!(published(&provides, "other", 1), None);
+    }
 
     #[test]
     fn an_api_answer_becomes_an_output_or_the_providers_refusal() {

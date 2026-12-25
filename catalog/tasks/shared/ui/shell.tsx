@@ -21,11 +21,19 @@ import {
   type WorkspaceLink,
 } from "@stackforge/ui/blocks/workspace";
 import { Button } from "@stackforge/ui/button";
+import { AppSearch } from "@stackforge/ui/search";
 import { Blueprint, type BlueprintScene } from "@stackforge/ui/blueprint";
 import { Icon } from "@stackforge/ui/icon";
 import { PixelLoader } from "@stackforge/ui/pixel-loader";
 import "@stackforge/ui/styles.css";
-import { Link, useLauncher, useLocation, useQuery } from "@stackforge/sdk/pages";
+import {
+  Link,
+  navigate,
+  searchApps,
+  useLauncher,
+  useLocation,
+  useQuery,
+} from "@stackforge/sdk/pages";
 import { useEffect, useState, type ReactNode } from "react";
 
 import type { listProjects } from "../../modules/planning/index.ts";
@@ -55,6 +63,16 @@ const PLACES = [
     ],
   },
 ] as const;
+
+/** The same places, from the search window. */
+const GO_TO = PLACES.flatMap((section) =>
+  section.items.map((place) => ({
+    id: `go:${place.to}`,
+    label: `Go to ${place.label}`,
+    icon: place.icon,
+    run: () => navigate(place.to),
+  })),
+);
 
 function current(to: string, pathname: string, search: URLSearchParams): boolean {
   const [path, query] = to.split("?");
@@ -123,6 +141,26 @@ export function Shell(props: {
               current={launcher?.current ?? "tasks"}
               hub={launcher?.hub}
             />
+          }
+          tools={
+            launcher ? (
+              <AppSearch
+                apps={launcher.apps}
+                current={launcher.current}
+                search={searchApps}
+                navigate={navigate}
+                commands={[
+                  {
+                    id: "new-issue",
+                    label: "New issue",
+                    icon: PlusIcon,
+                    shortcut: ["C"],
+                    run: () => setCreating(true),
+                  },
+                  ...GO_TO,
+                ]}
+              />
+            ) : null
           }
           nav={PLACES.map((section) => ({
             ...("title" in section ? { title: section.title } : {}),

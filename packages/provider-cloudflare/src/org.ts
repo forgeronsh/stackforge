@@ -13,6 +13,7 @@ import { appCookie, cookieIn } from "./http.ts";
 import { DurableObject } from "cloudflare:workers";
 import type { InstallPlace } from "./grants.ts";
 import type { AuditEvent, QuotaName, QuotaView } from "@stackforge/contracts/host-api";
+import { SEARCH_MAJOR, SEARCH_OPERATION } from "@stackforge/contracts/search";
 import {
   revokedSet,
   stolenSince,
@@ -23,6 +24,7 @@ import {
 import {
   resolveBridge,
   type ConsumedBridge,
+  majorOf,
   type ProvidedBridges,
 } from "@stackforge/contracts/manifest";
 import {
@@ -95,6 +97,7 @@ import type {
   AppData,
   AppHostObject,
   BridgeRoute,
+  BridgeTarget,
   HostBindings,
   Outcome as HostOutcome,
   RestorePoint,
@@ -341,6 +344,12 @@ export interface InstalledApp {
   paths: string[];
   /** Why it is paused, when it is: nothing of it answers, its data stays. */
   paused?: AppPause;
+}
+
+/** An app a search asks: where it opens, and the query to run in it as the person. */
+export interface SearchTarget {
+  installed: InstalledApp;
+  target: BridgeTarget;
 }
 
 /** What an App Host was told of a pause, to say again only what changed. */
@@ -1918,6 +1927,39 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         ? []
         : [{ app: a.app, slug: a.slug, digest: a.digest, name: a.name, summary: a.summary }],
     );
+  }
+
+  /**
+   * The apps a search asks for a person: those they may open whose live version publishes
+   * `search` in its bridges, with the action to run and the person as each app sees them.
+   */
+  searchTargets(person: string, session: string, assurance: Assurance): SearchTarget[] {
+    const publishing = new Map(
+      this.#rows("SELECT app, state FROM sf_install").flatMap((row): [string, string][] => {
+        const state = row[1] === null ? null : (JSON.parse(String(row[1])) as InstallState);
+        const live = expired(state) ? null : (state?.current ?? null);
+        const provides = (live?.bridges as { provides?: ProvidedBridges } | null | undefined)
+          ?.provides;
+        const op = provides?.[SEARCH_OPERATION];
+        return op?.action === undefined || majorOf(op.version) !== SEARCH_MAJOR
+          ? []
+          : [[String(row[0]), op.action]];
+      }),
+    );
+    const { storage, address } = this.#place();
+    return this.launcherOf(person).apps.flatMap((app) => {
+      const action = publishing.get(app.app);
+      if (action === undefined || app.digest === null) return [];
+      const as = this.mcpPerson(person, app.app, session, assurance);
+      if (as === null) return [];
+      const { app: id, slug, digest, paths } = app;
+      return [
+        {
+          installed: { app: id, slug, digest, paths },
+          target: { host: `${storage}/${id}`, address, digest: app.digest, action, person: as },
+        },
+      ];
+    });
   }
 
   /** Who a call of the MCP address is for one app: the person's levels there, `null` with none. */

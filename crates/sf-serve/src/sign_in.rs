@@ -505,6 +505,8 @@ impl Org {
 pub struct AppGate {
     pub app: String,
     pub org: Arc<Org>,
+    /// The apps a search asks; weak, since they hold this gate through their fronts.
+    pub(crate) bridges: std::sync::Weak<crate::bridges::ServerBridges>,
 }
 
 impl Gate for AppGate {
@@ -542,6 +544,16 @@ impl Gate for AppGate {
             let (org, info) = (Arc::clone(org), info.clone());
             return Admission::Take(Box::new(move |request| {
                 Box::pin(async move { crate::hub::secret_form(&org, &info, request).await })
+            }));
+        }
+        if let (Some(info), true, Some(bridges)) = (
+            &session,
+            crate::search::takes(request),
+            self.bridges.upgrade(),
+        ) {
+            let (org, info) = (Arc::clone(org), info.clone());
+            return Admission::Take(Box::new(move |request| {
+                Box::pin(async move { crate::search::answer(org, bridges, info, request).await })
             }));
         }
         if crate::hub::is_own_path(path) {

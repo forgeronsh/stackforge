@@ -5,6 +5,7 @@
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
+    "./search": "./src/components/search/search.tsx",
     "./*": "./src/components/forgeron/*.tsx",
     "./styles.css": "./src/components/forgeron/styles.css"
   },

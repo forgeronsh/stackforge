@@ -34,6 +34,7 @@ import { Shell } from "./shell.ts";
 
 export { ApiError, action, query, type InputOf, type ResultOf, type Wire } from "./client.ts";
 export { href } from "./router.ts";
+export { searchApps, type AppAnswer, type FoundHit, type SearchAppsOptions } from "./search.ts";
 export { uploadFile, type UploadFileOptions, type UploadProgress } from "./upload.ts";
 export {
   AppMark,

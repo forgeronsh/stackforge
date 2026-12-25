@@ -23,11 +23,19 @@ import {
   type WorkspaceNavSection,
 } from "@stackforge/ui/blocks/workspace";
 import { Button } from "@stackforge/ui/button";
+import { AppSearch } from "@stackforge/ui/search";
 import { Icon } from "@stackforge/ui/icon";
 import { Toaster, useToast } from "@stackforge/ui/overlays";
 import { PixelLoader } from "@stackforge/ui/pixel-loader";
 import { Pills, type PillOption } from "@stackforge/ui/trame-marks";
-import { Link, navigate, useLauncher, useLocation, type Launcher } from "@stackforge/sdk/pages";
+import {
+  Link,
+  navigate,
+  searchApps,
+  useLauncher,
+  useLocation,
+  type Launcher,
+} from "@stackforge/sdk/pages";
 import { createContext, useContext, useEffect, useRef, type ReactNode } from "react";
 
 import { ADMIN_TEAM, asks, consoleUrl, useMarketOnly, useOrg, type Org } from "./org.ts";
@@ -300,6 +308,24 @@ export function Page<V extends string>({
           current={launcher?.current ?? "admin"}
           hub={launcher?.hub}
         />
+      }
+      tools={
+        launcher ? (
+          <AppSearch
+            apps={launcher.apps}
+            current={launcher.current}
+            search={searchApps}
+            navigate={navigate}
+            commands={nav.flatMap((group) =>
+              group.items.map((place) => ({
+                id: `go:${place.href}`,
+                label: `Go to ${place.label}`,
+                ...(place.icon ? { icon: place.icon } : {}),
+                run: () => navigate(place.href),
+              })),
+            )}
+          />
+        ) : null
       }
       nav={nav}
       account={

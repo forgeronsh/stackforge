@@ -1231,6 +1231,7 @@ fn boot_app(
             Arc::new(AppGate {
                 app: spec.name.clone(),
                 org: Arc::clone(org),
+                bridges: Arc::downgrade(bridges),
             }) as Arc<dyn sf_front::Gate>
         }),
         actor_header: None,
