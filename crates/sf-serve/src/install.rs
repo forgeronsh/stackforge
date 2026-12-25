@@ -108,6 +108,7 @@ pub(crate) struct LiveApp {
     admin: Option<Arc<dyn sf_host::Admin>>,
     bridges: Arc<crate::bridges::ServerBridges>,
     mail: Option<Arc<crate::smtp::MailQueue>>,
+    mail_domain: Option<String>,
     /// The channels of the version that serves; the sockets stay open across a switch.
     realtime: Arc<sf_front::realtime::Hub>,
     front: OnceLock<Weak<Front>>,
@@ -582,7 +583,7 @@ impl LiveApp {
                     .as_ref()
                     .and_then(|org| crate::guests::entry(org, &self.name, &bundle)),
                 mail_triggers: bundle.mail_triggers.clone(),
-                mailboxes: None,
+                mailboxes: crate::mail_server::mailboxes(self.mail_domain.as_ref(), &self.name),
                 faults: None,
             },
         )
@@ -727,6 +728,8 @@ pub(crate) struct Ground {
     pub bridges: Arc<ServerBridges>,
     pub mail: Option<Arc<crate::smtp::MailQueue>>,
     pub trust: Arc<ServerTrust>,
+    /// Where the apps receive mails (`<box>.<app>@<domain>`).
+    pub mail_domain: Option<String>,
 }
 
 /// Opens the app's installer and starts its live version, if any; the app's front door either
@@ -776,6 +779,7 @@ pub(crate) fn boot(b: &Ground, spec: &AppConfig) -> Result<(Arc<LiveApp>, Arc<Fr
         admin: b.admin.as_ref().map(|a| a.for_app(&spec.name)),
         bridges: Arc::clone(&b.bridges),
         mail: b.mail.clone(),
+        mail_domain: b.mail_domain.clone(),
         realtime: Arc::new(sf_front::realtime::Hub::new(BTreeMap::new())),
         front: OnceLock::new(),
         switching: watch::Sender::new(false),

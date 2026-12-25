@@ -103,12 +103,15 @@ import { WEBHOOK_SCHEMA, WebhookError, WebhookStore, type WebhookView } from "./
 import { dumpRows, dumpTables, insertRows, loadTables, type TableDump } from "./dump.ts";
 import { ErasureRegister, registerPrefix } from "./erasures.ts";
 import { domainsOf, ownDomainsOf } from "./hosts.ts";
+import type { MailSender } from "./smtp.ts";
+import { MAIL_PASSWORD } from "./smtp-mailer.ts";
 import type {
   AiSpent,
   AppData,
   AppHostObject,
   BridgeRoute,
   HostBindings,
+  MailTest,
   Outcome as HostOutcome,
   RestorePoint,
 } from "./hosts.ts";
@@ -269,6 +272,9 @@ const SCHEMA = [
   // The addresses its apps no longer write to. Not in a backup: a restore must not forget one.
   `CREATE TABLE IF NOT EXISTS sf_mail_blocked (email TEXT PRIMARY KEY, why TEXT NOT NULL,
     reason TEXT, app TEXT NOT NULL, at INTEGER NOT NULL)`,
+  // The mail servers of the Organization its apps write through; their passwords are in the Vault.
+  `CREATE TABLE IF NOT EXISTS sf_mail_sender (app TEXT PRIMARY KEY, sender TEXT NOT NULL,
+    updated INTEGER NOT NULL, updated_by TEXT NOT NULL)`,
   // What the Organization's MCP address did, as an admin reads it (kept short, never restored).
   `CREATE TABLE IF NOT EXISTS sf_mcp_log (seq INTEGER PRIMARY KEY AUTOINCREMENT,
     at INTEGER NOT NULL, person TEXT NOT NULL, session TEXT NOT NULL, op TEXT NOT NULL,
@@ -276,7 +282,14 @@ const SCHEMA = [
 ];
 
 /** What this host holds of one app, by its id: what leaves with it when it is removed. */
-const APP_TABLES = ["sf_app", "sf_install", "sf_app_code", "app_access", "sf_vault"] as const;
+const APP_TABLES = [
+  "sf_app",
+  "sf_install",
+  "sf_app_code",
+  "sf_mail_sender",
+  "app_access",
+  "sf_vault",
+] as const;
 /** What is of no use once the app is gone for good. */
 const APP_LEFTOVERS = ["notification", "sf_app_request", "sf_app_pause", "machine_access"] as const;
 /** How long a removed app can be put back, unless its owner says otherwise, and at most. */
@@ -626,6 +639,7 @@ const DIRECTORY = new Set([
   "sf_vault",
   // What was spent is not here: like the audit, a restore never rewinds it.
   "sf_ai_setting",
+  "sf_mail_sender",
   "notification",
 ]);
 /** The keys of the AI sources in the Vault: an app's id has no colon. */
@@ -3204,6 +3218,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
           webhooks: release.webhooks ?? {},
           mail: release.mail ?? {},
           ...(release.guests === undefined ? {} : { guests: release.guests }),
+          ...this.#senderOf(app),
           digest: release.digest,
           realtime: release.realtime,
         });
@@ -3560,6 +3575,69 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     return row === undefined
       ? null
       : await this.#appHost(this.#place().storage, row.app).mailLog(limit);
+  }
+
+  #senderOf(app: string): { sender?: MailSender } {
+    const [row] = this.#rows("SELECT sender FROM sf_mail_sender WHERE app = ?", app);
+    return row === undefined ? {} : { sender: JSON.parse(String(row[0])) as MailSender };
+  }
+
+  /** The mail server of the Organization an app writes through; undefined without the app. */
+  mailSender(app: string): MailSender | null | undefined {
+    const row = this.apps().find((a) => a.app === app || a.slug === app);
+    return row === undefined ? undefined : (this.#senderOf(row.app).sender ?? null);
+  }
+
+  /**
+   * Has an app write from an address of the Organization, through its own mail server; null for
+   * the platform's address again, and the password is erased. False when the app is not here.
+   */
+  async setMailSender(
+    app: string,
+    given: (MailSender & { password: string }) | null,
+    by: string,
+  ): Promise<boolean> {
+    const row = this.apps().find((a) => a.app === app || a.slug === app);
+    if (row === undefined) return false;
+    const { sql } = this.ctx.storage;
+    if (given === null) {
+      sql.exec("DELETE FROM sf_mail_sender WHERE app = ?", row.app);
+      this.deleteSecret(row.app, "", MAIL_PASSWORD);
+    } else {
+      const { password, ...sender } = given;
+      await this.setSecret(row.app, "", MAIL_PASSWORD, password, by);
+      sql.exec(
+        "INSERT OR REPLACE INTO sf_mail_sender (app, sender, updated, updated_by) VALUES (?, ?, ?, ?)",
+        row.app,
+        JSON.stringify(sender),
+        nowSeconds(),
+        by,
+      );
+    }
+    const { sender = null } = this.#senderOf(row.app);
+    await this.#appHost(this.#place().storage, row.app).setMailSender(sender);
+    return true;
+  }
+
+  /**
+   * Sends one mail of an app at once, to try its settings; null when the app is not here. From
+   * the platform's address, only to someone of the Organization: a stranger never asked for it.
+   */
+  async testMail(app: string, to: string): Promise<MailTest | null> {
+    const row = this.apps().find((a) => a.app === app || a.slug === app);
+    if (row === undefined) return null;
+    const { sender } = this.#senderOf(row.app);
+    const refused = (reason: string): MailTest => ({
+      from: sender?.email ?? null,
+      sent: false,
+      step: "recipient",
+      reason,
+    });
+    if (sender === undefined && this.memberByEmail(to) === null)
+      return refused(`${to} is not someone of the Organization.`);
+    if (this.blockedMail([to.toLowerCase()]).length > 0)
+      return refused(`${to} is blocked: a mail came back from it, or its owner complained.`);
+    return await this.#appHost(this.#place().storage, row.app).testMail(to);
   }
 
   #quotasOf(app: string): AppQuotas {

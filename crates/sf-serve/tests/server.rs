@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 use sf_serve::acme::{AcmeConfig, CertEvent};
 use sf_serve::door::Tls;
+use sf_serve::mail_server::ReceiveConfig;
 use sf_serve::serve::{AppConfig, ServeConfig, ServeError, ServeEvent, quick_policy, serve};
 use sf_serve::server::{ServerConfig, ServerEvent};
 use sf_serve::sign_in::SignInConfig;
@@ -313,6 +314,7 @@ fn a_certificate_from_an_authority_and_a_mail_through_a_provider() {
             backup: None,
             sandbox: None,
             revocations: None,
+            receive: None,
         },
     );
     config.sign_in = Some(SignInConfig {
@@ -366,6 +368,129 @@ fn a_certificate_from_an_authority_and_a_mail_through_a_provider() {
     assert!(page(&handle).starts_with("HTTP/1.1 200"));
     let quiet = told.recv_timeout(Duration::from_secs(3));
     assert!(quiet.is_err(), "{quiet:?}");
+    handle.shutdown();
+    let _cleaned = std::fs::remove_dir_all(&root);
+}
+
+/// The DNS of a world where `acme.test` sends its mails from this machine, and `bank.test` from
+/// another one; every other name is unknown.
+fn dns() -> SocketAddr {
+    let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let address = socket.local_addr().unwrap();
+    std::thread::spawn(move || {
+        let mut packet = [0_u8; 1500];
+        while let Ok((size, from)) = socket.recv_from(&mut packet) {
+            let mut labels = Vec::new();
+            let mut at = 12;
+            while packet[at] != 0 {
+                let end = at + 1 + usize::from(packet[at]);
+                labels.push(String::from_utf8_lossy(&packet[at + 1..end]).to_lowercase());
+                at = end;
+            }
+            let question = &packet[12..at + 5];
+            let asks_text = packet[at + 1..at + 3] == [0, 16];
+            let text = match labels.join(".").as_str() {
+                "acme.test" => "v=spf1 ip4:127.0.0.1 -all",
+                "bank.test" => "v=spf1 ip4:192.0.2.1 -all",
+                "_dmarc.acme.test" | "_dmarc.bank.test" => "v=DMARC1; p=reject",
+                _ => "",
+            };
+            let mut answer = packet[..2].to_vec();
+            let found = asks_text && !text.is_empty();
+            // An answer, recursion included; no such name otherwise.
+            answer.extend([0x81, if found { 0x80 } else { 0x83 }]);
+            answer.extend([0, 1, 0, u8::from(found), 0, 0, 0, 0]);
+            answer.extend(question);
+            if found {
+                let length = u8::try_from(text.len()).unwrap();
+                answer.extend([0xc0, 12, 0, 16, 0, 1, 0, 0, 0, 60, 0, length + 1, length]);
+                answer.extend(text.as_bytes());
+            }
+            assert!(size > 12);
+            socket.send_to(&answer, from).unwrap();
+        }
+    });
+    address
+}
+
+#[test]
+fn a_mail_from_outside_reaches_its_app() {
+    use lettre::Transport as _;
+    use lettre::address::Envelope;
+    use lettre::transport::smtp::client::{Tls as MailTls, TlsParameters};
+
+    let root = root("receive");
+    let manifest = root.join("bundle/manifest.json");
+    let mut asked: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
+    asked["permissions"]["email.receive"] =
+        serde_json::json!({ "level": "sensitive", "why": "Tests." });
+    asked["mail"] = serde_json::json!({
+        "support": { "module": "notes", "on": "received", "address": "support", "unverified": "reject" },
+    });
+    std::fs::write(&manifest, asked.to_string()).unwrap();
+    let listen = free_port();
+    let server = ServerConfig {
+        receive: Some(ReceiveConfig {
+            domain: "in.acme.test".into(),
+            listen,
+            resolver: Some(dns()),
+        }),
+        ..ServerConfig::default()
+    };
+    let (tell, told) = std::sync::mpsc::channel();
+    let handle = serve(config(&root, server), move |event| {
+        if let ServeEvent::Server(ServerEvent::Mail(event)) = event {
+            let _heard = tell.send(event).is_ok();
+        }
+    })
+    .expect("the server starts");
+
+    let encryption = TlsParameters::builder("in.acme.test".into())
+        .dangerous_accept_invalid_certs(true)
+        .build()
+        .unwrap();
+    let post = |from: &str, to: &str| {
+        let envelope =
+            Envelope::new(Some(from.parse().unwrap()), vec![to.parse().unwrap()]).unwrap();
+        let mail = format!(
+            "From: {from}\r\nTo: {to}\r\nSubject: Printer\r\nMessage-ID: <1.{from}>\r\n\r\nIt burns.\r\n.\r\n"
+        );
+        lettre::SmtpTransport::builder_dangerous("127.0.0.1")
+            .port(listen.port())
+            .tls(MailTls::Required(encryption.clone()))
+            .build()
+            .send_raw(&envelope, mail.as_bytes())
+            .map(|answer| answer.code().to_string())
+            .map_err(|e| e.status().map_or(e.to_string(), |code| code.to_string()))
+    };
+    assert_eq!(
+        post("ada@acme.test", "Support.Notes+1@in.acme.test").unwrap(),
+        "250"
+    );
+    assert_eq!(
+        told.recv().unwrap(),
+        MailEvent::Received {
+            app: "notes".into()
+        }
+    );
+    // Somebody else, who says they are the bank.
+    let spoofed = post("ceo@bank.test", "support.notes@in.acme.test").unwrap_err();
+    assert_eq!(spoofed, "550");
+    assert!(matches!(told.recv().unwrap(), MailEvent::Refused { .. }));
+    for nobody in [
+        "sales.notes@in.acme.test",
+        "support.crm@in.acme.test",
+        "ada@acme.test",
+    ] {
+        let refused = post("ada@acme.test", nobody).unwrap_err();
+        assert_eq!(refused, "550");
+    }
+
+    let mails = sf_host::read_mails(&root.join("state/apps/notes/data"), 10).unwrap();
+    assert_eq!(mails.as_array().unwrap().len(), 1, "{mails}");
+    assert_eq!(mails[0]["email"], "ada@acme.test");
+    assert_eq!(mails[0]["box"], "support");
     handle.shutdown();
     let _cleaned = std::fs::remove_dir_all(&root);
 }

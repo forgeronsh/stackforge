@@ -200,6 +200,62 @@ fn restores_a_backup(cloud: &Cloud, home: &Path, dir: &Path) {
     assert_eq!(backups[1]["key"], key.as_str());
 }
 
+/// The mails of the app: through the Organization's own server, then the platform's again.
+fn sends_its_mails(cloud: &Cloud, home: &Path, dir: &Path) {
+    let app = "lea.greeter";
+    let set = |smtp: &str| {
+        let mut child = Command::new(BIN)
+            .args(["mail", "sender", "set", "help@moreau.test", "--app", app])
+            .args(["--smtp", smtp, "--json"])
+            .current_dir(dir)
+            .env("STACKFORGE_ACCOUNT_URL", &cloud.url)
+            .env("STACKFORGE_HOME", home)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // It may refuse the server before it reads the password.
+        let _closed = child.stdin.take().unwrap().write_all(b"a password\n");
+        let output = child.wait_with_output().unwrap();
+        (
+            output.status.code().unwrap_or(-1),
+            String::from_utf8(output.stdout).unwrap(),
+        )
+    };
+    assert_ne!(set("smtp.moreau.test:25").0, 0);
+    let (code, said) = set("smtp.moreau.test:587");
+    assert_eq!(code, 0, "{said}");
+    assert!(!said.contains("a password"));
+
+    let sender = || {
+        let args = ["mail", "sender", "show", "--app", app];
+        let (code, events) = stackforge(cloud, home, dir, &args);
+        assert_eq!(code, 0);
+        end(&events)["sender"].clone()
+    };
+    assert_eq!(
+        sender(),
+        json!({ "email": "help@moreau.test", "host": "smtp.moreau.test", "port": 587,
+            "user": "help@moreau.test" })
+    );
+    // Nobody answers at that name.
+    let test = ["mail", "test", app, "--to", "lea@client.test"];
+    let (code, events) = stackforge(cloud, home, dir, &test);
+    assert_ne!(code, 0);
+    assert!(events.iter().any(|e| e["code"] == "SF0021"), "{events:?}");
+
+    let remove = ["mail", "sender", "remove", "--app", app];
+    assert_eq!(stackforge(cloud, home, dir, &remove).0, 0);
+    assert_eq!(sender(), Value::Null);
+    let (code, events) = stackforge(cloud, home, dir, &["mail", "list", app, "--cloud"]);
+    assert_eq!((code, &end(&events)["mails"]), (0, &json!(0)));
+    let (code, events) = stackforge(cloud, home, dir, &["mail", "blocked", "list", "--cloud"]);
+    assert_eq!((code, &end(&events)["addresses"]), (0, &json!(0)));
+    let unblock = ["mail", "blocked", "remove", "a@b.test", "--cloud"];
+    let (code, events) = stackforge(cloud, home, dir, &unblock);
+    assert_eq!((code, &end(&events)["unblocked"]), (0, &json!(false)));
+}
+
 /// A second instance: with two, a command asks which one; 0.2.0 goes from one to the other as it
 /// is sealed, and deleting the instance leaves the main one alone. 0.1.0 is live again after.
 fn uses_another_instance(cloud: &Cloud, home: &Path, dir: &Path) {
@@ -371,6 +427,7 @@ fn deploys_an_app_then_rolls_it_back() {
     assert_eq!(end(&events)["status"]["live"]["version"], "0.1.0");
 
     restores_a_backup(&cloud, home.path(), dir);
+    sends_its_mails(&cloud, home.path(), dir);
 
     uses_another_instance(&cloud, home.path(), dir);
 

@@ -85,7 +85,7 @@ pub(crate) fn crypto() -> Arc<rustls::crypto::CryptoProvider> {
 /// A certificate ready to serve, and until when.
 #[derive(Clone)]
 pub(crate) struct Loaded {
-    key: Arc<CertifiedKey>,
+    pub(crate) key: Arc<CertifiedKey>,
     pub not_before: i64,
     pub not_after: i64,
 }
@@ -176,9 +176,10 @@ impl Certs {
     }
 }
 
-impl ResolvesServerCert for Certs {
-    fn resolve(&self, hello: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
-        let named = hello.server_name().and_then(|name| {
+impl Certs {
+    /// The certificate of this name, or the operator's for every name.
+    pub(crate) fn find(&self, name: Option<&str>) -> Option<Arc<CertifiedKey>> {
+        let named = name.and_then(|name| {
             self.by_name
                 .read()
                 .unwrap_or_else(PoisonError::into_inner)
@@ -195,14 +196,28 @@ impl ResolvesServerCert for Certs {
     }
 }
 
-/// TLS 1.2 and 1.3, HTTP/2 and HTTP/1.1.
+impl ResolvesServerCert for Certs {
+    fn resolve(&self, hello: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
+        self.find(hello.server_name())
+    }
+}
+
+/// HTTP/2 and HTTP/1.1.
 pub(crate) fn acceptor(certs: Arc<Certs>) -> Result<TlsAcceptor, CertError> {
+    acceptor_of(certs, vec![b"h2".to_vec(), b"http/1.1".to_vec()])
+}
+
+/// TLS 1.2 and 1.3, for these protocols.
+pub(crate) fn acceptor_of(
+    certs: Arc<dyn ResolvesServerCert>,
+    protocols: Vec<Vec<u8>>,
+) -> Result<TlsAcceptor, CertError> {
     let mut config = rustls::ServerConfig::builder_with_provider(crypto())
         .with_safe_default_protocol_versions()
         .map_err(|e| CertError::Unusable(e.to_string()))?
         .with_no_client_auth()
         .with_cert_resolver(certs);
-    config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+    config.alpn_protocols = protocols;
     Ok(TlsAcceptor::from(Arc::new(config)))
 }
 

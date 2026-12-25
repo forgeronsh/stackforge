@@ -108,6 +108,15 @@ pub enum MailEvent {
         app: String,
         error: String,
     },
+    /// A mail came for an app, which keeps it.
+    Received {
+        app: String,
+    },
+    /// One came that the app does not take, or not now.
+    Refused {
+        app: String,
+        reason: String,
+    },
 }
 
 /// An address the apps no longer write to.
@@ -352,6 +361,15 @@ impl MailQueue {
         let mut sent = mail.clone();
         // Who is in blind copy is told to the provider only.
         sent.bcc.clear();
+        // The provider sends for the server's address alone. A mail from a box of the app says
+        // instead where its answers go.
+        if app != SIGN_IN_LABEL && sent.from.email != self.from {
+            let from = std::mem::replace(&mut sent.from.email, self.from.clone());
+            sent.reply_to.get_or_insert(sf_host::Mailbox {
+                email: from,
+                name: None,
+            });
+        }
         // An app counts its mails from one, and from one again when it is installed anew: its
         // name and the time make the id the server's own.
         let moment: String = mail

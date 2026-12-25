@@ -350,6 +350,14 @@ impl Printer {
                     &format!("{} mail not sent: {error}", p.red("✗")),
                     json!({ "kind": "mail_failed", "id": id, "app": app, "error": error }),
                 ),
+                MailEvent::Received { app } => say(
+                    &format!("mail received for {}", p.cyan(&app)),
+                    json!({ "kind": "mail_received", "app": app }),
+                ),
+                MailEvent::Refused { app, reason } => say(
+                    &format!("{} mail refused for {app}: {reason}", p.yellow("▲")),
+                    json!({ "kind": "mail_refused", "app": app, "reason": reason }),
+                ),
             },
             ServeEvent::Server(ServerEvent::Backup(BackupEvent::Written { backup, ms })) => {
                 say(

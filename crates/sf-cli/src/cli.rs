@@ -258,6 +258,71 @@ pub enum MailCommand {
     /// The addresses no app writes to any more: they do not exist, or their owner complained
     #[command(subcommand)]
     Blocked(BlockedCommand),
+    /// Have an app write from an address of your own domain, through your mail server
+    /// (Forgeron Cloud)
+    #[command(subcommand)]
+    Sender(SenderCommand),
+    /// Send one real mail from an app now, and say what stops it (Forgeron Cloud)
+    Test(MailTestArgs),
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SenderCommand {
+    /// Write from this address; the password of the mail account is read on stdin
+    Set(SenderSetArgs),
+    /// The address and the server an app writes through
+    Show(SenderArgs),
+    /// Write from the platform's address again, and erase the password
+    Remove(SenderArgs),
+}
+
+/// Which app, in which Organization of Forgeron Cloud.
+#[derive(Debug, Args)]
+pub struct SenderArgs {
+    /// The app: its name in its address, or its id
+    #[arg(long, value_name = "APP")]
+    pub app: String,
+
+    /// The Organization (default: your account's only one)
+    #[arg(long, value_name = "HANDLE")]
+    pub org: Option<String>,
+
+    #[command(flatten)]
+    pub instance: InstanceArg,
+}
+
+#[derive(Debug, Args)]
+pub struct SenderSetArgs {
+    /// The address the mails come from (`support@example.com`)
+    pub email: String,
+
+    #[command(flatten)]
+    pub at: SenderArgs,
+
+    /// Your mail server, on port 465 or 587 (`smtp.example.com:587`)
+    #[arg(long, value_name = "HOST[:PORT]")]
+    pub smtp: String,
+
+    /// The mail account (default: the address)
+    #[arg(long, value_name = "NAME")]
+    pub user: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct MailTestArgs {
+    /// The app: its name in its address, or its id
+    pub app: String,
+
+    /// Who gets the mail: from the platform's address, someone of the Organization
+    #[arg(long, value_name = "EMAIL")]
+    pub to: String,
+
+    /// The Organization (default: your account's only one)
+    #[arg(long, value_name = "HANDLE")]
+    pub org: Option<String>,
+
+    #[command(flatten)]
+    pub instance: InstanceArg,
 }
 
 #[derive(Debug, Args)]

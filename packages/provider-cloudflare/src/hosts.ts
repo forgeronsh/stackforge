@@ -5,6 +5,7 @@
  */
 import { instanceHeader, actorHeader, type PersonAbout } from "./actor.ts";
 import { euStub, euStubOf } from "./jurisdiction.ts";
+import { connect } from "cloudflare:sockets";
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import type { AgentCall } from "@stackforge/host-core";
 import {
@@ -158,6 +159,14 @@ import { PROOF_MAX, Proofs, type ProofGiven } from "./proof.ts";
 import { CLOUD_QUOTAS, UNLIMITED_APPS } from "./quotas.ts";
 import { needsMailCode } from "./mail-address.ts";
 import { MailQueue, isMailTable, type AppMailer } from "./mail-queue.ts";
+import {
+  SmtpError,
+  type MailConnect,
+  type MailSender,
+  type MailSocket,
+  type SmtpStep,
+} from "./smtp.ts";
+import { MAIL_PASSWORD, smtpMailer } from "./smtp-mailer.ts";
 import { socketTo } from "./sockets.ts";
 import { durableSql } from "./sql.ts";
 
@@ -248,6 +257,14 @@ interface DirectoryHost extends DurableObject {
 /** What a call to a model really used. */
 export type AiSpent = { input: number; output: number; cached: number; cost: number };
 
+/** What became of the mail of `testMail`: where it stopped, and why. */
+export interface MailTest {
+  from: string | null;
+  sent: boolean;
+  step: SmtpStep | "setup" | null;
+  reason: string | null;
+}
+
 /** How long an App Host keeps the directory it read, in milliseconds. */
 const DIRECTORY_TTL = 30_000;
 
@@ -284,6 +301,8 @@ export interface AppHostConfig {
   mail?: Record<string, MailTrigger>;
   /** Who may become a guest of the app; absent, it has none. */
   guests?: GuestRules;
+  /** The Organization's own mail server, when its admin gave the app one; else the platform's. */
+  sender?: MailSender;
   /** The bundle that serves (`sha256:` of its bundle.json): where the platform finds its code. */
   digest?: string;
   now?: string;
@@ -1478,13 +1497,93 @@ export class AppHostObject extends DurableObject<HostBindings> {
     return org === null ? undefined : (call) => this.#bridge(org, call);
   }
 
-  /** The mailer of this app, when it is installed in an Organization of a platform that sends. */
+  /** A connection to an Organization's mail server. */
+  protected connectMail(where: Parameters<MailConnect>[0]): MailSocket {
+    return connect(
+      { hostname: where.host, port: where.port },
+      { secureTransport: where.tls ? "on" : "starttls", allowHalfOpen: false },
+    );
+  }
+
+  /**
+   * The mailer of this app: its Organization's own server, or the platform's when it is installed
+   * in an Organization of a platform that sends.
+   */
   #mailer(): AppMailer | null {
     const [storage, app] = this.#config?.name?.split("/") ?? [];
     const org = this.#config?.address ?? storage;
     return org === undefined || app === undefined || org === "" || app === ""
       ? null
-      : this.mailer({ org, app: this.#config?.slug ?? defaultAddress(app) });
+      : this.#mailerOf(app, this.mailer({ org, app: this.#config?.slug ?? defaultAddress(app) }));
+  }
+
+  #mailerOf(app: string, platform: AppMailer | null): AppMailer | null {
+    const sender = this.#config?.sender;
+    if (sender === undefined) return platform;
+    return smtpMailer(
+      sender,
+      this.#config?.slug ?? defaultAddress(app),
+      async () => this.#mailList()?.secretValue(app, MAIL_PASSWORD, null),
+      (where) => this.connectMail(where),
+      platform?.mailbox,
+    );
+  }
+
+  /** Where the app's mails leave from, from now on; null for the platform's own address. */
+  async setMailSender(sender: MailSender | null): Promise<void> {
+    if (!this.#open() || this.#config === null) return;
+    const { sender: _before, ...config } = this.#config;
+    this.#config = sender === null ? config : { ...config, sender };
+    this.ctx.storage.sql.exec(
+      "INSERT OR REPLACE INTO sf_config (k, v) VALUES ('config', ?)",
+      JSON.stringify(this.#config),
+    );
+    // The host names the address of each mail: a new one with the new address.
+    this.#host = null;
+    this.#open();
+    await this.#arm();
+  }
+
+  /** Sends one mail to `to` at once, for an admin who tries the settings: what stops it. */
+  async testMail(to: string): Promise<MailTest> {
+    const mailer = this.#open() ? this.#mailer() : null;
+    const none = { from: null, sent: false, step: "setup" as const };
+    if (mailer === null) return { ...none, reason: "No mail leaves this server yet." };
+    const from = mailer.sender(undefined);
+    const id = `eml_test_${crypto.randomUUID()}`;
+    const failed = (step: MailTest["step"], reason: string) => ({
+      from: from.email,
+      sent: false,
+      step,
+      reason,
+    });
+    try {
+      const { refused } = await mailer.send({
+        message_id: id,
+        at: new Date().toISOString(),
+        from,
+        to: [{ email: to }],
+        cc: [],
+        bcc: [],
+        reply_to: null,
+        subject: `Test of ${from.name ?? from.email}`,
+        text: `This app can send mail from ${from.email}.\n`,
+        html: null,
+        attachments: [],
+        tag: null,
+        headers: { "Auto-Submitted": "auto-generated" },
+        request_id: null,
+        actor: { kind: "none", id: null },
+      });
+      const [no] = refused;
+      return no === undefined
+        ? { from: from.email, sent: true, step: null, reason: null }
+        : failed("recipient", no.reason);
+    } catch (error) {
+      return error instanceof SmtpError
+        ? failed(error.step, error.message)
+        : failed("content", String((error as { code?: unknown }).code ?? error));
+    }
   }
 
   /**
@@ -1497,14 +1596,14 @@ export class AppHostObject extends DurableObject<HostBindings> {
     await this.#mails.sendDue(
       mailer,
       async (emails) => (await this.#mailList()?.blockedMail(emails)) ?? [],
-      ({ id, attempts, reason }) =>
+      ({ id, attempts, code }) =>
         console.error(
           JSON.stringify({
             source: "platform",
             event: "app.mail_failed",
             host: this.#config?.name,
             id,
-            reason,
+            reason: code,
             attempts,
           }),
         ),

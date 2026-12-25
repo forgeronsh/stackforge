@@ -354,6 +354,10 @@ describe("backups of an Organization", () => {
     expect((await say(cookie, "Ada")).status).toBe(200);
     const { key } = (await org("backup")) as { key: string };
 
+    // Its own mail server leaves with it, and comes back with it.
+    const sender = { host: "smtp.globex.test", port: 465, email: "app@globex.test", user: "app" };
+    await org("setMailSender", "hello", { ...sender, password: "not-a-secret" }, "acc");
+
     // Removed: its address closes, nothing of it runs, and its place is kept.
     const day = 86_400_000;
     const removed = (await org("removeApp", "local.hello", { days: 30, force: false }, "acc")) as {
@@ -377,6 +381,7 @@ describe("backups of an Organization", () => {
 
     // Put back, it goes on where it was.
     expect(await org("putBackApp", "local.hello", "acc")).toMatchObject({ removed: null });
+    expect(await org("mailSender", "hello")).toEqual(sender);
     expect(await names(await signIn(eve))).toEqual(["Ada"]);
     expect(await org("putBackApp", "local.hello", "acc")).toBeNull();
 
@@ -399,6 +404,7 @@ describe("backups of an Organization", () => {
     // Installed again it starts empty, and backups made from then on hold it.
     expect(await install()).toMatchObject({ ok: true });
     expect(await names(await signIn(eve))).toEqual([]);
+    expect(await org("mailSender", "hello")).toBeNull();
     const { key: later } = (await org("backup")) as { key: string };
     expect(await org("restoreBackup", later, { withoutBackup: true })).toMatchObject({ apps: 1 });
 

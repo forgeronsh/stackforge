@@ -47,7 +47,7 @@ use sf_term::{Mode, Term};
 
 use crate::cli::{
     AuditCommand, BlockedCommand, Cli, Command, DeveloperCommand, InstanceCommand, MailCommand,
-    OrgCommand, SecretsCommand, TrustCommand,
+    OrgCommand, SecretsCommand, SenderCommand, TrustCommand,
 };
 use crate::failure::Failure;
 
@@ -80,6 +80,16 @@ fn main() -> ExitCode {
         Command::Mail(MailCommand::Blocked(BlockedCommand::Remove(args))) => {
             mail::unblock(&term, &args)
         }
+        Command::Mail(MailCommand::Sender(SenderCommand::Set(args))) => {
+            mail::set_sender(&term, &args)
+        }
+        Command::Mail(MailCommand::Sender(SenderCommand::Show(args))) => {
+            mail::show_sender(&term, &args)
+        }
+        Command::Mail(MailCommand::Sender(SenderCommand::Remove(args))) => {
+            mail::remove_sender(&term, &args)
+        }
+        Command::Mail(MailCommand::Test(args)) => mail::test(&term, &args),
         Command::Audit(AuditCommand::Export(args)) => audit::export(&term, &args),
         Command::Audit(AuditCommand::Verify(args)) => audit::verify(&term, &args),
         Command::Secrets(SecretsCommand::Set(args)) => secrets::set(&term, &args),

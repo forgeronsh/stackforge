@@ -212,7 +212,7 @@ fn known(name: &str) -> Result<&str, Failure> {
 }
 
 /// The app names a folder or a part of an address: nothing else than a name or an id.
-fn label(app: &str) -> Result<(), Failure> {
+pub(crate) fn label(app: &str) -> Result<(), Failure> {
     let ok = app.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
         && app
             .chars()

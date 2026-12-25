@@ -103,6 +103,31 @@ The first admin signs in at any app's address with the address given to `host in
 `stackforge host invite jules@example.com` invites someone, and shows the link too, for the day
 mail does not work.
 
+## Mail for the apps
+
+An app can receive mail: a helpdesk opens a ticket for each one. Give the apps a name of their own,
+never the domain your people have their mail at, and add to `host.toml`:
+
+```toml
+[mail.receive]
+domain = "in.apps.example.com"
+```
+
+Then:
+
+1. In your DNS, give `in.apps.example.com` an `MX` record that names this server:
+   `10 mail.apps.example.com`.
+2. Port 25 is open from the outside. In a container, publish it too: `-p 25:25`.
+3. Restart the server.
+
+The box `support` of the app `helpdesk` is then `support.helpdesk@in.apps.example.com`. To receive at
+an address people know, have your mail server forward it: `support@example.com` to that one.
+
+The server takes mail for the boxes of its apps and relays nothing. It checks who writes (SPF, DKIM,
+DMARC), and tells the sender's server when a mail is refused. `stackforge mail list helpdesk --state
+/var/lib/stackforge` shows what came and what left. The apps still send from the address of your
+mail provider: an answer to it comes back to the box.
+
 ## HTTPS
 
 | `[https] mode` | Who has the certificate |

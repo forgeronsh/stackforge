@@ -9,11 +9,16 @@ use sf_diagnostics::Finding;
 use sf_serve::smtp;
 use sf_term::{Term, pad};
 
-use crate::cli::{BlockedListArgs, BlockedRemoveArgs, InstanceArg, MailListArgs, ServerArgs};
+use crate::cli::{
+    BlockedListArgs, BlockedRemoveArgs, InstanceArg, MailListArgs, MailTestArgs, SenderArgs,
+    SenderSetArgs, ServerArgs,
+};
 use crate::codes;
 use crate::deploy::{Cloud, answer};
 use crate::failure::Failure;
+use crate::instance::target;
 use crate::observe::{self, Source, encoded, event, local, shown, text};
+use crate::secrets::value_on_stdin;
 
 /// The most addresses shown.
 const BLOCKED: usize = 500;
@@ -65,7 +70,7 @@ impl Server {
                     .clone()
                     .or_else(|| std::env::var("STACKFORGE_INSTANCE").ok()),
             };
-            let org = crate::instance::target(&cloud, at.org.as_deref(), &instance, None)?.address;
+            let org = target(&cloud, at.org.as_deref(), &instance, None)?.address;
             let path = format!("/v1/orgs/{org}/blocked-mail");
             (Self::Cloud { cloud, path }, org)
         } else {
@@ -163,4 +168,149 @@ pub fn unblock(term: &Term, args: &BlockedRemoveArgs) -> Result<Exit, Failure> {
         format!("  {} was not blocked.", args.email)
     });
     Ok(term.end(Exit::Done, json!({ "unblocked": unblocked })))
+}
+
+/// An app of Forgeron Cloud, and where the API speaks of it.
+fn app_of(
+    term: &Term,
+    command: &str,
+    app: &str,
+    org: Option<&str>,
+    instance: &InstanceArg,
+) -> Result<(Cloud, String), Failure> {
+    observe::label(app)?;
+    let cloud = Cloud::new()?;
+    let org = target(&cloud, org, instance, None)?.address;
+    term.header(
+        command,
+        &format!("{app} in {org}"),
+        json!({ "app": app, "where": org }),
+    );
+    let base = format!("/v1/orgs/{org}/apps/{app}");
+    Ok((cloud, base))
+}
+
+fn sender_line(sender: &Value) -> String {
+    format!(
+        "  From {}, through {}:{} as {}.",
+        shown(text(sender, "email")),
+        text(sender, "host"),
+        sender.get("port").and_then(Value::as_u64).unwrap_or(0),
+        shown(text(sender, "user")),
+    )
+}
+
+/// `smtp.example.com:587`; the port is 587 when it is not said.
+fn server_of(smtp: &str) -> Result<(&str, u16), Failure> {
+    let (host, port) = smtp.rsplit_once(':').unwrap_or((smtp, "587"));
+    match port.parse() {
+        Ok(port @ (465 | 587)) if !host.is_empty() => Ok((host, port)),
+        _ => Err(Failure::new(
+            Finding::error(codes::USAGE, format!("`{smtp}` is not a mail server."))
+                .help("write its name and its port, 465 or 587: smtp.example.com:587"),
+        )),
+    }
+}
+
+pub fn set_sender(term: &Term, args: &SenderSetArgs) -> Result<Exit, Failure> {
+    let (host, port) = server_of(&args.smtp)?;
+    let password = value_on_stdin(
+        "printf %s \"$PASSWORD\" | stackforge mail sender set support@example.com --app helpdesk \
+         --smtp smtp.example.com:587",
+    )?;
+    let SenderArgs { app, org, instance } = &args.at;
+    let (cloud, base) = app_of(term, "mail sender set", app, org.as_deref(), instance)?;
+    let sender = json!({
+        "email": args.email,
+        "host": host,
+        "port": port,
+        "user": args.user.as_deref().unwrap_or(&args.email),
+        "password": password,
+    });
+    let set = cloud.post_ok(&format!("{base}/mail-sender"), &sender)?;
+    let set = set.get("sender").unwrap_or(&Value::Null);
+    term.line(&sender_line(set));
+    term.next(
+        &format!("stackforge mail test {app} --to <your address>"),
+        "to send a first mail",
+    );
+    Ok(term.end(Exit::Done, json!({ "sender": set })))
+}
+
+pub fn show_sender(term: &Term, args: &SenderArgs) -> Result<Exit, Failure> {
+    let org = args.org.as_deref();
+    let (cloud, base) = app_of(term, "mail sender show", &args.app, org, &args.instance)?;
+    let found = cloud.get(&format!("{base}/mail-sender"))?;
+    let sender = found.get("sender").unwrap_or(&Value::Null);
+    term.line(&if sender.is_null() {
+        "  From the platform's address.".to_owned()
+    } else {
+        sender_line(sender)
+    });
+    Ok(term.end(Exit::Done, json!({ "sender": sender })))
+}
+
+pub fn remove_sender(term: &Term, args: &SenderArgs) -> Result<Exit, Failure> {
+    let org = args.org.as_deref();
+    let (cloud, base) = app_of(term, "mail sender remove", &args.app, org, &args.instance)?;
+    let path = format!("{base}/mail-sender");
+    let (status, body) = cloud.raw("DELETE", &path, &[], "application/json")?;
+    answer(status, &body)?;
+    term.line("  From the platform's address again. The password is erased.");
+    Ok(term.end(Exit::Done, json!({ "sender": null })))
+}
+
+/// What an admin does about each step where a mail stops.
+fn advice(step: &str) -> &'static str {
+    match step {
+        "setup" => "`stackforge mail sender set` gives the app a mail server",
+        "connect" => "check the name and the port of the mail server",
+        "tls" => "the server must encrypt: on port 465, or with STARTTLS on port 587",
+        "account" => {
+            "check the account and its password; Microsoft 365 and Google may ask their admin to \
+             allow sending with a password (SMTP AUTH, app passwords)"
+        }
+        "sender" => "the mail account must have the right to write from this address",
+        "recipient" => "check the address; `stackforge mail blocked list` shows the blocked ones",
+        _ => "the server's answer says why",
+    }
+}
+
+pub fn test(term: &Term, args: &MailTestArgs) -> Result<Exit, Failure> {
+    let org = args.org.as_deref();
+    let (cloud, base) = app_of(term, "mail test", &args.app, org, &args.instance)?;
+    let step = term.step("Send", &format!("one mail to {}", args.to));
+    let tested = cloud.post_ok(&format!("{base}/mail-tests"), &json!({ "to": args.to }))?;
+    let from = shown(text(&tested, "from"));
+    if tested.get("sent") == Some(&Value::Bool(true)) {
+        term.ok(step, &format!("from {from}"));
+        return Ok(term.end(Exit::Done, json!({ "sent": true, "from": from })));
+    }
+    let stopped = text(&tested, "step");
+    let reason = shown(text(&tested, "reason"));
+    term.fail(step, stopped);
+    Err(Failure::new(
+        Finding::error(
+            codes::MAIL_STOPPED,
+            format!("The mail did not leave: {reason}"),
+        )
+        .help(advice(stopped)),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mail_server_is_a_name_and_a_port_of_submission() {
+        assert_eq!(server_of("smtp.acme.fr").unwrap(), ("smtp.acme.fr", 587));
+        assert_eq!(
+            server_of("smtp.acme.fr:465").unwrap(),
+            ("smtp.acme.fr", 465)
+        );
+        for wrong in ["smtp.acme.fr:25", ":587", "smtp.acme.fr:"] {
+            assert!(server_of(wrong).is_err(), "{wrong}");
+        }
+    }
 }
