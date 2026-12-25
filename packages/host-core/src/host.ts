@@ -48,6 +48,7 @@ import {
 } from "./mail-in.ts";
 import { stateFiles } from "./state-files.ts";
 import { CONNECT_PATH } from "./accounts.ts";
+import { agentAddress, type AgentCall } from "./agents.ts";
 import type { DatabaseAddress, DatabaseQuery, SqlAnswer } from "./sql/index.ts";
 import {
   connectionAddress,
@@ -232,6 +233,8 @@ export interface HostDeps {
   ): Connection | undefined | Promise<Connection | undefined>;
   /** Runs a statement on a database outside. Absent: no database is reachable from this host. */
   database?(query: DatabaseQuery): Promise<SqlAnswer>;
+  /** Has an agent of the Organization make a call from its network. Absent: there is none. */
+  agents?(agent: string, call: AgentCall): Promise<object>;
   /**
    * The address of a person the directory does not list (testApp gives every person one).
    * Listed people come from `directory`.
@@ -1065,6 +1068,9 @@ export class Host {
       return deny(
         fail("integrity_degraded", "This installation was modified: calling outside is paused."),
       );
+    const through = connection === null ? null : agentAddress(connection.url);
+    if (through !== null)
+      return this.#throughAgent(call, actor, permission, through, resource.write === true);
     const database = connection === null ? null : databaseAddress(connection.url);
     const base = connection === null ? null : connectionBase(connection.url);
     if (connection === null || (base === null && database === null))
@@ -1116,6 +1122,39 @@ export class Host {
     const { token } = connection.auth;
     const renewed = await find(token);
     return renewed?.auth.kind === "bearer" && renewed.auth.token !== token ? send(renewed) : reply;
+  }
+
+  /** A call an agent of the Organization makes from its network, audited like any call outside. */
+  async #throughAgent(
+    call: Call,
+    actor: Actor,
+    permission: string,
+    { agent, target }: { agent: string; target: string },
+    write: boolean,
+  ): Promise<HostReply> {
+    let sent: AgentCall;
+    if (call.op === "connector.query") {
+      const { sql, params } = operations["connector.query"].args.parse(call.args);
+      sent = { target, op: "connector.query", write, sql, params };
+    } else {
+      const { path, method, headers, body } = operations["connector.fetch"].args.parse(call.args);
+      if (body !== undefined && fromBase64(body).length > limits.http_body_bytes)
+        return fail(
+          "too_large",
+          `A call outside sends at most ${limits.http_body_bytes} bytes of body.`,
+        );
+      const kept = outgoingHeaders(headers);
+      sent = { target, op: "connector.fetch", path, method, headers: kept, body: body ?? null };
+    }
+    const room = await this.#attempt(() => this.#deps.quotas.take("http_calls"));
+    if (!room.ok) return room;
+    this.#record(call, "allow", null, actor, undefined, permission);
+    return this.#guard(call, async () => {
+      const { agents } = this.#deps;
+      if (agents === undefined)
+        throw new Failure(hostError("unavailable", "This host has no agents."));
+      return { ...(await agents(agent, sent)) };
+    });
   }
 
   /** One statement on a database, audited like any call outside. */

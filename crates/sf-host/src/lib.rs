@@ -4,6 +4,7 @@
 //! them over HTTP. The same code answers the recordings of `fixtures/host-api` (in memory, fixed
 //! clock) and the Local Runtime (`stackforge dev`, on disk, system clock).
 
+mod agents;
 mod approvals;
 mod audit;
 mod check;
@@ -47,6 +48,7 @@ use sf_core::host::{
 };
 use sha2::{Digest as _, Sha256};
 
+pub use agents::AgentTarget;
 pub use audit::{
     AuditEvent, Break, CHECKPOINT_FORMAT, ExportProblem, ExportSummary, verify as verify_audit,
     verify_chain, verify_export,

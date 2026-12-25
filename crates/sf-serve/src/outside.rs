@@ -20,7 +20,7 @@ use crate::databases::Databases;
     deprecated,
     reason = "ring has no post-quantum key exchange yet; aws-lc-rs is refused by the dependency review"
 )]
-fn crypto() -> Arc<rustls::crypto::CryptoProvider> {
+pub(crate) fn crypto() -> Arc<rustls::crypto::CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }
 
@@ -128,6 +128,14 @@ impl Network {
             max_bytes: limits::HTTP_BODY_BYTES as u64,
             open: private_hosts(),
             databases: Databases::default(),
+        }
+    }
+
+    /// The same, where these hosts are open instead: those the file of an agent names.
+    pub(crate) fn opening(open: Vec<String>) -> Self {
+        Self {
+            open,
+            ..Self::new()
         }
     }
 

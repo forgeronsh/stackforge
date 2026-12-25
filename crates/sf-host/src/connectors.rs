@@ -255,6 +255,12 @@ pub fn refused_connection(
     development: bool,
     private: impl Fn(&str) -> bool,
 ) -> Option<String> {
+    if text.starts_with("agent://") {
+        return Some(
+            "This host has no agents: it reaches the network it is in by itself. Write the address of the service or of the database."
+                .to_owned(),
+        );
+    }
     if is_database(kind) {
         return match database(text).filter(|address| address.engine == kind) {
             Some(address) => refused_database(&address, development, private),

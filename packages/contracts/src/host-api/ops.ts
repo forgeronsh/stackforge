@@ -112,6 +112,9 @@ const Statement = z.strictObject({
   params: z.array(SqlValue).max(limits.sql_params).default([]),
 });
 
+/** What an admin calls an agent. */
+const AgentName = z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/);
+
 /** The headers of a call outside, in order; those of the connection (host...) are left out. */
 const CallHeaders = z
   .array(
@@ -1631,6 +1634,36 @@ export const operations = {
     result: z.strictObject({ deleted: z.boolean() }),
   },
   /**
+   * The agents that open the Organization's own network to the connectors (`agent://<name>/...`):
+   * a program that runs there and calls `url`. `connected`: how many of it are there now.
+   */
+  "admin.agents.list": {
+    kind: "admin",
+    args: z.strictObject({}),
+    result: z.strictObject({
+      url: z.string(),
+      agents: z.array(
+        z.strictObject({
+          name: AgentName,
+          connected: z.int().nonnegative(),
+          created_at: Timestamp,
+          created_by: PersonId,
+        }),
+      ),
+    }),
+  },
+  /** Names an agent and gives its token, once. For a name in use, the token before is over. */
+  "admin.agents.create": {
+    kind: "admin",
+    args: z.strictObject({ name: AgentName }),
+    result: z.strictObject({ url: z.string(), token: z.string() }),
+  },
+  "admin.agents.delete": {
+    kind: "admin",
+    args: z.strictObject({ name: AgentName }),
+    result: z.strictObject({ deleted: z.boolean() }),
+  },
+  /**
    * The audit log of every app, newest first, under `system.audit.read`. `before` pages: the
    * `at` of the last event of the previous page.
    */
@@ -1773,6 +1806,9 @@ export const permissionOps = {
   "admin.oauth.list": "system.apps.manage",
   "admin.oauth.set": "system.apps.manage",
   "admin.oauth.delete": "system.apps.manage",
+  "admin.agents.list": "system.apps.manage",
+  "admin.agents.create": "system.apps.manage",
+  "admin.agents.delete": "system.apps.manage",
   "admin.audit.search": "system.audit.read",
   "admin.logs.search": "system.logs.read",
   "admin.logs.run": "system.logs.read",

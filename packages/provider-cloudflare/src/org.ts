@@ -75,6 +75,7 @@ import {
   type BlockedAddress,
   type TelemetryOp,
 } from "./admin.ts";
+import { AgentSockets } from "./agents.ts";
 import { LABEL_MAX, NAME, defaultAddress, mainPlace, orgOrigin, type Place } from "./address.ts";
 import {
   OAuthStore,
@@ -117,6 +118,7 @@ import type {
   Connection,
 } from "@stackforge/contracts/host-api";
 import type {
+  AgentCall,
   Finished,
   ListedPerson,
   MarketplaceApp,
@@ -693,8 +695,11 @@ export interface AppFacts {
 }
 
 export class OrgHostObject extends DurableObject<OrgBindings> {
+  readonly #agents: AgentSockets;
+
   constructor(ctx: DurableObjectState, env: OrgBindings) {
     super(ctx, env);
+    this.#agents = new AgentSockets(ctx);
     this.#init();
   }
 
@@ -2747,6 +2752,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       }
       await this.ctx.storage.deleteAlarm();
       await this.ctx.storage.deleteAll();
+      for (const socket of this.ctx.getWebSockets()) socket.close(1001, "This is gone.");
       // An address that still reaches this object finds a new, empty Organization.
       this.#init();
     });
@@ -3540,7 +3546,40 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         const origin = domains === null ? "" : orgOrigin(this.#place().address, domains.domain);
         return `${origin}${CONNECTED_PATH}`;
       },
+      agents: this.#agents,
     }));
+  }
+
+  /** An agent connects from the Organization's network, with the token an admin gave it. */
+  override async fetch(request: Request): Promise<Response> {
+    const token = /^Bearer (.+)$/.exec(request.headers.get("authorization") ?? "")?.[1];
+    const name = token === undefined ? null : await this.#accounts().agentOf(token);
+    if (name === null) return new Response("This token opens nothing here.", { status: 401 });
+    if (request.headers.get("upgrade")?.toLowerCase() !== "websocket")
+      return new Response("An agent opens a WebSocket here.", { status: 426 });
+    return this.#agents.accept(name);
+  }
+
+  override webSocketMessage(socket: WebSocket, message: string | ArrayBuffer): void {
+    this.#agents.receive(socket, message);
+  }
+
+  override webSocketClose(socket: WebSocket): void {
+    this.#agents.gone(socket);
+  }
+
+  override webSocketError(socket: WebSocket): void {
+    this.#agents.gone(socket);
+  }
+
+  /** A call of an app that one of the agents makes. */
+  async callAgent(name: string, call: AgentCall): Promise<HostOutcome<object>> {
+    try {
+      return { ok: true, result: await this.#agents.call(name, call) };
+    } catch (error) {
+      if (Failure.is(error)) return { ok: false, error: error.error };
+      throw error;
+    }
   }
 
   /** What an App Host calls a connector with; null, it is not connected. */

@@ -13,6 +13,7 @@ base64.workspace = true
 bytes.workspace = true
 chrono.workspace = true
 flate2.workspace = true
+futures-util.workspace = true
 getrandom.workspace = true
 serde.workspace = true
 http-body.workspace = true
@@ -41,6 +42,7 @@ thiserror.workspace = true
 sha2.workspace = true
 tokio.workspace = true
 tokio-rustls.workspace = true
+tokio-tungstenite.workspace = true
 ureq.workspace = true
 x509-parser.workspace = true
 

@@ -54,6 +54,8 @@ pub enum Command {
     Simulate(SimulateCommand),
     /// Build a .sfb bundle, not sealed
     Build(BuildArgs),
+    /// Open a private network to an Organization in the cloud: its databases, its APIs
+    Agent(AgentArgs),
     /// Run an Organization on this computer: several apps, members who sign in
     Serve(ServeArgs),
     /// Your Organization's own server: make it, run it, install apps on it
@@ -326,6 +328,23 @@ pub struct SandboxArgs {
     /// The program and its arguments
     #[arg(last = true, required = true)]
     pub command: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct AgentArgs {
+    /// The agent's file: where the Organization is, and what the agent may reach
+    #[arg(long, global = true, env = "STACKFORGE_AGENT_CONFIG", value_name = "FILE", default_value = crate::agent::DEFAULT_PATH)]
+    pub config: PathBuf,
+    #[command(subcommand)]
+    pub command: AgentCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum AgentCommand {
+    /// Run the agent until it is told to stop; it connects again by itself
+    Start,
+    /// Whether each target of the file answers from this machine
+    Check,
 }
 
 #[derive(Debug, Args)]

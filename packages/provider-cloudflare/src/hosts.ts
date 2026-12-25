@@ -6,6 +6,7 @@
 import { instanceHeader, actorHeader, type PersonAbout } from "./actor.ts";
 import { euStub, euStubOf } from "./jurisdiction.ts";
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
+import type { AgentCall } from "@stackforge/host-core";
 import {
   type Connection,
   hostError,
@@ -209,6 +210,7 @@ interface DirectoryHost extends DurableObject {
     person: string | null,
     stale?: string,
   ): Promise<Outcome<Connection | null>>;
+  callAgent(name: string, call: AgentCall): Promise<Outcome<object>>;
   secretValue(app: string, name: string, person: string | null): Promise<string | undefined>;
   /** The models of the Organization's AI, and what a call may spend there (its book). */
   aiModels(): Promise<AiModelInfo[]>;
@@ -2572,6 +2574,15 @@ export class AppHostObject extends DurableObject<HostBindings> {
         const outcome = await euStub(ns, org).connectionOf(app, name, person, stale);
         if (!outcome.ok) throw new Failure(outcome.error);
         return outcome.result ?? undefined;
+      },
+      agents: async (name, call) => {
+        const org = this.#orgOf(config);
+        const ns = this.env.SF_ORG_HOST;
+        if (org === null || ns === undefined)
+          throw new Failure(hostError("unavailable", "This host has no agents."));
+        const outcome = await euStub(ns, org).callAgent(name, call);
+        if (!outcome.ok) throw new Failure(outcome.error);
+        return outcome.result;
       },
       person: () => undefined,
       directory: () =>
