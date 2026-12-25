@@ -158,6 +158,38 @@ describe("createWorker serves the app over HTTP", () => {
     });
   });
 
+  it("tells the app its own address, and never another site's", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const { query, z } = await import("./index.ts");
+    const link = query(
+      {
+        name: "deals.link",
+        description: "The address of a page.",
+        access: "read",
+        input: z.object({ path: z.string() }),
+      },
+      ({ path }, { app }) => app.url(path),
+    );
+    const worker = createWorker({
+      definitions: [crmModule, link],
+      connect: () => ({ call: async () => ({ ok: true, result: null }) }),
+    });
+    const asked = async (path: string, env = {}, ctx = {}) => {
+      const input = encodeURIComponent(JSON.stringify({ path }));
+      const request = new Request(`http://app/api/deals.link?input=${input}`);
+      return (await (await worker.fetch(request, { dev: true, ...env }, ctx)).json()) as {
+        result?: unknown;
+        error?: { code: string };
+      };
+    };
+    const origin = "https://support.moreau.example";
+    expect((await asked("/t/1?a=é", { origin })).result).toBe(`${origin}/t/1?a=%C3%A9`);
+    expect((await asked("/t/1", {}, { props: { origin } })).result).toBe(`${origin}/t/1`);
+    for (const path of ["//evil.example/", "https://evil.example/", "t/1", "/\\evil.example"])
+      expect((await asked(path, { origin })).error?.code).toBe("INTERNAL");
+    expect((await asked("/")).error?.code).toBe("UNAVAILABLE");
+  });
+
   it("passes the ticket and request id to the host", async () => {
     vi.spyOn(console, "log").mockImplementation(() => {});
     const { worker } = serve();

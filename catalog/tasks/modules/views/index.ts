@@ -16,9 +16,9 @@ export const viewsApi = publicApi("views", (ctx) => ({
       view?.teamId == null
         ? null
         : await (ctx.modules.teams as { team(id: string): Promise<TeamRow> }).team(view.teamId);
-    if (!view || !View.visibleTo(view, ctx.person.id, team?.memberIds ?? null))
+    if (!view || !View.visibleTo(view, ctx.caller.id, team?.memberIds ?? null))
       throw domainError("NOT_FOUND", `No view ${viewId}.`);
-    return IssueFilter.resolve(view.filter, ctx.person.id);
+    return IssueFilter.resolve(view.filter, ctx.caller.id);
   },
 }));
 

@@ -28,6 +28,55 @@ const withoutMessage = (reply: HostReply) =>
 
 const recordings = readdirSync(join(fixtures, "valid")).filter((name) => name.endsWith(".jsonl"));
 
+describe("a connected account", () => {
+  const run = async (tokens: (stale?: string) => string) => {
+    const seen: (string | undefined)[] = [];
+    const host = new HostFake(
+      RecordingHeader.parse({
+        recording: "host-api/1",
+        name: "account",
+        description: "An account whose access the service took back.",
+        now: "2027-01-01T00:00:00Z",
+        app: { id: "moreau.crm", version: "1.0.0" },
+        resources: [{ kind: "connector", name: "drive" }],
+        grants: ["connectors.use"],
+      }),
+      {
+        connection: (_name, _person, stale) => ({
+          url: "https://www.googleapis.com",
+          auth: { kind: "bearer", token: tokens(stale) },
+          account: { label: null, hosts: [] },
+        }),
+        outside: async ({ headers }) => {
+          const proof = headers.find((h) => h.name === "authorization")?.value;
+          seen.push(proof);
+          return {
+            status: proof === "Bearer new" ? 200 : 401,
+            headers: [],
+            body: new Uint8Array(),
+          };
+        },
+      },
+    );
+    const reply = await host.call(
+      HostCall.parse({ op: "connector.fetch", resource: "drive", args: { path: "/a" } }),
+    );
+    return { seen, status: reply.ok ? (reply.result as { status: number }).status : null };
+  };
+
+  it("is renewed when the service refuses it, and the call made once more", async () => {
+    expect(await run((stale) => (stale === "old" ? "new" : "old"))).toEqual({
+      seen: ["Bearer old", "Bearer new"],
+      status: 200,
+    });
+    expect(await run((stale) => (stale === "old" ? "older" : "old"))).toMatchObject({
+      seen: ["Bearer old", "Bearer older"],
+      status: 401,
+    });
+    expect(await run(() => "old")).toEqual({ seen: ["Bearer old"], status: 401 });
+  });
+});
+
 describe("host-api/1 recordings replay against the in-memory host", () => {
   it("has a recording per contract of wave 1", () => {
     expect(recordings).toEqual(

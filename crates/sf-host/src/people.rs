@@ -157,6 +157,19 @@ impl People {
         }
     }
 
+    /// The active person with this address.
+    #[must_use]
+    pub fn at(&self, email: &str) -> Option<String> {
+        let email = email.to_lowercase();
+        let Some(directory) = self.directory() else {
+            return email.strip_suffix("@people.localhost").map(str::to_owned);
+        };
+        let mut people = directory.people.iter();
+        people
+            .find(|(_, p)| !p.disabled && p.mailbox.email.to_lowercase() == email)
+            .map(|(id, _)| id.clone())
+    }
+
     pub(crate) fn mailbox(&self, id: &str) -> Option<Mailbox> {
         self.person(id).map(|p| p.mailbox)
     }

@@ -3,11 +3,11 @@ import type { z } from "zod";
 
 import type { Context } from "./context.ts";
 import { brand, splitOptions, type Branded } from "./definition.ts";
-import type { OperationDefinition, RateLimit } from "./operations.ts";
+import type { Openness, OperationDefinition, RateLimit } from "./operations.ts";
 
 export type RouteMethod = (typeof ROUTE_METHODS)[number];
 
-export interface RouteOptions<P extends string, I extends z.ZodType | undefined> {
+export interface RouteOptions<P extends string, I extends z.ZodType | undefined> extends Openness {
   /** `module.verb`, like an action: `deals.export`. */
   name: string;
   /** English, one sentence: what an admin reads. */
