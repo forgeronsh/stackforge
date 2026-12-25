@@ -3594,6 +3594,14 @@
                   "type": "string",
                   "minLength": 1,
                   "maxLength": 200
+                },
+                "from": {
+                  "type": "string",
+                  "pattern": "^(?!r-)[a-z][a-z0-9-]{0,29}$"
+                },
+                "in_reply_to": {
+                  "type": "string",
+                  "pattern": "^rcv_[A-Za-z0-9_-]{1,64}$"
                 }
               },
               "required": [
@@ -3761,6 +3769,47 @@
               },
               "required": [
                 "mail"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "email.address": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "object",
+              "properties": {
+                "to": {
+                  "type": "string",
+                  "pattern": "^(?!r-)[a-z][a-z0-9-]{0,29}$"
+                },
+                "thread": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                }
+              },
+              "required": [
+                "to",
+                "thread"
+              ],
+              "additionalProperties": false
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "address": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "address"
               ],
               "additionalProperties": false
             }
@@ -10116,6 +10165,7 @@
         "realtime.publish",
         "email.send",
         "email.get",
+        "email.address",
         "notification.send",
         "http.fetch",
         "people.get",

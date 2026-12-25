@@ -140,6 +140,7 @@ fn a_mail_that_comes_back_starts_the_triggers_of_its_tag_once() {
     )
     .unwrap();
     let trigger = |tag: &str| MailTrigger {
+        on: "status".to_owned(),
         status: vec!["bounced".into()],
         tag: Some(tag.into()),
     };

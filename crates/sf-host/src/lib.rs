@@ -1313,7 +1313,7 @@ impl Host {
         }
         if self.integrity() == Integrity::Modified {
             let message = match call.op.as_str() {
-                "email.send" | "email.get" | "notification.send" => {
+                "email.send" | "email.get" | "email.address" | "notification.send" => {
                     "This installation was modified: sending is paused."
                 }
                 "http.fetch" => "This installation was modified: calling outside is paused.",
@@ -1353,6 +1353,10 @@ impl Host {
                     .and_then(Value::as_str)
                     .unwrap_or_default(),
             ),
+            "email.address" => Err(HostError::new(
+                ErrorKind::Unavailable,
+                "This host receives no mail.",
+            )),
             _ => self.send_mail(call, actor),
         })
     }

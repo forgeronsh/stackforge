@@ -739,7 +739,12 @@ export default app({
         read(r#"on.mailStatus({ tag: "invoice", status: "bounced" })"#)["mail"]["paid"],
         json!({ "module": "deals", "description": "Runs.", "on": "status", "tag": "invoice", "status": ["bounced"] })
     );
-    for computed in ["SOURCE", "on.mail({})", "on.cron(...ALL)"] {
+    assert_eq!(
+        read(r#"on.mail({ address: "support", from: ["client.fr"], autoReplies: "deliver" })"#)["mail"]
+            ["paid"],
+        json!({ "module": "deals", "description": "Runs.", "on": "received", "address": "support", "from": "domains", "domains": ["client.fr"], "auto_replies": "deliver" })
+    );
+    for computed in ["SOURCE", "on.fax({})", "on.cron(...ALL)"] {
         assert!(
             codes(&on(computed)).contains(&"SF1013".to_owned()),
             "{computed}"

@@ -6,10 +6,12 @@
 import type { Screen } from "@stackforge/blocks";
 import type { Json } from "@stackforge/contracts/realtime";
 import type { AppSpan, AuditEvent, Connection } from "@stackforge/contracts/host-api";
+import { MailTriggerSchema, type MailTrigger } from "@stackforge/contracts/manifest";
 import {
   HostFake,
   World,
   type Answer,
+  type CapturedMail,
   type FailingOp,
   type Fault,
   type FaultOptions,
@@ -18,7 +20,7 @@ import {
 import type { z } from "zod";
 
 import type { AppOptions } from "./app.ts";
-import type { Person } from "./context.ts";
+import type { MailAttachment, Person } from "./context.ts";
 import type { TableDefinition } from "./data.ts";
 import type { JobDefinition, ScheduleDefinition, ScreenDefinition } from "./declarations.ts";
 import { definitionOf, type Branded } from "./definition.ts";
@@ -43,9 +45,13 @@ import {
   Failure,
   NIGHTLY_CRON,
   fileLimits,
+  readAddress,
   subjectsOf,
+  utf8,
   type FileUrlGrant,
   type Grants,
+  type IncomingMail,
+  type MailAnswer,
 } from "@stackforge/host-core";
 import { hostError } from "@stackforge/contracts/host-api";
 import type { AiScript } from "@stackforge/testing";
@@ -139,6 +145,32 @@ export interface TestAppOptions {
   quotas?: Partial<
     Record<"http_calls" | "mail_recipients" | "database_bytes" | "file_bytes", number>
   >;
+}
+
+/** A mail written to the app in a test. */
+export interface TestMail {
+  /** By default someone from outside; `{ person: "lea" }`, a member of the Organization. */
+  from?: string | { email: string; name?: string } | { person: string };
+  subject?: string;
+  text?: string;
+  html?: string;
+  cc?: string[];
+  replyTo?: string;
+  attachments?: readonly MailAttachment[];
+  headers?: Record<string, string>;
+  /** `false`: nothing proves that `from` wrote it. */
+  verified?: boolean;
+}
+
+/** The mails the app receives; what they start has run once a call is awaited. */
+export interface TestInbox {
+  /**
+   * Someone writes to `to`: `support`, `support+paris`, or a whole address `ctx.email.address`
+   * gave. Says what their server is told: `{ accepted: false, reason }` for a mail sent back.
+   */
+  receive(mail: TestMail & { to: string }): Promise<MailAnswer>;
+  /** Whoever received a mail of the app answers it, what they answer quoted below. */
+  reply(sent: MailDelivery, answer: TestMail): Promise<MailAnswer>;
 }
 
 /**
@@ -287,6 +319,8 @@ export interface TestApp {
   readonly outbox: Readonly<Record<"sms" | "chat" | "in-app", Delivery[]>> & {
     readonly email: MailDelivery[];
   };
+  /** The mails the app receives (`on.mail`): `app.inbox.receive({ to: "support", text })`. */
+  readonly inbox: TestInbox;
   /**
    * The realtime messages the app published (`ctx.realtime.publish`), oldest first: what the
    * pages that joined the channel would have received.
@@ -310,18 +344,72 @@ export interface TestApp {
 }
 
 /** The triggers of the mails as a manifest has them, without their code. */
-const mailTriggers = (registry: Registry) =>
+const mailTriggers = (registry: Registry): Record<string, MailTrigger> =>
   Object.fromEntries(
     [...registry.mails].map(([name, { options }]) => [
       name,
-      {
-        module: "test",
-        on: options.on,
-        status: [...options.status],
-        ...(options.tag === undefined ? {} : { tag: options.tag }),
-      },
+      MailTriggerSchema.parse(
+        options.on === "status"
+          ? { module: "test", on: options.on, status: options.status, tag: options.tag }
+          : {
+              module: "test",
+              on: options.on,
+              address: options.address,
+              from: options.from,
+              domains: options.domains,
+              unverified: options.unverified,
+              auto_replies: options.autoReplies,
+              max_bytes: options.maxBytes,
+            },
+      ),
     ]),
   );
+
+const TEST_DOMAIN = "people.test";
+
+/** A mail written in a test, as the door of a host reads one. */
+function incoming(mail: TestMail, to: string, n: number): IncomingMail {
+  const [local = "", domain] = to.split("@");
+  const { box, tag } = readAddress(
+    domain === undefined ? local.replace(/(\+|$)/, ".test$1") : local,
+  );
+  const files = (mail.attachments ?? []).map((file) => ({
+    filename: file.filename,
+    contentType: file.contentType,
+    content: typeof file.content === "string" ? utf8(file.content) : file.content,
+    inlineId: file.inlineId ?? null,
+  }));
+  const from = mail.from ?? "someone@example.com";
+  const headers = Object.entries(mail.headers ?? {}).map(([k, v]) => [k.toLowerCase(), v]);
+  const proof = mail.verified === false ? "fail" : "pass";
+  return {
+    box,
+    tag,
+    envelopeFrom: null,
+    from:
+      typeof from === "string"
+        ? { email: from }
+        : "person" in from
+          ? { email: personAddress(from.person) }
+          : from,
+    to: [{ email: to }],
+    cc: (mail.cc ?? []).map((email) => ({ email })),
+    replyTo: mail.replyTo === undefined ? null : { email: mail.replyTo },
+    subject: mail.subject ?? "",
+    text: mail.text ?? null,
+    html: mail.html ?? null,
+    headers: { "message-id": `<${n}@mail.test>`, ...Object.fromEntries(headers) },
+    auth: { spf: proof, dkim: proof, dmarc: proof },
+    attachments: files,
+    size: files.reduce(
+      (sum, file) => sum + file.content.length,
+      utf8((mail.text ?? "") + (mail.html ?? "")).length,
+    ),
+  };
+}
+
+const personAddress = (id: string) =>
+  `${id.toLowerCase().replace(/[^a-z0-9._-]/g, "-")}@${TEST_DOMAIN}`;
 
 /** HostFake answers synchronously; host-api/1 clients await. */
 function fakeTransport(host: HostFake): HostTransport {
@@ -440,6 +528,42 @@ export function testApp(options: TestAppOptions): TestApp {
       throw error;
     }
   });
+  /** The people the test had write, by address: those the directory does not list. */
+  const writers = new Map<string, string>();
+  let mails = 0;
+  const receive = async (mail: TestMail, to: string): Promise<MailAnswer> => {
+    if (typeof mail.from === "object" && "person" in mail.from) {
+      const { person } = mail.from;
+      const listed = options.people?.[person]?.email;
+      writers.set(personAddress(person), person);
+      if (listed !== undefined) mail = { ...mail, from: listed };
+    }
+    const answer = await host.receiveMail(incoming(mail, to, (mails += 1)));
+    await clock.settle();
+    return answer;
+  };
+  const inbox: TestInbox = {
+    receive: ({ to, ...mail }) => receive(mail, to),
+    reply: (sent, { text, ...answer }) => {
+      const mail = sent.content as CapturedMail;
+      const from = answer.from ?? mail.to[0] ?? sent.to;
+      const quoted = (mail.text ?? "").split("\n").map((line) => `> ${line}`);
+      return receive(
+        {
+          subject: `Re: ${mail.subject}`,
+          ...answer,
+          from,
+          ...(text === undefined
+            ? {}
+            : {
+                text: [text, "", `On ${mail.at}, ${mail.from.email} wrote:`, ...quoted].join("\n"),
+              }),
+          headers: { "in-reply-to": `<${mail.message_id}@mail.test>`, ...answer.headers },
+        },
+        (mail.reply_to ?? mail.from).email,
+      );
+    },
+  };
   const world = new World(options.http, options.fetch);
   const host = new HostFake(
     {
@@ -497,10 +621,8 @@ export function testApp(options: TestAppOptions): TestApp {
     {
       now: () => now().toISOString(),
       mail: mailTriggers(registry),
-      person: (id) => ({
-        email: `${id.toLowerCase().replace(/[^a-z0-9._-]/g, "-")}@people.test`,
-        name: id,
-      }),
+      person: (id) => ({ email: personAddress(id), name: id }),
+      personAt: (email) => writers.get(email),
       ...(options.org === undefined ? {} : { admin: options.org.admin }),
       ...(fileAccess === null ? {} : { files: fileAccess }),
       fileUrl: (grant) => {
@@ -850,6 +972,7 @@ export function testApp(options: TestAppOptions): TestApp {
         all: events,
         emitted: (name) => events.filter((e) => e.name === name).map((e) => e.payload),
       },
+      inbox,
       outbox: outbox as TestApp["outbox"],
       published: host.published,
       get audit() {

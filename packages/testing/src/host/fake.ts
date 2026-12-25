@@ -30,6 +30,8 @@ import {
   type FileUrlGrant,
   type HostDeps,
   type HostSetup,
+  type IncomingMail,
+  type MailAnswer,
   type Mailbox,
   type MailNews,
   type OutgoingNotification,
@@ -56,6 +58,7 @@ export interface CapturedMail {
   html: string | null;
   attachments: { filename: string; content_type: string; size: number; inline_id: string | null }[];
   tag: string | null;
+  headers: Record<string, string>;
   request_id: string | null;
   actor: Actor;
 }
@@ -78,6 +81,7 @@ const bytesOf = async (body: ReadableStream | null): Promise<Uint8Array> =>
 
 /** The address a development host sends from; on Forgeron Cloud, the Organization's own. */
 export const devSender = (appId: string): string => `${appId}@apps.localhost`;
+const devMailbox = (appId: string, box: string): string => `${box}.${devSender(appId)}`;
 
 /**
  * An in-memory host that answers host-api/1 calls exactly as the Rust host must: the same order
@@ -97,6 +101,8 @@ export class HostFake {
   readonly telemetry: Telemetry;
   /** Says what became of a mail of the outbox, as the provider of a real host does. */
   readonly mailNews: (id: string, news: MailNews) => number;
+  /** Hands the app a mail, as the door of a real host does with one that came from outside. */
+  readonly receiveMail: (mail: IncomingMail) => Promise<MailAnswer>;
   /** What the app may use (the header's `quotas`), and what it used. */
   readonly quotas: AppQuotas;
   /** The failures a test asks for: `host.faults.add("email.send", { times: 2 })`. */
@@ -121,13 +127,15 @@ export class HostFake {
     header: z.input<typeof RecordingHeader>,
     options: {
       person?: (id: string) => Mailbox | undefined;
+      /** The person an address of `person` belongs to. */
+      personAt?: (email: string) => string | undefined;
       /** The host's clock; absent, the header's fixed instant. */
       now?: () => string;
       /** The server side of the Administration ops: an `OrgFake`'s `admin`. */
       admin?: (op: string, args: unknown, by: string) => unknown;
       /** The size and types of files the app declared, as the manifest's `resources.blob`. */
       files?: FileLimits;
-      /** What the app does of what became of its mails, by name (`mail` of the manifest). */
+      /** The triggers of its mails, by name (`mail` of the manifest). */
       mail?: Readonly<Record<string, MailTrigger>>;
       /** The manifest's `bridges.consumes`, and who answers the calls (Bridges v1). */
       bridges?: HostSetup["bridges"];
@@ -199,6 +207,7 @@ export class HostFake {
         ...(options.files === undefined ? {} : { files: options.files }),
         network: h.network,
         bridges: options.bridges ?? h.bridges,
+        mail: options.mail ?? {},
       },
       {
         state,
@@ -230,6 +239,7 @@ export class HostFake {
         person,
         directory: () => ({ people: h.people, teams: h.teams }),
         sender: (appId, fromName) => ({ email: devSender(appId), name: fromName ?? appId }),
+        mailbox: (box) => devMailbox(h.app.id, box),
         mailStatus: "captured",
         ...(options.admin === undefined ? {} : { admin: options.admin }),
         bridge: options.bridge ?? recordedBridge(h.providers),
@@ -265,6 +275,14 @@ export class HostFake {
       state.noteMail(changes);
       return changes.length;
     };
+    this.receiveMail = (mail) =>
+      this.#host.receiveMail(mail, {
+        member: (email) =>
+          Object.entries(h.people).find(
+            ([, p]) => !p.disabled && p.email.toLowerCase() === email,
+          )?.[0] ?? options.personAt?.(email),
+        start: (run) => this.runs.start([run], Date.parse(now())),
+      });
     this.quotas = {
       read: () => quotas.view(sizeOf(drivers), () => this.#host.fileBytes()),
       set: (name, limit) => quotas.set(name, limit),

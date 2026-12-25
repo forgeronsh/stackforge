@@ -419,6 +419,7 @@ pub const OPS: &[(&str, Option<ResourceKind>)] = &[
     ("realtime.publish", Some(ResourceKind::Realtime)),
     ("email.send", None),
     ("email.get", None),
+    ("email.address", None),
     ("notification.send", None),
     ("http.fetch", None),
     ("bridge.call", Some(ResourceKind::Bridge)),
@@ -479,6 +480,7 @@ pub const OPS: &[(&str, Option<ResourceKind>)] = &[
 pub const PERMISSION_OPS: &[(&str, &str)] = &[
     ("email.send", "email.send"),
     ("email.get", "email.send"),
+    ("email.address", "email.receive"),
     ("notification.send", "notifications.in-app"),
     ("http.fetch", "network.fetch"),
     ("people.get", "directory.members.read"),

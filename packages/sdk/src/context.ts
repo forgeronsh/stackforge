@@ -891,8 +891,13 @@ export interface Mail {
   attachments?: readonly MailAttachment[];
   /** A short label for the reports (`invitation`): never a person's data. */
   tag?: string;
-  /** What the mail is about, in the app's own words: the id of an invoice, of a ticket. */
+  /**
+   * What the mail is about, in the app's own words: the id of an invoice, of a ticket. In an app
+   * that receives mail, the answer comes back with it (`mail.thread` of `on.mail`).
+   */
   thread?: string;
+  /** Sends from an address the app receives mail at (`on.mail`): `billing`. */
+  from?: string;
   /** Two sends with the same key within 24 hours send one mail (a retried job). */
   idempotencyKey?: string;
 }
@@ -933,6 +938,51 @@ export interface SentMail {
   }[];
 }
 
+/** A mail received at an address of the app. */
+export interface ReceivedMail {
+  /** The same when the same mail comes twice. */
+  id: string;
+  receivedAt: string;
+  /** The address of the trigger: `support`. */
+  address: string;
+  /** What followed `+` in the address. */
+  tag?: string;
+  /** What the app said the mail answered is about (`thread` of `email.send`, `email.address`). */
+  thread?: string;
+  from: { email: string; name?: string };
+  /** The sender's domain proved it sent this mail (DMARC). Without it, `from` proves nothing. */
+  verified: boolean;
+  /** The member of the Organization who wrote it, only when `verified`. */
+  person?: string;
+  auth: { spf: string; dkim: string; dmarc: string };
+  to: { email: string; name?: string }[];
+  cc: { email: string; name?: string }[];
+  replyTo?: { email: string; name?: string };
+  subject: string;
+  /** All the text. */
+  text: string;
+  /** The text without the conversation quoted under it. */
+  reply: string;
+  /** Without script, form, style, nor anything loaded from elsewhere. */
+  html?: string;
+  attachments: {
+    filename: string;
+    contentType: string;
+    size: number;
+    /** The file, for `ctx.files.get`; null when `resources.blob` of the app takes no such file. */
+    key: string | null;
+    /** An image shown inside the HTML, by the name `cid:` gives it there. */
+    inlineId?: string;
+  }[];
+  messageId?: string;
+  /** By lowercase name. */
+  headers: Record<string, string>;
+}
+
+/** An answer to a mail received: `to` its sender, unless told otherwise, `subject` as theirs. */
+export type MailReply = Omit<Mail, "to" | "subject" | "from"> &
+  Partial<Pick<Mail, "to" | "subject">>;
+
 export interface Email {
   /**
    * Sends a mail from the Organization's address; needs `email.send` in app.ts. It leaves once
@@ -941,6 +991,21 @@ export interface Email {
    * in `outbox.email`. The id can be saved in the same action: `get` follows the mail with it.
    */
   send(mail: Mail): Promise<{ id: string }>;
+  /**
+   * Answers a mail of `on.mail`, in the same conversation and from the address it was written to.
+   * An answer the app gives by itself says so to the other server, and one address gets 20 a day
+   * at most: two robots never write to each other for ever.
+   */
+  reply(
+    mail: Pick<ReceivedMail, "id" | "address" | "from" | "replyTo" | "subject" | "thread">,
+    answer: MailReply,
+  ): Promise<{ id: string }>;
+  /**
+   * An address of its own for a subject of the app, a project or a client: what is written to it
+   * reaches the trigger of `to` with this `thread`. The same two give the same address. Nobody
+   * can guess it, and whoever has it may write. Needs `email.receive`.
+   */
+  address(at: { to: string; thread: string }): Promise<string>;
   /** What became of a mail of the last 30 days; null when it has not left yet or is unknown. */
   get(id: string): Promise<SentMail | null>;
 }

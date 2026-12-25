@@ -22,7 +22,9 @@ import type {
   Mail,
   SentMail,
   MailAddress,
+  MailReply,
   PendingApproval,
+  ReceivedMail,
   RunState,
 } from "../context.ts";
 
@@ -625,7 +627,7 @@ export class Engine {
   /** Runs the trigger of a mail on what the host learned of it. */
   async runMail(
     name: string,
-    data: MailStatusDelivery["data"],
+    data: MailStatusDelivery["data"] | ReceivedMail,
     run: { runId: string; scheduledAt: Date },
     caller: Caller,
     own?: OwnRun,
@@ -633,7 +635,8 @@ export class Engine {
     const definition = this.registry.mails.get(name);
     if (definition === undefined)
       throw new StackforgeError("NOT_FOUND", `No trigger of mails named \`${name}\`.`);
-    this.#require("email.send", `mail.${name}`, caller);
+    const needed = definition.options.on === "status" ? "email.send" : "email.receive";
+    this.#require(needed, `mail.${name}`, caller);
     const { scope } = await this.#transact(
       name,
       () => this.#scope(name, caller, "batch", undefined, own),
@@ -1049,9 +1052,34 @@ export class Engine {
       notify: () => (to: string, message: { name: string }, payload: unknown) =>
         this.#notify(scope, to, message, payload),
       email: () => {
-        this.#require("email.send", "email.send", scope.caller);
+        // An app that only receives still gives its addresses out.
+        if (!this.granted("email.receive")) this.#require("email.send", "email.send", scope.caller);
+        const send = (args: MailArgs) => {
+          this.#require("email.send", "email.send", scope.caller);
+          return { id: this.#mail(scope, args) };
+        };
         return {
-          send: async (mail: Mail) => ({ id: this.#mail(scope, mailArgs(mail)) }),
+          send: async (mail: Mail) => send(mailArgs(mail)),
+          reply: async (mail: ReceivedMail, answer: MailReply) =>
+            send({
+              ...mailArgs({
+                to: mail.replyTo ?? mail.from,
+                subject: (/^re\s*:/i.test(mail.subject)
+                  ? mail.subject
+                  : `Re: ${mail.subject}`
+                ).slice(0, 998),
+                ...(mail.thread === undefined ? {} : { thread: mail.thread }),
+                ...answer,
+                from: mail.address,
+              }),
+              in_reply_to: mail.id,
+            }),
+          address: async ({ to, thread }: { to: string; thread: string }) => {
+            this.#require("email.receive", "email.address", scope.caller);
+            const args = { to, thread };
+            return (await scope.session.call<{ address: string }>("email.address", null, args))
+              .address;
+          },
           get: async (id: string) => {
             const { mail } = await scope.session.call<OpResult<"email.get">>("email.get", null, {
               id,
@@ -1775,6 +1803,7 @@ function mailArgs(mail: Mail): MailArgs {
     })),
     tag: mail.tag,
     thread: mail.thread,
+    from: mail.from,
     idempotency_key: mail.idempotencyKey,
   };
   return Object.fromEntries(Object.entries(args).filter(([, v]) => v !== undefined));
