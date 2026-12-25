@@ -1,5 +1,5 @@
 /**
- * Sign-in with the company's own accounts (OpenID Connect). What the owner of an Organization
+ * Sign-in with the company's own accounts (OpenID Connect), and its directory (SCIM). What the owner of an Organization
  * changes, as the CLI sends it to the control plane.
  */
 import { z } from "zod";
@@ -21,5 +21,7 @@ export const CompanyChange = z.discriminatedUnion("do", [
   }),
   z.strictObject({ do: z.literal("require"), on: z.boolean() }),
   z.strictObject({ do: z.literal("remove") }),
+  /** The company's directory (SCIM): on makes a new token, off ends it. */
+  z.strictObject({ do: z.literal("directory"), on: z.boolean() }),
 ]);
 export type CompanyChange = z.infer<typeof CompanyChange>;
