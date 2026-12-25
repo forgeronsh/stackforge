@@ -162,7 +162,12 @@ export function AppSearch(props: AppSearchProps) {
         label="Search"
         aria-haspopup="dialog"
         aria-keyshortcuts="Meta+K Control+K"
-        onClick={() => setOpen(true)}
+        onClick={() => {
+          // On a phone the glass is in the shell's drawer, which only Escape or a link closes:
+          // a result must not open behind it.
+          document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+          setOpen(true);
+        }}
       />
       <SearchWindow {...props} open={open} onOpenChange={setOpen} />
     </>

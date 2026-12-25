@@ -16,7 +16,7 @@ describe("the answer of an app's search", () => {
 
   it("refuses an address outside the app", () => {
     for (const path of ["https://evil.test", "//evil.test", "/\\evil.test", "issues", ""])
-      expect(searchAnswerOf({ hits: [{ title: "x", path }] }), path).toBeNull();
+      expect(searchAnswerOf({ hits: [{ title: "x", path }] })).toBeNull();
   });
 
   it("refuses anything that is not a search answer", () => {

@@ -37,5 +37,7 @@ it("tells the apps asked, then each answer, wherever the lines are cut", async (
 });
 
 it("fails when the front does not answer", async () => {
-  await expect(searchApps("x", { onAnswer: () => {} }, answering([], 404))).rejects.toThrow();
+  await expect(searchApps("x", { onAnswer: () => {} }, answering([], 404))).rejects.toThrow(
+    "did not answer",
+  );
 });

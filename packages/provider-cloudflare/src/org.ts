@@ -92,8 +92,14 @@ import { keepCode } from "./code.ts";
 import { openSecret, sealSecret, vaultKey } from "./vault.ts";
 import { dumpTables, loadTables, type TableDump } from "./dump.ts";
 import { domainsOf } from "./hosts.ts";
-import type { SearchTarget } from "./search.ts";
-import type { AppData, AppHostObject, BridgeRoute, HostBindings, RestorePoint } from "./hosts.ts";
+import type {
+  AppData,
+  AppHostObject,
+  BridgeRoute,
+  BridgeTarget,
+  HostBindings,
+  RestorePoint,
+} from "./hosts.ts";
 import type { ListedPerson, MarketplaceApp, OutgoingNotification } from "@stackforge/host-core";
 import {
   ALGORITHMS,
@@ -325,6 +331,12 @@ export interface InstalledApp {
   paths: string[];
   /** Why it is paused, when it is: nothing of it answers, its data stays. */
   paused?: AppPause;
+}
+
+/** An app a search asks: where it opens, and the query to run in it as the person. */
+export interface SearchTarget {
+  installed: InstalledApp;
+  target: BridgeTarget;
 }
 
 /** What an App Host was told of a pause, to say again only what changed. */

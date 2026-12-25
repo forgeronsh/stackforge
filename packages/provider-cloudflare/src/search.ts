@@ -13,15 +13,9 @@ import {
 } from "@stackforge/contracts/search";
 
 import type { BridgeTarget } from "./hosts.ts";
-import type { InstalledApp } from "./org.ts";
+import type { InstalledApp, SearchTarget } from "./org.ts";
 
 export { SEARCH_PATH };
-
-/** An app a search asks: where it opens, and the query to run in it as the person. */
-export interface SearchTarget {
-  installed: InstalledApp;
-  target: BridgeTarget;
-}
 
 export type AskApp = (target: BridgeTarget, request: Request) => Promise<Response>;
 
