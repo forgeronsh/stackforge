@@ -140,14 +140,16 @@ fn list(args: &Value) -> Result<(), ()> {
     ok(within(int(args, "limit"), 1, 1000))
 }
 
-/// What a wait asks for: a time, an event or an approval, and never the last two together.
+/// What a wait asks for: a time, an event, an approval or a compute, and never two of the last
+/// three together; a compute has no time.
 fn wait(wait: &Value) -> Result<(), ()> {
     let has = |key: &str| wait.get(key).is_some();
-    ok(has("at") || has("event") || has("approval"))?;
+    let one = ["event", "approval", "compute"].map(has);
+    let asked = one.iter().filter(|has| **has).count();
+    ok(asked < 2 && (asked == 1 || has("at")) && !(has("compute") && has("at")))?;
     let Some(approval) = wait.get("approval") else {
         return Ok(());
     };
-    ok(!has("event"))?;
     ok((1..=50).contains(&len(approval, "to")))?;
     ok(within(int(approval, "need"), 1, 50))
 }

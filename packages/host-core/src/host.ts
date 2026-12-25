@@ -172,6 +172,8 @@ export interface HostSetup {
   network?: string[];
   /** The events that may leave as webhooks (`events.emits` of the manifest, marked `webhook`). */
   leaving?: readonly string[];
+  /** The computes the app may ask for (`resources.computes`); absent, this host runs none. */
+  computes?: readonly string[];
   /** The triggers of its mails (`mail` of the manifest): the addresses it receives at. */
   mail?: Readonly<Record<string, MailTrigger>>;
 }
@@ -889,6 +891,26 @@ export class Host {
       throw new Failure(
         hostError("malformed_call", `Work goes with the database \`${WORK_DATABASE}\` only.`),
       );
+    for (const { compute } of work.waits ?? []) {
+      if (compute === undefined) continue;
+      if (this.#setup.computes?.includes(compute.name) !== true)
+        throw new Failure(
+          hostError(
+            "resource_not_declared",
+            `The compute \`${compute.name}\` is not declared in the manifest.`,
+            { permission: `compute:${compute.name}` },
+          ),
+        );
+      const files = Object.keys(compute.files).length + Object.keys(compute.save).length;
+      if (files > 0 && this.#setup.files === undefined)
+        throw new Failure(
+          hostError(
+            "resource_not_declared",
+            "The files of the app (`resources.blob`) are not declared in the manifest.",
+            { permission: `blob:${WORK_DATABASE}` },
+          ),
+        );
+    }
     for (const { kind, name } of work.start ?? []) {
       if (kind === "event" && name === SEND_RUN) continue;
       // The events of an app wait in its queue, which is one for all its handlers.

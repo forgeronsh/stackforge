@@ -118,6 +118,8 @@ export const RecordingHeader = z.strictObject({
   network: z.array(z.string()).default([]),
   /** The events that may leave as webhooks (`events.emits` marked `webhook` in the manifest). */
   leaving: z.array(z.string()).default([]),
+  /** The computes of the app (`resources.computes`), by name. */
+  computes: z.array(z.string()).default([]),
   /** The addresses an admin gave for them, by id. */
   webhooks_out: z
     .record(

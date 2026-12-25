@@ -30,6 +30,7 @@ import {
   addedAccess,
   declaredDestructive,
   historyRules,
+  objectOr,
   retainRules,
   parseRelease,
   type DeclaredResource,
@@ -302,6 +303,11 @@ export class Installer {
       now,
     );
     if (!sealed.ok) return fail(sealed.code, sealed.message);
+    if (objectOr(p.manifest.resources).computes !== undefined)
+      fail(
+        "SF7009",
+        "This app runs heavy work apart (compute()), which Forgeron Cloud does not do yet: a server of your own does.",
+      );
     if (update.publisher !== undefined && sealed.publisher?.account !== update.publisher)
       fail(
         "SF6004",

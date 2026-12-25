@@ -127,6 +127,15 @@ fn literal_fields(function: &str) -> &'static [&'static str] {
         "job" => &["name", "cron", "timezone", "description"],
         "schedule" => &["name", "description"],
         "workflow" => &["name", "description", "waitsFor"],
+        "compute" => &[
+            "name",
+            "description",
+            "tools",
+            "script",
+            "size",
+            "timeout",
+            "outputs",
+        ],
         "handler" => &["name", "event", "mode", "from"],
         "webhook" => &[
             "name",
@@ -188,6 +197,7 @@ fn required_fields(function: &str) -> &'static [&'static str] {
         "exporter" => &["name", "access", "from", "columns"],
         "job" => &["name", "cron"],
         "schedule" | "workflow" => &["name", "input"],
+        "compute" => &["name", "tools", "script", "input"],
         "handler" => &["name", "event"],
         "webhook" => &["name", "secret"],
         "mail" => &["name", "status"],
@@ -219,6 +229,7 @@ fn family_folder(function: &str) -> Option<&'static [&'static str]> {
         "importer" => &["imports/"],
         "exporter" => &["exports/"],
         "workflow" => &["workflows/"],
+        "compute" => &["computes/"],
         "message" => &["messages/"],
         "route" => &["routes/"],
         "page" => &["ui/pages/"],
@@ -252,6 +263,7 @@ fn skeleton_kind(function: &str) -> Option<&'static str> {
         "webhook" => "webhook",
         "mail" | "receivedMail" => "mail",
         "workflow" => "workflow",
+        "compute" => "compute",
         "bridge" => "bridge",
         "setting" => "setting",
         "flag" => "flag",
@@ -324,6 +336,7 @@ pub fn analyze(files: &[SourceFile]) -> Output {
     check_modules(app, &decls, &parsed, &mut findings);
     check_not_ready(app, &decls, &mut findings);
     check_rate_limits(&decls, &mut findings);
+    check_computes(&decls, &mut findings);
 
     let manifest = build_manifest(app, &decls, &parsed, files);
     let skeleton = build_skeleton(app, &decls, &parsed, &manifest);
@@ -464,6 +477,7 @@ fn is_declaration_file(path: &str) -> bool {
         ".job.ts",
         ".schedule.ts",
         ".workflow.ts",
+        ".compute.ts",
         ".handler.ts",
         ".route.ts",
         ".trigger.ts",
@@ -1192,6 +1206,9 @@ fn check_permissions(app: Option<&Decl<'_>>, decls: &[Decl<'_>], findings: &mut 
                     format!("{}()", d.function),
                 ));
             }
+            "compute" => {
+                uses.push(("compute.run", d.path, d.name_range, "compute()".to_owned()));
+            }
             "webhook" => {
                 uses.push((
                     "webhooks.receive",
@@ -1483,6 +1500,100 @@ fn check_rate_limits(decls: &[Decl<'_>], findings: &mut Vec<Finding>) {
             Finding::new("SF1040", d.path, limit.range, wrong)
                 .help("write `rateLimit: { per: \"person\", max: 10, window: \"1h\" }`"),
         );
+    }
+}
+
+/// The longest a compute may run (`timeoutSeconds` of the manifest).
+const COMPUTE_SECONDS: f64 = 21_600.0;
+
+/// The seconds a compute may run, from `"30m"` or a number of milliseconds.
+fn timeout_seconds(timeout: &Json) -> Option<f64> {
+    let seconds = if let Some(ms) = timeout.as_f64() {
+        ms / 1000.0
+    } else {
+        let text = timeout.as_str()?;
+        let unit = text.chars().last()?;
+        let each = match unit {
+            's' => 1.0,
+            'm' => 60.0,
+            'h' => 3600.0,
+            _ => return None,
+        };
+        let count = text.strip_suffix(unit)?;
+        if !count.chars().all(|c| c.is_ascii_digit() || c == '.') {
+            return None;
+        }
+        count.parse::<f64>().ok()? * each
+    };
+    (seconds > 0.0 && seconds <= COMPUTE_SECONDS).then(|| seconds.ceil())
+}
+
+/// Whether a file of a compute has a name its box takes (`ComputeFileSchema` of the contract).
+fn compute_file(name: &str) -> bool {
+    name.len() <= 100
+        && name.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+/// A compute as the manifest writes it, or what is wrong with it.
+fn compute_of(d: &Decl<'_>) -> Result<Json, &'static str> {
+    let json = |key: &str| d.field(key).and_then(Node::to_json);
+    let tools = json("tools").filter(|tools| tools == "python");
+    let tools = tools.ok_or("`tools` is \"python\"")?;
+    let script = json("script");
+    let script = script
+        .as_ref()
+        .and_then(Json::as_str)
+        .and_then(|path| path.strip_prefix("compute/"))
+        .filter(|file| compute_file(file) && file.to_ascii_lowercase().ends_with(".py"))
+        .ok_or("`script` is a Python file of the folder compute/ of the project")?;
+    let size = json("size").unwrap_or(json!("small"));
+    if !matches!(size.as_str(), Some("small" | "medium" | "large")) {
+        return Err("`size` is \"small\", \"medium\" or \"large\"");
+    }
+    let timeout = json("timeout").unwrap_or(json!("10m"));
+    let seconds = timeout_seconds(&timeout).ok_or("`timeout` is 6 hours at most: \"30m\"")?;
+    let outputs = json("outputs").unwrap_or(json!([]));
+    let named = outputs.as_array().is_some_and(|files| {
+        files.len() <= 20
+            && files
+                .iter()
+                .all(|file| file.as_str().is_some_and(compute_file))
+    });
+    if !named {
+        return Err("`outputs` lists 20 files at most, by name, without a folder");
+    }
+    let mut compute = Map::new();
+    insert_opt(&mut compute, "description", d.field("description"));
+    compute.insert("tools".to_owned(), tools);
+    compute.insert(
+        "script".to_owned(),
+        json!(format!("worker/compute/{script}")),
+    );
+    compute.insert("size".to_owned(), size);
+    #[expect(clippy::cast_possible_truncation, reason = "at most 21,600")]
+    compute.insert("timeoutSeconds".to_owned(), json!(seconds as i64));
+    compute.insert("outputs".to_owned(), outputs);
+    Ok(Json::Object(compute))
+}
+
+/// A compute the manifest would refuse (SF1042).
+fn check_computes(decls: &[Decl<'_>], findings: &mut Vec<Finding>) {
+    for d in decls.iter().filter(|d| d.function == "compute") {
+        // A field that is missing or not a literal is told by SF1025 or SF1013.
+        let given = |key: &&str| {
+            let read = d.field(key).map(|node| node.to_json().is_some());
+            read.unwrap_or(!matches!(*key, "tools" | "script"))
+        };
+        let all = ["tools", "script", "size", "timeout", "outputs"];
+        if !all.iter().all(given) {
+            continue;
+        }
+        if let Err(wrong) = compute_of(d) {
+            findings.push(Finding::new("SF1042", d.path, d.name_range, wrong));
+        }
     }
 }
 
@@ -1788,6 +1899,7 @@ fn build_manifest(
     let mut flags = Map::new();
     let mut schedules = Map::new();
     let mut workflows = Map::new();
+    let mut computes = Map::new();
     let mut provides = Map::new();
     let mut database = false;
     for d in decls {
@@ -1996,6 +2108,12 @@ fn build_manifest(
                 insert_opt(&mut w, "why", d.field("description"));
                 workflows.insert(name, Json::Object(w));
             }
+            "compute" => {
+                // One that cannot run is told by SF1042.
+                if let Ok(compute) = compute_of(d) {
+                    computes.insert(name, compute);
+                }
+            }
             "event" => {
                 let mut e = Map::new();
                 e.insert("payload".to_owned(), json!(format!("{name}.payload")));
@@ -2115,6 +2233,9 @@ fn build_manifest(
     resources.insert("schedules".to_owned(), Json::Object(schedules));
     if !workflows.is_empty() {
         resources.insert("workflows".to_owned(), Json::Object(workflows));
+    }
+    if !computes.is_empty() {
+        resources.insert("computes".to_owned(), Json::Object(computes));
     }
     let secrets = match field("secrets") {
         Some(node) => match &node.value {

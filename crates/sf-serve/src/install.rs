@@ -613,6 +613,7 @@ impl LiveApp {
                 )),
                 sms: Some(crate::serve::sms(&self.sms, self.org.as_ref(), &self.name)),
                 webhooks: bundle.webhooks.clone(),
+                computes: bundle.computes.clone(),
                 leaving: bundle.leaving.clone(),
                 webhooks_out: self
                     .org
@@ -739,6 +740,16 @@ impl Runtime for Switch<'_> {
 
     fn resume(&mut self, release: &Path, version: &Release) -> Result<Vec<String>, String> {
         let _guard = self.handle.enter();
+        // The version already here starts even when Docker is down: its jobs wait for it.
+        let live = self.app.live_dir().canonicalize().ok();
+        if live.is_none() || live != release.canonicalize().ok() {
+            let bundle = AppBundle::read(release).map_err(|e| e.to_string())?;
+            if !bundle.computes.is_empty() {
+                let integrity = self.app.integrity.current();
+                self.handle
+                    .block_on(crate::compute::check(&self.app.data_dir(), integrity))?;
+            }
+        }
         self.app.start_version(release, version)
     }
 

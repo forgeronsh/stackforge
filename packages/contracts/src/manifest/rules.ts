@@ -258,6 +258,8 @@ export function manifestIssues(manifest: Manifest): Issue[] {
   if (background > 0 && !("jobs.background" in manifest.permissions)) {
     add(["jobs"], `Jobs, schedules and workflows need the permission "jobs.background".`);
   }
+  if (manifest.resources.computes !== undefined && !("compute.run" in manifest.permissions))
+    add(["resources", "computes"], `Computes need the permission "compute.run".`);
 
   for (const [name, webhook] of Object.entries(manifest.webhooks)) {
     const path = ["webhooks", name];

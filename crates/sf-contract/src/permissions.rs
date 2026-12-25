@@ -17,6 +17,7 @@ pub const PERMISSIONS: &[(&str, &str, bool, bool)] = &[
     ("directory.teams.read", "sensitive", false, false),
     ("ai.tokens", "sensitive", false, false),
     ("jobs.background", "sensitive", false, false),
+    ("compute.run", "sensitive", false, false),
     ("webhooks.receive", "sensitive", false, false),
     ("public.expose", "sensitive", true, false),
     ("guests.sign-in", "sensitive", true, false),

@@ -9,6 +9,7 @@ mod approvals;
 mod audit;
 mod check;
 mod clock;
+mod computes;
 mod connectors;
 mod database;
 mod disk;
@@ -63,6 +64,7 @@ pub use audit::{
     verify_chain, verify_export,
 };
 pub use clock::Clock;
+pub use computes::{Compute, LeasedCompute};
 pub use connectors::{
     ClientAuth, ConnectedAccount, Connection, ConnectionAuth, DatabaseAddress, DatabaseQuery,
     connection_key, is_database, refused_connection, split_login,
@@ -71,7 +73,7 @@ pub use database::{Migration, MigrationError};
 pub use disk::{Incoming, IncomingPart, StoredFile};
 pub use embeds::{read_embeds, set_embeds};
 pub use faults::{Fault, Faults, UnknownCall};
-pub use files::{FILE_URL_PATH, FileGrant, FileLimits, FileUrls};
+pub use files::{FILE_URL_PATH, FileGrant, FileLimits, FileUrls, type_of};
 pub use guests::{
     GUEST_CODE_SECONDS, GuestEntry, GuestMail, GuestSession, erase_guests_since, sign_guests_out,
 };
@@ -353,6 +355,9 @@ pub struct Host {
     /// Who sends the mails; `None`: they are kept, never sent.
     mailer: Option<Arc<dyn Mailer>>,
     webhooks: BTreeMap<String, Webhook>,
+    /// The heavy work it may ask for, by name (`resources.computes`).
+    computes: BTreeMap<String, Compute>,
+    computes_in: PathBuf,
     /// What the app opens to anyone (the targets of `public.expose`).
     open: Vec<String>,
     /// What the app does of the mails it receives and of what became of those it sent, by name.
@@ -733,6 +738,8 @@ impl Host {
             mail_dir,
             mailer: None,
             webhooks: BTreeMap::new(),
+            computes: BTreeMap::new(),
+            computes_in: PathBuf::new(),
             open: Vec::new(),
             mail_triggers: BTreeMap::new(),
             mailboxes: None,
@@ -854,11 +861,17 @@ impl Host {
 
     /// Counts jobs handed to the app: there was room for them.
     pub fn jobs_handed(&self, n: usize) {
-        let Ok(n) = i64::try_from(n) else { return };
+        if let Ok(n) = i64::try_from(n) {
+            self.spend_day("jobs", n);
+        }
+    }
+
+    /// Counts `n` more of a quota of the day.
+    pub(crate) fn spend_day(&self, quota: &'static str, n: i64) {
         if n == 0 {
             return;
         }
-        let (key, now) = (quotas::key("jobs"), self.setup.clock.now());
+        let (key, now) = (quotas::key(quota), self.setup.clock.now());
         let used = {
             let store = lock(&self.store);
             store
@@ -866,7 +879,7 @@ impl Host {
                 .and_then(|()| store.rate_used(&key, &now))
         };
         if let Ok(used) = used {
-            self.near("jobs", used);
+            self.near(quota, used);
         }
     }
 
@@ -2544,6 +2557,10 @@ impl Host {
                 ErrorKind::PermissionDenied,
                 "A signed approval needs the passkeys of Forgeron Cloud: this server has none.",
             ));
+        }
+        let waits = work.get("waits").and_then(Value::as_array);
+        for wait in waits.into_iter().flatten() {
+            self.check_compute(wait)?;
         }
         let starts = work.get("start").and_then(Value::as_array);
         for run in starts.into_iter().flatten() {

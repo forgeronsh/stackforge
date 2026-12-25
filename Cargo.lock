@@ -3305,6 +3305,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "sf-compute"
+version = "0.0.0"
+dependencies = [
+ "rustix",
+ "sha2",
+ "tempfile",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
 name = "sf-contract"
 version = "0.0.0"
 dependencies = [
@@ -3515,6 +3526,7 @@ dependencies = [
  "serde_json",
  "sf-ai",
  "sf-bundle",
+ "sf-compute",
  "sf-contract",
  "sf-core",
  "sf-front",

@@ -21,6 +21,8 @@ allow-licenses:
   - CC0-1.0
   - ISC
   - BSD-3-Clause
+  - 0BSD
+  - Python-2.0
 
 # Exceptions: one package each, by package URL, never a licence. Every entry has a comment above
 # it that says why, who accepted it and when, for example:
