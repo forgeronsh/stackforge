@@ -5,10 +5,12 @@
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { readMail } from "@stackforge/host-core/mail-read";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { bundle, entryOf, root } from "../test/bundle.ts";
 import { sealedBundle, trustRoot } from "../test/sealed.ts";
+import { startMailServer, type MailServer } from "../test/mail-server.ts";
 import { cloudflareAuth, newsOf } from "./mail-provider.ts";
 import { startWorkerd, type Workerd } from "./testing.ts";
 
@@ -55,6 +57,7 @@ export const seen = query(
 
 const LONG = "communautedescommunesduvaldordogne";
 let worker: Workerd;
+let server: MailServer;
 
 const org = async (handle: string, method: string, ...args: unknown[]) => {
   const reply = await worker.fetch(`/__test/org?org=${handle}`, {
@@ -112,7 +115,9 @@ async function install(handle: string, worker_: string) {
 }
 
 beforeAll(async () => {
+  server = await startMailServer();
   worker = await startWorkerd({
+    authority: server.certificate,
     entry: fileURLToPath(new URL("../test/platform-worker.ts", import.meta.url).href),
     durableObjects: {
       SF_APP_HOST: "AppHostObject",
@@ -121,7 +126,11 @@ beforeAll(async () => {
       SF_CONTROL: "ControlObject",
       SF_TEST_BUCKET: "CodeBucket",
     },
-    text: { SF_DOMAIN: "forgeron.test", SF_APP_MAIL_DOMAIN: "mail.test" },
+    text: {
+      SF_DOMAIN: "forgeron.test",
+      SF_APP_MAIL_DOMAIN: "mail.test",
+      SF_BACKUP_KEY: btoa("k".repeat(32)),
+    },
     loaders: ["SF_LOADER"],
     entrypoints: { SF_APP_TAIL: "AppLogTail" },
   });
@@ -133,6 +142,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await worker?.dispose();
+  await server?.close();
 });
 
 const seen = async (handle: string, key: string) => {
@@ -296,6 +306,90 @@ describe("what the provider says of a mail that left", () => {
     expect(status("failed")).toBe("failed");
     expect(status("complained")).toBe("complained");
     expect(newsOf({ type: "cf.r2.bucket.created" })).toBeNull();
+  });
+});
+
+describe("an Organization's own mail server", () => {
+  const account = (over: object = {}) => ({
+    email: "help@acme.test",
+    host: "localhost",
+    port: server.port,
+    user: "apps@acme.test",
+    password: "right",
+    ...over,
+  });
+  const use = (sender: object | null) =>
+    org("acme", "setMailSender", "helpdesk", sender, "@ada") as Promise<boolean>;
+  const test = (to: string) => org("acme", "testMail", "helpdesk", to);
+  const write = (from: string, id: string) =>
+    deliver("support.helpdesk-acme@mail.test", [`From: ${from}`, `Message-ID: <${id}>`, "", "Hi"]);
+
+  it("sends the mails of the app, whose answers still come back to it", async () => {
+    expect(await use(account())).toBe(true);
+    expect(await org("acme", "mailSender", "helpdesk")).toEqual({
+      email: "help@acme.test",
+      host: "localhost",
+      port: server.port,
+      user: "apps@acme.test",
+    });
+    expect(await write("lea@client.test", "s1@client.test")).toBe("250 accepted");
+    await expect.poll(() => server.mails.length, { timeout: 10_000 }).toBe(1);
+    const { from, to, raw } = server.mails[0]!;
+    expect([from, to]).toEqual(["help@acme.test", ["lea@client.test"]]);
+    const mail = await readMail(new TextEncoder().encode(raw), "x", null, () => ({
+      spf: "none",
+      dkim: "none",
+      dmarc: "none",
+    }));
+    expect(mail).toMatchObject({
+      from: { email: "help@acme.test" },
+      replyTo: { email: expect.stringMatching(/^r-[a-z0-9]{20}\.helpdesk-acme@mail\.test$/) },
+      text: "We look at it.",
+      headers: { "in-reply-to": "<s1@client.test>" },
+    });
+  });
+
+  it("says of an address that it does not exist: no app writes there again", async () => {
+    expect(await write("gone@client.test", "s2@client.test")).toBe("250 accepted");
+    await expect
+      .poll(() => seen("acme", "back"), { timeout: 10_000 })
+      .toContainEqual(["gone@client.test", "550 5.1.1 No such user"]);
+    expect(await org("acme", "blockedMail", ["gone@client.test"])).toEqual(["gone@client.test"]);
+    expect(await test("gone@client.test")).toMatchObject({ sent: false, step: "recipient" });
+  });
+
+  it("is tried by an admin, who hears what stops it", async () => {
+    const from = "help@acme.test";
+    expect(await test("lea@client.test")).toEqual({ from, sent: true, step: null, reason: null });
+    await use(account({ password: "wrong" }));
+    expect(await test("lea@client.test")).toEqual({
+      from,
+      sent: false,
+      step: "account",
+      reason: "535 5.7.8 Wrong password",
+    });
+    await use(account({ email: "ceo@acme.test" }));
+    expect(await test("lea@client.test")).toMatchObject({ step: "sender" });
+    server.encrypts = false;
+    await use(account());
+    expect(await test("lea@client.test")).toMatchObject({ step: "tls" });
+    server.encrypts = true;
+    await use(account({ port: 1 }));
+    expect(await test("lea@client.test")).toMatchObject({ sent: false, step: "connect" });
+    // Nothing but the greetings went in clear.
+    expect(server.clear.join("\n")).not.toMatch(/AUTH|MAIL|apps@/);
+  });
+
+  it("is left for the platform's address, which writes to nobody outside for a test", async () => {
+    expect(await use(null)).toBe(true);
+    expect(await org("acme", "secretsSet", "local.helpdesk", "")).toEqual({});
+    expect(await test("lea@client.test")).toMatchObject({ from: null, sent: false });
+    // An earlier mail came back from it.
+    await org("acme", "unblockMail", "ada@acme.test");
+    expect(await test("ada@acme.test")).toMatchObject({
+      from: "helpdesk-acme@mail.test",
+      sent: true,
+    });
   });
 });
 

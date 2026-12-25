@@ -18,6 +18,11 @@
  *   GET  /v1/orgs/{org}/apps/{app}/metrics?filter=<json>   how it runs, by minute or hour
  *   GET  /v1/orgs/{org}/apps/{app}/errors                  its errors, grouped
  *   GET  /v1/orgs/{org}/apps/{app}/mails?limit=<n>         the mails it sent and received
+ *   GET  /v1/orgs/{org}/apps/{app}/mail-sender             the mail server it writes through
+ *   POST /v1/orgs/{org}/apps/{app}/mail-sender {email, host, port, user, password}
+ *                                              its owner has it write from their own domain
+ *   DELETE /v1/orgs/{org}/apps/{app}/mail-sender           from the platform's address again
+ *   POST /v1/orgs/{org}/apps/{app}/mail-tests {to}         sends one mail, says what stops it
  *   GET  /v1/orgs/{org}/apps/{app}/versions/{version}/bundle   its sealed .sfb
  *   GET  /v1/orgs/{org}/developers             who the Organization counts among its developers
  *   POST /v1/orgs/{org}/developers {handle, publishes}   its owner vouches for a developer
@@ -64,6 +69,7 @@ import { appOrigin, orgOrigin, readPlace, type Place } from "./address.ts";
 import { organizationPublisher } from "./developer.ts";
 import { blobKey, type BlobStore, type DeployObject, type DeployOrgHost } from "./deploys.ts";
 import { NO_STORE, type PlatformMail } from "./http.ts";
+import type { MailSender } from "./smtp.ts";
 import { writeZip } from "./zip.ts";
 
 /** What the deploy API reaches. */
@@ -111,6 +117,25 @@ function pauseRequest(
   return text.length > 500 ? null : { paused, message: text === "" ? null : text };
 }
 const DEPLOY_ID = /^dep_[0-9A-HJKMNP-TV-Z]{26}$/;
+
+/** An address, as far as a mail server is needed to know more. */
+const EMAIL = /^[^\s@<>\p{Cc}]{1,64}@[^\s@<>\p{Cc}]{1,255}$/u;
+const HOST = /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]$/;
+
+/** The mail server an owner gives, or what is wrong with it. */
+function senderIn(given: unknown): (MailSender & { password: string }) | string {
+  const { email, host, port, user, password } = (given ?? {}) as Record<string, unknown>;
+  const short = (text: unknown): text is string =>
+    typeof text === "string" && text !== "" && text.length <= 1000;
+  if (!short(email) || !EMAIL.test(email)) return "`email` is not an address.";
+  if (!short(host) || !HOST.test(host.toLowerCase()))
+    return "`host` is not the name of a server, such as smtp.example.com.";
+  if (port !== 465 && port !== 587)
+    return "`port` is 465 or 587, where a mail server takes mail from an account.";
+  if (!short(user) || user.includes("\0")) return "`user` is the name of the mail account.";
+  if (!short(password) || password.includes("\0")) return "`password` is missing.";
+  return { email, host: host.toLowerCase(), port, user, password };
+}
 
 /** An `ApiError` (C7). */
 export function apiError(
@@ -573,6 +598,35 @@ export async function deployApi(
       return mails === null
         ? apiError(404, "SF7001", `There is no app ${app} in ${label}.`)
         : ok({ mails });
+    }
+    if (parts.length === 5 && (parts[4] === "mail-sender" || parts[4] === "mail-tests")) {
+      if (organization.owner !== signed.account)
+        return apiError(403, "SF7002", `Only the owner of ${org} sets how its apps send mail.`);
+      const noApp = () => apiError(404, "SF7001", `There is no app ${app} in ${label}.`);
+      if (parts[4] === "mail-tests") {
+        const { to } = (body() ?? {}) as { to?: unknown };
+        if (request.method !== "POST" || typeof to !== "string" || !EMAIL.test(to))
+          return apiError(400, "SF7001", "POST {to}: the address to write to.");
+        const tested = await host.testMail(app, to);
+        return tested === null ? noApp() : ok(tested);
+      }
+      if (request.method === "GET") {
+        const sender = await host.mailSender(app);
+        return sender === undefined ? noApp() : ok({ sender });
+      }
+      const by = `@${signed.handle}`;
+      if (request.method === "DELETE")
+        return (await host.setMailSender(app, null, by)) ? ok({ sender: null }) : noApp();
+      const sender = senderIn(body());
+      if (request.method !== "POST" || typeof sender === "string")
+        return apiError(
+          400,
+          "SF7001",
+          typeof sender === "string" ? sender : "GET, DELETE, or POST a mail server.",
+        );
+      if (!(await host.setMailSender(app, sender, by))) return noApp();
+      const { password: _never, ...shown } = sender;
+      return ok({ sender: shown });
     }
     // What an app may use: read by the same people, set by the owner alone.
     if (parts.length === 5 && parts[4] === "quotas") {

@@ -39,6 +39,8 @@ pub const NO_LOCKFILE: &str = "SF0018";
 pub const NO_ORGANIZATION: &str = "SF0019";
 /// `stackforge dev` does not run on the project, or refused what was asked.
 pub const NO_DEV: &str = "SF0020";
+/// The mail of `stackforge mail test` did not leave.
+pub const MAIL_STOPPED: &str = "SF0021";
 /// A file listed for the deploy was never uploaded (C7): the CLI uploads it and starts again.
 pub const NOT_UPLOADED: &str = "SF7003";
 /// A destructive migration needs the developer's confirmation (C7).
@@ -132,6 +134,7 @@ pub const TITLES: &[(&str, &str)] = &[
     (AUDIT_BROKEN, "The audit log chain is broken"),
     (NO_LOCKFILE, "The project has no lockfile to deploy"),
     (NO_ORGANIZATION, "No Organization to deploy to"),
+    (MAIL_STOPPED, "The test mail of an app did not leave"),
     (
         NOT_UPLOADED,
         "A file listed for the deploy was never uploaded",

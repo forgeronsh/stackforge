@@ -335,6 +335,23 @@ describe("stackforge deploy against Forgeron Cloud", () => {
     const mails = await lea.call("GET", "/v1/orgs/moreau/apps/notes/mails?limit=5");
     expect(mails).toMatchObject({ status: 200, body: { mails: [] } });
     expect((await lea.call("GET", "/v1/orgs/moreau/apps/gone/mails")).status).toBe(404);
+    // Through the Organization's own mail server, for one of them.
+    const way = "/v1/orgs/moreau/apps/notes/mail-sender";
+    expect((await lea.call("GET", way)).body).toEqual({ sender: null });
+    const server = { email: "help@moreau.test", host: "smtp.moreau.test", port: 587, user: "help" };
+    for (const wrong of [{ port: 25 }, { host: "10.0.0.1" }, { host: "localhost" }, { email: "x" }])
+      expect(await lea.call("POST", way, { ...server, password: "p", ...wrong })).toMatchObject({
+        status: 400,
+      });
+    expect((await lea.call("POST", way, server)).status).toBe(400);
+    expect((await lea.call("POST", way, { ...server, password: "p" })).body).toEqual({
+      sender: server,
+    });
+    expect((await lea.call("GET", way)).body).toEqual({ sender: server });
+    expect((await lea.call("DELETE", way)).body).toEqual({ sender: null });
+    expect((await lea.call("POST", `${way.replace("sender", "tests")}`, { to: "x" })).status).toBe(
+      400,
+    );
     const dead = { email: "gone@example.com", why: "bounced", reason: "550", app: "lea.notes" };
     await org("blockMail", dead);
     const blocked = "/v1/orgs/moreau/blocked-mail";
@@ -491,6 +508,7 @@ describe("stackforge deploy against Forgeron Cloud", () => {
     expect((await sam.call("GET", `${theirs}/logs`)).status).toBe(200);
     expect((await sam.call("GET", `${theirs}/quotas`)).status).toBe(200);
     expect((await sam.call("GET", `${theirs}/mails`)).status).toBe(200);
+    expect(await sam.call("GET", `${theirs}/mail-sender`)).toMatchObject({ status: 403 });
     expect(await sam.call("GET", "/v1/orgs/moreau/apps/notes/mails")).toMatchObject(refused);
     expect(await sam.call("GET", "/v1/orgs/moreau/blocked-mail")).toMatchObject({ status: 403 });
     const more = { name: "http_calls", limit: null };

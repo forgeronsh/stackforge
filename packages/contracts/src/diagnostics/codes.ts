@@ -82,6 +82,7 @@ export const CODES = {
     severity: "error",
     fixes: [],
   },
+  SF0021: { title: "The test mail of an app did not leave", severity: "error", fixes: [] },
   SF1001: {
     title: "An action that writes has no test",
     severity: "error",

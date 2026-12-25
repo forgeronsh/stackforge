@@ -17,6 +17,8 @@ import {
 } from "@stackforge/host-core";
 
 import { mailAddress } from "./mail-address.ts";
+import { line } from "./mail-message.ts";
+import { SmtpError, type Refused } from "./smtp.ts";
 
 /** Sends an app's mail; the platform says how, a host without one keeps the mails. */
 export interface AppMailer {
@@ -24,8 +26,15 @@ export interface AppMailer {
   sender(fromName: string | undefined): Mailbox;
   /** An address of the app where it receives mail; absent when the platform receives none. */
   mailbox?(box: string): string;
-  /** Hands a mail over; the name the provider gives it, which its news come under. */
-  send(mail: OutgoingMail): Promise<string | null>;
+  /** Hands a mail over; throws when nobody gets it for a reason that is not theirs. */
+  send(mail: OutgoingMail): Promise<HandedOver>;
+}
+
+interface HandedOver {
+  /** The name the provider gives the mail, which its news come under. */
+  provider: string | null;
+  /** The recipients it refused at once. */
+  refused: Refused[];
 }
 
 /** How long after each failed try the next one comes, in minutes: about a day in all. */
@@ -64,8 +73,19 @@ export const isMailTable = (table: string): boolean => table.startsWith("sf_mail
 const PERMANENT =
   /^E_(VALIDATION|FIELD|SENDER|RECIPIENT|TOO_MANY_RECIPIENTS|CONTENT|HEADER|ATTACHMENT)/;
 
-/** Whether the same mail can pass later, and the provider's code for the logs. */
-function failureOf(error: unknown): { retry: boolean; reason: string } {
+/** Whether the same mail can pass later, why, and the provider's code for the logs. */
+function failureOf(error: unknown): { retry: boolean; reason: string; code: string } {
+  if (error instanceof SmtpError)
+    return {
+      retry: error.retry,
+      reason: error.message,
+      code: `SMTP_${error.step}_${error.status}`,
+    };
+  const { retry, reason } = codeOf(error);
+  return { retry, reason, code: reason };
+}
+
+function codeOf(error: unknown): { retry: boolean; reason: string } {
   const code = (error as { code?: unknown } | null)?.code;
   if (typeof code === "string") return { retry: !PERMANENT.test(code), reason: code };
   // A message the binding refuses to read is a TypeError without code.
@@ -235,12 +255,13 @@ export class MailQueue {
 
   /**
    * Sends the mails that are due, but never to the addresses `blocked` gives back, and keeps
-   * what became of each one. `gaveUp` hears of the mails that will never leave.
+   * what became of each one. `gaveUp` hears of the mails that will never leave, with a code that
+   * holds no address.
    */
   async sendDue(
     mailer: AppMailer,
     blocked: (emails: string[]) => Promise<string[]>,
-    gaveUp: (mail: { id: string; attempts: number; reason: string }) => void,
+    gaveUp: (mail: { id: string; attempts: number; code: string }) => void,
   ): Promise<number> {
     const now = Date.now();
     this.#sql.exec(
@@ -265,13 +286,13 @@ export class MailQueue {
       const mail = this.#read(id);
       const all = addressesOf(mail);
       try {
-        const refused = new Set(await blocked(all));
+        const stopped = new Set(await blocked(all));
         const allowed = (boxes: Mailbox[]) =>
-          boxes.filter((box) => !refused.has(box.email.toLowerCase()));
+          boxes.filter((box) => !stopped.has(box.email.toLowerCase()));
         const to = allowed(mail.to);
-        const provider =
+        const { provider, refused }: HandedOver =
           to.length === 0
-            ? null
+            ? { provider: null, refused: [] }
             : await mailer.send({ ...mail, to, cc: allowed(mail.cc), bcc: allowed(mail.bcc) });
         if (provider !== null)
           this.#sql.exec(
@@ -281,18 +302,25 @@ export class MailQueue {
             Date.now(),
           );
         // Told first: the news that follow, for the whole mail, leave these addresses as they are.
-        for (const email of refused)
+        for (const email of stopped)
           this.keepNews(id, { status: "blocked", email, reason: MAIL_BLOCKED });
-        if (to.length > 0) {
+        for (const { email, reason, missing } of refused)
+          this.keepNews(id, {
+            status: missing ? "bounced" : "failed",
+            email: email.toLowerCase(),
+            reason,
+          });
+        const without = new Set([...stopped, ...refused.map((r) => r.email.toLowerCase())]);
+        if (to.length > 0 && without.size < all.length) {
           this.#settle(id, "sent", null);
           this.keepNews(id, { status: "sent" });
         } else {
-          this.#settle(id, "failed", "blocked");
-          if (refused.size < all.length)
+          this.#settle(id, "failed", refused.length > 0 ? "refused" : "blocked");
+          if (without.size < all.length)
             this.keepNews(id, { status: "failed", reason: MAIL_NOBODY });
         }
       } catch (error) {
-        const { retry, reason } = failureOf(error);
+        const { retry, reason, code } = failureOf(error);
         const minutes = RETRY_MINUTES[attempts - 1];
         if (retry && minutes !== undefined) {
           this.#sql.exec(
@@ -307,16 +335,13 @@ export class MailQueue {
           // The provider has a list of its own; of several recipients, it does not say which one.
           const suppressed = reason === "E_RECIPIENT_SUPPRESSED" && all.length === 1;
           this.keepNews(id, { status: suppressed ? "blocked" : "failed", reason });
-          gaveUp({ id, attempts, reason });
+          gaveUp({ id, attempts, code });
         }
       }
     }
     return due.length;
   }
 }
-
-/** One line of a header: what an app writes never starts another. */
-const line = (text: string) => text.replace(/[\r\n\0]+/g, " ");
 
 /**
  * An app's mail through Cloudflare's Email Service. The address is `<app>-<org>@<domain>`, the
@@ -330,17 +355,22 @@ export function emailServiceMailer(
   app: string,
 ): AppMailer {
   const label = `${app}-${org}`;
+  const own = mailAddress(null, label, domain);
   const address = ({ email: to, name }: Mailbox) =>
     name === undefined ? to : { email: to, name: line(name) };
   return {
     mailbox: (box) => mailAddress(box, label, domain),
     sender: (fromName) => ({
-      email: mailAddress(null, label, domain),
+      email: own,
       name: `${line(fromName ?? app)} (${org})`,
     }),
     send: async (mail) => {
       const { messageId } = await email.send({
-        from: { email: mail.from.email, name: mail.from.name ?? app },
+        from: {
+          // One queued while the app wrote from its Organization's own domain leaves from ours.
+          email: mail.from.email.endsWith(`@${domain}`) ? mail.from.email : own,
+          name: mail.from.name ?? app,
+        },
         to: mail.to.map(address),
         ...(mail.cc.length === 0 ? {} : { cc: mail.cc.map(address) }),
         ...(mail.bcc.length === 0 ? {} : { bcc: mail.bcc.map(address) }),
@@ -363,7 +393,7 @@ export function emailServiceMailer(
               })),
             }),
       });
-      return messageId;
+      return { provider: messageId, refused: [] };
     },
   };
 }
