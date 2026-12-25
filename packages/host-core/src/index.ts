@@ -51,6 +51,16 @@ export {
   type MailChange,
   type MailNews,
 } from "./mail-states.ts";
+export {
+  readAddress,
+  receivedAddresses,
+  type IncomingMail,
+  type MailAnswer,
+  type MailAuth,
+  type Mailbox,
+  type ReceivedMail,
+} from "./mail-in.ts";
+export { replyOf, safeHtml, textOfHtml } from "./mail-text.ts";
 export { md5Hex, sha256 } from "./digest.ts";
 export {
   SqlFailure,
@@ -77,7 +87,6 @@ export {
   type Integrity,
   type DirectorySource,
   type ListedPerson,
-  type Mailbox,
   type OutgoingMail,
   type OutgoingNotification,
   type Resource,

@@ -12,7 +12,7 @@ import { euStub } from "./jurisdiction.ts";
 import { appCookie, cookieIn } from "./http.ts";
 import { DurableObject } from "cloudflare:workers";
 import type { InstallPlace } from "./grants.ts";
-import type { AuditEvent, QuotaName, QuotaView } from "@stackforge/contracts/host-api";
+import type { AuditEvent, OpResult, QuotaName, QuotaView } from "@stackforge/contracts/host-api";
 import type { MachineChange } from "@stackforge/contracts/machines";
 import {
   revokedSet,
@@ -337,12 +337,28 @@ export interface RelyingParty {
   rpId: string;
 }
 
+type Ceremony = "sign-in" | "register" | "approve";
+
+/** An approval a person may answer, for the page where they do. */
+export interface AskedApproval {
+  /** The app that asks, by its address, and its name. */
+  app: string;
+  appName: string;
+  run: string;
+  step: string;
+  title: string;
+  /** What it shows, by label, as JSON says it. */
+  show: { label: string; value: string }[];
+}
+
 /** What the page passes to `navigator.credentials` (its bytes in base64url). */
 export interface PasskeyOptions {
   challenge: string;
   /** Registering only: who the passkey is for, and the keys the person already has. */
   user?: { id: string; name: string; displayName: string };
   exclude?: string[];
+  /** Signing only: the passkeys of the person. */
+  allow?: string[];
   algorithms: readonly number[];
 }
 
@@ -669,6 +685,8 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
   #init(): void {
     const { ctx } = this;
     for (const statement of SCHEMA) ctx.storage.sql.exec(statement);
+    if (!this.#rows("PRAGMA table_info(sf_challenge)").some((column) => column[1] === "signed"))
+      ctx.storage.sql.exec("ALTER TABLE sf_challenge ADD COLUMN signed TEXT");
     // A passkey opens the address it was made at alone. Those kept from before that address was
     // noted were made under the first domain the Organizations had.
     if (!this.#rows("PRAGMA table_info(sf_passkey)").some((column) => column[1] === "rp")) {
@@ -3727,15 +3745,21 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     return { ok: true, token: opened.token, expires: opened.expires };
   }
 
-  #challenge(purpose: "sign-in" | "register", session: string | null): string {
-    const challenge = toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
+  /** `signed`: what an answer says, whose digest is then the challenge. */
+  #challenge(
+    purpose: Ceremony,
+    session: string | null,
+    challenge = toBase64Url(crypto.getRandomValues(new Uint8Array(32))),
+    signed: string | null = null,
+  ): string {
     this.ctx.storage.sql.exec("DELETE FROM sf_challenge WHERE expires <= ?", nowSeconds());
     this.ctx.storage.sql.exec(
-      "INSERT INTO sf_challenge (challenge, purpose, session, expires) VALUES (?, ?, ?, ?)",
+      "INSERT INTO sf_challenge (challenge, purpose, session, expires, signed) VALUES (?, ?, ?, ?, ?)",
       sha256(challenge),
       purpose,
       session,
       nowSeconds() + CHALLENGE_SECONDS,
+      signed,
     );
     return challenge;
   }
@@ -3743,8 +3767,8 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
   /** Takes a challenge back, once: the session it was given to, or `null` when it is not one. */
   #redeem(
     clientDataJSON: string,
-    purpose: "sign-in" | "register",
-  ): { challenge: string; session: string | null } | null {
+    purpose: Ceremony,
+  ): { challenge: string; session: string | null; signed: string | null } | null {
     const raw = fromBase64Url(clientDataJSON);
     if (!raw) return null;
     let challenge: unknown;
@@ -3756,12 +3780,13 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     if (typeof challenge !== "string") return null;
     const hash = sha256(challenge);
     const row = this.#rows(
-      "SELECT purpose, session, expires FROM sf_challenge WHERE challenge = ?",
+      "SELECT purpose, session, expires, signed FROM sf_challenge WHERE challenge = ?",
       hash,
     )[0];
     this.ctx.storage.sql.exec("DELETE FROM sf_challenge WHERE challenge = ?", hash);
     if (!row || row[0] !== purpose || Number(row[2]) <= nowSeconds()) return null;
-    return { challenge, session: row[1] === null ? null : String(row[1]) };
+    const text = (cell: unknown) => (cell === null ? null : String(cell));
+    return { challenge, session: text(row[1]), signed: text(row[3]) };
   }
 
   /** Options to sign in with a passkey: any passkey of the Organization may answer. */
@@ -3830,25 +3855,163 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       String(credential?.id ?? ""),
     )[0];
     if (!row) return { ok: false, reason: "unknown_passkey" };
-    const stored: StoredPasskey = {
+    const checked = await this.#checkPasskey(credential, row, {
+      ...at,
+      challenge: taken.challenge,
+    });
+    if (!checked.ok) return checked;
+    const opened = this.#open(String(row[0]), "passkey");
+    return { ok: true, token: opened.token, expires: opened.expires };
+  }
+
+  /** Checks what a passkey signed; `row`: its person, algorithm, key and counter. */
+  async #checkPasskey(
+    credential: AssertionResponse,
+    row: unknown[],
+    expected: RelyingParty & { challenge: string },
+  ): Promise<{ ok: true; passkey: StoredPasskey } | { ok: false; reason: PasskeyRefusal }> {
+    const passkey: StoredPasskey = {
       id: String(credential.id),
       alg: Number(row[1]) as StoredPasskey["alg"],
       jwk: JSON.parse(String(row[2])) as JsonWebKey,
       counter: Number(row[3]),
     };
-    const checked = await verifyAssertion(credential, stored, {
-      ...at,
-      challenge: taken.challenge,
-    });
+    const checked = await verifyAssertion(credential, passkey, expected);
     if (!checked.ok) return checked;
     this.ctx.storage.sql.exec(
       "UPDATE sf_passkey SET counter = ?, used = ? WHERE id = ?",
       checked.counter,
       nowSeconds(),
-      stored.id,
+      passkey.id,
     );
-    const opened = this.#open(String(row[0]), "passkey");
-    return { ok: true, token: opened.token, expires: opened.expires };
+    return { ok: true, passkey };
+  }
+
+  // --- approvals: an answer signed with a passkey, out of reach of the app that asks ---
+
+  /** An App Host, for the approvals of its app. */
+  #approvalsIn(app: string): Pick<AppHostObject, "approvalFor"> {
+    const host: unknown = this.#appHost(this.#place().storage, app);
+    return host as Pick<AppHostObject, "approvalFor">;
+  }
+
+  /** The approval of an app (by its address) that waits for a person. */
+  async #asked(person: string, slug: string, run: string, step: string) {
+    const installed = this.appAt(slug);
+    if (installed === null) return null;
+    const reply = await this.#approvalsIn(installed.app).approvalFor(person, null);
+    if (!reply.ok) return null;
+    const { approvals } = reply.result as OpResult<"approval.list">;
+    const asked = approvals.find((a) => a.run === run && a.step === step);
+    return asked === undefined ? null : { ...asked, app: installed.app };
+  }
+
+  /** The approval that waits for the person of an Organization session, for the page to show. */
+  async approvalOf(
+    orgToken: string,
+    slug: string,
+    run: string,
+    step: string,
+  ): Promise<AskedApproval | null> {
+    const org = this.#orgSession("token_sha256", sha256(orgToken));
+    const asked = typeof org === "string" ? null : await this.#asked(org.person, slug, run, step);
+    if (asked === null) return null;
+    const row = this.#rows("SELECT state FROM sf_install WHERE app = ?", asked.app)[0];
+    const state = row === undefined ? null : (JSON.parse(String(row[0])) as InstallState);
+    return {
+      app: slug,
+      appName: state?.current?.about?.name || slug,
+      run,
+      step,
+      title: asked.title,
+      show: Object.entries(asked.show).map(([label, value]) => ({
+        label,
+        value: JSON.stringify(value),
+      })),
+    };
+  }
+
+  /**
+   * Options to sign an answer: the challenge is the digest of what the person reads and says, so
+   * the signature is worth for that alone.
+   */
+  async approvalOptions(
+    orgToken: string,
+    { app, run, step, approved }: { app: string; run: string; step: string; approved: boolean },
+    at: RelyingParty,
+  ): Promise<PasskeyOptions | null> {
+    const org = this.#orgSession("token_sha256", sha256(orgToken));
+    if (typeof org === "string") return null;
+    const asked = await this.#asked(org.person, app, run, step);
+    if (asked === null) return null;
+    const signed = JSON.stringify({
+      format: "stackforge.approval-answer/1",
+      origin: at.origin,
+      person: org.person,
+      app,
+      run,
+      step,
+      title: asked.title,
+      show: asked.show,
+      approved,
+      nonce: randomToken(),
+    });
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(signed));
+    return {
+      challenge: this.#challenge("approve", org.id, toBase64Url(new Uint8Array(digest)), signed),
+      allow: this.#rows(
+        "SELECT id FROM sf_passkey WHERE person = ? AND (rp IS NULL OR rp = ?)",
+        org.person,
+        at.rpId,
+      ).map((row) => String(row[0])),
+      algorithms: ALGORITHMS,
+    };
+  }
+
+  /** The answer of the person of the session, once their passkey signed it. */
+  async signApproval(
+    orgToken: string,
+    credential: AssertionResponse,
+    at: RelyingParty,
+  ): Promise<{ ok: true } | { ok: false; reason: SignInRefusal | Refusal | "refused" }> {
+    const org = this.#orgSession("token_sha256", sha256(orgToken));
+    if (typeof org === "string") return { ok: false, reason: org };
+    const taken = this.#redeem(credential?.response?.clientDataJSON ?? "", "approve");
+    if (!taken || taken.session !== org.id || taken.signed === null)
+      return { ok: false, reason: "wrong_challenge" };
+    const row = this.#rows(
+      "SELECT person, alg, jwk, counter FROM sf_passkey WHERE id = ? AND person = ?",
+      String(credential?.id ?? ""),
+      org.person,
+    )[0];
+    if (!row) return { ok: false, reason: "unknown_passkey" };
+    const checked = await this.#checkPasskey(credential, row, {
+      ...at,
+      challenge: taken.challenge,
+    });
+    if (!checked.ok) return checked;
+    const { app, run, step, approved } = JSON.parse(taken.signed) as {
+      app: string;
+      run: string;
+      step: string;
+      approved: boolean;
+    };
+    const installed = this.appAt(app);
+    if (installed === null) return { ok: false, reason: "refused" };
+    const { alg, jwk } = checked.passkey;
+    const { clientDataJSON, authenticatorData, signature } = credential.response;
+    const reply = await this.#approvalsIn(installed.app).approvalFor(org.person, {
+      args: { run, step, approved },
+      // All it takes to check it again, even once the passkey is gone.
+      signature: JSON.stringify({
+        signed: taken.signed,
+        passkey: { id: checked.passkey.id, alg, jwk },
+        clientDataJSON,
+        authenticatorData,
+        signature,
+      }),
+    });
+    return reply.ok ? { ok: true } : { ok: false, reason: "refused" };
   }
 
   /** Signs out from an app's address: its Organization session ends, so every app session. */
