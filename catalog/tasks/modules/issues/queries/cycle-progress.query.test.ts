@@ -2,11 +2,11 @@ import { expect, test } from "vitest";
 
 import { withIssues } from "../../../test-app.ts";
 import { scheduleCycles } from "../../planning/actions/schedule-cycles.action.ts";
-import { rollCycles } from "../../planning/jobs/roll-cycles.job.ts";
+import { rollCycles } from "../../planning/triggers/roll-cycles.trigger.ts";
 import { updateTeam } from "../../teams/actions/update-team.action.ts";
 import { bulkUpdateIssues } from "../actions/bulk-update-issues.action.ts";
 import { updateIssue } from "../actions/update-issue.action.ts";
-import { snapshotCycles } from "../jobs/snapshot-cycles.job.ts";
+import { snapshotCycles } from "../triggers/snapshot-cycles.trigger.ts";
 import { cycleProgress } from "./cycle-progress.query.ts";
 
 test("scope, started, done in points, success, the burn-up, then capacity", async () => {

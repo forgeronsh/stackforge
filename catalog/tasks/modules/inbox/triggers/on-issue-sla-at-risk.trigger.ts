@@ -1,8 +1,8 @@
-import { handler } from "@stackforge/sdk";
+import { on, trigger } from "@stackforge/sdk";
 
 /** An SLA about to breach: the assignee first, then whoever follows the issue. */
-export const onIssueSlaAtRisk = handler(
-  { name: "inbox-on-issue-sla-at-risk", event: "issue.slaAtRisk", mode: "sync" },
+export const onIssueSlaAtRisk = trigger(
+  { name: "inbox-on-issue-sla-at-risk", on: on.event("issue.slaAtRisk", { mode: "sync" }) },
   async (payload, { deliver }) => {
     const p = payload as {
       issueId: string;

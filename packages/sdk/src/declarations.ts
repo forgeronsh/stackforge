@@ -50,8 +50,8 @@ export type JobDefinition = Branded & {
   readonly run: (run: JobRun, ctx: Context) => Promise<void> | void;
 };
 
-/** The manifest names a job and a schedule by one word: a dot would be refused much later. */
-function wordOf(kind: string, name: string): string {
+/** The manifest names a trigger and a workflow by one word: a dot would be refused much later. */
+export function wordOf(kind: string, name: string): string {
   if (/^[a-z][a-z0-9-]{0,39}$/.test(name)) return name;
   throw new TypeError(
     `The ${kind} \`${name}\` needs another name: lower-case letters, digits and \`-\`, 40 at most.`,
@@ -62,7 +62,7 @@ function wordOf(kind: string, name: string): string {
 export function job(options: JobOptions, run: JobDefinition["run"]): JobDefinition {
   return brand(Object.freeze({ name: options.name, options: Object.freeze({ ...options }), run }), {
     kind: "job",
-    name: wordOf("job", options.name),
+    name: options.name,
     options,
     schemas: {},
   });
@@ -91,7 +91,7 @@ export function schedule<I extends z.ZodType>(
   const { literal, schemas } = splitOptions({ ...options }, ["input"]);
   return brand(Object.freeze({ name: options.name, options: Object.freeze({ ...options }), run }), {
     kind: "schedule",
-    name: wordOf("schedule", options.name),
+    name: options.name,
     options: literal,
     schemas,
   });

@@ -5,7 +5,7 @@ import { scheduleCycles } from "../../planning/actions/schedule-cycles.action.ts
 import { updateTeam } from "../../teams/actions/update-team.action.ts";
 import { updateIssue } from "../actions/update-issue.action.ts";
 import { snapshots } from "../data/tables/snapshots.table.ts";
-import { snapshotCycles } from "./snapshot-cycles.job.ts";
+import { snapshotCycles } from "./snapshot-cycles.trigger.ts";
 
 test("one line per running cycle and day, written again during the day", async () => {
   const { app, team } = await withIssues();

@@ -176,9 +176,7 @@ fn family_folder(function: &str) -> Option<&'static [&'static str]> {
     Some(match function {
         "action" => &["actions/"],
         "query" => &["queries/"],
-        "job" | "schedule" => &["triggers/", "jobs/"],
-        "handler" => &["triggers/", "handlers/"],
-        "webhook" | "trigger" => &["triggers/"],
+        "job" | "schedule" | "handler" | "webhook" | "trigger" => &["triggers/"],
         "workflow" => &["workflows/"],
         "message" => &["messages/"],
         "page" => &["ui/pages/"],
@@ -413,10 +411,7 @@ fn is_declaration_file(path: &str) -> bool {
     [
         ".action.ts",
         ".query.ts",
-        ".job.ts",
-        ".schedule.ts",
         ".workflow.ts",
-        ".handler.ts",
         ".trigger.ts",
         ".table.ts",
         ".page.tsx",

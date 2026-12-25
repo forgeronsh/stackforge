@@ -1,14 +1,13 @@
-import { job } from "@stackforge/sdk";
+import { on, trigger } from "@stackforge/sdk";
 
 import type { CycleRow } from "../../planning/index.ts";
 import { CycleSnapshot } from "../domain/entities/cycle-snapshot.entity.ts";
 
 /** Every hour, the day's line of each running cycle: the burn-up chart grows from these. */
-export const snapshotCycles = job(
+export const snapshotCycles = trigger(
   {
     name: "snapshot-cycles",
-    cron: "15 * * * *",
-    timezone: "UTC",
+    on: on.cron("15 * * * *", { timezone: "UTC" }),
     description: "Write today's scope, started and done of every running cycle.",
   },
   async ({ step, scheduledAt }, { tracker, progress, snapshots }) => {

@@ -1,8 +1,8 @@
-import { handler } from "@stackforge/sdk";
+import { on, trigger } from "@stackforge/sdk";
 
 /** A comment: the mentioned people first, then everyone who follows the issue. */
-export const onIssueCommented = handler(
-  { name: "inbox-on-issue-commented", event: "issue.commented", mode: "sync" },
+export const onIssueCommented = trigger(
+  { name: "inbox-on-issue-commented", on: on.event("issue.commented", { mode: "sync" }) },
   async (payload, { deliver }) => {
     const p = payload as {
       issueId: string;

@@ -1,8 +1,8 @@
-import { handler } from "@stackforge/sdk";
+import { on, trigger } from "@stackforge/sdk";
 
 /** A new issue: its assignee hears of it, unless they filed it themselves. */
-export const onIssueCreated = handler(
-  { name: "inbox-on-issue-created", event: "issue.created", mode: "sync" },
+export const onIssueCreated = trigger(
+  { name: "inbox-on-issue-created", on: on.event("issue.created", { mode: "sync" }) },
   async (payload, { deliver }) => {
     const p = payload as {
       issueId: string;

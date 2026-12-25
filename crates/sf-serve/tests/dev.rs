@@ -227,6 +227,20 @@ fn runs_an_app_end_to_end() {
         get_json(&url, "/notes") == json!([[1, "first"], [2, "from outside"]])
     });
 
+    // A developer hands it one without the service: nothing to sign.
+    let control = |path: &str, body: &Value| ask(&default_state_dir(&root), path, body);
+    let listed = control("/webhooks", &json!({})).unwrap();
+    assert_eq!(listed["webhooks"][0]["name"], "mail-moved", "{listed}");
+    let body = json!({ "value": [{ "id": "by hand" }] });
+    let hand = json!({ "name": "mail-moved", "id": "d1", "data": body });
+    control("/webhooks/send", &hand).unwrap();
+    control("/webhooks/send", &hand).unwrap();
+    eventually("the simulated webhook", || {
+        get_json(&url, "/notes") == json!([[1, "first"], [2, "from outside"], [3, "by hand"]])
+    });
+    let unknown = control("/webhooks/send", &json!({ "name": "nothing" }));
+    assert!(matches!(unknown, Err(AskError::Refused(_))));
+
     // A reload restarts the app on the new bundle and keeps the data.
     std::fs::write(
         bundle.join("migrations/20261217100000_tags.sql"),
@@ -240,7 +254,7 @@ fn runs_an_app_end_to_end() {
     );
     assert_eq!(
         get_json(&url, "/notes"),
-        json!([[1, "first"], [2, "from outside"]])
+        json!([[1, "first"], [2, "from outside"], [3, "by hand"]])
     );
 
     // Without the app's token, the host answers before reading the body.

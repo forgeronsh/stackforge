@@ -1,4 +1,4 @@
-import { handler } from "@stackforge/sdk";
+import { on, trigger } from "@stackforge/sdk";
 
 type Change = { field: string; from: unknown; to: unknown };
 type Line = [string, "assigned" | "unassigned" | "statusChanged" | "priorityRaised", string];
@@ -7,8 +7,8 @@ type Line = [string, "assigned" | "unassigned" | "statusChanged" | "priorityRais
  * Changes worth an inbox line: the new assignee and the one taken off; for the subscribers, a
  * new status and a priority raised to urgent or high.
  */
-export const onIssueUpdated = handler(
-  { name: "inbox-on-issue-updated", event: "issue.updated", mode: "sync" },
+export const onIssueUpdated = trigger(
+  { name: "inbox-on-issue-updated", on: on.event("issue.updated", { mode: "sync" }) },
   async (payload, { deliver }) => {
     const p = payload as {
       issueId: string;

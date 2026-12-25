@@ -1,4 +1,4 @@
-import { job } from "@stackforge/sdk";
+import { on, trigger } from "@stackforge/sdk";
 
 import type { TeamRow } from "../../teams/index.ts";
 import { Issue, type IssueRow } from "../domain/entities/issue.entity.ts";
@@ -14,11 +14,10 @@ const TRASH_DAYS = 30;
  * team set (into its first canceled status), archive the issues done or canceled that long ago,
  * and empty the trash of what was deleted more than 30 days ago. Keys stay taken.
  */
-export const tidyIssues = job(
+export const tidyIssues = trigger(
   {
     name: "tidy-issues",
-    cron: "30 3 * * *",
-    timezone: "UTC",
+    on: on.cron("30 3 * * *", { timezone: "UTC" }),
     description:
       "Close stale issues, archive old closed ones and empty the trash after 30 days, team by team.",
   },

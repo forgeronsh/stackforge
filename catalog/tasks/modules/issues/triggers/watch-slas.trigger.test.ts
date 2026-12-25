@@ -6,7 +6,7 @@ import { updateTeam } from "../../teams/actions/update-team.action.ts";
 import { bulkUpdateIssues } from "../actions/bulk-update-issues.action.ts";
 import { updateIssue } from "../actions/update-issue.action.ts";
 import { getIssue } from "../queries/get-issue.query.ts";
-import { watchSlas } from "./watch-slas.job.ts";
+import { watchSlas } from "./watch-slas.trigger.ts";
 
 test("urgent issues get 24 hours; the assignee hears once, an hour before", async () => {
   const { app, team } = await withIssues();

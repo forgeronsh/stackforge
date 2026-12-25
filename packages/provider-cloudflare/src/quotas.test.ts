@@ -9,7 +9,7 @@ import { startWorkerd, type Workerd } from "./testing.ts";
 
 /** An app whose queue counts what it handled. */
 const APP = `
-import { action, app, event, handler, z } from ${JSON.stringify(join(root, "packages/sdk/src/index.ts"))};
+import { action, app, event, on, trigger, z } from ${JSON.stringify(join(root, "packages/sdk/src/index.ts"))};
 
 export const shop = app({
   id: "local.shop",
@@ -22,7 +22,7 @@ export const tidy = action(
   { name: "orders.tidy", description: "Tidies.", access: "write", emits: ["order.tidied"], input: z.object({ n: z.number() }) },
   ({ n }, { events }) => events.emit("order.tidied", { n }),
 );
-export const onTidied = handler({ name: "count", event: "order.tidied", mode: "queue" }, ({ n }, { kv }) =>
+export const onTidied = trigger({ name: "count", on: on.event("order.tidied", { mode: "queue" }) }, ({ n }, { kv }) =>
   kv.put("done:" + n, "1"),
 );
 export const done = action(

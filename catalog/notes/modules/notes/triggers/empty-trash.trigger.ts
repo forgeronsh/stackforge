@@ -1,4 +1,4 @@
-import { job } from "@stackforge/sdk";
+import { on, trigger } from "@stackforge/sdk";
 
 import { Note, type NoteRow } from "../domain/entities/note.entity.ts";
 
@@ -6,11 +6,10 @@ import { Note, type NoteRow } from "../domain/entities/note.entity.ts";
  * Every night, deletes the notes trashed 30 days ago or more. Each deletion is a durable step:
  * if the host stops halfway, the retry skips the notes already deleted.
  */
-export const emptyTrash = job(
+export const emptyTrash = trigger(
   {
     name: "empty-trash",
-    cron: "0 3 * * *",
-    timezone: "Europe/Paris",
+    on: on.cron("0 3 * * *", { timezone: "Europe/Paris" }),
     description: "Delete the notes trashed for 30 days or more.",
   },
   async ({ step, scheduledAt }, { db, notes, logger }) => {
