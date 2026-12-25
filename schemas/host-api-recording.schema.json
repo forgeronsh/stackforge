@@ -398,6 +398,9 @@
                     "action": {
                       "type": "string"
                     },
+                    "event": {
+                      "type": "string"
+                    },
                     "unattended": {
                       "type": "boolean",
                       "const": true
@@ -424,8 +427,7 @@
                   },
                   "required": [
                     "version",
-                    "hash",
-                    "action"
+                    "hash"
                   ],
                   "additionalProperties": false
                 }

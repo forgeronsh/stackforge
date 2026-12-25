@@ -513,13 +513,24 @@ impl<'de> ::serde::Deserialize<'de> for HostRecordingLineVariant0PersonSecretsVa
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HostRecordingLineVariant0ProvidersValueValue {
-    pub action: ::std::string::String,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub action: ::std::option::Option<::std::string::String>,
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub error: ::std::option::Option<HostRecordingLineVariant0ProvidersValueValueError>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub event: ::std::option::Option<::std::string::String>,
     pub hash: ::std::string::String,
     #[serde(
         default,

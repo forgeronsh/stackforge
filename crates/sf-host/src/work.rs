@@ -48,12 +48,14 @@ CREATE TABLE IF NOT EXISTS _sf_answer (run TEXT NOT NULL, step TEXT NOT NULL,
 ";
 
 /// Columns that came after the tables: an app installed before gets them here.
-const ADDED: [(&str, &str, &str); 6] = [
+const ADDED: [(&str, &str, &str); 7] = [
     ("_sf_run", "since", "INTEGER NOT NULL DEFAULT 0"),
     ("_sf_run", "output", "TEXT"),
     ("_sf_run", "sequence", "TEXT"),
     // Who started it, as their ticket says: what they started, a run it starts is theirs too.
     ("_sf_run", "starter", "TEXT"),
+    // How many apps led each other to it: the host counts, the app neither says it nor sees it.
+    ("_sf_run", "hops", "INTEGER NOT NULL DEFAULT 0"),
     ("_sf_step", "kind", "TEXT NOT NULL DEFAULT 'run'"),
     ("_sf_step", "failed", "INTEGER NOT NULL DEFAULT 0"),
 ];
@@ -103,7 +105,7 @@ pub struct Attempt {
 #[derive(Debug, Clone, PartialEq)]
 pub struct LeasedRun {
     pub id: String,
-    /// `event`, `timer`, `cron`, `webhook`, `mail` or `workflow`.
+    /// `event`, `timer`, `cron`, `webhook`, `mail`, `bridge` or `workflow`.
     pub kind: String,
     pub name: String,
     pub input: Value,
@@ -115,6 +117,15 @@ pub struct LeasedRun {
     pub scheduled_at: String,
     /// The steps saved so far, in their order, as the callback carries them.
     pub steps: Vec<Value>,
+    /// How many apps led each other to it, for its ticket; the app does not see it.
+    pub hops: u32,
+}
+
+/// Who starts a run and after how many apps, as their ticket says: never what the app says.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Starter<'a> {
+    pub person: Option<&'a str>,
+    pub hops: u32,
 }
 
 impl LeasedRun {
@@ -231,7 +242,7 @@ impl Work<'_> {
     }
 
     /// Saves the work of a batch, in the batch's own transaction.
-    pub(crate) fn apply(&self, work: &Value, now: i64, by: Option<&str>) -> Result<(), HostError> {
+    pub(crate) fn apply(&self, work: &Value, now: i64, by: Starter<'_>) -> Result<(), HostError> {
         let run = work.get("run").map(|run| Attempt {
             id: text(run, "id").unwrap_or_default().to_owned(),
             attempt: run.get("attempt").and_then(Value::as_i64).unwrap_or(0),
@@ -290,7 +301,7 @@ impl Work<'_> {
         }
         let starts = list(work, "start");
         if !starts.is_empty() {
-            let from: Option<String> = match (by, &run) {
+            let from: Option<String> = match (by.person, &run) {
                 (Some(by), _) => Some(by.to_owned()),
                 (None, Some(run)) => {
                     self.one("SELECT starter FROM _sf_run WHERE id = ?1", [&run.id])?
@@ -298,7 +309,11 @@ impl Work<'_> {
                 (None, None) => None,
             };
             for run in starts {
-                self.start(run, now, from.as_deref())?;
+                let by = Starter {
+                    person: from.as_deref(),
+                    ..by
+                };
+                self.start(run, now, by)?;
             }
         }
         for event in list(work, "signal") {
@@ -529,7 +544,7 @@ impl Work<'_> {
 
     /// Keeps a new run. A key names one run: a second start with it is ignored (`replace`: takes
     /// the place of the one that waits; one already handed over goes on, without its key).
-    pub(crate) fn start(&self, run: &Value, now: i64, by: Option<&str>) -> Result<(), HostError> {
+    pub(crate) fn start(&self, run: &Value, now: i64, by: Starter<'_>) -> Result<(), HostError> {
         let input = run.get("input").unwrap_or(&Value::Null).to_string();
         let most = match text(run, "kind") {
             Some("webhook") => WEBHOOK_INPUT_BYTES,
@@ -562,8 +577,8 @@ impl Work<'_> {
             )?;
         self.exec(
             "INSERT OR IGNORE INTO _sf_run (id, kind, name, key, input, person, state, wake, due_at,
-               sequence, starter, since)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'ready', ?8, ?7, ?9, ?10,
+               sequence, starter, hops, since)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'ready', ?8, ?7, ?9, ?10, ?11,
                coalesce((SELECT max(seq) FROM _sf_signal), 0))",
             params![
                 text(run, "id"),
@@ -575,7 +590,8 @@ impl Work<'_> {
                 at,
                 (!behind).then_some(at),
                 order,
-                by
+                by.person,
+                by.hops
             ],
         )?;
         Ok(())
@@ -637,9 +653,11 @@ impl Work<'_> {
                 tries: row.get::<_, i64>(6)? + 1,
                 scheduled_at: iso(row.get(7)?),
                 steps: Vec::new(),
+                hops: row.get(8)?,
             })
         };
-        let columns = "SELECT id, kind, name, input, person, attempt, tries, due_at FROM _sf_run";
+        let columns =
+            "SELECT id, kind, name, input, person, attempt, tries, due_at, hops FROM _sf_run";
         let due = match only {
             Some(id) => self.rows(
                 &format!("{columns} WHERE state = 'ready' AND id = ?1"),

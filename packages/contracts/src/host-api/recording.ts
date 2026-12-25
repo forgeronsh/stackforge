@@ -30,7 +30,9 @@ export type OutsideAnswer = z.infer<typeof OutsideAnswer>;
 const ProvidedStandIn = z.strictObject({
   version: z.string(),
   hash: z.string(),
-  action: z.string(),
+  action: z.string().optional(),
+  /** An event, not an operation: nobody calls it. */
+  event: z.string().optional(),
   /** Open to an app that calls by itself: `person` is then the id of that app. */
   unattended: z.literal(true).optional(),
   output: z.json().optional(),

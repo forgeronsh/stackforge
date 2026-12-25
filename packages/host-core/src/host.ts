@@ -854,6 +854,13 @@ export class Host {
           { permission: "bridges.unattended" },
         ),
       );
+    if (consumed.event === true)
+      return deny(
+        fail(
+          "precondition_failed",
+          `${consumed.app} / ${consumed.operation} is an event: nobody calls it.`,
+        ),
+      );
     const args = operations["bridge.call"].args.parse(call.args);
     if (hops >= BRIDGE_HOPS) return deny(tooFar());
     if (byteLength(canonicalJson(args.input ?? null)) > limits.step_value_bytes)

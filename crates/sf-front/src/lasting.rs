@@ -108,7 +108,7 @@ mod tests {
     #[derive(Default)]
     struct Extended(Mutex<Vec<String>>);
     impl TicketIssuer for Extended {
-        fn issue(&self, _actor: Actor) -> Option<String> {
+        fn issue_after(&self, _actor: Actor, _hops: u32) -> Option<String> {
             None
         }
         fn revoke(&self, _ticket: &str) {}

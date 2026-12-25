@@ -632,7 +632,7 @@ impl Runtime {
                 realtime: Some(Arc::clone(&self.realtime)),
                 file_origin: Some(self.url.clone()),
                 bridges: Some((
-                    bundle.consumes.clone(),
+                    bundle.bridges.clone(),
                     Arc::new(crate::bridges::NoProviders) as Arc<dyn sf_host::Bridges>,
                 )),
             },
