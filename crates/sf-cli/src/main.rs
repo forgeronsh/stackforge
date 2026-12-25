@@ -19,6 +19,7 @@ mod identity;
 mod instance;
 mod jobs;
 mod machines;
+mod mail;
 mod observe;
 mod org;
 mod pipeline;
@@ -42,8 +43,8 @@ use sf_core::exit::Exit;
 use sf_term::{Mode, Term};
 
 use crate::cli::{
-    AuditCommand, Cli, Command, DeveloperCommand, InstanceCommand, OrgCommand, SecretsCommand,
-    TrustCommand,
+    AuditCommand, BlockedCommand, Cli, Command, DeveloperCommand, InstanceCommand, MailCommand,
+    OrgCommand, SecretsCommand, TrustCommand,
 };
 use crate::failure::Failure;
 
@@ -68,6 +69,13 @@ fn main() -> ExitCode {
         Command::Metrics(args) => observe::metrics(&term, &args),
         Command::Errors(args) => observe::errors(&term, &args),
         Command::Quotas(args) => observe::quotas(&term, &args),
+        Command::Mail(MailCommand::List(args)) => mail::list(&term, &args),
+        Command::Mail(MailCommand::Blocked(BlockedCommand::List(args))) => {
+            mail::blocked(&term, &args)
+        }
+        Command::Mail(MailCommand::Blocked(BlockedCommand::Remove(args))) => {
+            mail::unblock(&term, &args)
+        }
         Command::Audit(AuditCommand::Export(args)) => audit::export(&term, &args),
         Command::Audit(AuditCommand::Verify(args)) => audit::verify(&term, &args),
         Command::Secrets(SecretsCommand::Set(args)) => secrets::set(&term, &args),

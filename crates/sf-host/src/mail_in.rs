@@ -95,6 +95,17 @@ impl IncomingMail {
     #[must_use]
     pub fn read(raw: &[u8], address: MailAddress, auth: MailAuth) -> Option<Self> {
         let message = MessageParser::new().parse(raw)?;
+        // With two senders, a reader could show another than the one the domain was checked for.
+        let is_from = |name: &str| name.trim().eq_ignore_ascii_case("from");
+        if message
+            .headers()
+            .iter()
+            .filter(|h| is_from(h.raw_name()))
+            .count()
+            > 1
+        {
+            return None;
+        }
         let list = |all: Option<AddressList<'_>>| -> Vec<Mailbox> {
             all.iter()
                 .flat_map(AddressList::mailboxes)
@@ -125,10 +136,18 @@ impl IncomingMail {
             .filter(|part| part.is_text() && part.is_content_type("text", "html") == html)
             .filter_map(|part| part.text().map(std::borrow::Cow::into_owned))
             .collect();
-            (!parts.is_empty()).then(|| parts.join("\n"))
+            (!parts.is_empty()).then(|| parts.join("\n").replace("\r\n", "\n"))
         };
-        let attachments = message
+        // An image between the texts is a body for the parser, and a file here.
+        let files: Vec<_> = message
             .attachments()
+            .chain(message.text_body().filter(|part| !part.is_text()))
+            .chain(message.html_body().filter(|part| !part.is_text()))
+            .map(|part| part.id())
+            .collect();
+        let attachments = message
+            .parts()
+            .filter(|part| files.contains(&part.id()))
             .map(|part| Attachment {
                 filename: part.attachment_name().unwrap_or_default().to_owned(),
                 content_type: part.content_type().map_or_else(
@@ -377,6 +396,9 @@ pub(crate) fn answer_headers(
 
 #[cfg(test)]
 mod tests {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::STANDARD as BASE64;
+
     use super::*;
 
     const RAW: &str = "Return-Path: <lea@client.fr>\r\n\
@@ -436,6 +458,52 @@ mod tests {
         );
         assert_eq!(file.content_type, "application/pdf");
         assert!(!mail.is_automatic());
+    }
+
+    /// `readMail` of `@stackforge/host-core` reads the same ones.
+    #[test]
+    fn reads_the_shared_mails() {
+        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mail-raw/");
+        let file = |name: &str| std::fs::read_to_string(format!("{folder}{name}")).unwrap();
+        let cases: Value = serde_json::from_str(&file("cases.json")).unwrap();
+        for case in cases.as_array().unwrap() {
+            let (name, expected) = (case["file"].as_str().unwrap(), &case["mail"]);
+            // The repository keeps LF alone.
+            let raw = file(name).replace('\n', "\r\n");
+            let mail = IncomingMail::read(raw.as_bytes(), MailAddress::read("a.b"), auth());
+            let Some(mail) = mail else {
+                assert!(expected.is_null(), "{name}");
+                continue;
+            };
+            let list = |all: &[Mailbox]| all.iter().map(Mailbox::to_json).collect::<Vec<_>>();
+            let attachments: Vec<Value> = mail
+                .attachments
+                .iter()
+                .map(|f| {
+                    json!({
+                        "filename": Some(&f.filename).filter(|n| !n.is_empty()),
+                        "content_type": f.content_type,
+                        "content": BASE64.encode(&f.bytes),
+                        "inline_id": f.inline_id,
+                    })
+                })
+                .collect();
+            let read = json!({
+                "from": mail.from.to_json(),
+                "to": list(&mail.to),
+                "cc": list(&mail.cc),
+                "reply_to": mail.reply_to.as_ref().map(Mailbox::to_json),
+                "subject": mail.subject,
+                "text": mail.text.as_deref().map(str::trim),
+                "html": mail.html.as_deref().map(str::trim),
+                "headers": expected["headers"],
+                "attachments": attachments,
+            });
+            assert_eq!(&read, expected, "{name}");
+            for (header, value) in expected["headers"].as_object().unwrap() {
+                assert_eq!(mail.header(header), value.as_str(), "{name}: {header}");
+            }
+        }
     }
 
     #[test]

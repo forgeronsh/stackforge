@@ -124,6 +124,7 @@ import type {
   OutgoingNotification,
   Outside,
   Started,
+  MailLogLine,
 } from "@stackforge/host-core";
 import {
   ALGORITHMS,
@@ -404,6 +405,8 @@ export interface InstalledApp {
   paths: string[];
   /** What the live version opens to anyone (`public.expose`), as its admin approved it. */
   open: string[];
+  /** What it opens to its guests, once signed in (`guests.sign-in`). */
+  guests: string[];
   /** Why it is paused, when it is: nothing of it answers, its data stays. */
   paused?: AppPause;
 }
@@ -1425,6 +1428,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       digest: row[2] === null || expired(state) || pause?.active === true ? null : String(row[2]),
       paths: addressPaths(state),
       open: targetsOf(state, "public.expose"),
+      guests: targetsOf(state, "guests.sign-in"),
       ...paused,
     };
   }
@@ -3135,6 +3139,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
           crons: release.crons,
           webhooks: release.webhooks ?? {},
           mail: release.mail ?? {},
+          ...(release.guests === undefined ? {} : { guests: release.guests }),
           digest: release.digest,
           realtime: release.realtime,
         });
@@ -3483,6 +3488,14 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
   ): Promise<unknown> {
     const row = this.apps().find((a) => a.app === app || a.slug === app);
     return row === undefined ? null : telemetryOp(this.#telemetryOf(row.app), op, args);
+  }
+
+  /** The mails an app sent and received, for the same people; null when the app is not here. */
+  async appMails(app: string, limit: number): Promise<MailLogLine[] | null> {
+    const row = this.apps().find((a) => a.app === app || a.slug === app);
+    return row === undefined
+      ? null
+      : await this.#appHost(this.#place().storage, row.app).mailLog(limit);
   }
 
   #quotasOf(app: string): AppQuotas {

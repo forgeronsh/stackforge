@@ -58,6 +58,10 @@ import {
   HostState,
   mailBlocks,
   mailRuns,
+  receivedAddresses,
+  type IncomingMail,
+  type MailAnswer,
+  type MailLogLine,
   type MailNews,
   type Start,
   receiveWebhook,
@@ -88,6 +92,8 @@ import {
   type HostSetup,
   type ListedPerson,
   type Outside,
+  GUEST_SIGN_IN_TABLES,
+  Guests,
   QUOTA_TABLE,
   Quotas,
   type SentPart,
@@ -103,7 +109,7 @@ import {
   withLegacyFiles,
 } from "@stackforge/host-core";
 
-import type { ConsumedBridge, MailTrigger } from "@stackforge/contracts/manifest";
+import type { ConsumedBridge, GuestRules, MailTrigger } from "@stackforge/contracts/manifest";
 import { REALTIME_PATH, type RealtimeChannelRule } from "@stackforge/contracts/realtime";
 import { RealtimeHub } from "@stackforge/host-core";
 
@@ -142,6 +148,7 @@ import { FILE_URL_PATH, signFileUrl, type UploadAnswer } from "./file-url.ts";
 import { backUpFiles, restoreFiles, r2FileStore, type BackedUpFile } from "./files.ts";
 import { PROOF_MAX, Proofs, type ProofGiven } from "./proof.ts";
 import { CLOUD_QUOTAS, UNLIMITED_APPS } from "./quotas.ts";
+import { needsMailCode } from "./mail-address.ts";
 import { MailQueue, isMailTable, type AppMailer } from "./mail-queue.ts";
 import { socketTo } from "./sockets.ts";
 import { durableSql } from "./sql.ts";
@@ -214,6 +221,8 @@ interface DirectoryHost extends DurableObject {
   /** Those of these addresses no app of the Organization writes to any more. */
   blockedMail(emails: string[]): Promise<string[]>;
   blockMail(blocked: Omit<BlockedAddress, "at">): Promise<void>;
+  /** The person who has this address. */
+  memberByEmail(email: string): Promise<{ id: string; disabled: boolean } | null>;
   /** Where a bridge call of the app `from` goes (Bridges v1). */
   bridgeTarget(
     from: string,
@@ -260,6 +269,8 @@ export interface AppHostConfig {
   webhooks?: Record<string, Webhook>;
   /** What the app does of what became of its mails, by name (`mail`). */
   mail?: Record<string, MailTrigger>;
+  /** Who may become a guest of the app; absent, it has none. */
+  guests?: GuestRules;
   /** The bundle that serves (`sha256:` of its bundle.json): where the platform finds its code. */
   digest?: string;
   now?: string;
@@ -277,6 +288,15 @@ export interface AppHostConfig {
   ai?: RecordingHeader["ai"];
   /** The most the app may use; absent, what the platform allows every app. */
   quotas?: QuotaLimits;
+}
+
+/** Whoever asks at the public address of an app: the network address they ask from. */
+export interface Visitor {
+  visitor: string;
+  /** The session of a guest of the app, when the browser gave one. */
+  guest?: string;
+  /** For an action, which one, and the proof of work that came with the call. */
+  proof?: ProofGiven;
 }
 
 /** An App Host config from a recording header: the form the conformance suite speaks. */
@@ -329,6 +349,7 @@ const backedUp = (table: string) =>
   table !== "sf_ticket" &&
   table !== "sf_rate" &&
   table !== QUOTA_TABLE &&
+  !GUEST_SIGN_IN_TABLES.includes(table) &&
   table !== "sf_rt_joined" &&
   !(TELEMETRY_TABLES as readonly string[]).includes(table) &&
   !isMailTable(table) &&
@@ -1065,6 +1086,9 @@ export class AppHostObject extends DurableObject<HostBindings> {
     }
     this.#host = null;
     this.#open();
+    const [storage, app = ""] = config.name?.split("/") ?? [];
+    const label = `${config.slug ?? defaultAddress(app)}-${config.address ?? storage}`;
+    if (needsMailCode(receivedAddresses(config.mail ?? {}), label)) await this.noteMailLabel(label);
     // Crons seen for the first time start from now.
     this.#state?.planCrons(this.#now(), config.crons ?? []);
     await this.#arm();
@@ -1381,7 +1405,8 @@ export class AppHostObject extends DurableObject<HostBindings> {
 
   /**
    * Who sends this app's mails. The platform worker's subclass says (Email Service); without it,
-   * mails are kept in the host as on a developer's machine (`captured`).
+   * mails are kept in the host as on a developer's machine (`captured`). `app` is its name in
+   * addresses.
    */
   protected mailer(_where: { org: string; app: string }): AppMailer | null {
     return null;
@@ -1442,7 +1467,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
     const org = this.#config?.address ?? storage;
     return org === undefined || app === undefined || org === "" || app === ""
       ? null
-      : this.mailer({ org, app });
+      : this.mailer({ org, app: this.#config?.slug ?? defaultAddress(app) });
   }
 
   /**
@@ -1509,6 +1534,44 @@ export class AppHostObject extends DurableObject<HostBindings> {
     await this.#tellMails();
     await this.#arm();
   }
+
+  /** The same, of the mail the provider names `provider`; false when none left under that name. */
+  async mailEvent(provider: string, news: MailNews): Promise<boolean> {
+    const id = this.#open() ? this.#mails.sentAs(provider) : null;
+    if (id === null) return false;
+    await this.mailNews(id, news);
+    return true;
+  }
+
+  /** The mails of the app, sent and received, latest first; never their content. */
+  mailLog(limit: number): MailLogLine[] {
+    this.#open();
+    return this.#state?.mailLog(limit) ?? [];
+  }
+
+  /** A mail for one of the app's addresses; accepted once its trigger is sure to run. */
+  async receiveMail(mail: IncomingMail): Promise<MailAnswer> {
+    const host = this.#open();
+    if (host === null)
+      return { accepted: false, later: false, reason: "There is no such address." };
+    if (this.#paused() !== null)
+      return { accepted: false, later: true, reason: "This app is paused." };
+    // Only a proven sender is taken for a person of the Organization.
+    const person =
+      mail.auth.dmarc === "pass"
+        ? await this.#mailList()?.memberByEmail(mail.from.email)
+        : undefined;
+    return host.receiveMail(mail, {
+      member: () => (person && !person.disabled ? person.id : undefined),
+      start: (run) => this.#database(WORK_DATABASE).startRuns([run], this.#caller()),
+    });
+  }
+
+  /**
+   * Notes the label of the app's addresses where a mail's own is too long for it (mail-address.ts).
+   * The platform worker's subclass does, in the control plane.
+   */
+  protected async noteMailLabel(_label: string): Promise<void> {}
 
   /**
    * Runs a bridge call (Bridges v1): the Org Host says where it goes, then the provider's action
@@ -1934,40 +1997,71 @@ export class AppHostObject extends DurableObject<HostBindings> {
 
   /**
    * The ticket of a request at the public address of the app. Its `id` holds for a day: the app
-   * counts the calls of one visitor with it, and learns no address.
+   * counts the calls of one visitor with it, and learns no address. A guest who signed in keeps
+   * their own, and has no proof of work to give.
    */
   async issueVisitorTicket(
-    ip: string,
+    { visitor, guest, proof }: Visitor,
     requestId: string,
     run: RunStart,
-    proof?: ProofGiven,
   ): Promise<
-    | { ticket: string; id: string }
+    | { ticket: string; who: { kind: "anyone" | "guest"; id: string } }
     | { refused: HostError }
     | { closed: true }
     | { challenge: string }
   > {
     const paused = this.#paused();
     if (paused !== null) return { refused: paused };
-    const day = new Date().toISOString().slice(0, 10);
-    const told = new TextEncoder().encode(`visitor|${day}|${networkOf(ip)}`);
-    const mac = new Uint8Array(await crypto.subtle.sign("HMAC", await this.#ticketKey(), told));
-    const id = `v_${Array.from(mac.subarray(0, 8), (b) => b.toString(16).padStart(2, "0")).join("")}`;
+    const known = guest === undefined ? null : (this.#guests()?.whoIs(guest) ?? null);
+    const who =
+      known === null
+        ? { kind: "anyone" as const, id: await this.#visitorId(visitor) }
+        : { kind: "guest" as const, id: known.id };
     if (this.visitsClosed()) return { closed: true };
-    const refused = this.#open() ? this.#quotas?.request(id, true) : undefined;
+    const refused = this.#open() ? this.#quotas?.request(who.id, true) : undefined;
     if (refused) return { refused };
-    if (proof !== undefined) {
+    if (proof !== undefined && known === null) {
       const key = await this.#ticketKey();
       const challenge = await this.#proofs.challenge(key, proof, this.proofMax());
       if (challenge !== null) return { challenge };
     }
     this.#telemetry.open(run);
-    const ticket = await this.#issue(
-      { kind: "anyone", id },
-      requestId,
-      this.requestTicketSeconds(),
-    );
-    return { ticket, id };
+    return { ticket: await this.#issue(who, requestId, this.requestTicketSeconds()), who };
+  }
+
+  /** What stands for a network address, for a day: nobody finds the address again from it. */
+  async #visitorId(ip: string): Promise<string> {
+    const day = new Date().toISOString().slice(0, 10);
+    const told = new TextEncoder().encode(`visitor|${day}|${networkOf(ip)}`);
+    const mac = new Uint8Array(await crypto.subtle.sign("HMAC", await this.#ticketKey(), told));
+    return `v_${Array.from(mac.subarray(0, 8), (b) => b.toString(16).padStart(2, "0")).join("")}`;
+  }
+
+  /** The guests of the app; null when its live version takes none, or while it is paused. */
+  #guests(): Guests | null {
+    if (this.#open() === null || this.#config?.guests === undefined) return null;
+    if (this.#paused() !== null) return null;
+    return new Guests(durableSql(this.ctx.storage), () => Math.floor(Date.now() / 1000));
+  }
+
+  /** The code that signs a guest in, for the front door to send; null when none leaves. */
+  async guestCode(email: string, ip: string): Promise<{ to: string; code: string } | null> {
+    const visitor = await this.#visitorId(ip);
+    const open = this.#config?.guests?.signUp === "open";
+    return this.#guests()?.requestCode(email, open, visitor) ?? null;
+  }
+
+  signInGuest(email: string, code: string): { token: string; expires: number } | null {
+    return this.#guests()?.signIn(email, code, this.#config?.guests?.signUp === "open") ?? null;
+  }
+
+  /** Whether `token` is the open session of a guest. */
+  knowsGuest(token: string): boolean {
+    return (this.#guests()?.whoIs(token) ?? null) !== null;
+  }
+
+  signOutGuest(token: string): void {
+    this.#guests()?.signOut(token);
   }
 
   /** Whether an admin closed the public address of the app (`visits` at 0). */
@@ -2430,7 +2524,9 @@ export class AppHostObject extends DurableObject<HostBindings> {
     const bucket = this.env.SF_BLOB_BUCKET;
     const mailer = config.now === undefined ? this.#mailer() : null;
     const bridge = this.bridges();
-    this.#host = new Host(config.setup, {
+    const mailbox = mailer?.mailbox;
+    const setup = { ...config.setup, ...(config.mail ? { mail: config.mail } : {}) };
+    this.#host = new Host(setup, {
       state: this.#state,
       quotas: this.#quotas,
       telemetry: this.#telemetry,
@@ -2516,6 +2612,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
       // On a platform that sends mail, it waits in the queue for the alarm; else it is kept here.
       sender: (appId, fromName) =>
         mailer?.sender(fromName) ?? { email: `${appId}@apps.localhost`, name: fromName ?? appId },
+      ...(mailbox === undefined ? {} : { mailbox }),
       mailStatus: mailer === null ? "captured" : "queued",
       mail: (message) => {
         if (mailer !== null) return this.#mails.add(message);

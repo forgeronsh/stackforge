@@ -54,6 +54,7 @@ export {
   type SentPart,
 } from "./files.ts";
 export { Failure } from "./failure.ts";
+export { GUEST_CODE, GUEST_SIGN_IN_TABLES, Guests, type Guest } from "./guests.ts";
 export {
   AppDatabase,
   HOST_TABLES,
@@ -141,6 +142,7 @@ export {
   type CronJob,
   type DueMessage,
   type DueTimer,
+  type MailLogLine,
   type StateClock,
 } from "./state.ts";
 export {

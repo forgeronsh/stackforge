@@ -3,6 +3,7 @@ import {
   ManifestShapeSchema,
   bridgeOperationHash,
   manifestIssues,
+  guestTargets,
   openTargets,
   type Manifest,
 } from "@stackforge/contracts/manifest";
@@ -204,13 +205,18 @@ async function fromDefinitions(
     (d) => d.name,
   );
   const permissions = isRecord(o["permissions"]) ? { ...o["permissions"] } : {};
-  const exposed = permissions["public.expose"];
   // The app says why, the build lists what: the admin reads both.
-  if (isRecord(exposed))
-    permissions["public.expose"] = {
-      ...exposed,
-      targets: openTargets({ actions, routes, pages, tables } as never),
-    };
+  for (const [name, targetsOf] of [
+    ["public.expose", openTargets],
+    ["guests.sign-in", guestTargets],
+  ] as const) {
+    const asked = permissions[name];
+    if (isRecord(asked))
+      permissions[name] = {
+        ...asked,
+        targets: targetsOf({ actions, routes, pages, tables } as never),
+      };
+  }
 
   return {
     format: MANIFEST_FORMAT,
@@ -321,6 +327,7 @@ async function fromDefinitions(
     },
     permissions,
     connectors: isRecord(o["connectors"]) ? o["connectors"] : {},
+    ...(isRecord(o["guests"]) ? { guests: o["guests"] } : {}),
     data: Array.isArray(o["data"]) ? o["data"] : [],
     bridges,
   };

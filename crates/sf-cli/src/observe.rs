@@ -26,13 +26,13 @@ const EVERY_CLOUD: Duration = Duration::from_secs(2);
 const PAGE: u64 = 200;
 
 /// Where the log of the app is.
-enum Source {
+pub(crate) enum Source {
     Folder(PathBuf),
     Cloud { cloud: Box<Cloud>, base: String },
 }
 
 impl Source {
-    fn find(term: &Term, command: &str, at: &WhereArgs) -> Result<Self, Failure> {
+    pub(crate) fn find(term: &Term, command: &str, at: &WhereArgs) -> Result<Self, Failure> {
         let project = || {
             let dir = at.dir.clone().unwrap_or_else(|| PathBuf::from("."));
             Project::find(&dir)
@@ -126,7 +126,7 @@ impl Source {
     fn limit(&self, name: &str, limit: Option<i64>) -> Result<(), Failure> {
         match self {
             Self::Folder(data) => {
-                sf_host::set_quota(data, name, limit).map_err(|e| quotas_failed(&e))
+                sf_host::set_quota(data, name, limit).map_err(|e| host_failed(&e))
             }
             Self::Cloud { cloud, base } => cloud
                 .post_ok(
@@ -139,10 +139,19 @@ impl Source {
 
     fn quotas(&self) -> Result<Vec<Value>, Failure> {
         match self {
-            Self::Folder(data) => sf_host::read_quotas(data).map_err(|e| quotas_failed(&e)),
+            Self::Folder(data) => sf_host::read_quotas(data).map_err(|e| host_failed(&e)),
             Self::Cloud { cloud, base } => {
                 Ok(list(&cloud.get(&format!("{base}/quotas"))?, "quotas").to_vec())
             }
+        }
+    }
+
+    pub(crate) fn mails(&self, limit: u32) -> Result<Value, Failure> {
+        match self {
+            Self::Folder(data) => sf_host::read_mails(data, limit)
+                .map(|mails| json!({ "mails": mails }))
+                .map_err(|e| host_failed(&e)),
+            Self::Cloud { cloud, base } => cloud.get(&format!("{base}/mails?limit={limit}")),
         }
     }
 
@@ -154,7 +163,7 @@ impl Source {
     }
 }
 
-fn quotas_failed(error: &sf_core::host::HostError) -> Failure {
+fn host_failed(error: &sf_core::host::HostError) -> Failure {
     Failure::new(Finding::error(codes::IO, error.message.clone()))
 }
 
@@ -223,7 +232,7 @@ fn label(app: &str) -> Result<(), Failure> {
 }
 
 /// Percent-encoded, for a part of an address.
-fn encoded(text: &str) -> String {
+pub(crate) fn encoded(text: &str) -> String {
     text.bytes()
         .map(|b| {
             if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
@@ -265,11 +274,11 @@ fn when(text: &str) -> Result<String, Failure> {
         })
 }
 
-fn text<'a>(value: &'a Value, key: &str) -> &'a str {
+pub(crate) fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 
-fn list<'a>(value: &'a Value, key: &str) -> &'a [Value] {
+pub(crate) fn list<'a>(value: &'a Value, key: &str) -> &'a [Value] {
     value
         .get(key)
         .and_then(Value::as_array)
@@ -279,7 +288,7 @@ fn list<'a>(value: &'a Value, key: &str) -> &'a [Value] {
 
 /// What an app wrote, safe on a terminal: its control characters could move the cursor, or
 /// write a line that looks like ours.
-fn shown(text: &str) -> String {
+pub(crate) fn shown(text: &str) -> String {
     text.chars()
         .map(|c| match c {
             '\t' => ' '.to_string(),
@@ -290,7 +299,7 @@ fn shown(text: &str) -> String {
 }
 
 /// A time of the log in the local zone.
-fn local(at: &str, format: &str) -> String {
+pub(crate) fn local(at: &str, format: &str) -> String {
     at.parse::<jiff::Timestamp>().map_or_else(
         |_| at.to_owned(),
         |at| {
@@ -311,7 +320,7 @@ fn ms(value: Option<&Value>) -> String {
 }
 
 /// An event of `--json`: what was read, under its name.
-fn event(name: &str, value: &Value) -> Value {
+pub(crate) fn event(name: &str, value: &Value) -> Value {
     let mut event = Map::from_iter([("event".to_owned(), json!(name))]);
     if let Some(fields) = value.as_object() {
         event.extend(fields.clone());

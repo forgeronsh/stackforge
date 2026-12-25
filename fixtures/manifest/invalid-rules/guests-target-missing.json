@@ -1,0 +1,329 @@
+{
+  "format": "stackforge.manifest/4",
+  "app": {
+    "id": "lea.notes",
+    "version": "1.0.0",
+    "name": "Notes",
+    "summary": "Write notes and share them with your team."
+  },
+  "interfaces": {
+    "web": true,
+    "api": true,
+    "mcp": false,
+    "cli": true
+  },
+  "modules": {
+    "note": {
+      "description": "Notes and their sharing"
+    }
+  },
+  "access": {
+    "levels": {},
+    "profiles": {
+      "reader": {
+        "label": "Reader",
+        "grants": [
+          "read"
+        ],
+        "default": true
+      },
+      "editor": {
+        "label": "Editor",
+        "grants": [
+          "read",
+          "write",
+          "delete"
+        ],
+        "default": false
+      }
+    }
+  },
+  "actions": {
+    "note.create": {
+      "module": "note",
+      "description": "Create a note",
+      "effect": "write",
+      "access": "write",
+      "input": "note.create.input",
+      "output": "Note",
+      "confirm": false,
+      "interfaces": [
+        "web",
+        "api",
+        "cli"
+      ],
+      "cliArgs": [
+        "title"
+      ],
+      "emits": [
+        "note.created"
+      ],
+      "audience": "public",
+      "asApp": "Count the notes already sent.",
+      "rateLimit": {
+        "per": "caller",
+        "max": 5,
+        "window": "1h"
+      }
+    },
+    "note.list": {
+      "module": "note",
+      "description": "List the notes",
+      "effect": "read",
+      "access": "read",
+      "input": "note.list.input",
+      "output": "note.list.output",
+      "confirm": false,
+      "interfaces": [
+        "web",
+        "api",
+        "cli"
+      ],
+      "cliArgs": [],
+      "emits": [],
+      "audience": "guests"
+    },
+    "note.delete": {
+      "module": "note",
+      "description": "Delete a note",
+      "effect": "write",
+      "access": "delete",
+      "input": "note.delete.input",
+      "confirm": true,
+      "interfaces": [
+        "web",
+        "api"
+      ],
+      "cliArgs": [],
+      "emits": []
+    }
+  },
+  "pages": {
+    "list": {
+      "module": "note",
+      "title": "Notes",
+      "path": "/",
+      "access": "read",
+      "audience": "public"
+    },
+    "detail": {
+      "module": "note",
+      "title": "Note",
+      "path": "/notes/:id",
+      "access": "read",
+      "params": "note.delete.input"
+    }
+  },
+  "tables": {
+    "notes": {
+      "module": "note",
+      "description": "One row per note",
+      "row": "Note",
+      "outside": {
+        "public": {
+          "insert": true,
+          "read": {
+            "shared": true
+          },
+          "columns": [
+            "title"
+          ]
+        },
+        "guests": {
+          "own": "guestId"
+        }
+      }
+    }
+  },
+  "jobs": {},
+  "events": {
+    "emits": {
+      "note.created": {
+        "payload": "Note"
+      }
+    },
+    "handlers": {}
+  },
+  "messages": {},
+  "resources": {
+    "database": {
+      "why": "The notes themselves"
+    },
+    "schedules": {},
+    "secrets": {},
+    "personSecrets": {},
+    "realtime": {
+      "note": {
+        "access": "read",
+        "presence": true
+      }
+    }
+  },
+  "permissions": {
+    "notifications.in-app": {
+      "level": "standard"
+    },
+    "public.expose": {
+      "level": "sensitive",
+      "why": "Let customers read and write to us.",
+      "targets": [
+        "/",
+        "note.create",
+        "note.export",
+        "notes.title",
+        "notes:add",
+        "notes?{\"shared\":true}"
+      ]
+    },
+    "guests.sign-in": {
+      "level": "sensitive",
+      "why": "Customers follow what they asked.",
+      "targets": [
+        "note.list"
+      ]
+    }
+  },
+  "connectors": {},
+  "data": [],
+  "bridges": {
+    "provides": {},
+    "consumes": {}
+  },
+  "schemas": {
+    "Note": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "title": {
+          "type": "string"
+        },
+        "body": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "body",
+        "createdAt"
+      ],
+      "additionalProperties": false
+    },
+    "note.create.input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "body": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "title"
+      ],
+      "additionalProperties": false
+    },
+    "note.list.input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "note.list.output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "title"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "note.delete.input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "routes": {
+    "note.export": {
+      "module": "note",
+      "description": "The notes as a CSV file",
+      "method": "GET",
+      "access": "read",
+      "path": "/notes.csv",
+      "rateLimit": {
+        "per": "caller",
+        "max": 5,
+        "window": "1h"
+      },
+      "audience": "public"
+    },
+    "note.text": {
+      "module": "note",
+      "description": "A note as plain text",
+      "method": "GET",
+      "access": "read",
+      "path": "/notes/:id.txt"
+    },
+    "note.answer": {
+      "module": "note",
+      "description": "An answer about a note, word by word",
+      "method": "POST",
+      "access": "read",
+      "path": "/notes/:id/answer",
+      "input": "note.list.input"
+    }
+  },
+  "guests": {
+    "signUp": "invited",
+    "keep": "12 months"
+  }
+}

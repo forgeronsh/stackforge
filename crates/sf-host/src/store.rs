@@ -342,6 +342,35 @@ impl Store {
         read().map_err(|e| store_error(&e))
     }
 
+    /// The mails of the last 30 days, sent (a line for each recipient) and received, latest
+    /// first.
+    pub(crate) fn mail_log(&self, limit: u32) -> OpResult {
+        let read = || -> Result<Vec<Value>, rusqlite::Error> {
+            self.conn
+                .prepare(
+                    "SELECT 'sent', m.id, t.at, t.email, t.status, t.reason, m.subject, NULL
+                       FROM mail_to t JOIN mail_trace m ON m.id = t.mail
+                     UNION ALL SELECT 'received', id, at, sender, 'received', NULL, NULL, box
+                       FROM mail_in
+                     ORDER BY 3 DESC, 2, 4 LIMIT ?1",
+                )?
+                .query_map(params![limit], |row| {
+                    Ok(json!({
+                        "direction": row.get::<_, String>(0)?,
+                        "id": row.get::<_, String>(1)?,
+                        "at": row.get::<_, String>(2)?,
+                        "email": row.get::<_, String>(3)?,
+                        "status": row.get::<_, String>(4)?,
+                        "reason": row.get::<_, Option<String>>(5)?,
+                        "subject": row.get::<_, Option<String>>(6)?,
+                        "box": row.get::<_, Option<String>>(7)?,
+                    }))
+                })?
+                .collect()
+        };
+        read().map(Value::Array).map_err(|e| store_error(&e))
+    }
+
     /// What the provider's news change for the recipients of a mail, before `note_mail`.
     pub(crate) fn mail_changes(
         &self,

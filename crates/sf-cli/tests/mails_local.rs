@@ -119,4 +119,13 @@ fn an_app_receives_answers_and_hears_of_a_mail_returned() {
     let (code, _) = stackforge(&project, &["simulate", "bounce", id]);
     assert_eq!(code, 1);
     dev.stop();
+
+    // What became of them all, the latest first: never their content.
+    let (code, listed) = stackforge(&project, &["mail", "list"]);
+    assert_eq!(code, 0);
+    let mails: Vec<&Value> = listed.iter().filter(|e| e["event"] == "mail").collect();
+    let of = |direction: &str| mails.iter().filter(|m| m["direction"] == direction).count();
+    assert_eq!((of("sent"), of("received")), (2, 3), "{mails:?}");
+    let bounced = mails.iter().find(|m| m["status"] == "bounced").unwrap();
+    assert_eq!(bounced["email"], "max@client.example");
 }
