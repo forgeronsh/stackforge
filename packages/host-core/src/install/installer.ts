@@ -57,6 +57,11 @@ export interface Release extends SealedRelease {
   migrations: Migration[];
   permissions: Record<string, unknown>;
   bridges: unknown;
+  /**
+   * The operations it opens to apps that call by themselves, by the name it publishes them under,
+   * and the access level each runs with. Absent: none.
+   */
+  unattended?: Record<string, string>;
   /** The manifest's `access` (levels, profiles): what the Organization Host grants from. */
   access: unknown;
   resources: DeclaredResource[];
@@ -118,6 +123,21 @@ function aboutOf(manifest: { app?: unknown }): NonNullable<Release["about"]> {
     ...(app.summary === undefined ? {} : { summary: app.summary }),
     ...(app.icon === undefined ? {} : { icon: app.icon }),
   };
+}
+
+/** The operations a manifest opens to apps that call by themselves, and the access of each. */
+function unattendedOf(manifest: Record<string, unknown>): Pick<Release, "unattended"> {
+  const { bridges, actions } = manifest as {
+    bridges?: { provides?: ProvidedBridges };
+    actions?: Record<string, { access?: string }>;
+  };
+  const open = Object.entries(bridges?.provides ?? {}).flatMap(([name, op]) => {
+    const access = actions?.[op.action ?? ""]?.access;
+    return op.unattended === true && access !== undefined ? [[name, access]] : [];
+  });
+  return open.length === 0
+    ? {}
+    : { unattended: Object.fromEntries(open) as Record<string, string> };
 }
 
 export const emptyInstallState = (): InstallState => ({
@@ -338,6 +358,7 @@ export class Installer {
       version: p.version,
       distribution: sealed.distribution,
       sealedBy: sealed.sealedBy,
+      ...(sealed.developer === undefined ? {} : { developer: sealed.developer }),
       trustLevel: sealed.level,
       ...(sealed.levelNote === null ? {} : { trustNote: sealed.levelNote }),
       relies: sealed.relies,
@@ -348,6 +369,7 @@ export class Installer {
       migrations: p.migrations,
       permissions: p.permissions,
       bridges: p.bridges,
+      ...unattendedOf(p.manifest),
       access: p.manifest.access ?? null,
       resources: p.resources,
       ...(fileLimits(p.manifest) === null ? {} : { files: fileLimits(p.manifest) as FileLimits }),

@@ -117,6 +117,10 @@ export interface Version {
   resources?: Record<string, unknown>;
   /** The manifest's `bridges` (provides and consumes). */
   bridges?: unknown;
+  /** The manifest's `actions`: their access, which a bridge reads. */
+  actions?: Record<string, unknown>;
+  /** The organization whose app it is, by handle; `org` otherwise. */
+  owner?: string;
 }
 
 /** A bundle sealed by the organization and the build, its files in base64 by path. */
@@ -132,6 +136,7 @@ export async function sealedBundle(
         resources: v.resources ?? { database: {} },
         permissions: v.permissions ?? {},
         ...(v.bridges === undefined ? {} : { bridges: v.bridges }),
+        ...(v.actions === undefined ? {} : { actions: v.actions }),
       }),
     ),
   );
@@ -168,7 +173,7 @@ export async function sealedBundle(
       predicate: {
         app: { id: v.app, version: v.version },
         distribution: "internal",
-        owner: { kind: "organization", handle: v.org },
+        owner: { kind: "organization", handle: v.owner ?? v.org },
         signedFor: v.org,
         signer: { identity: `${v.org}-root`, via: "build-worker" },
         manifest: { digest: digestOf(files.get("manifest.json")!), permissions: digestOf("{}") },

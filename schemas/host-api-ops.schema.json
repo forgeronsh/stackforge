@@ -872,11 +872,6 @@
                                 "items": {
                                   "type": "string"
                                 }
-                              },
-                              "hops": {
-                                "type": "integer",
-                                "minimum": 0,
-                                "maximum": 8
                               }
                             },
                             "required": [
@@ -4006,11 +4001,6 @@
               "properties": {
                 "input": {
                   "$ref": "#/$defs/__schema12"
-                },
-                "hops": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 8
                 }
               },
               "required": [
@@ -4071,11 +4061,6 @@
                 },
                 "data": {
                   "$ref": "#/$defs/__schema14"
-                },
-                "hops": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 8
                 }
               },
               "required": [

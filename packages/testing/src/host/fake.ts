@@ -24,6 +24,7 @@ import {
   recordedOutside,
   scalar,
   type Actor,
+  type Ticketed,
   type BridgeEvent,
   type FileLimits,
   type FileUrlGrant,
@@ -110,7 +111,7 @@ export class HostFake {
   #runs: WorkStore | undefined;
   readonly #files: FileLimits | undefined;
   /** Tickets issued by `ticket`, beside the header's. */
-  readonly #tickets = new Map<string, Actor>();
+  readonly #tickets = new Map<string, Ticketed>();
   /** The request ids the test itself calls the host with. */
   readonly #own: ReadonlySet<string>;
 
@@ -273,8 +274,8 @@ export class HostFake {
    * Issues a ticket for an actor, as a front door does for each request: the calls that carry
    * it act for that person or job (testApp gives one to each call).
    */
-  ticket(actor: { kind: "user" | "job" | "app"; id: string }): string {
-    const ticket = `tkt_${actor.kind}_${actor.id}`;
+  ticket(actor: { kind: "user" | "job" | "app"; id: string; hops?: number }): string {
+    const ticket = `tkt_${actor.kind}_${actor.id}${actor.hops ? `_${actor.hops}` : ""}`;
     this.#tickets.set(ticket, actor);
     return ticket;
   }

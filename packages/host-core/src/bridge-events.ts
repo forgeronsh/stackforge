@@ -26,15 +26,7 @@ export function bridgeRuns(
         name: handler,
         key: `${from}:${id}`,
         input: { id, at, data },
-        // The work of the app itself: nobody of the other one is behind it.
-        person: {
-          kind: "job" as const,
-          id: handler,
-          levels: [],
-          name: null,
-          teams: [],
-          hops: hops + 1,
-        },
+        hops: hops + 1,
       },
     ];
   });

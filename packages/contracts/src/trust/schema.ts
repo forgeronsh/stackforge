@@ -526,6 +526,8 @@ export const TicketClaimsSchema = z
     app: OwnedIdSchema,
     rid: z.string().min(1).max(128),
     actor: z.discriminatedUnion("kind", [UserActorSchema, JobActorSchema, AppActorSchema]),
+    /** How many apps led each other to this work; absent, none did. */
+    hops: z.int().min(0).max(64).optional(),
     /** Seconds since the epoch. */
     iat: z.int().min(0),
     exp: z.int().min(0),

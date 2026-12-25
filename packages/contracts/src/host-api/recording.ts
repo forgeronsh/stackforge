@@ -69,7 +69,15 @@ export const RecordingHeader = z.strictObject({
   /** Signed agreements of the organization, by data domain (Enclave). */
   agreements: z.array(z.string()).default([]),
   tickets: z
-    .record(z.string(), z.strictObject({ kind: z.enum(["user", "job", "app"]), id: z.string() }))
+    .record(
+      z.string(),
+      z.strictObject({
+        kind: z.enum(["user", "job", "app"]),
+        id: z.string(),
+        /** How many apps led each other to this work. */
+        hops: z.int().min(0).optional(),
+      }),
+    )
     .default({}),
   secrets: z.record(SecretName, z.string()).default({}),
   /** The values each person gave the app's person secrets, by person id then secret name. */

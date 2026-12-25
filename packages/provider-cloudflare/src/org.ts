@@ -90,8 +90,21 @@ import { keepCode } from "./code.ts";
 import { openSecret, sealSecret, vaultKey } from "./vault.ts";
 import { dumpTables, loadTables, type TableDump } from "./dump.ts";
 import { domainsOf } from "./hosts.ts";
-import type { AppData, AppHostObject, BridgeRoute, HostBindings, RestorePoint } from "./hosts.ts";
-import type { ListedPerson, MarketplaceApp, OutgoingNotification } from "@stackforge/host-core";
+import type {
+  AppData,
+  AppHostObject,
+  BridgeRoute,
+  BridgeSubscribers,
+  HostBindings,
+  RestorePoint,
+} from "./hosts.ts";
+import type {
+  ConsumerBridges,
+  HostSetup,
+  ListedPerson,
+  MarketplaceApp,
+  OutgoingNotification,
+} from "@stackforge/host-core";
 import {
   ALGORITHMS,
   fromBase64Url,
@@ -190,6 +203,10 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS sf_install_history (seq INTEGER PRIMARY KEY, app TEXT NOT NULL,
     entry TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS sf_app_code (app TEXT PRIMARY KEY, digest TEXT NOT NULL)`,
+  // Whose apps a bridge joins: another app that takes the identifier of one of them does not get
+  // the access that an admin gave to the first (#peers).
+  `CREATE TABLE IF NOT EXISTS sf_bridge_peer (app TEXT NOT NULL, peer TEXT NOT NULL,
+    app_developer TEXT, peer_developer TEXT, PRIMARY KEY (app, peer))`,
   // Sign in with Forgeron: which member a Forgeron Cloud account is, made once at its first
   // sign-in (by its proven address), then followed by the account id, never by the address.
   `CREATE TABLE IF NOT EXISTS sf_account_link (account TEXT PRIMARY KEY,
@@ -502,6 +519,7 @@ const DIRECTORY = new Set([
   "sf_install",
   "sf_install_history",
   "sf_app_code",
+  "sf_bridge_peer",
   "sf_account_link",
   "sf_app_request",
   "sf_vault",
@@ -2664,6 +2682,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       const builders = org.root.authorities
         .filter((a) => a.role === "release-ca" || a.role === "official")
         .map((a) => a.id);
+      const first = state.current === null;
       const installer = new Installer(
         state,
         this.#runtime(placeOf(org), app),
@@ -2691,6 +2710,9 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       );
       this.#history(app, installer.history);
       const live = installer.state.current;
+      // A first install, or a version an admin approved: they said yes to its bridges as they are.
+      const approved = installer.history.some((e) => e["approvedBy"] !== undefined);
+      if (live) this.#joinPeers(app, first || approved);
       if (live) {
         this.ctx.storage.sql.exec(
           "INSERT OR REPLACE INTO sf_app_code (app, digest) VALUES (?, ?)",
@@ -2776,14 +2798,82 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
   }
 
   /**
-   * Where a bridge call of the app `from` goes (Bridges v1), for the App Host that makes it: the
+   * Whether a bridge still joins the apps of the same two developers as when it was approved. The
+   * first time, it is kept; a developer no seal proves is not compared.
+   */
+  #samePeers(consumer: Release, provider: Release): boolean {
+    const names = [consumer.appId, provider.appId] as const;
+    const now = [consumer.developer ?? null, provider.developer ?? null];
+    const row = this.#rows(
+      "SELECT app_developer, peer_developer FROM sf_bridge_peer WHERE app = ? AND peer = ?",
+      ...names,
+    )[0];
+    const kept = now.map((developer, i) => row?.[i] ?? developer);
+    if (now.some((developer, i) => developer !== null && developer !== kept[i])) return false;
+    if (row === undefined || kept.some((developer, i) => developer !== row[i]))
+      this.ctx.storage.sql.exec(
+        `INSERT OR REPLACE INTO sf_bridge_peer (app, peer, app_developer, peer_developer)
+         VALUES (?, ?, ?, ?)`,
+        ...names,
+        ...(kept as (string | null)[]),
+      );
+    return true;
+  }
+
+  /** Keeps whose apps the bridges of `app` join, both ways, as soon as both are installed. */
+  #joinPeers(app: string, approved: boolean): void {
+    if (approved) this.ctx.storage.sql.exec("DELETE FROM sf_bridge_peer WHERE app = ?", app);
+    const releases = this.#rows("SELECT state FROM sf_install").flatMap(([text]) => {
+      const { current } = JSON.parse(String(text)) as InstallState;
+      return current === null ? [] : [current];
+    });
+    for (const consumer of releases)
+      for (const peer of new Set(Object.values(consumesOf(consumer)).map((c) => c.app))) {
+        const provider = releases.find((r) => r.appId === peer);
+        if (provider !== undefined && (consumer.appId === app || peer === app))
+          this.#samePeers(consumer, provider);
+      }
+  }
+
+  /**
+   * The apps that may be told of the event `name` of the app `from`: those whose live version
+   * consumes it, was granted it, and is of the developer it was granted to. A paused one is among
+   * them: what it is told waits until it runs again.
+   */
+  bridgeSubscribers(from: string, name: string): BridgeSubscribers {
+    const state = this.installState(from);
+    const provider = expired(state) ? null : (state?.current ?? null);
+    if (provider === null) return { provides: {}, subscribers: [] };
+    const { storage } = this.#place();
+    return {
+      provides: (provider.bridges as { provides?: ProvidedBridges } | null)?.provides ?? {},
+      subscribers: this.#rows("SELECT state FROM sf_install WHERE app <> ?", from).flatMap(
+        (row) => {
+          const other = JSON.parse(String(row[0])) as InstallState;
+          const live = expired(other) ? null : other.current;
+          if (live === null || live.permissions["bridges.consume"] === undefined) return [];
+          const consumes = consumesOf(live);
+          const wanted = Object.values(consumes).some(
+            (c) => c.event === true && c.app === from && c.operation === name,
+          );
+          if (!wanted || !this.#samePeers(live, provider)) return [];
+          const { handlers = {} } = live.bridges as Partial<ConsumerBridges>;
+          return [{ host: `${storage}/${live.appId}`, bridges: { consumes, handlers } }];
+        },
+      ),
+    };
+  }
+
+  /**
+   * Where a bridge call of the app `from` goes, for the App Host that makes it: the
    * provider's host and code, the action its live version publishes under that name, and the
-   * person as the provider sees them (their levels there). The hashes must match.
+   * person as the provider sees them (their levels there). Without a person, the app itself, with
+   * the access level of that action alone. The hashes must match.
    */
   bridgeTarget(
     from: string,
     consumed: ConsumedBridge,
-    person: string,
+    person: string | null,
     seen: { session: string; assurance: Assurance } | null,
   ): BridgeRoute {
     const row = this.#rows(
@@ -2806,6 +2896,31 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         : ((live.bridges as { provides?: ProvidedBridges } | null)?.provides ?? {});
     const target = resolveBridge(consumed, provides);
     if (!target.ok) return target;
+    const refused = (message: string) =>
+      ({ ok: false, kind: "precondition_failed", message }) as const;
+    const { action } = target;
+    if (action === undefined)
+      return refused(`${consumed.app} / ${consumed.operation} is an event: nobody calls it.`);
+    const caller = this.installState(from)?.current ?? null;
+    if (caller === null || live === null)
+      return { ok: false, kind: "unavailable", message: `${from} is not installed here.` };
+    if (!this.#samePeers(caller, live))
+      return refused(
+        `${consumed.app} or ${from} now comes from another developer than when their bridge was approved: an admin has to approve ${from} again.`,
+      );
+    const where = {
+      ok: true as const,
+      host: `${this.#place().storage}/${consumed.app}`,
+      address: this.#place().address,
+      digest: String(row?.[1]),
+      action,
+    };
+    if (person === null) {
+      const level = live.unattended?.[consumed.operation];
+      return level === undefined
+        ? refused(`${consumed.app} / ${consumed.operation} is not open to an app by itself.`)
+        : { ...where, person: { kind: "app", id: from, levels: [level] } };
+    }
     // The session of the request that calls; without it (a fixed ticket), the person's newest.
     const newest = this.sessionsOf(person)[0];
     const session =
@@ -2821,14 +2936,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         ok: true,
         refused: { code: "FORBIDDEN", message: `You have no access to ${consumed.app}.` },
       };
-    return {
-      ok: true,
-      host: `${this.#place().storage}/${consumed.app}`,
-      address: this.#place().address,
-      digest: String(row?.[1]),
-      action: target.action,
-      person: resolved,
-    };
+    return { ...where, person: resolved };
   }
 
   /**
@@ -3748,11 +3856,19 @@ function sameText(a: string, b: string): boolean {
   return diff === 0;
 }
 
-/** The bridges a release consumes, as a HostSetup takes them (none: left out). */
-function bridgesOf(release: { bridges: unknown }): {
-  bridges?: Record<string, ConsumedBridge>;
-} {
-  const consumes = (release.bridges as { consumes?: Record<string, ConsumedBridge> } | null)
-    ?.consumes;
-  return consumes && Object.keys(consumes).length > 0 ? { bridges: consumes } : {};
+/** The bridges a release consumes. */
+const consumesOf = (release: { bridges: unknown }): Record<string, ConsumedBridge> =>
+  (release.bridges as { consumes?: Record<string, ConsumedBridge> } | null)?.consumes ?? {};
+
+/** The bridges a release consumes and the events it publishes, as a HostSetup takes them. */
+function bridgesOf(release: {
+  bridges: unknown;
+}): Partial<Pick<HostSetup, "bridges" | "publishes">> {
+  const bridges = consumesOf(release);
+  const provides = (release.bridges as { provides?: ProvidedBridges } | null)?.provides ?? {};
+  const publishes = Object.keys(provides).filter((name) => provides[name]?.event !== undefined);
+  return {
+    ...(Object.keys(bridges).length > 0 ? { bridges } : {}),
+    ...(publishes.length > 0 ? { publishes } : {}),
+  };
 }

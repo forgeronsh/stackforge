@@ -39,6 +39,8 @@ import type { Member, Work } from "./work.ts";
 
 export type Resource = RecordingHeader["resources"][number];
 export type Actor = AuditEvent["actor"];
+/** Who a ticket is for, and how many apps led each other to the work it is for. */
+export type Ticketed = Actor & { hops?: number };
 export type Integrity = RecordingHeader["integrity"];
 type Call = z.infer<typeof HostCall>;
 
@@ -150,8 +152,11 @@ export interface AuditLog {
 /** A database resource: the in-memory host runs it here, a cloud host in its own object. */
 export interface DatabaseAccess {
   query(name: string, args: unknown): unknown;
-  /** `by`: the person of the ticket, who starts the runs of the batch. */
-  batch(name: string, args: unknown, by: string | null): unknown;
+  /**
+   * `by`: the person of the ticket, who starts the runs of the batch. `hops`: how many apps led
+   * each other to this batch, which the host keeps with those runs.
+   */
+  batch(name: string, args: unknown, by: string | null, hops: number): unknown;
   search(name: string, args: unknown): unknown;
   /** The run of a name, by its id or its key (`database.run`). */
   run(name: string, args: unknown): unknown;
@@ -194,7 +199,7 @@ export interface HostDeps {
   now(): string;
   nextId(prefix: string): string;
   /** Who a ticket stands for, or undefined when the host does not know it (or its MAC fails). */
-  actor(ticket: string): Actor | undefined | Promise<Actor | undefined>;
+  actor(ticket: string): Ticketed | undefined | Promise<Ticketed | undefined>;
   /**
    * A secret's value from the Vault: the app's, or `person`'s own for a secret of scope `person`.
    * Undefined when it has none yet.
@@ -271,7 +276,7 @@ export function localDatabases(
   };
   return {
     query: (name, args) => get(name).query(args as never),
-    batch: (name, args, by) => get(name).batch(args as never, Date.parse(now()), by),
+    batch: (name, args, by, hops) => get(name).batch(args as never, Date.parse(now()), by, hops),
     run: (name, args) => get(name).run(args as never),
     approvals: (name, by) => get(name).approvals(by),
     answer: (name, args, by) => get(name).answer(args as never, by, Date.parse(now())),
@@ -415,10 +420,12 @@ export class Host {
     }
 
     let actor: Actor = { kind: "none", id: null };
+    let hops = 0;
     if (call.ctx?.ticket !== undefined) {
       const known = await this.#deps.actor(call.ctx.ticket);
       if (!known) return deny(fail("ticket_invalid", "The ticket is unknown or expired."), actor);
-      actor = known;
+      actor = { kind: known.kind, id: known.id } as Actor;
+      hops = known.hops ?? 0;
     }
     if (call.op === "host.hello") return ok(this.#hello());
 
@@ -494,8 +501,8 @@ export class Host {
       );
     }
 
-    if (call.op === "bridge.call") return this.#bridge(call, actor);
-    if (call.op === "bridge.publish") return this.#publish(call, actor);
+    if (call.op === "bridge.call") return this.#bridge(call, actor, hops);
+    if (call.op === "bridge.publish") return this.#publish(call, actor, hops);
 
     const kind = operations[call.op].kind;
     const resource = this.#setup.resources.find((r) => r.kind === kind && r.name === call.resource);
@@ -594,7 +601,7 @@ export class Host {
     const reply = await this.#guard(call, () =>
       call.op === "secret.get"
         ? this.#secret(resource, person)
-        : this.#execute(call.op, resource, args, actor),
+        : this.#execute(call.op, resource, args, actor, hops),
     );
     return !reply.ok && reply.error.kind === "permission_denied"
       ? deny(reply, actor, resource)
@@ -798,7 +805,7 @@ export class Host {
    * of the operation as the resource. A job may call too, for the app itself, when the manifest
    * says so (`unattended`) and `bridges.unattended` is granted. An app called that way may not.
    */
-  async #bridge(call: Call, actor: Actor): Promise<HostReply> {
+  async #bridge(call: Call, actor: Actor, hops: number): Promise<HostReply> {
     const permission = "bridges.consume";
     const deny = (reply: HostReply) => {
       if (!reply.ok)
@@ -848,8 +855,7 @@ export class Host {
         ),
       );
     const args = operations["bridge.call"].args.parse(call.args);
-    const hops = args.hops ?? 0;
-    if (alone && hops >= BRIDGE_HOPS) return deny(tooFar());
+    if (hops >= BRIDGE_HOPS) return deny(tooFar());
     if (byteLength(canonicalJson(args.input ?? null)) > limits.step_value_bytes)
       return fail(
         "too_large",
@@ -875,7 +881,7 @@ export class Host {
   }
 
   /** An event of the app for the others: one it publishes, from an unmodified host. */
-  async #publish(call: Call, actor: Actor): Promise<HostReply> {
+  async #publish(call: Call, actor: Actor, hops: number): Promise<HostReply> {
     const deny = (reply: HostReply) => {
       if (!reply.ok)
         this.#record(
@@ -899,7 +905,7 @@ export class Host {
       return deny(
         fail("integrity_degraded", "This installation was modified: bridges are paused."),
       );
-    const { id, at, data, hops = 0 } = operations["bridge.publish"].args.parse(call.args);
+    const { id, at, data } = operations["bridge.publish"].args.parse(call.args);
     if (hops >= BRIDGE_HOPS) return deny(tooFar());
     if (byteLength(canonicalJson(data)) > limits.queue_message_bytes)
       return fail(
@@ -984,6 +990,7 @@ export class Host {
     resource: Resource,
     a: Record<string, unknown>,
     actor: Actor,
+    hops: number,
   ): unknown | Promise<unknown> {
     const { state, databases } = this.#deps;
     const name = resource.name;
@@ -992,7 +999,7 @@ export class Host {
         return databases.query(name, a);
       case "database.batch":
         this.#checkWork(name, a.work as Work | undefined);
-        return databases.batch(name, a, actor.kind === "user" ? actor.id : null);
+        return databases.batch(name, a, actor.kind === "user" ? actor.id : null, hops);
       case "database.search":
         return databases.search(name, a);
       case "database.run":

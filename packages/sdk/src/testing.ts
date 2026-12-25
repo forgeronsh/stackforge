@@ -580,7 +580,7 @@ export function testApp(options: TestAppOptions): TestApp {
         engine.advance(leased, {
           person: { kind: "job", id: leased.run.name, levels: [] },
           requestId: requestOf("job"),
-          ticket: host.ticket({ kind: "job", id: leased.run.name }),
+          ticket: host.ticket({ kind: "job", id: leased.run.name, hops: leased.hops }),
           transport: reached,
           ...where,
         }),

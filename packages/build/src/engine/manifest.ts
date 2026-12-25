@@ -1,7 +1,10 @@
 import {
   MANIFEST_FORMAT,
   ManifestShapeSchema,
+  bridgeEventHash,
+  bridgeName,
   bridgeOperationHash,
+  providedHash,
   manifestIssues,
   type Manifest,
 } from "@stackforge/contracts/manifest";
@@ -126,19 +129,13 @@ async function fromDefinitions(
     const major = typeof def.options["major"] === "number" ? def.options["major"] : 1;
     const provides = isRecord(def.options["provides"]) ? def.options["provides"] : {};
     for (const [name, op] of Object.entries(provides)) {
-      if (!isRecord(op) || typeof op["action"] !== "string") continue;
-      const action = actions[op["action"]];
-      if (!isRecord(action)) continue;
-      const hash = await bridgeOperationHash(
-        input.schemas[String(action["input"])],
-        action["output"] === undefined ? undefined : input.schemas[String(action["output"])],
-        major,
-      );
-      bridges.provides[kebab(name)] = optional({
-        action: op["action"],
+      if (!isRecord(op)) continue;
+      bridges.provides[bridgeName(name)] = optional({
+        action: text(op["action"]),
+        event: text(op["event"]),
         version: text(op["version"]) ?? `${major}.0.0`,
-        hash,
         description: text(op["description"]),
+        unattended: op["unattended"] === true ? true : undefined,
       });
     }
   }
@@ -270,7 +267,6 @@ async function fromDefinitions(
           optional({
             module: d.module,
             event: d.options["event"],
-            from: text(d.options["from"]),
             mode: d.options["mode"] === "sync" ? "sync" : "queue",
           }),
         (d) => d.name,
@@ -339,42 +335,29 @@ function accessOf(value: unknown): Record<string, unknown> {
  * A page key, as the Static Analyser writes it: the name with dots as dashes (`deals.board`
  * becomes `deals-board`), since manifest keys are `^[a-z][a-z0-9-]*$`.
  */
-const shortName = (def: FoundDefinition): string => kebab(def.name);
+const shortName = (def: FoundDefinition): string => bridgeName(def.name);
 
-/** `openDeal` and `deals.board` become `open-deal` and `deals-board`. */
-const kebab = (name: string): string =>
-  name
-    .replace(/([a-z0-9])([A-Z])/g, "$1-$2")
-    .replace(/[._]/g, "-")
-    .toLowerCase();
-
-/**
- * The hash of each provided bridge operation, from the executed schemas: the Static Analyser
- * cannot know it. A consumed operation's hash comes from the provider, at deploy.
- */
+/** The hash of what the app publishes, from the executed schemas: the Static Analyser has none. */
 async function fillBridgeHashes(
   manifest: Record<string, unknown>,
   schemas: Record<string, Record<string, unknown>>,
 ): Promise<void> {
   const bridges = isRecord(manifest["bridges"]) ? manifest["bridges"] : undefined;
   const provides = isRecord(bridges?.["provides"]) ? bridges["provides"] : {};
-  const actions = isRecord(manifest["actions"]) ? manifest["actions"] : {};
+  const recordAt = (value: unknown) => (isRecord(value) ? value : {}) as never;
+  const { actions, events } = manifest;
+  const emits = recordAt(isRecord(events) ? events["emits"] : undefined);
+  const own = { actions: recordAt(actions), events: { emits }, schemas };
   for (const op of Object.values(provides)) {
     if (!isRecord(op) || typeof op["hash"] === "string") continue;
-    const action = actions[String(op["action"])];
-    if (!isRecord(action)) continue;
-    const major = Number.parseInt(String(op["version"] ?? "1").split(".")[0] ?? "1", 10);
-    op["hash"] = await bridgeOperationHash(
-      schemas[String(action["input"])],
-      action["output"] === undefined ? undefined : schemas[String(action["output"])],
-      major,
-    );
+    const hash = await providedHash(own, op as Parameters<typeof providedHash>[1]);
+    if (hash !== undefined) op["hash"] = hash;
   }
 }
 
 /**
- * The operations the app consumes, from its `consume()` declarations: the hash comes from the
- * app's own copy of the contract, computed as the provider's build computes its own. The Static
+ * The operations and the events the app consumes, from its `consume()` declarations, and the
+ * triggers of those events: the hash comes from the app's own copy of the contract, computed as the provider's build computes its own. The Static
  * Analyser leaves them out (it cannot know the hash); the executed definitions are the source.
  */
 async function fillConsumes(
@@ -388,16 +371,17 @@ async function fillConsumes(
     : {};
   const seen = new Set<string>();
   for (const def of input.definitions.filter((d) => d.kind === "consume")) {
-    const name = kebab(def.name);
+    const name = bridgeName(def.name);
     const refs = input.refs.get(keyOf(def)) ?? {};
     const app = text(def.options["app"]);
-    const operation = text(def.options["operation"]);
+    const event = text(def.options["event"]);
+    const operation = event ?? text(def.options["operation"]);
     const major = def.options["major"];
     if (app === undefined || operation === undefined || typeof major !== "number") {
       diagnostics.push({
         code: "SF2002",
         severity: "error",
-        message: `consume() \`${def.name}\` needs app, operation and major.`,
+        message: `consume() \`${def.name}\` needs app, major, and an operation or an event.`,
       });
       continue;
     }
@@ -416,18 +400,37 @@ async function fillConsumes(
       });
     }
     seen.add(name);
-    consumes[name] = {
+    const schema = (field: string) => input.schemas[refs[field] ?? ""];
+    consumes[name] = optional({
       app,
-      operation: kebab(operation),
+      operation: bridgeName(operation),
       major,
-      hash: await bridgeOperationHash(
-        refs["input"] === undefined ? undefined : input.schemas[refs["input"]],
-        refs["output"] === undefined ? undefined : input.schemas[refs["output"]],
-        major,
-      ),
-    };
+      hash:
+        event === undefined
+          ? await bridgeOperationHash(schema("input"), schema("output"), major)
+          : await bridgeEventHash(schema("payload"), major),
+      event: event === undefined ? undefined : true,
+      unattended: def.options["unattended"] === true ? true : undefined,
+    });
   }
-  manifest["bridges"] = { provides: {}, ...bridges, consumes };
+  const handlers = Object.fromEntries(
+    input.definitions
+      .filter((d) => d.kind === "bridge_handler")
+      .map((d) => [
+        d.name,
+        optional({
+          module: d.module,
+          description: text(d.options["description"]),
+          on: bridgeName(text(d.options["on"]) ?? ""),
+        }),
+      ]),
+  );
+  manifest["bridges"] = {
+    provides: {},
+    ...bridges,
+    consumes,
+    ...(Object.keys(handlers).length > 0 ? { handlers } : {}),
+  };
 }
 
 function recordOf(value: unknown): Record<string, unknown> {

@@ -330,11 +330,11 @@ const PermissionChange = z.strictObject({
 const AUDIT_SEARCH_LIMIT = 500;
 
 /**
- * How many apps told each other of an event before this work: past BRIDGE_HOPS, an app
- * tells no other, so that two apps that answer each other stop.
+ * How many times one app may lead another to work: past it, an app calls and tells no other, so
+ * that two apps that answer each other stop. The host counts, in its tickets and its runs: an app
+ * neither says nor sees where it is.
  */
 export const BRIDGE_HOPS = 8;
-const Hops = z.int().min(0).max(BRIDGE_HOPS);
 
 /** The person a run is for, as the app wrote it when it started the run. */
 export const RunPerson = z.strictObject({
@@ -343,7 +343,6 @@ export const RunPerson = z.strictObject({
   levels: z.array(z.string()),
   name: z.string().nullable(),
   teams: z.array(z.string()),
-  hops: Hops.optional(),
 });
 
 const RunId = z.string().min(1).max(256);
@@ -1073,7 +1072,7 @@ export const operations = {
    */
   "bridge.call": {
     kind: "bridge",
-    args: z.strictObject({ input: z.json(), hops: Hops.optional() }),
+    args: z.strictObject({ input: z.json() }),
     result: z.strictObject({
       output: z.json().optional(),
       error: z
@@ -1097,7 +1096,6 @@ export const operations = {
       id: z.string().min(1).max(128),
       at: Timestamp,
       data: z.json(),
-      hops: Hops.optional(),
     }),
     /** How many apps are told. */
     result: z.strictObject({ delivered: z.int().nonnegative() }),

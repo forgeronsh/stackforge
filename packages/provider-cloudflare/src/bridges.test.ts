@@ -1,13 +1,15 @@
 /**
- * Bridges v1 on Forgeron Cloud, in workerd: two apps of one Organization, Tasks publishing
+ * Bridges on Forgeron Cloud, in workerd: two apps of one Organization, Tasks publishing
  * `file-issue` and Notes consuming it. Notes' App Host asks the Org Host where the call goes
  * (hashes compared), then runs Tasks' action as the person through Tasks' own host and ticket.
- * A Tasks version that would break Notes is refused.
+ * A Tasks version that would break Notes is refused. Tasks also publishes `issue-filed`: Notes
+ * reacts to it in a run of its own, and may file an issue by itself, without a person.
  */
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { AuditEvent } from "@stackforge/contracts/host-api";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { bundle, entryOf, root } from "../test/bundle.ts";
 import { sealedBundle, trustRoot } from "../test/sealed.ts";
@@ -20,7 +22,7 @@ let worker: Workerd;
  * consumer (local.notes); each one's manifest says which bridges it publishes or consumes.
  */
 const BRIDGE_APP = `
-import { action, app, consume, domainError, z } from ${JSON.stringify(join(root, "packages/sdk/src/index.ts"))};
+import { action, app, bridge, consume, domainError, event, on, trigger, z } from ${JSON.stringify(join(root, "packages/sdk/src/index.ts"))};
 
 const Input = z.object({ title: z.string().min(1) });
 const Output = z.object({ key: z.string(), by: z.string() });
@@ -33,12 +35,23 @@ export const fileIssue = action(
     access: "write",
     input: Input,
     output: Output,
+    emits: ["issue.filed"],
   },
-  async ({ title }, { person }) => {
+  async ({ title }, { person, events }) => {
     if (title === "refuse") throw domainError("NOT_FOUND", "No team SALES.");
+    events.emit("issue.filed", { title });
     return { key: "OPS-1", by: person.id };
   },
 );
+
+export const issueFiled = event({ name: "issue.filed", payload: Input });
+export const open = bridge({
+  major: 1,
+  provides: {
+    fileIssue: { action: "tasks.file", version: "1.0.0", unattended: true },
+    issueFiled: { event: "issue.filed", version: "1.0.0" },
+  },
+});
 
 /** The consumer's copy of the contract. */
 export const filing = consume({
@@ -48,6 +61,19 @@ export const filing = consume({
   major: 1,
   input: Input,
   output: Output,
+  unattended: true,
+});
+export const filed = consume({
+  name: "issue-filed",
+  app: "local.tasks",
+  event: "issue-filed",
+  major: 1,
+  payload: Input,
+});
+
+/** The consumer reacts to each issue; to a title that asks for it, by filing another one. */
+export const followUp = trigger({ name: "follow-up", on: on.bridge(filed) }, async ({ data }, { bridges }) => {
+  if (data.title.startsWith("again")) await bridges.call(filing, data);
 });
 
 /** The consumer's action, which calls the provider through the bridge. */
@@ -66,7 +92,10 @@ export default app({
   id: "local.notes",
   name: "Bridge test",
   modules: [],
-  permissions: { "bridges.consume": { level: "sensitive", why: "File issues in Tasks." } },
+  permissions: {
+    "bridges.consume": { level: "sensitive", why: "File issues in Tasks." },
+    "bridges.unattended": { level: "sensitive", why: "Follow up on issues." },
+  },
 });
 `;
 
@@ -95,30 +124,52 @@ const NOTES_TABLE: [string, string] = [
   "CREATE TABLE notes (id TEXT PRIMARY KEY);",
 ];
 
-const tasks = (version: string, hash = HASH) =>
+const EVENT_HASH = `sha256:${"e".repeat(64)}`;
+const tasks = (version: string, { hash = HASH, owner = "acme" } = {}) =>
   sealedBundle({
     org: "acme",
+    owner,
     app: "local.tasks",
     version,
     migrations: [NOTES_TABLE],
+    actions: { "tasks.file": { access: "write" } },
     bridges: {
-      provides: { "file-issue": { action: "tasks.file", version: "1.0.0", hash } },
+      provides: {
+        "file-issue": { action: "tasks.file", version: "1.0.0", hash, unattended: true },
+        "issue-filed": { event: "issue.filed", version: "1.0.0", hash: EVENT_HASH },
+      },
       consumes: {},
     },
   });
-const notes = sealedBundle({
-  org: "acme",
-  app: "local.notes",
-  version: "1.0.0",
-  migrations: [NOTES_TABLE],
-  permissions: { "bridges.consume": { level: "sensitive", why: "File issues in Tasks." } },
-  bridges: {
-    provides: {},
-    consumes: {
-      "file-issue": { app: "local.tasks", operation: "file-issue", major: 1, hash: HASH },
+const WHY = { level: "sensitive", why: "File issues in Tasks." };
+const notes = (version: string) =>
+  sealedBundle({
+    org: "acme",
+    app: "local.notes",
+    version,
+    migrations: [NOTES_TABLE],
+    permissions: { "bridges.consume": WHY, "bridges.unattended": WHY },
+    bridges: {
+      provides: {},
+      consumes: {
+        "file-issue": {
+          app: "local.tasks",
+          operation: "file-issue",
+          major: 1,
+          hash: HASH,
+          unattended: true,
+        },
+        "issue-filed": {
+          app: "local.tasks",
+          operation: "issue-filed",
+          major: 1,
+          hash: EVENT_HASH,
+          event: true,
+        },
+      },
+      handlers: { "follow-up": { module: "notes", on: "issue-filed" } },
     },
-  },
-});
+  });
 
 const install = async (body: unknown) =>
   (await (
@@ -144,8 +195,8 @@ const at = (url: string, init: RequestInit & { cookie?: string } = {}) =>
   });
 
 /** Signs Eve (admin) into Notes by the handshake; Notes' cookie and Eve's id. */
-async function signedIn(): Promise<{ cookie: string; eve: string }> {
-  const eve = (await org("addPerson", { name: "Eve", email: "eve@acme.test" })) as string;
+async function signedIn(name = "eve"): Promise<{ cookie: string; eve: string }> {
+  const eve = (await org("addPerson", { name, email: `${name}@acme.test` })) as string;
   await org("addToTeam", eve, "admin");
   const { token } = (await org("startSession", eve, "passkey")) as { token: string };
   const handed = await at("https://acme.forgeron.test/?app=notes", {
@@ -167,7 +218,9 @@ const toTask = async (cookie: string, title: string) =>
 describe("bridges between the apps of an Organization", () => {
   it("runs the provider's action as the person, and refuses an update that breaks the consumer", async () => {
     await call("configureOrganization", { handle: "acme", root: trustRoot("acme") });
-    expect(await install({ files: (await notes).files })).toMatchObject({ outcome: "live" });
+    expect(await install({ files: (await notes("1.0.0")).files })).toMatchObject({
+      outcome: "live",
+    });
     const { cookie, eve } = await signedIn();
 
     // Tasks is not installed yet: the call is unavailable.
@@ -191,7 +244,7 @@ describe("bridges between the apps of an Organization", () => {
 
     // A Tasks version whose contract changed would break Notes: it does not install.
     expect(
-      await install({ files: (await tasks("1.1.0", `sha256:${"b".repeat(64)}`)).files }),
+      await install({ files: (await tasks("1.1.0", { hash: `sha256:${"b".repeat(64)}` })).files }),
     ).toMatchObject({
       ok: false,
       code: "SF7009",
@@ -199,4 +252,57 @@ describe("bridges between the apps of an Organization", () => {
     });
     expect(await toTask(cookie, "Still works")).toMatchObject({ ok: true });
   });
+
+  /** What Tasks' host kept of the calls and Notes' host of the events, by who. */
+  const heard = async (app: string, op: string) =>
+    ((await (await worker.fetch(`/__test/audit?host=acme/${app}`)).json()) as AuditEvent[]).filter(
+      (e) => e.op === op,
+    );
+  const settled = (app: string, op: string, count: number) =>
+    vi.waitFor(async () => expect(await heard(app, op)).toHaveLength(count), {
+      timeout: 20_000,
+      interval: 100,
+    });
+
+  it("tells the other app of an event, and lets it answer by itself until it has gone too far", async () => {
+    const { cookie } = await signedIn("ada");
+    const before = (await heard("local.notes", "bridge.event")).length;
+    expect(await toTask(cookie, "again and again")).toMatchObject({ ok: true });
+    // The person's issue, then those Notes files by itself: 1 app led to the first, 3 to the
+    // second, 5, 7; at 8 Notes is refused.
+    await settled("local.tasks", "bridge.serve", 3);
+    await settled("local.notes", "bridge.event", before + 4);
+    expect((await heard("local.tasks", "bridge.serve"))[0]).toMatchObject({
+      resource: "tasks.file",
+      actor: { kind: "app", id: "local.notes" },
+    });
+    await vi.waitFor(async () =>
+      expect((await heard("local.notes", "bridge.call")).at(-1)).toMatchObject({
+        decision: "deny",
+        reason: "precondition_failed",
+        actor: { kind: "job", id: "follow-up" },
+      }),
+    );
+    expect(await heard("local.tasks", "bridge.serve")).toHaveLength(3);
+  }, 60_000);
+
+  it("stops at an app of another developer, until an admin approves the bridge again", async () => {
+    const { cookie } = await signedIn("lea");
+    expect(
+      await install({ files: (await tasks("1.2.0", { owner: "other" })).files }),
+    ).toMatchObject({ outcome: "live" });
+    expect(await toTask(cookie, "To a stranger")).toMatchObject({
+      ok: false,
+      error: { message: expect.stringContaining("another developer") },
+    });
+    // An update of Notes changes nothing by itself: only an approval does.
+    expect(await install({ files: (await notes("1.1.0")).files })).toMatchObject({
+      outcome: "live",
+    });
+    expect(await toTask(cookie, "Still a stranger")).toMatchObject({ ok: false });
+    expect(
+      await install({ files: (await notes("1.2.0")).files, update: { approval: "eve" } }),
+    ).toMatchObject({ outcome: "live" });
+    expect(await toTask(cookie, "Approved")).toMatchObject({ ok: true });
+  }, 60_000);
 });

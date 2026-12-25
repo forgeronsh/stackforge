@@ -6,7 +6,7 @@
 import { runOfPath, type RunEnd, type RunStart } from "@stackforge/host-core";
 
 import { actorHeader, instanceHeader } from "./actor.ts";
-import type { AppCode, AppHostObject, BridgeTarget, CapabilityProps } from "./hosts.ts";
+import type { AppCode, AppHostObject, BridgeTarget, CallingApp, CapabilityProps } from "./hosts.ts";
 import { euStub } from "./jurisdiction.ts";
 import type { ResolvedPerson } from "./org.ts";
 
@@ -21,8 +21,10 @@ export interface Dispatch {
   capability(props: CapabilityProps): unknown;
   /** The app's code; read while the ticket is signed, since the two are independent. */
   code: AppCode | Promise<AppCode>;
-  /** Who is asking, as the Org Host resolved their session for this app. */
-  person: ResolvedPerson;
+  /** Who is asking: a person, as the Org Host resolved their session for this app, or an app. */
+  person: ResolvedPerson | CallingApp;
+  /** How many apps led each other to this request. */
+  hops?: number;
   /** Reads the session again, for an answer that is still being sent; null once it ended. */
   again?(): Promise<ResolvedPerson | null>;
   /** How often it is read again, in ms: before the ticket ends. */
@@ -54,7 +56,9 @@ function lasting(response: Response, d: Dispatch, requestId: string): Response {
     d.later(
       again()
         .then(async (person) => {
-          const same = person?.id === d.person.id && person.session === d.person.session;
+          const { person: asked } = d;
+          const same =
+            asked.kind === "user" && person?.id === asked.id && person.session === asked.session;
           const kept = same && d.person.levels.every((level) => person.levels.includes(level));
           if (!kept) stop.abort(new Error("The session of this request ended."));
           else if (!(await d.host.extendTicket(requestId)))
@@ -100,22 +104,25 @@ export async function dispatch(d: Dispatch): Promise<Response> {
     ...(d.run ?? runOfPath(path)),
     id: requestId,
     path: path.slice(0, 512),
-    person: p.id,
+    ...(p.kind === "user" ? { person: p.id } : {}),
   };
   let issued: Awaited<ReturnType<AppHostObject["issueRequestTicket"]>>;
   let code: AppCode;
   try {
     [issued, code] = await Promise.all([
       d.host.issueRequestTicket(
-        {
-          kind: "user",
-          person: p.id,
-          session: p.session,
-          access: p.levels,
-          assurance: p.assurance,
-        },
+        p.kind === "app"
+          ? { kind: "app", app: p.id }
+          : {
+              kind: "user",
+              person: p.id,
+              session: p.session,
+              access: p.levels,
+              assurance: p.assurance,
+            },
         requestId,
         run,
+        d.hops,
       ),
       d.code,
     ]);
@@ -150,7 +157,7 @@ export async function dispatch(d: Dispatch): Promise<Response> {
   const headers = new Headers(d.request.headers);
   for (const name of PLATFORM_HEADERS) headers.delete(name);
   headers.set("x-stackforge-request-id", requestId);
-  headers.set("x-stackforge-actor", actorHeader(p));
+  headers.set("x-stackforge-actor", p.kind === "app" ? JSON.stringify(p) : actorHeader(p));
   for (const [name, value] of Object.entries(instanceHeader(d.address))) headers.set(name, value);
   const host = d.capability({ host: d.hostName, ticket });
   const started = Date.now();
@@ -199,7 +206,7 @@ export async function dispatch(d: Dispatch): Promise<Response> {
 
 /**
  * A bridge call's request to the provider app (Bridges v1), from an App Host: the provider's own
- * host signs the person's ticket, and its code runs with the capability bound to it.
+ * host signs the ticket of the person or of the calling app, and its code runs with the capability bound to it.
  */
 export function bridgeDispatch(
   target: BridgeTarget,
@@ -217,6 +224,7 @@ export function bridgeDispatch(
     capability: (props) => exports.HostCapability({ props }),
     code,
     person: target.person,
+    hops: target.hops,
     later,
     run: { kind: "bridge", name: target.action },
   });

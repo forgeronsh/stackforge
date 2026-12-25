@@ -63,6 +63,7 @@ export {
   type BridgeAnswer,
   type BridgeCall,
   type BridgeEvent,
+  type Ticketed,
   type CheckedCall,
   type DatabaseAccess,
   type FileUrlGrant,

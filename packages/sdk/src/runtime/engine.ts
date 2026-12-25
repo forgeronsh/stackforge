@@ -78,8 +78,6 @@ export interface Caller {
     timeZone?: string | null;
   };
   requestId: string;
-  /** How many times one app led another to work before this: none unless it is said. */
-  hops?: number;
   /** The Organization's instance, by name; absent, the main one. */
   instance?: string;
   ticket?: string;
@@ -197,17 +195,13 @@ const pause = (run: number) =>
 const MAX_TURN_MS = 2000;
 
 /** Who a run is for, as the host keeps it with the run. */
-const personOf = ({ person: { kind, id, levels, name, teams }, hops }: Caller) => ({
+const personOf = ({ person: { kind, id, levels, name, teams } }: Caller) => ({
   kind,
   id,
   levels: [...levels],
   name: name ?? null,
   teams: [...(teams ?? [])],
-  ...hopsOf(hops),
 });
-
-/** What a call to another app says of the ones before it. */
-const hopsOf = (hops: number | undefined) => (hops ? { hops } : {});
 
 const randomId = (prefix: string) => {
   const bytes = crypto.getRandomValues(new Uint8Array(10));
@@ -420,8 +414,7 @@ export class Engine {
    * saved steps leave it. Its last writes end it, in one transaction: once it returns, the run is
    * over, or a workflow waits.
    */
-  async advance({ run, steps }: Pick<RunAdvance, "run" | "steps">, by: Caller): Promise<void> {
-    const caller: Caller = { ...by, ...hopsOf(run.person?.hops) };
+  async advance({ run, steps }: Pick<RunAdvance, "run" | "steps">, caller: Caller): Promise<void> {
     const own: OwnRun = {
       id: run.id,
       attempt: run.attempt,
@@ -871,7 +864,6 @@ export class Engine {
       error?: { code: string; message: string };
     }>("bridge.call", info.name, {
       input: toJson(parsed === undefined ? input : parsed.data) ?? null,
-      ...hopsOf(scope.caller.hops),
     });
     if (reply.error !== undefined) {
       const code = (reply.error.code in ERROR_CODES ? reply.error.code : "INTERNAL") as ErrorCode;
@@ -1165,7 +1157,6 @@ export class Engine {
             name: schedule.name,
             at: when.toISOString(),
             input: (toJson(parsed) ?? null) as Json,
-            ...(scope.caller.hops ? { person: personOf(scope.caller) } : {}),
             ...(key === undefined ? {} : { key, replace: true }),
           });
           return { id, replaced: moved || waited };
@@ -1423,7 +1414,6 @@ export class Engine {
       id: this.#runId("evt"),
       at,
       data: toStored(value),
-      ...hopsOf(scope.caller.hops),
     });
     const bytes = new TextEncoder().encode(JSON.stringify(parsed.data?.data)).length;
     if (!parsed.success || bytes > limits.queue_message_bytes)
