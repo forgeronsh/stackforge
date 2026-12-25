@@ -25,3 +25,14 @@ installing it again is refused: put it back, or erase it, first.
 Backups made before still hold the app, until they are 30 days old. Restoring one does not bring it
 back: Forgeron Cloud keeps a register of what was erased, and leaves it out. An app that was removed
 but still waits stays as it is, whatever you restore.
+
+## On your own server
+
+The same, with `host`: `stackforge host remove notes`, `host removed`, `host put-back notes`. The app
+leaves at once, without `--confirm`, except to erase it now: `--keep-days 0 --confirm notes`.
+
+- [Machines](machines.md) lose their access: give it again after `put-back`.
+- An app removed by a version of Stackforge that had no delay waits until you erase it yourself.
+- Your backups keep an erased app until they go. `days` in `[backup]` sets how long, for the
+  backups the server keeps; the copies you made elsewhere, and the `before-restore-…` folders, are
+  yours to delete.

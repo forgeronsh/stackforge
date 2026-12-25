@@ -544,6 +544,24 @@ fn an_app_comes_and_goes_without_a_restart() {
     assert_eq!(front(&url, "GET", "/notes", "").0, 404);
     let kept = PathBuf::from(body["kept"].as_str().unwrap());
     assert!(kept.join("data").is_dir());
+
+    // It waits as long as asked, comes back with its data, and is erased when told.
+    let on = |method: &str, path: &str| admin_as("t0ken", &socket, method, path, "text/plain", b"");
+    let (_, waits) = on("GET", "/v1/removed");
+    assert_eq!(waits["apps"][0]["until"], json!(null), "{waits}");
+    let (status, body) = on("DELETE", "/v1/apps/notes?days=30");
+    assert_eq!(status, 200, "{body}");
+    let wait = body["until"].as_i64().unwrap() - body["at"].as_i64().unwrap();
+    assert_eq!(wait, 30 * 86_400);
+    let (status, body) = on("POST", "/v1/removed/notes");
+    assert_eq!(status, 200, "{body}");
+    assert!(front(&url, "GET", "/notes", "").1.contains("kept"));
+    assert_eq!(on("POST", "/v1/removed/notes").0, 404);
+    let (status, body) = on("DELETE", "/v1/apps/notes?days=0");
+    assert_eq!((status, &body["outcome"]), (200, &json!("erased")));
+    assert_eq!(on("GET", "/v1/removed").1, json!({ "apps": [] }));
+    assert_eq!(on("DELETE", "/v1/apps/notes?days=0").0, 404);
+    assert!(!kept.exists());
     server.shutdown();
     let _cleaned = std::fs::remove_dir_all(&root);
 }

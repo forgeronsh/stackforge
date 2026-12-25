@@ -22,7 +22,7 @@ use sf_host::SecretSource;
 /// The environment variable that holds the Vault key, base64 of 32 bytes.
 pub const KEY_ENV: &str = "STACKFORGE_VAULT_KEY";
 const KEY_FILE: &str = "vault.key";
-const DB_FILE: &str = "vault.sqlite";
+pub(crate) const DB_FILE: &str = "vault.sqlite";
 /// The person of an app's secret, in the table.
 const APP_SCOPE: &str = "";
 
@@ -67,6 +67,12 @@ impl std::fmt::Debug for Vault {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("Vault")
     }
+}
+
+/// Forgets every secret of an app that is erased.
+pub(crate) fn forget_app(db: &Connection, app: &str) -> rusqlite::Result<()> {
+    db.execute("DELETE FROM secrets WHERE app = ?1", [app])
+        .map(|_| ())
 }
 
 pub(crate) fn now() -> String {
@@ -121,6 +127,14 @@ impl Vault {
             key: LessSafeKey::new(key),
             db: Mutex::new(db),
         })
+    }
+
+    /// Forgets every secret of an app that is erased, its people's included.
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub fn forget_app(&self, app: &str) -> Result<(), VaultError> {
+        Ok(forget_app(&self.db(), app)?)
     }
 
     /// The Vault of a state folder, opened once per process: the hosts, the Administration and

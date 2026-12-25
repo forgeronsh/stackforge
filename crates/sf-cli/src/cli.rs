@@ -378,8 +378,12 @@ pub enum HostCommand {
     Resume(HostPauseArgs),
     /// The mails an app wrote before Forgeron stopped it: how many wait, send them or drop them
     HeldMails(HostHeldMailsArgs),
-    /// Take an app off the server; its data is set aside, not erased
-    Remove(HostAppArgs),
+    /// Take an app off the server: its data waits 30 days, then is erased for good
+    Remove(HostRemoveArgs),
+    /// The apps taken off the server that can still be put back
+    Removed,
+    /// Put a removed app back, with its data
+    PutBack(HostAppArgs),
     /// Invite a person, and show the link
     Invite(HostInviteArgs),
     /// Make a backup now, encrypted with the recovery key
@@ -470,6 +474,18 @@ pub struct HostInstallArgs {
 pub struct HostAppArgs {
     /// The app, by the first label of its address (`notes`)
     pub app: String,
+}
+
+#[derive(Debug, Args)]
+pub struct HostRemoveArgs {
+    #[command(flatten)]
+    pub app: HostAppArgs,
+    /// How many days its data waits before it is erased; 0 erases it now
+    #[arg(long, value_name = "DAYS", default_value_t = 30)]
+    pub keep_days: u16,
+    /// The app again, to erase it now
+    #[arg(long, value_name = "APP")]
+    pub confirm: Option<String>,
 }
 
 #[derive(Debug, Args)]
