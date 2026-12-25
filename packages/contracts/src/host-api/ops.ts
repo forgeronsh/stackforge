@@ -320,6 +320,12 @@ const RunId = z.string().min(1).max(256);
 const StepName = z.string().min(1).max(128);
 
 /**
+ * The run, of kind `event`, that sends what an action or a step asked to send once its writes were
+ * saved. The SDK does it: no handler has this name, and the app declares no queue for it.
+ */
+export const SEND_RUN = "_sf.send";
+
+/**
  * A run: a piece of work the host keeps until the app did it, and tries again when it fails. The
  * handler of an event, a timer of a schedule, a workflow; the host starts those of the crons
  * itself.

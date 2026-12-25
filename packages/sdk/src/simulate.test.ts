@@ -118,13 +118,12 @@ describe("app.fail", () => {
     expect(await t.run(count, home)).toEqual({ seen: 1 });
   });
 
-  it("reaches the mails too, which leave after the action", async () => {
+  it("reaches the mails too, which are tried again later", async () => {
     const t = open();
     t.fail("email.send", { times: 1 });
     await t.run(receipt, to);
     expect(t.outbox.email).toEqual([]);
-    expect(t.logs.at(-1)).toMatchObject({ level: "error", message: "A mail could not be sent." });
-    await t.run(receipt, to);
+    await t.clock.advance("1h");
     expect(t.outbox.email).toHaveLength(1);
   });
 

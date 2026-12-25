@@ -1,5 +1,5 @@
 // Workflows on the real store of the runs, with a clock the test moves and a process that dies.
-import type { HostReply } from "@stackforge/contracts/host-api";
+import { hostError, type HostReply } from "@stackforge/contracts/host-api";
 import { AppDatabase, Failure, WorkStore } from "@stackforge/host-core";
 import { memorySqlite } from "@stackforge/testing";
 import { describe, expect, it } from "vitest";
@@ -15,7 +15,7 @@ const DAY = 86_400_000;
 const crm = app({
   id: "moreau.crm",
   name: "CRM",
-  permissions: { "jobs.background": {} },
+  permissions: { "jobs.background": {}, "email.send": {} },
 } as never);
 const orders = table("orders", {
   row: z.object({ id: z.string(), what: z.string() }),
@@ -31,13 +31,24 @@ function serve(definitions: Branded[]) {
   AppDatabase.migrate(sql, tableSql(orders));
   const db = new AppDatabase(sql);
   const runs = new WorkStore(sql);
-  const state = { calls: 0, dies: undefined as { at: number; saved: boolean } | undefined };
+  const state = {
+    calls: 0,
+    dies: undefined as { at: number; saved: boolean } | undefined,
+    /** What left for the outside, and how many times the outside refuses first. */
+    sent: [] as unknown[],
+    down: 0,
+  };
   const call = async (op: string, args: never): Promise<HostReply> => {
     state.calls += 1;
     const dies = state.dies?.at === state.calls ? state.dies : undefined;
     if (dies?.saved === false) throw new Crash();
     let reply: HostReply;
     try {
+      if (op === "email.send" || op === "notification.send") {
+        if ((state.down -= 1) >= 0) throw new Failure(hostError("unavailable", "Down."));
+        state.sent.push(args);
+        return { ok: true, result: {} } as never;
+      }
       const result =
         op === "database.batch"
           ? db.batch(args, now)
@@ -313,5 +324,47 @@ describe("a workflow", () => {
       90_000, 600_000, 1_209_600_000, 5,
     ]);
     expect(() => milliseconds("3 days" as "3d")).toThrow("A duration is");
+  });
+});
+
+describe("what an action or a step sends", () => {
+  const told = action(
+    { name: "deals.tell", description: "Tells.", access: "write", input: z.object({}) },
+    async (_, { orders: rows, email }) => {
+      await rows.insert(add("told"));
+      await email.send({ to: "a@example.com", subject: "s", text: "t" });
+    },
+  );
+  const mail = { to: [{ email: "a@example.com" }], subject: "s", text: "t" };
+
+  it("is saved with its writes, leaves once, and is tried again when it fails", async () => {
+    const it = serve([told]);
+    it.state.down = 1;
+    await it.run("deals.tell");
+    // The process may stop here: the mail is in the database, with the row.
+    expect(it.state.sent).toEqual([]);
+    await it.drain();
+    expect(it.state.sent).toEqual([]);
+    await it.until(T + DAY);
+    expect(it.state.sent).toEqual([{ ...mail, idempotency_key: "evt_1" }]);
+  });
+
+  it("does not leave when the writes are not saved", async () => {
+    const it = serve([told]);
+    it.state.dies = { at: 1, saved: false };
+    await expect(it.run("deals.tell")).rejects.toThrow(Crash);
+    await it.until(T + DAY);
+    expect(it.state.sent).toEqual([]);
+  });
+
+  it("leaves right after the writes when it is too big to be kept", async () => {
+    const heavy = action(
+      { name: "deals.heavy", description: "Tells.", access: "write", input: z.object({}) },
+      (_, { email }) =>
+        email.send({ to: "a@example.com", subject: "s", text: "t".repeat(200_000) }),
+    );
+    const it = serve([heavy]);
+    await it.run("deals.heavy");
+    expect(it.state.sent).toHaveLength(1);
   });
 });

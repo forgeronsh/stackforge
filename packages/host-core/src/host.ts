@@ -6,6 +6,7 @@
  */
 import {
   HostCall,
+  SEND_RUN,
   hostError,
   limits,
   operations,
@@ -547,6 +548,7 @@ export class Host {
         hostError("malformed_call", `Work goes with the database \`${WORK_DATABASE}\` only.`),
       );
     for (const { kind, name } of work.start ?? []) {
+      if (kind === "event" && name === SEND_RUN) continue;
       // The events of an app wait in its queue, which is one for all its handlers.
       const needs = { timer: "schedule", workflow: "job", event: "queue" }[kind];
       const called = kind === "event" ? WORK_DATABASE : name;
