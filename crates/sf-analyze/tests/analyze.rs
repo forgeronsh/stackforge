@@ -196,8 +196,12 @@ fn the_manifest_reads_the_literals_and_resolves_the_defaults() {
     );
     assert_eq!(m["jobs"]["remind-stale"]["timezone"], "Europe/Paris");
     assert_eq!(
-        m["events"]["emits"]["deal.moved"]["payload"],
-        "deal.moved.payload"
+        m["events"]["emits"]["deal.moved"],
+        json!({
+            "payload": "deal.moved.payload",
+            "description": "A deal changed stage.",
+            "webhook": true
+        })
     );
     assert_eq!(
         m["events"]["handlers"]["create-invoice-draft"],
@@ -695,8 +699,7 @@ export const orders = table("orders", { row: z.object({ id: z.string(), who: z.s
         text: text.to_owned(),
     }))
     .unwrap();
-    // No host signs guests in yet.
-    assert_eq!(codes(&analysis), ["SF1039"]);
+    assert_eq!(codes(&analysis), [""; 0]);
     assert_eq!(analysis.manifest["guests"]["keep"], "12 months");
     assert_eq!(
         analysis.manifest["permissions"]["guests.sign-in"]["targets"],

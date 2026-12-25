@@ -6,6 +6,133 @@
     reason = "typify unwraps the patterns it already checked"
 )]
 
+#[doc = "`Guests`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct Guests {
+    pub keep: GuestsKeep,
+    #[serde(rename = "signUp")]
+    pub sign_up: GuestsSignUp,
+}
+#[doc = "`GuestsKeep`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct GuestsKeep(::std::string::String);
+impl ::std::ops::Deref for GuestsKeep {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<GuestsKeep> for ::std::string::String {
+    fn from(value: GuestsKeep) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for GuestsKeep {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| {
+                ::regress::Regex::with_flags("^[1-9][0-9]{0,3} (days|months)$", "u").unwrap()
+            });
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^[1-9][0-9]{0,3} (days|months)$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for GuestsKeep {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for GuestsKeep {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for GuestsKeep {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for GuestsKeep {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`GuestsSignUp`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum GuestsSignUp {
+    #[serde(rename = "invited")]
+    Invited,
+    #[serde(rename = "open")]
+    Open,
+}
+impl ::std::convert::TryFrom<&str> for GuestsSignUp {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for GuestsSignUp {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for GuestsSignUp {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Invited => f.write_str("invited"),
+            Self::Open => f.write_str("open"),
+        }
+    }
+}
+impl ::std::str::FromStr for GuestsSignUp {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "invited" => Ok(Self::Invited),
+            "open" => Ok(Self::Open),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
 #[doc = "`HostRecordingLine`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(untagged, deny_unknown_fields)]
@@ -33,8 +160,16 @@ pub enum HostRecordingLine {
         description: ::std::string::String,
         #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
         grants: ::std::vec::Vec<::std::string::String>,
+        #[serde(
+            default,
+            deserialize_with = "::json_serde::deserialize_some",
+            skip_serializing_if = "::std::option::Option::is_none"
+        )]
+        guests: ::std::option::Option<Guests>,
         #[serde(default = "defaults::host_recording_line_variant0_integrity")]
         integrity: HostRecordingLineVariant0Integrity,
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        leaving: ::std::vec::Vec<::std::string::String>,
         name: ::std::string::String,
         #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
         network: ::std::vec::Vec<::std::string::String>,
@@ -87,6 +222,11 @@ pub enum HostRecordingLine {
         tickets: ::std::collections::HashMap<
             ::std::string::String,
             HostRecordingLineVariant0TicketsValue,
+        >,
+        #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
+        webhooks_out: ::std::collections::HashMap<
+            ::std::string::String,
+            HostRecordingLineVariant0WebhooksOutValue,
         >,
     },
     Variant1 {
@@ -3754,6 +3894,24 @@ impl ::std::str::FromStr for HostRecordingLineVariant0TicketsValueKind {
             _ => Err("invalid value".into()),
         }
     }
+}
+#[doc = "`HostRecordingLineVariant0WebhooksOutValue`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostRecordingLineVariant0WebhooksOutValue {
+    pub events: ::std::vec::Vec<::std::string::String>,
+    pub secrets: ::std::vec::Vec<::std::string::String>,
+    pub url: ::std::string::String,
 }
 #[doc = "`HostRecordingLineVariant1AuditItem`"]
 #[derive(

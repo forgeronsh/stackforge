@@ -3,18 +3,16 @@
 //! while it runs too, and an Organization on Forgeron Cloud (`--cloud`, `--org`). A key is shown
 //! once, when it is made.
 
-use std::path::PathBuf;
-
 use serde_json::{Value, json};
 use sf_core::exit::Exit;
 use sf_diagnostics::Finding;
-use sf_members::{MachineAccess, MachineChange, MemberError, Members};
+use sf_members::{MachineAccess, MachineChange};
 use sf_term::{Term, pad};
 
-use crate::cli::{AiWhere, InstanceArg, MachinesArgs, MachinesCommand};
+use crate::cli::{AiWhere, MachinesArgs, MachinesCommand};
 use crate::codes;
-use crate::deploy::Cloud;
 use crate::failure::Failure;
+use crate::org_place::{Place, failed};
 
 /// Who a machine made here is said to come from.
 const BY: &str = "cli";
@@ -24,67 +22,33 @@ fn usage(message: String, help: &str) -> Failure {
 }
 
 /// Where the machines are.
-enum Server {
-    Here(Box<Members>),
-    Cloud { cloud: Box<Cloud>, path: String },
-}
+struct Server(Place);
 
 impl Server {
     fn find(term: &Term, at: &AiWhere) -> Result<Self, Failure> {
-        let header = |place: &str| term.header("machines", place, json!({ "where": place }));
-        if at.cloud || at.org.is_some() || at.instance.is_some() {
-            let cloud = Cloud::new()?;
-            // The variable alone does not turn the command away from this computer.
-            let instance = InstanceArg {
-                instance: at
-                    .instance
-                    .clone()
-                    .or_else(|| std::env::var("STACKFORGE_INSTANCE").ok()),
-            };
-            let org = crate::instance::target(&cloud, at.org.as_deref(), &instance, None)?.address;
-            header(&org);
-            return Ok(Self::Cloud {
-                cloud: Box::new(cloud),
-                path: format!("/v1/orgs/{org}/machines"),
-            });
-        }
-        let state = at
-            .state
-            .clone()
-            .unwrap_or_else(|| PathBuf::from(".stackforge/serve"));
-        let members = sf_serve::sign_in::members_of(&state).map_err(|e| {
-            Failure::new(Finding::error(
-                codes::IO,
-                format!("Cannot open the members of {}: {e}", state.display()),
-            ))
-        })?;
-        let Some(members) = members else {
-            return Err(Failure::new(
-                Finding::error(
-                    codes::IO,
-                    format!("There is no server with members in {}.", state.display()),
-                )
-                .help("pass --state <folder> for a server on this computer, --cloud for Forgeron Cloud; `stackforge dev --as machine:read` tries an app as a machine"),
-            ));
-        };
-        header(&state.display().to_string());
-        Ok(Self::Here(Box::new(members)))
+        Place::find(
+            term,
+            at,
+            "machines",
+            "`stackforge dev --as machine:read` tries an app as a machine",
+        )
+        .map(Self)
     }
 
     /// `{ machines }`
     fn read(&self) -> Result<Value, Failure> {
-        match self {
-            Self::Here(members) => {
+        match &self.0 {
+            Place::Here { members, .. } => {
                 Ok(json!({ "machines": members.machines().map_err(|e| failed(&e))? }))
             }
-            Self::Cloud { cloud, path } => cloud.get(path),
+            Place::Cloud { cloud, path } => cloud.get(path),
         }
     }
 
     /// `{ machines, key? }`
     fn change(&self, change: &MachineChange) -> Result<Value, Failure> {
-        match self {
-            Self::Here(members) => {
+        match &self.0 {
+            Place::Here { members, .. } => {
                 let made = members
                     .change_machine(change, BY, jiff::Timestamp::now().as_second())
                     .map_err(|e| failed(&e))?;
@@ -94,17 +58,9 @@ impl Server {
                 }
                 Ok(found)
             }
-            Self::Cloud { cloud, path } => cloud.post_ok(path, &json!(change)),
+            Place::Cloud { cloud, path } => cloud.post_ok(path, &json!(change)),
         }
     }
-}
-
-fn failed(error: &MemberError) -> Failure {
-    let code = match error {
-        MemberError::Machine(_) => codes::USAGE,
-        _ => codes::IO,
-    };
-    Failure::new(Finding::error(code, error.to_string()))
 }
 
 /// `notes=read,write`, several times; `notes=` gives nothing there.

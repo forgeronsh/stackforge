@@ -942,6 +942,10 @@
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 2000
+              },
+              "webhook": {
+                "type": "boolean",
+                "const": true
               }
             },
             "required": [

@@ -21,6 +21,7 @@ mod dev_mail;
 pub mod door;
 mod files;
 mod floor;
+mod guests;
 mod hooks;
 pub mod host_http;
 pub mod hub;
@@ -40,6 +41,7 @@ pub mod sign_in;
 pub mod smtp;
 mod trust;
 pub mod vault;
+pub mod webhooks_out;
 
 /// The host id in the tickets of a runtime that has no instance Identity yet (C9 `instance`).
 pub const LOCAL_HOST: &str = "local";

@@ -642,6 +642,46 @@
                 "type": "string"
               }
             },
+            "leaving": {
+              "default": [],
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "webhooks_out": {
+              "default": {},
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {
+                "type": "object",
+                "properties": {
+                  "url": {
+                    "type": "string"
+                  },
+                  "events": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "secrets": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "url",
+                  "events",
+                  "secrets"
+                ],
+                "additionalProperties": false
+              }
+            },
             "outside": {
               "default": {},
               "type": "object",
@@ -1120,6 +1160,9 @@
                 }
               }
             },
+            "guests": {
+              "$ref": "#/$defs/Guests"
+            },
             "quotas": {
               "default": {},
               "type": "object",
@@ -1339,6 +1382,27 @@
           }
         }
       ]
+    },
+    "Guests": {
+      "type": "object",
+      "properties": {
+        "signUp": {
+          "type": "string",
+          "enum": [
+            "invited",
+            "open"
+          ]
+        },
+        "keep": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,3} (days|months)$"
+        }
+      },
+      "required": [
+        "signUp",
+        "keep"
+      ],
+      "additionalProperties": false
     }
   }
 }

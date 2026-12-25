@@ -247,6 +247,14 @@ pub enum HostCallOp {
     PeopleGet,
     #[serde(rename = "people.search")]
     PeopleSearch,
+    #[serde(rename = "guests.invite")]
+    GuestsInvite,
+    #[serde(rename = "guests.get")]
+    GuestsGet,
+    #[serde(rename = "guests.list")]
+    GuestsList,
+    #[serde(rename = "guests.remove")]
+    GuestsRemove,
     #[serde(rename = "bridge.call")]
     BridgeCall,
     #[serde(rename = "teams.list")]
@@ -257,6 +265,8 @@ pub enum HostCallOp {
     PersonPreferencesPut,
     #[serde(rename = "audit.record")]
     AuditRecord,
+    #[serde(rename = "webhook.send")]
+    WebhookSend,
     #[serde(rename = "rate.take")]
     RateTake,
     #[serde(rename = "telemetry.write")]
@@ -411,11 +421,16 @@ impl ::std::fmt::Display for HostCallOp {
             Self::HttpFetch => f.write_str("http.fetch"),
             Self::PeopleGet => f.write_str("people.get"),
             Self::PeopleSearch => f.write_str("people.search"),
+            Self::GuestsInvite => f.write_str("guests.invite"),
+            Self::GuestsGet => f.write_str("guests.get"),
+            Self::GuestsList => f.write_str("guests.list"),
+            Self::GuestsRemove => f.write_str("guests.remove"),
             Self::BridgeCall => f.write_str("bridge.call"),
             Self::TeamsList => f.write_str("teams.list"),
             Self::PersonPreferencesGet => f.write_str("person.preferences.get"),
             Self::PersonPreferencesPut => f.write_str("person.preferences.put"),
             Self::AuditRecord => f.write_str("audit.record"),
+            Self::WebhookSend => f.write_str("webhook.send"),
             Self::RateTake => f.write_str("rate.take"),
             Self::TelemetryWrite => f.write_str("telemetry.write"),
             Self::AiGenerate => f.write_str("ai.generate"),
@@ -511,11 +526,16 @@ impl ::std::str::FromStr for HostCallOp {
             "http.fetch" => Ok(Self::HttpFetch),
             "people.get" => Ok(Self::PeopleGet),
             "people.search" => Ok(Self::PeopleSearch),
+            "guests.invite" => Ok(Self::GuestsInvite),
+            "guests.get" => Ok(Self::GuestsGet),
+            "guests.list" => Ok(Self::GuestsList),
+            "guests.remove" => Ok(Self::GuestsRemove),
             "bridge.call" => Ok(Self::BridgeCall),
             "teams.list" => Ok(Self::TeamsList),
             "person.preferences.get" => Ok(Self::PersonPreferencesGet),
             "person.preferences.put" => Ok(Self::PersonPreferencesPut),
             "audit.record" => Ok(Self::AuditRecord),
+            "webhook.send" => Ok(Self::WebhookSend),
             "rate.take" => Ok(Self::RateTake),
             "telemetry.write" => Ok(Self::TelemetryWrite),
             "ai.generate" => Ok(Self::AiGenerate),

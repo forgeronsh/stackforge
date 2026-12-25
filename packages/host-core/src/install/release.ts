@@ -80,6 +80,7 @@ export interface Parsed {
   resources: DeclaredResource[];
   crons: CronJob[];
   webhooks: Record<string, Webhook>;
+  leaving: string[];
   mail: Record<string, MailTrigger>;
   /** Who may become a guest of the app, and how long they stay; absent, it has none. */
   guests?: GuestRules;
@@ -144,6 +145,7 @@ export async function parseRelease(
       bridges: manifest.bridges ?? null,
       ...resourcesOf(manifest),
       webhooks: webhooksOf(manifest),
+      leaving: leavingOf(manifest),
       mail: mailOf(manifest),
       ...guestsOf(manifest),
     },
@@ -229,7 +231,11 @@ function resourcesOf(manifest: Record<string, unknown>): {
     });
   }
   const tables = Object.values(objectOr(manifest.tables)).map(objectOr);
-  if (tables.some((t) => (t.trash ?? t.history ?? t.customFields) !== undefined)) {
+  // Guests who no longer come are erased each night too.
+  if (
+    guestsOf(manifest).guests !== undefined ||
+    tables.some((t) => (t.trash ?? t.history ?? t.customFields) !== undefined)
+  ) {
     resources.push({ kind: "job", name: NIGHTLY_CRON.name });
     crons.push(NIGHTLY_CRON);
   }
@@ -252,6 +258,13 @@ function webhooksOf(manifest: Record<string, unknown>): Record<string, Webhook> 
     if (webhook.success) webhooks[name] = webhook.data;
   }
   return webhooks;
+}
+
+/** The events an admin may have sent to other services (`webhook: true`). */
+function leavingOf(manifest: Record<string, unknown>): string[] {
+  return Object.entries(objectOr(objectOr(manifest.events).emits))
+    .filter(([, event]) => objectOr(event).webhook === true)
+    .map(([name]) => name);
 }
 
 /** The triggers of its mails: none without the permission to send some, or to receive some. */

@@ -10,6 +10,8 @@ import {
   answerFile,
   aiLines,
   AppDatabase,
+  Guests,
+  invitationMail,
   Host,
   HostState,
   MAIL_BLOCKED,
@@ -25,6 +27,7 @@ import {
   recordedBridge,
   recordedDatabase,
   recordedOutside,
+  recordedWebhooks,
   scalar,
   type Actor,
   type FileLimits,
@@ -104,6 +107,8 @@ export class HostFake {
   readonly mailNews: (id: string, news: MailNews) => number;
   /** Hands the app a mail, as the door of a real host does with one that came from outside. */
   readonly receiveMail: (mail: IncomingMail) => Promise<MailAnswer>;
+  /** The guests of the app, when its header lets it have some. */
+  readonly guests: Guests;
   /** What the app may use (the header's `quotas`), and what it used. */
   readonly quotas: AppQuotas;
   /** The failures a test asks for: `host.faults.add("email.send", { times: 2 })`. */
@@ -155,6 +160,9 @@ export class HostFake {
       secret?: HostDeps["secret"];
       /** Where the connectors lead; absent, the header's connections. */
       connection?: NonNullable<HostDeps["connection"]>;
+      /** The events that may leave, and who listens to them; absent, what the header says. */
+      leaving?: readonly string[];
+      webhooks?: NonNullable<HostDeps["webhooks"]>;
       /** The request ids of the test itself, whose calls no simulated failure touches. */
       own?: readonly string[];
     } = {},
@@ -199,6 +207,23 @@ export class HostFake {
       now: () => Date.parse(now()),
       ceilings: h.quotas,
     });
+    this.guests = new Guests(store, () => Math.floor(Date.parse(now()) / 1000));
+    const invite = (to: string, path: string) => {
+      const box = { email: devSender(h.app.id), name: h.app.id };
+      this.outbox.push({
+        ...{
+          message_id: nextId("eml"),
+          at: now(),
+          from: box,
+          to: [{ email: to }],
+          cc: [],
+          bcc: [],
+        },
+        ...invitationMail(h.app.id, `https://app-public.test${path}`),
+        ...{ reply_to: null, html: null, attachments: [], tag: "guest-invitation", headers: {} },
+        ...{ request_id: null, actor: { kind: "none", id: null } },
+      });
+    };
     this.#host = new Host(
       {
         app: h.app,
@@ -210,6 +235,7 @@ export class HostFake {
         ...(options.files === undefined ? {} : { files: options.files }),
         network: h.network,
         bridges: options.bridges ?? h.bridges,
+        leaving: options.leaving ?? h.leaving,
         mail: options.mail ?? {},
       },
       {
@@ -249,6 +275,8 @@ export class HostFake {
         ai:
           options.ai ?? (h.ai === undefined ? undefined : recordedAi(store, h.ai, { now, nextId })),
         outside: options.outside ?? recordedOutside(h.outside),
+        webhooks: options.webhooks ?? recordedWebhooks(h.webhooks_out),
+        ...(h.guests === undefined ? {} : { guests: { known: this.guests, mail: invite } }),
         database: options.database ?? recordedDatabase,
         realtime: (channel, key, event, data) => {
           this.published.push({ channel, key: key ?? null, event, data });

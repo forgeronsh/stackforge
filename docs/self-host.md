@@ -142,10 +142,11 @@ there is set aside in the data folder.
 run `stackforge host restore <file> --key-file <key>`. The server's file, its identity, its apps
 and its data come back at the same paths.
 
-After a restore, everyone signs in again, and each [machine](machines.md) needs a new key. A person disabled after the backup was made must be
-disabled again. Mails that waited are not sent. An app
-removed after the backup was made stays removed, and one that was erased does not come back; a new
-machine cannot know, so remove it there again. See [Remove an app](remove-an-app.md).
+After a restore, everyone signs in again, each [machine](machines.md) needs a new key and each
+[webhook](webhooks.md) is given again. A person disabled after the backup was made must be disabled
+again. Mails that waited are not sent. An app removed after the backup was made stays removed, and
+one that was erased does not come back; a new machine cannot know, so remove it there again. See
+[Remove an app](remove-an-app.md).
 
 If you give the Vault's key in `STACKFORGE_VAULT_KEY`, it is not in the backup: keep it too.
 

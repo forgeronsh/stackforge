@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { Connection } from "./connection.ts";
 import { AiSettingsPatch } from "./ai.ts";
+import { GuestsSchema } from "../manifest/schema.ts";
 import { HostReply } from "./envelope.ts";
 import { ResourceKind } from "./ops.ts";
 import { QuotaName } from "./quotas.ts";
@@ -107,6 +108,19 @@ export const RecordingHeader = z.strictObject({
   integrity: z.enum(["official", "community", "modified", "development"]).default("development"),
   /** The hosts `network.fetch` names (`targets` of the manifest): what http.fetch may reach. */
   network: z.array(z.string()).default([]),
+  /** The events that may leave as webhooks (`events.emits` marked `webhook` in the manifest). */
+  leaving: z.array(z.string()).default([]),
+  /** The addresses an admin gave for them, by id. */
+  webhooks_out: z
+    .record(
+      z.string(),
+      z.strictObject({
+        url: z.string(),
+        events: z.array(z.string()),
+        secrets: z.array(z.string()),
+      }),
+    )
+    .default({}),
   /**
    * The world outside, as http.fetch finds it: what each address answers. Any other address is
    * unreachable. A replay never touches the network.
@@ -144,6 +158,8 @@ export const RecordingHeader = z.strictObject({
     .default({}),
   /** The other apps of the Organization, by id, and the operations they publish. */
   providers: z.record(z.string(), z.record(z.string(), ProvidedStandIn)).default({}),
+  /** Who may become a guest of the app (`guests` of its manifest); absent, it has none. */
+  guests: GuestsSchema.optional(),
   /** What the app may use (`admin.quotas.*`): a quota not named has no limit. */
   quotas: z.partialRecord(QuotaName, z.int().nonnegative()).default({}),
 });

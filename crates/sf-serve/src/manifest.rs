@@ -53,6 +53,9 @@ pub struct AppBundle {
     pub crons: Vec<CronJob>,
     /// What other services may post to it, by name (`webhooks`): none without the permission.
     pub webhooks: BTreeMap<String, sf_host::Webhook>,
+    /// The events that leave the app for the addresses an owner gives (`events.emits`, marked
+    /// `webhook`).
+    pub leaving: Vec<String>,
     /// What it does of the mails it receives and of what became of those it sent (`mail`), as
     /// far as it asks for the permission.
     pub mail_triggers: BTreeMap<String, sf_host::MailTrigger>,
@@ -70,12 +73,23 @@ pub struct AppBundle {
     pub network: Vec<String>,
     /// What it opens to anyone, at its public address (the targets of `public.expose`).
     pub open: Vec<String>,
+    /// How its guests come in (`guests`); `None`: it takes none.
+    pub guests: Option<GuestRules>,
     /// The secrets it declares, the app's (`resources.secrets`) then each person's
     /// (`resources.personSecrets`), with what the Administration and the account show of them.
     pub secrets: Vec<SecretDecl>,
     /// The connectors it declares (`connectors`): the APIs it reaches with an account it never
     /// sees.
     pub connectors: Vec<ConnectorDecl>,
+}
+
+/// The guests of an app, as its manifest says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GuestRules {
+    /// Whoever asks may come (`signUp: "open"`); otherwise only who is invited.
+    pub open: bool,
+    /// What it opens to them (the targets of `guests.sign-in`).
+    pub targets: Vec<String>,
 }
 
 /// A connector an app declares, as the Administration shows it.
@@ -358,6 +372,14 @@ impl AppBundle {
             .transpose()
             .map_err(|e| invalid(&manifest_path, &format!("webhooks: {e}")))?
             .unwrap_or_default();
+        let leaving = manifest
+            .pointer("/events/emits")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten()
+            .filter(|(_, event)| event.get("webhook") == Some(&Value::Bool(true)))
+            .map(|(name, _)| name.clone())
+            .collect();
         let mut mail_triggers: BTreeMap<String, sf_host::MailTrigger> = manifest
             .get("mail")
             .map(|mail| serde_json::from_value(mail.clone()))
@@ -373,18 +395,26 @@ impl AppBundle {
             "received" => asks("email.receive"),
             _ => asks("email.send"),
         });
-        // Each night, the SDK deletes what stayed long enough in a trash, a history or a removed
-        // custom field.
-        let nightly = manifest
-            .get("tables")
-            .and_then(Value::as_object)
-            .is_some_and(|tables| {
-                tables.values().any(|t| {
-                    ["trash", "history", "customFields"]
-                        .iter()
-                        .any(|k| t.get(k).is_some())
-                })
+        let guests = manifest
+            .get("guests")
+            .filter(|_| manifest.pointer("/permissions/guests.sign-in").is_some())
+            .map(|guests| GuestRules {
+                open: guests.get("signUp").and_then(Value::as_str) == Some("open"),
+                targets: targets(&manifest, "guests.sign-in"),
             });
+        // Each night, the SDK deletes what stayed long enough in a trash, a history or a removed
+        // custom field, and the guests who no longer come.
+        let nightly = guests.is_some()
+            || manifest
+                .get("tables")
+                .and_then(Value::as_object)
+                .is_some_and(|tables| {
+                    tables.values().any(|t| {
+                        ["trash", "history", "customFields"]
+                            .iter()
+                            .any(|k| t.get(k).is_some())
+                    })
+                });
         if nightly {
             resources.push(Resource::new(ResourceKind::Job, NIGHTLY_CRON));
             crons.push(CronJob {
@@ -420,6 +450,7 @@ impl AppBundle {
             resources,
             crons,
             webhooks,
+            leaving,
             mail_triggers,
             permissions,
             access,
@@ -430,6 +461,7 @@ impl AppBundle {
             realtime,
             network,
             open,
+            guests,
         })
     }
 

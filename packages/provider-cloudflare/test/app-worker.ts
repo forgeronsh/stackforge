@@ -268,8 +268,13 @@ export class OrgHostObject extends BaseOrgHost {
     });
   }
 
-  #live(app: string, permissions: Record<string, unknown>): void {
-    const current = { permissions };
+  /** Makes `app` live as a version whose `events` may leave as webhooks. */
+  leavingForTest(app: string, leaving: string[]): void {
+    this.#live(app, {}, { leaving });
+  }
+
+  #live(app: string, permissions: Record<string, unknown>, more: object = {}): void {
+    const current = { permissions, ...more };
     this.ctx.storage.sql.exec(
       "INSERT OR REPLACE INTO sf_app_code (app, digest) VALUES (?, ?)",
       app,
@@ -404,6 +409,24 @@ export class AppHostObject extends BaseAppHost {
     return codeOf(this.env as Env, digest);
   }
 
+  /** Who receives webhooks: it keeps them, and answers what the test said. */
+  #received: unknown[] = [];
+  #answers = 200;
+  protected override outside(): Outside {
+    return async ({ url, headers, body }) => {
+      this.#received.push([url, headers, new TextDecoder().decode(body ?? undefined)]);
+      return { status: this.#answers, headers: [], body: new Uint8Array() };
+    };
+  }
+  received(answers = this.#answers): unknown[] {
+    this.#answers = answers;
+    return this.#received.splice(0);
+  }
+
+  protected override async platformMail(org: string, message: PlatformMail): Promise<void> {
+    outbox.push({ org, ...message });
+  }
+
   protected override proofMax(): number {
     return 32;
   }
@@ -525,8 +548,11 @@ export default {
     const host = env.SF_APP_HOST.get(env.SF_APP_HOST.idFromName(hostName));
     if (url.pathname === "/__test/open") {
       const body = (await request.json()) as RecordingHeader &
-        Pick<AppHostConfig, "crons" | "webhooks" | "mail" | "guests" | "digest">;
-      const { crons, webhooks, mail, guests, digest } = body;
+        Pick<
+          AppHostConfig,
+          "crons" | "webhooks" | "mail" | "guests" | "digest" | "address" | "slug"
+        >;
+      const { crons, webhooks, mail, guests, digest, address, slug } = body;
       await host.configure({
         ...configFromHeader(body),
         name: hostName,
@@ -534,6 +560,8 @@ export default {
         webhooks,
         mail,
         ...(guests === undefined ? {} : { guests }),
+        ...(address === undefined ? {} : { address }),
+        ...(slug === undefined ? {} : { slug }),
         ...(digest === undefined ? {} : { digest }),
       });
       return Response.json({ ok: true });

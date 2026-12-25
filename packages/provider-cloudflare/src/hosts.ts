@@ -42,6 +42,7 @@ import {
   type AiService,
   type GatewayOptions,
   recordedAi,
+  recordedWebhooks,
   AppDatabase,
   dropSearch,
   isSearchTable,
@@ -65,6 +66,9 @@ import {
   type MailLogLine,
   type MailNews,
   type Start,
+  type WebhookTarget,
+  type WebhookTargets,
+  type WebhookTry,
   receiveWebhook,
   type Delivery,
   type Received,
@@ -95,6 +99,7 @@ import {
   type Outside,
   GUEST_SIGN_IN_TABLES,
   Guests,
+  invitationMail,
   QUOTA_TABLE,
   Quotas,
   type SentPart,
@@ -142,11 +147,13 @@ import {
   consoleDomainOf,
   defaultAddress,
   networkOf,
+  publicOrigin,
   orgOrigin,
   type Domains,
 } from "./address.ts";
 import { FILE_URL_PATH, signFileUrl, type UploadAnswer } from "./file-url.ts";
 import { backUpFiles, restoreFiles, r2FileStore, type BackedUpFile } from "./files.ts";
+import type { PlatformMail } from "./http.ts";
 import { PROOF_MAX, Proofs, type ProofGiven } from "./proof.ts";
 import { CLOUD_QUOTAS, UNLIMITED_APPS } from "./quotas.ts";
 import { needsMailCode } from "./mail-address.ts";
@@ -223,6 +230,10 @@ interface DirectoryHost extends DurableObject {
   /** Those of these addresses no app of the Organization writes to any more. */
   blockedMail(emails: string[]): Promise<string[]>;
   blockMail(blocked: Omit<BlockedAddress, "at">): Promise<void>;
+  /** The addresses the webhooks of an app go to (`WebhookTargets` of the host). */
+  webhooksFor(app: string, event: string): Promise<string[]>;
+  webhookTarget(app: string, id: string, event: string): Promise<WebhookTarget | null>;
+  webhookTried(app: string, id: string, tried: WebhookTry): Promise<void>;
   /** The person who has this address. */
   memberByEmail(email: string): Promise<{ id: string; disabled: boolean } | null>;
   /** Where a bridge call of the app `from` goes (Bridges v1). */
@@ -281,6 +292,7 @@ export interface AppHostConfig {
   secrets?: Record<string, string>;
   personSecrets?: Record<string, Record<string, string>>;
   connections?: RecordingHeader["connections"];
+  webhooksOut?: RecordingHeader["webhooks_out"];
   personConnections?: RecordingHeader["person_connections"];
   people?: Record<string, ListedPerson>;
   teams?: Record<string, { name: string }>;
@@ -314,6 +326,7 @@ export function configFromHeader(header: RecordingHeader): AppHostConfig {
       integrity: header.integrity,
       network: header.network,
       bridges: header.bridges,
+      leaving: header.leaving,
     },
     // The files and the database of an app have one name, `main`.
     migrations: Object.fromEntries(databases.map((r) => [r.name, r.migrations ?? []])),
@@ -322,12 +335,14 @@ export function configFromHeader(header: RecordingHeader): AppHostConfig {
     tickets: header.tickets,
     secrets: header.secrets,
     connections: header.connections,
+    webhooksOut: header.webhooks_out,
     personConnections: header.person_connections,
     personSecrets: header.person_secrets,
     people: header.people,
     teams: header.teams,
     ...(header.ai === undefined ? {} : { ai: header.ai }),
     quotas: header.quotas,
+    ...(header.guests === undefined ? {} : { guests: header.guests }),
   };
 }
 
@@ -2043,7 +2058,28 @@ export class AppHostObject extends DurableObject<HostBindings> {
   #guests(): Guests | null {
     if (this.#open() === null || this.#config?.guests === undefined) return null;
     if (this.#paused() !== null) return null;
-    return new Guests(durableSql(this.ctx.storage), () => Math.floor(Date.now() / 1000));
+    return this.#guestBook();
+  }
+
+  #guestBook(): Guests {
+    const now = () => Math.floor(Date.parse(this.#config?.now ?? new Date().toISOString()) / 1000);
+    return new Guests(durableSql(this.ctx.storage), now);
+  }
+
+  /** Mails a guest the way to a page of the app's public address. */
+  async #mailInvitation(config: AppHostConfig, to: string, path: string): Promise<void> {
+    // A fixed clock: a test, and nothing leaves.
+    if (config.now !== undefined) return;
+    const domain = domainsOf(this.env)?.domain;
+    if (domain === undefined || config.address === undefined || config.slug === undefined)
+      throw new Failure(hostError("unavailable", "This app has no public address."));
+    const url = `${publicOrigin(config.slug, config.address, domain)}${path}`;
+    await this.platformMail(config.address, { to, ...invitationMail(config.slug, url) });
+  }
+
+  /** Sends a mail of the platform, not of the app; the platform says how. */
+  protected async platformMail(_org: string, _message: PlatformMail): Promise<void> {
+    throw new Failure(hostError("unavailable", "This platform sends no mail."));
   }
 
   /** The code that signs a guest in, for the front door to send; null when none leaves. */
@@ -2291,6 +2327,23 @@ export class AppHostObject extends DurableObject<HostBindings> {
     const org = config.name?.split("/")[0];
     if (this.env.SF_ORG_HOST === undefined || org === undefined || org === "") return null;
     return Object.keys(config.people ?? {}).length > 0 ? null : org;
+  }
+
+  /** Where the webhooks of the app go: its Org Host keeps the addresses. */
+  #webhooksOut(config: AppHostConfig): { webhooks?: WebhookTargets } {
+    const [org, ns] = [this.#orgOf(config), this.env.SF_ORG_HOST];
+    if (org === null || ns === undefined)
+      return config.webhooksOut === undefined
+        ? {}
+        : { webhooks: recordedWebhooks(config.webhooksOut) };
+    const app = config.name?.split("/")[1] ?? config.setup.app.id;
+    return {
+      webhooks: {
+        listening: (event) => euStub(ns, org).webhooksFor(app, event),
+        open: (id, event) => euStub(ns, org).webhookTarget(app, id, event),
+        tried: (id, tried) => euStub(ns, org).webhookTried(app, id, tried),
+      },
+    };
   }
 
   /**
@@ -2615,9 +2668,18 @@ export class AppHostObject extends DurableObject<HostBindings> {
               this.#signAt({ run, step, sign: true }).sign_at ?? null,
           }),
       ...(bridge === undefined ? {} : { bridge }),
+      ...(config.guests === undefined
+        ? {}
+        : {
+            guests: {
+              known: this.#guestBook(),
+              mail: (to: string, path: string) => this.#mailInvitation(config, to, path),
+            },
+          }),
       outside: this.outside(),
       database: this.database(),
       ownDomains: ownDomainsOf(this.env),
+      ...this.#webhooksOut(config),
       // The app's message to the pages that joined the channel.
       realtime: (channel, key, event, data) => this.#hub().publish(channel, key, event, data),
       // On a platform that sends mail, it waits in the queue for the alarm; else it is kept here.

@@ -15,7 +15,8 @@ use sf_core::host::{Actor, ErrorKind, HostError, OpResult, ResourceKind, canonic
 use sf_host::{
     BridgeRequest, Bridges, Clock, Connection, Connections, Consumed, DatabaseQuery, Directory,
     FixedSecrets, Host, Integrity, Mailbox, Migration, Outside, OutsideReply, OutsideRequest,
-    People, Person, PersonKind, Resource, Setup, Storage, TicketBook, Vault,
+    People, Person, PersonKind, Resource, Setup, Storage, TicketBook, Vault, WebhookTarget,
+    WebhookTargets,
 };
 use sf_jobs::Jobs;
 
@@ -118,14 +119,37 @@ pub fn host_for(header: &Value) -> Host {
     }
     host.serve_outside(Arc::new(RecordedOutside(header["outside"].clone())));
     host.serve_connections(Arc::new(RecordedConnections(header.clone())));
+    let leaving = header["leaving"].as_array().into_iter().flatten();
+    host.serve_webhooks_out(
+        leaving.map(|e| e.as_str().unwrap().to_owned()).collect(),
+        Some(Arc::new(RecordedWebhooks(header["webhooks_out"].clone()))),
+    );
     if !header["ai"].is_null() {
         host.serve_ai(recorded_ai(&header["ai"], header["now"].as_str().unwrap()));
+    }
+    if let Some(sign_up) = header["guests"]["signUp"].as_str() {
+        host.serve_guests(sf_host::GuestEntry {
+            app: "shop".to_owned(),
+            open: sign_up == "open",
+            targets: Vec::new(),
+            mail: Arc::new(NoMail),
+        });
     }
     host.serve_bridges(
         Consumed::from_manifest(&json!({ "bridges": { "consumes": header["bridges"] } })),
         Arc::new(RecordedApps(header["providers"].clone())),
     );
     host
+}
+
+/// A recording mails nobody.
+struct NoMail;
+
+impl sf_host::GuestMail for NoMail {
+    fn origin(&self) -> String {
+        "https://shop-public.moreau.test".to_owned()
+    }
+    fn send(&self, _to: &str, _subject: &str, _text: &str, _ttl: i64) {}
 }
 
 /// The AI of a recording: its settings, and providers that answer each call in turn
@@ -190,6 +214,28 @@ impl Connections for RecordedConnections {
             None => &self.0["connections"][name],
         };
         Ok(serde_json::from_value(found.clone()).unwrap())
+    }
+}
+
+/// The addresses of a recording: the events each one listens to, its url and its secrets.
+struct RecordedWebhooks(Value);
+
+impl WebhookTargets for RecordedWebhooks {
+    fn listening(&self, event: &str) -> Result<Vec<String>, HostError> {
+        let given = self.0.as_object().into_iter().flatten();
+        Ok(given
+            .filter(|(_, to)| to["events"].as_array().unwrap().contains(&json!(event)))
+            .map(|(id, _)| id.clone())
+            .collect())
+    }
+
+    fn open(&self, id: &str, event: &str) -> Result<Option<WebhookTarget>, HostError> {
+        let listens = self.listening(event)?.iter().any(|one| one == id);
+        Ok(listens.then(|| serde_json::from_value(self.0[id].clone()).unwrap()))
+    }
+
+    fn tried(&self, _id: &str, _at: &str, _status: Option<u16>) -> Result<(), HostError> {
+        Ok(())
     }
 }
 

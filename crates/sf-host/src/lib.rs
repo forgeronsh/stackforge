@@ -16,6 +16,7 @@ mod faults;
 mod fields;
 mod file_access;
 mod files;
+mod guests;
 mod history;
 mod http;
 mod instance;
@@ -35,6 +36,7 @@ mod telemetry;
 mod tickets;
 mod uploads;
 mod webhooks;
+mod webhooks_out;
 mod work;
 
 use std::collections::BTreeMap;
@@ -62,6 +64,7 @@ pub use database::{Migration, MigrationError};
 pub use disk::{Incoming, IncomingPart, StoredFile};
 pub use faults::{Fault, Faults, UnknownCall};
 pub use files::{FILE_URL_PATH, FileGrant, FileLimits, FileUrls};
+pub use guests::{GUEST_CODE_SECONDS, GuestEntry, GuestMail, GuestSession, sign_guests_out};
 pub use history::HistoryRules;
 pub use http::{Outside, OutsideReply, OutsideRequest};
 pub use instance::{InstanceKey, KeyError, verify_signature};
@@ -78,6 +81,9 @@ pub use tickets::{
     IssueError, JOB_TICKET_SECONDS, SignedTickets, TicketBook, TicketProblem, USER_TICKET_SECONDS,
 };
 pub use webhooks::{Delivery, Received, WEBHOOK_BYTES, Webhook, WebhookAnswer};
+pub use webhooks_out::{
+    OLD_SECRET_SECONDS, WebhookTarget, WebhookTargets, refused_webhook, webhook_secret,
+};
 pub use work::{Attempt, LeasedRun, PARALLEL_RUNS, WaitingTimer};
 
 /// The run that sends what an action or a step asked to send (`SEND_RUN` of the contract): no
@@ -353,7 +359,13 @@ pub struct Host {
     outside: Option<Arc<dyn Outside>>,
     /// Who knows its connectors; `None`: none is connected.
     connections: Option<Arc<dyn Connections>>,
+    /// The events of the app that leave it (`webhook: true`).
+    leaving: Vec<String>,
+    /// Who knows the addresses they go to; `None`: nobody gave any.
+    webhooks_out: Option<Arc<dyn WebhookTargets>>,
     ai: Option<Arc<dyn Ai>>,
+    /// How the guests of the app come in; `None`: it takes none.
+    guests: Option<GuestEntry>,
     /// The failures a developer asked for (`stackforge simulate fail`); `None` but in dev.
     faults: Option<Arc<Faults>>,
 }
@@ -623,7 +635,10 @@ impl Host {
             inbox: None,
             outside: None,
             connections: None,
+            leaving: Vec::new(),
+            webhooks_out: None,
             ai: None,
+            guests: None,
             faults: None,
         };
         Ok((host, events))
@@ -837,11 +852,21 @@ impl Host {
     /// address (`visits=0`).
     #[must_use]
     pub fn open_to_anyone(&self) -> Vec<String> {
-        let closed = || matches!(self.quota("visits"), Ok(Some(0)));
-        if self.open.is_empty() || closed() {
+        self.unless_closed(&self.open)
+    }
+
+    /// The same for its guests (the targets of `guests.sign-in`).
+    #[must_use]
+    pub fn open_to_guests(&self) -> Vec<String> {
+        let entry = self.guests.as_ref();
+        entry.map_or_else(Vec::new, |entry| self.unless_closed(&entry.targets))
+    }
+
+    fn unless_closed(&self, targets: &[String]) -> Vec<String> {
+        if targets.is_empty() || matches!(self.quota("visits"), Ok(Some(0))) {
             return Vec::new();
         }
-        self.open.clone()
+        targets.to_vec()
     }
 
     /// What the app does of mails, by name (`mail` of the manifest).
@@ -890,9 +915,24 @@ impl Host {
         self.connections = Some(connections);
     }
 
+    /// Lets the events `leaving` names go to the addresses `targets` knows; `None`: nowhere.
+    pub fn serve_webhooks_out(
+        &mut self,
+        leaving: Vec<String>,
+        targets: Option<Arc<dyn WebhookTargets>>,
+    ) {
+        self.leaving = leaving;
+        self.webhooks_out = targets;
+    }
+
     /// Lets this app ask the Organization's models (`ai.*`) through `ai`.
     pub fn serve_ai(&mut self, ai: Arc<dyn Ai>) {
         self.ai = Some(ai);
+    }
+
+    /// Lets the app take guests, who come in as `entry` says.
+    pub fn serve_guests(&mut self, entry: GuestEntry) {
+        self.guests = Some(entry);
     }
 
     /// Makes the app's calls fail as `faults` asks: for the runtime of `stackforge dev` only.
@@ -1119,6 +1159,9 @@ impl Host {
         let Some(kind) = call.kind else {
             if call.op == "audit.record" {
                 return self.business_event(&call, &actor);
+            }
+            if call.op == "webhook.send" {
+                return self.send_webhook(&call, &actor);
             }
             if call.op == "rate.take" {
                 return self.simulated(&call, || {
@@ -1449,6 +1492,7 @@ impl Host {
                 None => Ok(json!({ "models": [] })),
             },
             "teams.list" => Ok(people::teams(&self.setup.people)),
+            "guests.invite" | "guests.get" | "guests.list" | "guests.remove" => self.guests(call),
             "notification.send" => self.notify(&call.args),
             "email.get" => lock(&self.store).mail_state(
                 call.args
@@ -1459,6 +1503,84 @@ impl Host {
             "email.address" => self.reply_address(&call.args),
             _ => self.send_mail(call, actor),
         })
+    }
+
+    /// The guests of the app, told by their id: no address goes to the audit.
+    fn guests(&self, call: &check::Call) -> OpResult {
+        let Some(entry) = &self.guests else {
+            return Err(HostError::new(
+                ErrorKind::Unavailable,
+                "This app takes no guests.",
+            ));
+        };
+        match call.op.as_str() {
+            "guests.get" => lock(&self.store).guest(&call.args),
+            "guests.list" => lock(&self.store).guest_list(&call.args),
+            "guests.remove" => lock(&self.store).remove_guest(&call.args),
+            _ => {
+                let email = store::text(&call.args, "email").unwrap_or_default();
+                let invited = lock(&self.store).invite_guest(email, &self.setup.clock.now())?;
+                entry.invite(invited, &call.args)
+            }
+        }
+    }
+
+    /// The name of the app as its guests read it; `None` when it takes none.
+    #[must_use]
+    pub fn guests_app(&self) -> Option<&str> {
+        self.guests.as_ref().map(|entry| entry.app.as_str())
+    }
+
+    /// Mails a code to whoever asks to sign in as a guest, if they may; the caller answers the
+    /// same either way.
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub fn guest_code(&self, email: &str, visitor: &str) -> Result<(), HostError> {
+        let Some(entry) = &self.guests else {
+            return Ok(());
+        };
+        let now = self.setup.clock.now();
+        let code = lock(&self.store).guest_code(email, entry.open, visitor, &now)?;
+        if let Some((to, code)) = code {
+            entry.send_code(&to, &code);
+        }
+        Ok(())
+    }
+
+    /// Opens a guest's session for the code they got by mail; `None` when it is not right.
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub fn sign_in_guest(
+        &self,
+        email: &str,
+        code: &str,
+    ) -> Result<Option<GuestSession>, HostError> {
+        let Some(entry) = &self.guests else {
+            return Ok(None);
+        };
+        let now = self.setup.clock.now();
+        lock(&self.store).sign_in_guest(email, code, entry.open, &now)
+    }
+
+    /// The id of the guest whose session `token` is, still open.
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub fn known_guest(&self, token: &str) -> Result<Option<String>, HostError> {
+        if self.guests.is_none() {
+            return Ok(None);
+        }
+        lock(&self.store).known_guest(token, &self.setup.clock.now())
+    }
+
+    /// Ends a guest's session.
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub fn sign_out_guest(&self, token: &str) -> Result<(), HostError> {
+        lock(&self.store).sign_out_guest(token)
     }
 
     /// A bridge call: a consumed operation, the permission `bridges.consume`, an unmodified
@@ -1643,6 +1765,78 @@ impl Host {
                 )
             })?;
             outside.call(request).map(http::reply)
+        })
+    }
+
+    /// An event that leaves the app: without `to`, the addresses that listen to it; with one, the
+    /// call itself, signed. No permission: the manifest says what leaves, an admin says where to.
+    fn send_webhook(&self, call: &check::Call, actor: &Actor) -> OpResult {
+        let message: webhooks_out::WebhookMessage = serde_json::from_value(call.args.clone())
+            .map_err(|_| internal("a webhook was not checked"))?;
+        if !self.leaving.contains(&message.event) {
+            let why = format!(
+                "The event `{}` stays inside the app: mark it `webhook: true`.",
+                message.event
+            );
+            let error = HostError::new(ErrorKind::PermissionDenied, why);
+            return self.deny(call, actor, None, error);
+        }
+        let targets = self.webhooks_out.as_ref();
+        let Some(to) = call.args.get("to").and_then(Value::as_str) else {
+            return self.simulated(call, || {
+                let ids = targets.map(|t| t.listening(&message.event)).transpose()?;
+                Ok(json!({ "to": ids.unwrap_or_default() }))
+            });
+        };
+        let integrity = self.integrity();
+        if integrity == Integrity::Modified {
+            let error = HostError::new(
+                ErrorKind::IntegrityDegraded,
+                "This installation was modified: sending is paused.",
+            );
+            return self.deny(call, actor, None, error);
+        }
+        let Some(targets) = targets else {
+            return Ok(json!({ "to": [] }));
+        };
+        let Some(target) = targets.open(to, &message.event)? else {
+            return Ok(json!({ "to": [] }));
+        };
+        let url = http::call_address(&target.url)
+            .ok_or_else(|| internal("the address of a webhook was not checked"))?;
+        // Checked when it was given too: what is refused may have changed since.
+        let opens = |host: &str| self.outside.as_ref().is_some_and(|o| o.opens(host));
+        if let Some(why) = connectors::refused(&url, integrity == Integrity::Development, opens) {
+            return Err(HostError::new(ErrorKind::PermissionDenied, why));
+        }
+        let outside = self.outside.as_ref().ok_or_else(|| {
+            HostError::new(
+                ErrorKind::Unavailable,
+                "This host does not call outside addresses.",
+            )
+        })?;
+        self.take("http_calls", 1)?;
+        let host = url.host_str().unwrap_or_default();
+        let audited = check::Call {
+            resource: Some(host.to_owned()),
+            ..call.clone()
+        };
+        self.record(&audited, "allow", None, actor, None, None);
+        let now = self.setup.clock.now();
+        let sent_at = work::millis(&now).ok_or_else(|| internal("the clock is not readable"))?;
+        let request = webhooks_out::request(&target, &message, sent_at)?;
+        self.simulated(&audited, || {
+            let reply = outside.call(&request);
+            let status = reply.as_ref().ok().map(|r| r.status);
+            targets.tried(to, &now, status)?;
+            let status = reply?.status;
+            if status == 410 || (200..300).contains(&status) {
+                return Ok(json!({ "to": [to] }));
+            }
+            Err(HostError::new(
+                ErrorKind::Unavailable,
+                format!("`{host}` answered {status}."),
+            ))
         })
     }
 

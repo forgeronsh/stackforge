@@ -17,6 +17,7 @@ describe("the host-api/1 suite", () => {
       "connectors",
       "database",
       "email",
+      "guests",
       "http",
       "kv",
       "notification",
@@ -30,6 +31,7 @@ describe("the host-api/1 suite", () => {
       "steps",
       "telemetry",
       "trust",
+      "webhook",
       "work",
     ]);
   });

@@ -32,6 +32,7 @@ import { sha256 } from "./digest.ts";
 import { checkFile, fileOp } from "./file-ops.ts";
 import { Failure } from "./failure.ts";
 import type { FileLimits, FileStore } from "./files.ts";
+import type { Guests } from "./guests.ts";
 import {
   AUTO_ANSWERS_A_DAY,
   MAILS_RECEIVED_A_DAY,
@@ -65,6 +66,7 @@ import {
   type HttpHeader,
   type Outside,
 } from "./http.ts";
+import { webhookRequest, type WebhookTargets } from "./webhooks-out.ts";
 import type { Quotas } from "./quotas.ts";
 import type { HostState } from "./state.ts";
 import type { Telemetry } from "./telemetry.ts";
@@ -136,6 +138,8 @@ export interface HostSetup {
   bridges?: Record<string, ConsumedBridge>;
   /** The hosts `network.fetch` names (`targets`), approved at install: what `http.fetch` reaches. */
   network?: string[];
+  /** The events that may leave as webhooks (`events.emits` of the manifest, marked `webhook`). */
+  leaving?: readonly string[];
   /** The triggers of its mails (`mail` of the manifest): the addresses it receives at. */
   mail?: Readonly<Record<string, MailTrigger>>;
 }
@@ -277,10 +281,18 @@ export interface HostDeps {
    * connections it reached. Absent: nobody is connected to this host.
    */
   realtime?(channel: string, key: string | undefined, event: string, data: Json): number;
+  /** The guests of the app, and the mail that invites one. Absent: it takes none. */
+  guests?: {
+    known: Guests;
+    /** Mails `to` the way to the page `path` of the public address. */
+    mail(to: string, path: string): void | Promise<void>;
+  };
   /** Serves the models of the Organization (`ai.*`). Absent: it has not set up AI. */
   ai?: AiService | undefined;
   /** Makes an app's call outside (`http.fetch`), once checked. Absent: nothing is reachable. */
   outside?: Outside;
+  /** Where the webhooks of the app go (`webhook.send`). Absent: nobody listens. */
+  webhooks?: WebhookTargets;
   /** The platform's own domains, which no app reaches through `http.fetch`. */
   ownDomains?: readonly string[];
   /**
@@ -344,9 +356,11 @@ function seenOf(op: OpName, resource: unknown, input: unknown) {
       ? (url?.hostname ?? null)
       : op === "ai.generate"
         ? String(args.model).slice(0, 128)
-        : typeof resource === "string"
-          ? resource.slice(0, 128)
-          : null;
+        : op === "webhook.send"
+          ? String(args.event).slice(0, 128)
+          : typeof resource === "string"
+            ? resource.slice(0, 128)
+            : null;
   const statements = Array.isArray(args.statements) ? args.statements : [];
   const sql = op === "database.batch" ? (statements[0] as { sql?: unknown })?.sql : args.sql;
   const more = statements.length > 1 ? `(${statements.length} statements) ` : "";
@@ -469,6 +483,8 @@ export class Host {
       return ok({});
     }
 
+    if (call.op === "webhook.send") return this.#webhook(call, actor);
+
     // A limit the app declares on itself: nothing to allow, only to count.
     if (call.op === "rate.take") {
       const args = operations["rate.take"].args.parse(call.args);
@@ -528,6 +544,8 @@ export class Host {
       if (call.op === "ai.models")
         return this.#guard(call, async () => ({ models: (await this.#deps.ai?.models()) ?? [] }));
       if (call.op === "teams.list") return this.#guard(call, () => this.#teams());
+      if (call.op.startsWith("guests."))
+        return this.#guard(call, () => this.#guests(call.op, call.args));
       if (call.op === "notification.send")
         return this.#guard(call, () => this.#notification(call.args));
       if (call.op === "email.get")
@@ -719,6 +737,44 @@ export class Host {
     const call = { op, resource: WORK_DATABASE, args: signed?.args ?? {} } as Call;
     const actor: Actor = { kind: "user", id: person };
     return this.#approval(call, actor, resource, signed?.signature ?? false);
+  }
+
+  /** The guests of the app, told by their id: no address goes to the audit. */
+  async #guests(op: string, args: unknown): Promise<unknown> {
+    const { guests } = this.#deps;
+    if (guests === undefined)
+      throw new Failure(hostError("unavailable", "This app takes no guests."));
+    if (op === "guests.invite") {
+      const { email, path } = operations["guests.invite"].args.parse(args);
+      const guest = guests.known.inviteByMail(email);
+      if (guest === null)
+        throw new Failure(
+          hostError("rate_limited", "This address was invited too often: try again in an hour.", {
+            retry_after: 3600,
+          }),
+        );
+      await guests.mail(guest.email, path);
+      return { id: guest.id };
+    }
+    if (op === "guests.remove") {
+      const { id } = operations["guests.remove"].args.parse(args);
+      return { removed: guests.known.remove(id) };
+    }
+    const at = (seconds: number) =>
+      new Date(seconds * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
+    const view = (guest: NonNullable<ReturnType<Guests["get"]>>) => ({
+      id: guest.id,
+      email: guest.email,
+      created_at: at(guest.created),
+      seen_at: at(guest.seen),
+    });
+    if (op === "guests.list") {
+      const { after, seen_before, limit } = operations["guests.list"].args.parse(args);
+      const before = seen_before === undefined ? undefined : Date.parse(seen_before) / 1000;
+      return { guests: guests.known.list({ after, before, limit }).map(view) };
+    }
+    const found = guests.known.get(operations["guests.get"].args.parse(args).id);
+    return { guest: found === null ? null : view(found) };
   }
 
   /** Work goes with the app's own database, and starts only what the manifest declares. */
@@ -996,6 +1052,54 @@ export class Host {
       return fail("permission_denied", refused, { permission });
     }
     return this.#outside(audited, call, args, url, actor, permission, (headers) => headers);
+  }
+
+  /** An event of the app, to one of the addresses an admin gave for it, or which they are. */
+  async #webhook(call: Call, actor: Actor): Promise<HostReply> {
+    const { to, ...message } = operations["webhook.send"].args.parse(call.args);
+    const deny = (reply: HostReply) => {
+      if (!reply.ok) this.#record(call, "deny", reply.error.kind, actor, undefined, null);
+      return reply;
+    };
+    if (this.#setup.leaving?.includes(message.event) !== true)
+      return deny(
+        fail(
+          "permission_denied",
+          `The event \`${message.event}\` stays inside the app: mark it \`webhook: true\`.`,
+        ),
+      );
+    const { webhooks, outside, ownDomains } = this.#deps;
+    if (to === undefined)
+      return this.#guard(call, async () => ({
+        to: (await webhooks?.listening(message.event)) ?? [],
+      }));
+    if (this.#setup.integrity === "modified")
+      return deny(fail("integrity_degraded", "This installation was modified: sending is paused."));
+    return this.#guard(call, async () => {
+      const target = await webhooks?.open(to, message.event);
+      if (webhooks === undefined || target === undefined || target === null) return { to: [] };
+      const url = new URL(target.url);
+      // Checked when it was given too: what is refused may have changed since.
+      const refused = refusedHost(url, {
+        development: this.#setup.integrity === "development",
+        anyPort: true,
+        ...(ownDomains === undefined ? {} : { ownDomains }),
+      });
+      if (refused !== null) throw new Failure(hostError("permission_denied", refused));
+      if (outside === undefined)
+        throw new Failure(hostError("unavailable", "This host does not call outside addresses."));
+      await this.#deps.quotas.take("http_calls");
+      this.#record({ ...call, resource: url.hostname }, "allow", null, actor, undefined, null);
+      const now = this.#deps.now();
+      let status: number | null = null;
+      try {
+        ({ status } = await outside(await webhookRequest(target, message, Date.parse(now))));
+      } finally {
+        await webhooks.tried(to, { at: now, status });
+      }
+      if (status === 410 || (status >= 200 && status < 300)) return { to: [to] };
+      throw new Failure(hostError("unavailable", `\`${url.hostname}\` answered ${status}.`));
+    });
   }
 
   /** The call itself, counted and audited, once its address passed the checks. */
