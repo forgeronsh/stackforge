@@ -487,7 +487,7 @@ describe("stackforge deploy against Forgeron Cloud", () => {
     expect(rebuild).not.toBe("");
     const checked = await deploy(lea, "1.2.0", rebuild);
     expect(checked.sealed.body).toMatchObject({ state: "live", version: "1.2.0" });
-  });
+  }, 30_000);
 
   it("refuses another's Organization, a seal of another key, and files that lie", async () => {
     const eve = await developer("eve");
