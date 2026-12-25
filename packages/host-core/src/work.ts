@@ -433,6 +433,19 @@ export class WorkStore {
     };
   }
 
+  /** Those of `among` who may answer an approval, by id. */
+  asked({ run, step, among }: { run: string; step: string; among: Member[] }): string[] {
+    const row = this.#sql.exec(
+      `SELECT a.who, a.self, ${STARTER} FROM _sf_approval a JOIN _sf_run r ON r.id = a.run
+       WHERE a.run = ? AND a.step = ? AND a.state = 'open'`,
+      [run, step],
+    ).rows[0];
+    if (row === undefined) return [];
+    return among
+      .filter((by) => mayAnswer(by, row[0]!, row[1]!, row[2]!) === null)
+      .map(({ person }) => person);
+  }
+
   /**
    * What a person says to an approval. The last answer it needs wakes the run. `signature`: what
    * they signed with their passkey, checked by the host; `true` where nobody has to sign.

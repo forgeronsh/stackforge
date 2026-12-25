@@ -154,6 +154,34 @@ impl Work<'_> {
         Ok(json!({ "approvals": approvals }))
     }
 
+    /// Those of `among` who may answer an approval.
+    pub(crate) fn asked(
+        &self,
+        run: &str,
+        step: &str,
+        among: Vec<Member>,
+    ) -> Result<Vec<String>, HostError> {
+        let found = self.rows(
+            &format!(
+                "SELECT a.who, a.self, {STARTER} FROM _sf_approval a JOIN _sf_run r ON r.id = a.run
+                 WHERE a.run = ?1 AND a.step = ?2 AND a.state = 'open'"
+            ),
+            [run, step],
+            |row| {
+                Ok(Asked {
+                    who: row.get(0)?,
+                    themselves: row.get(1)?,
+                    starter: row.get(2)?,
+                })
+            },
+        )?;
+        Ok(among
+            .into_iter()
+            .filter(|by| found.iter().any(|asked| asked.refusal(by).is_none()))
+            .map(|by| by.person)
+            .collect())
+    }
+
     /// `approval.answer`: what a person says. The last answer it needs wakes the run.
     pub(crate) fn answer_approval(&self, args: &Value, by: &Member, now: i64) -> OpResult {
         let run = text(args, "run").unwrap_or_default();

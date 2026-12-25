@@ -361,7 +361,7 @@ export interface DatabaseCaller {
 }
 
 /** What an app asks of its database: the op, less the kind of its resource. */
-type DatabaseCall = "query" | "batch" | "search" | "run" | "approvals" | "answer";
+type DatabaseCall = "query" | "batch" | "search" | "run" | "approvals" | "asked" | "answer";
 
 /** What a host has in hand, and the runs it did not take, with the time they can come again. */
 interface Driven {
@@ -750,6 +750,7 @@ export class DatabaseObject extends DurableObject<HostBindings> {
     const reads =
       kind === "run" ||
       kind === "approvals" ||
+      kind === "asked" ||
       (kind === "query" && READS.test(String((payload as { sql?: unknown }).sql)));
     if (!reads) await this.#writable();
     const db = new AppDatabase(
@@ -765,6 +766,8 @@ export class DatabaseObject extends DurableObject<HostBindings> {
       const member = by ?? { person: "", teams: [] };
       if (kind === "approvals")
         return { ok: true, result: db.approvals(member), size: this.size() };
+      if (kind === "asked")
+        return { ok: true, result: db.asked(payload as never), size: this.size() };
       if (kind === "answer") {
         const { args, signature } = payload as { args: never; signature: string | boolean };
         const result = db.answer(args, member, timeOf(from), signature);
@@ -2385,6 +2388,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
         )) as OpResult<"approval.list">;
         return { approvals: approvals.map((asked) => ({ ...asked, ...this.#signAt(asked) })) };
       },
+      asked: (name, approval) => call(name, "asked", approval) as Promise<string[]>,
       answer: (name, args, by, signature) => call(name, "answer", { args, signature }, by),
     };
     const last = () =>
@@ -2487,6 +2491,8 @@ export class AppHostObject extends DurableObject<HostBindings> {
                 throw new Failure(hostError("unavailable", "No Organization here."));
               return euStub(ns, org).notify(config.setup.app.id, notification);
             },
+            signAt: (run: string, step: string) =>
+              this.#signAt({ run, step, sign: true }).sign_at ?? null,
           }),
       ...(bridge === undefined ? {} : { bridge }),
       outside: this.outside(),
