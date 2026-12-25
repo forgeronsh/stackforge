@@ -10,8 +10,8 @@
  *  5. anything else goes to the app.
  *
  * `/_sf/pages/*` (hashed names) are cached a year; the rest is revalidated by ETag (the file's
- * digest in bundle.json). No page of another address may show an app's page in a frame, but for the `embed` pages
- * at its public address, for the sites an admin listed.
+ * digest in bundle.json). No page of another address may show an app's page in a frame, but for
+ * the `embed` pages at its public address, for the sites an admin listed.
  */
 import { BUNDLE_INDEX, BundleSchema, bundleDigest } from "@stackforge/contracts/bundle";
 import { compareRoutePaths, matchRoutePath, ROUTES_FILE } from "@stackforge/contracts/manifest";
