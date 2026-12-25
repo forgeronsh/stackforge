@@ -22,7 +22,11 @@ beforeAll(async () => {
       SF_ORG_HOST: "OrgHostObject",
       SF_TEST_BUCKET: "CodeBucket",
     },
-    text: { SF_DOMAIN: "forgeron.test", SF_MAIL_FROM: "noreply@forgeron.test" },
+    text: {
+      SF_DOMAIN: "forgeron.test",
+      SF_MAIL_FROM: "noreply@forgeron.test",
+      SF_BACKUP_KEY: btoa("k".repeat(32)),
+    },
     loaders: ["SF_LOADER"],
     // The real tail of apps' logs, as a service binding, like the deployed Worker's.
     entrypoints: { SF_APP_TAIL: "AppLogTail" },
@@ -146,6 +150,100 @@ describe("the platform worker", () => {
     expect(beta.digest).toBe(acme.digest);
     const kept = (await (await worker.fetch("/__test/kept")).json()) as string[];
     expect(kept).toEqual([codeKey(acme.digest)]);
+  });
+
+  it("streams a model's answer to an app, on the key an admin gave", async () => {
+    const v = await sealedBundle({
+      org: "acme",
+      app: "local.writer",
+      version: "1.0.0",
+      migrations: [],
+      permissions: { "ai.tokens": { why: "Sums up notes." } },
+      worker: `
+export default {
+  async fetch(request, env, ctx) {
+    const lines = await ctx.props.host.stream({
+      op: "ai.generate",
+      resource: null,
+      args: {
+        model: "fast",
+        messages: [{ role: "user", content: [{ type: "text", text: "Hi" }] }],
+        max_output: 200,
+      },
+    });
+    return new Response(lines);
+  },
+};`,
+    });
+    const done = await worker.fetch("/__test/install?org=acme", {
+      method: "POST",
+      body: JSON.stringify({ files: v.files }),
+    });
+    expect(await done.json()).toMatchObject({ ok: true });
+    const boss = (await org("acme", "addPerson", {
+      name: "Ida",
+      email: "ida@acme.test",
+    })) as string;
+    await org("acme", "addToTeam", boss, "admin");
+    await org("acme", "approveInstall", "local.writer", boss);
+
+    const { token } = (await org("acme", "startSession", boss, "passkey")) as { token: string };
+    const handed = await at("https://acme.forgeron.test/?app=writer", {
+      cookie: `__Host-sf_org=${token}`,
+    });
+    const traded = await at(handed.headers.get("location") ?? "");
+    const cookie = (traded.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+    const ask = async () => {
+      const reply = await at("https://writer-acme.forgeron.test/", { cookie });
+      const chunks: string[] = [];
+      const decoder = new TextDecoder();
+      for await (const bytes of reply.body!) chunks.push(decoder.decode(bytes));
+      const lines = chunks.join("").trim().split("\n");
+      return { chunks, lines: lines.map((line) => JSON.parse(line) as Record<string, unknown>) };
+    };
+    expect((await ask()).lines).toMatchObject([
+      { type: "reply", reply: { ok: false, error: { kind: "ai_not_configured" } } },
+    ]);
+
+    const admin = (op: string, args: object) =>
+      org("acme", "admin", op, args, boss, "forgeron.admin");
+    const source = {
+      id: "ours",
+      api: "compatible",
+      url: "https://models.example.com/v1",
+      europe: true,
+    };
+    const price = { input: 1_000_000, output: 2_000_000, cached: 0 };
+    const set = await admin("admin.ai.set", {
+      enabled: true,
+      sources: [{ ...source, key: "k-fake" }],
+      models: [{ name: "fast", source: "ours", model: "small", price }],
+      budgets: { apps: { writer: { cost_micros: 10_000 } } },
+    });
+    expect(set).toMatchObject({ ok: true, value: { sources: [{ id: "ours", key_set: true }] } });
+    expect(JSON.stringify(set)).not.toContain("k-fake");
+    // The cloud reaches no private network for an admin.
+    expect(
+      await admin("admin.ai.set", { sources: [{ ...source, url: "http://10.0.0.1/v1" }] }),
+    ).toMatchObject({ ok: false, kind: "precondition_failed" });
+
+    const { chunks, lines } = await ask();
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(lines.map((line) => line.text ?? "").join("")).toBe(
+      "models.example.com got Bearer k-fake",
+    );
+    expect(lines.at(-1)).toMatchObject({
+      type: "reply",
+      reply: { ok: true, result: { reason: "stop", usage: { cost_micros: 1200 } } },
+    });
+    expect(await admin("admin.ai.usage", {})).toMatchObject({
+      ok: true,
+      value: {
+        total: { calls: 1, cost_micros: 1200 },
+        by_app: [{ app: "writer" }],
+        by_person: [{ person: boss }],
+      },
+    });
   });
 
   it("receives a file in parts at its address, with no session, and serves it by ranges", async () => {

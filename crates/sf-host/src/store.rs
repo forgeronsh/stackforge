@@ -32,6 +32,8 @@ CREATE INDEX IF NOT EXISTS mail_trace_at ON mail_trace (at);
 CREATE TABLE IF NOT EXISTS mail_to (mail TEXT NOT NULL, email TEXT NOT NULL, person TEXT, status TEXT NOT NULL, at TEXT NOT NULL, reason TEXT, PRIMARY KEY (mail, email));
 CREATE TABLE IF NOT EXISTS mail_alias (id TEXT PRIMARY KEY, mail TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS preference (person TEXT PRIMARY KEY, value TEXT NOT NULL);
+-- The answers of `ai.generate` that a key asks for again; `until` in ms.
+CREATE TABLE IF NOT EXISTS ai_answer (key TEXT PRIMARY KEY, digest TEXT NOT NULL, result TEXT NOT NULL, until INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS rate (key TEXT NOT NULL, until INTEGER NOT NULL, calls INTEGER NOT NULL, PRIMARY KEY (key, until));
 CREATE INDEX IF NOT EXISTS rate_until ON rate (until);
 CREATE TABLE IF NOT EXISTS quota (name TEXT PRIMARY KEY, max INTEGER NOT NULL);
@@ -558,6 +560,52 @@ impl Store {
                 [],
                 |row| row.get(0),
             )
+            .map_err(|e| store_error(&e))
+    }
+
+    /// The answer kept for a key of `ai.generate`: the digest of its call, and its result.
+    pub fn ai_answer(&self, key: &str, now: &str) -> Result<Option<(String, Value)>, HostError> {
+        let kept: Option<(String, String)> = self
+            .conn
+            .execute(
+                "DELETE FROM ai_answer WHERE until <= ?1",
+                params![millis(now)?],
+            )
+            .and_then(|_| {
+                self.conn
+                    .query_row(
+                        "SELECT digest, result FROM ai_answer WHERE key = ?1",
+                        params![key],
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )
+                    .optional()
+            })
+            .map_err(|e| store_error(&e))?;
+        Ok(
+            kept.map(|(digest, result)| {
+                (digest, serde_json::from_str(&result).unwrap_or_default())
+            }),
+        )
+    }
+
+    /// Keeps an answer for 24 hours, unless it is too large for a row of the hosts in the cloud.
+    pub fn remember_ai_answer(
+        &self,
+        key: &str,
+        digest: &str,
+        result: &Value,
+        now: &str,
+    ) -> Result<(), HostError> {
+        let result = result.to_string();
+        if result.len() > 1_900_000 {
+            return Ok(());
+        }
+        self.conn
+            .execute(
+                "INSERT OR REPLACE INTO ai_answer (key, digest, result, until) VALUES (?1, ?2, ?3, ?4)",
+                params![key, digest, result, millis(now)? + 86_400_000],
+            )
+            .map(drop)
             .map_err(|e| store_error(&e))
     }
 

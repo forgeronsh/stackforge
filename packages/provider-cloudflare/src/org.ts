@@ -93,13 +93,22 @@ import { openSecret, sealSecret, vaultKey } from "./vault.ts";
 import { dumpTables, loadTables, type TableDump } from "./dump.ts";
 import { domainsOf } from "./hosts.ts";
 import type {
+  AiSpent,
   AppData,
   AppHostObject,
   BridgeRoute,
   BridgeTarget,
   HostBindings,
+  Outcome as HostOutcome,
   RestorePoint,
 } from "./hosts.ts";
+import { durableSql } from "./sql.ts";
+import type {
+  AiModelInfo,
+  AiSettings,
+  AiSettingsPatch,
+  AiUsageReport,
+} from "@stackforge/contracts/host-api";
 import type { ListedPerson, MarketplaceApp, OutgoingNotification } from "@stackforge/host-core";
 import {
   ALGORITHMS,
@@ -130,6 +139,10 @@ import {
   toBase64Url,
   touchSession,
   ulid,
+  AiBook,
+  Failure,
+  type AiRequest,
+  type AiReservation,
   type Assurance,
   type Decision,
   type Grant,
@@ -520,8 +533,12 @@ const DIRECTORY = new Set([
   "sf_account_link",
   "sf_app_request",
   "sf_vault",
+  // What was spent is not here: like the audit, a restore never rewinds it.
+  "sf_ai_setting",
   "notification",
 ]);
+/** The keys of the AI sources in the Vault: an app's id has no colon. */
+const AI_LABEL = "sf:ai";
 const backedUp = (table: string) => DIRECTORY.has(table);
 /** A restore keeps the install history as it is: like the audit, it is never rewound. */
 const restored = (table: string) => DIRECTORY.has(table) && table !== "sf_install_history";
@@ -3041,6 +3058,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         secretsSet: (a) => this.secretsSet(a, ""),
         setSecret: (a, n, v, b) => this.setSecret(a, "", n, v, b),
         deleteSecret: (a, n) => this.deleteSecret(a, "", n),
+        ai: (by) => this.#ai(by),
         isActive: (id) => this.person(id)?.disabled === false,
         marketplace: () => ({
           catalog: () => this.marketplaceCatalog(),
@@ -3372,6 +3390,58 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     } catch {
       return undefined;
     }
+  }
+
+  /**
+   * The Organization's AI: its settings and counts here, the keys of its sources in the Vault
+   * under a label no app can have. `by`: who writes a key.
+   */
+  #ai(by = ""): AiBook {
+    return new AiBook(
+      durableSql(this.ctx.storage),
+      {
+        known: () => [...this.secretsSet(AI_LABEL, "").keys()],
+        open: (source) => this.secretValue(AI_LABEL, source, null),
+        set: async (source, key) => void (await this.setSecret(AI_LABEL, "", source, key, by)),
+        delete: (source) => void this.deleteSecret(AI_LABEL, "", source),
+      },
+      { now: () => new Date().toISOString(), id: () => crypto.randomUUID(), anyAddress: false },
+    );
+  }
+
+  /** What its owner reads and sets with `stackforge ai`. */
+  aiOverview(month?: string): { settings: AiSettings; usage: AiUsageReport } {
+    const book = this.#ai();
+    return { settings: book.view(), usage: book.usage(month) };
+  }
+
+  /** Null once done, or why not. */
+  async setAi(patch: AiSettingsPatch, by: string): Promise<{ message: string } | null> {
+    try {
+      await this.#ai(by).set(patch);
+      return null;
+    } catch (error) {
+      if (error instanceof Failure) return { message: error.error.message };
+      throw error;
+    }
+  }
+
+  aiModels(): AiModelInfo[] {
+    return this.#ai().models();
+  }
+
+  /** Counts a call of an app before it leaves, or says why it may not (a throw loses its code). */
+  async aiReserve(request: AiRequest): Promise<HostOutcome<AiReservation>> {
+    try {
+      return { ok: true, result: await this.#ai().reserve(request) };
+    } catch (error) {
+      if (error instanceof Failure) return { ok: false, error: error.error };
+      throw error;
+    }
+  }
+
+  aiSettle(id: string, real: AiSpent): void {
+    this.#ai().settle(id, real);
   }
 
   /** Leaves a notification of `app` in a person's inbox, and forgets the oldest past the bound. */
