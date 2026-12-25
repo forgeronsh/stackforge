@@ -215,6 +215,8 @@ pub enum HostRecordingLine {
         #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
         secrets:
             ::std::collections::HashMap<HostRecordingLineVariant0SecretsKey, ::std::string::String>,
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        settings: ::std::vec::Vec<HostRecordingLineVariant0SettingsItem>,
         #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
         teams:
             ::std::collections::HashMap<::std::string::String, HostRecordingLineVariant0TeamsValue>,
@@ -3811,6 +3813,87 @@ impl<'de> ::serde::Deserialize<'de> for HostRecordingLineVariant0SecretsKey {
             })
     }
 }
+#[doc = "`HostRecordingLineVariant0SettingsItem`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HostRecordingLineVariant0SettingsItem {
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub locked: ::std::option::Option<bool>,
+    pub name: SettingName,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub percent: ::std::option::Option<i64>,
+    pub to: HostRecordingLineVariant0SettingsItemTo,
+    pub value: Schema1,
+}
+#[doc = "`HostRecordingLineVariant0SettingsItemTo`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostRecordingLineVariant0SettingsItemTo(::std::string::String);
+impl ::std::ops::Deref for HostRecordingLineVariant0SettingsItemTo {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostRecordingLineVariant0SettingsItemTo> for ::std::string::String {
+    fn from(value: HostRecordingLineVariant0SettingsItemTo) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostRecordingLineVariant0SettingsItemTo {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 140usize {
+            return Err("longer than 140 characters".into());
+        }
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| {
+                ::regress::Regex::with_flags("^(everyone|team:.+|person:.+)$", "u").unwrap()
+            });
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^(everyone|team:.+|person:.+)$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostRecordingLineVariant0SettingsItemTo {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostRecordingLineVariant0SettingsItemTo {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostRecordingLineVariant0SettingsItemTo {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostRecordingLineVariant0SettingsItemTo {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
 #[doc = "`HostRecordingLineVariant0TeamsValue`"]
 #[derive(
     :: serde :: Deserialize,
@@ -4251,6 +4334,104 @@ impl ::std::convert::From<::std::vec::Vec<Schema0>> for Schema0 {
 impl ::std::convert::From<::std::collections::HashMap<::std::string::String, Schema0>> for Schema0 {
     fn from(value: ::std::collections::HashMap<::std::string::String, Schema0>) -> Self {
         Self::Object(value)
+    }
+}
+#[doc = "`Schema1`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(untagged)]
+pub enum Schema1 {
+    String(::std::string::String),
+    Number(f64),
+    Boolean(bool),
+    Null,
+    Array(::std::vec::Vec<Schema1>),
+    Object(::std::collections::HashMap<::std::string::String, Schema1>),
+}
+impl ::std::convert::From<f64> for Schema1 {
+    fn from(value: f64) -> Self {
+        Self::Number(value)
+    }
+}
+impl ::std::convert::From<bool> for Schema1 {
+    fn from(value: bool) -> Self {
+        Self::Boolean(value)
+    }
+}
+impl ::std::convert::From<::std::vec::Vec<Schema1>> for Schema1 {
+    fn from(value: ::std::vec::Vec<Schema1>) -> Self {
+        Self::Array(value)
+    }
+}
+impl ::std::convert::From<::std::collections::HashMap<::std::string::String, Schema1>> for Schema1 {
+    fn from(value: ::std::collections::HashMap<::std::string::String, Schema1>) -> Self {
+        Self::Object(value)
+    }
+}
+#[doc = "`SettingName`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct SettingName(::std::string::String);
+impl ::std::ops::Deref for SettingName {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<SettingName> for ::std::string::String {
+    fn from(value: SettingName) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for SettingName {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 80usize {
+            return Err("longer than 80 characters".into());
+        }
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| {
+                ::regress::Regex::with_flags(
+                    "^[a-z][a-zA-Z0-9-]*(\\.[a-z][a-zA-Z0-9-]*){0,2}$",
+                    "u",
+                )
+                .unwrap()
+            });
+        if PATTERN.find(value).is_none() {
+            return Err(
+                "doesn't match pattern \"^[a-z][a-zA-Z0-9-]*(\\.[a-z][a-zA-Z0-9-]*){0,2}$\"".into(),
+            );
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SettingName {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for SettingName {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for SettingName {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for SettingName {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
     }
 }
 #[doc = " Generation of default values for serde."]

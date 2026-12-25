@@ -168,6 +168,24 @@
         "guests": {
           "$ref": "#/$defs/Guests"
         },
+        "settings": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/SettingName"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/Setting"
+          }
+        },
+        "flags": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/SettingName"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/Flag"
+          }
+        },
         "data": {
           "type": "array",
           "items": {
@@ -1312,6 +1330,86 @@
       "required": [
         "signUp",
         "keep"
+      ],
+      "additionalProperties": false
+    },
+    "SettingName": {
+      "type": "string",
+      "maxLength": 80,
+      "pattern": "^[a-z][a-zA-Z0-9-]*(\\.[a-z][a-zA-Z0-9-]*){0,2}$"
+    },
+    "Setting": {
+      "type": "object",
+      "properties": {
+        "module": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,39}$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "instance",
+            "team",
+            "person"
+          ]
+        },
+        "schema": {
+          "$ref": "#/$defs/SchemaRef"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "was": {
+          "$ref": "#/$defs/SettingName"
+        }
+      },
+      "required": [
+        "module",
+        "label",
+        "scope",
+        "schema",
+        "required"
+      ],
+      "additionalProperties": false
+    },
+    "Flag": {
+      "type": "object",
+      "properties": {
+        "module": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,39}$"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "default": {
+          "type": "boolean"
+        },
+        "until": {
+          "type": "string",
+          "format": "date",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+        },
+        "was": {
+          "$ref": "#/$defs/SettingName"
+        }
+      },
+      "required": [
+        "module",
+        "description",
+        "default"
       ],
       "additionalProperties": false
     },

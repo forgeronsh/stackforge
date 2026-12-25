@@ -118,6 +118,9 @@ pub fn host_for(header: &Value) -> Host {
         host.set_quota(name, limit.as_i64()).unwrap();
     }
     host.serve_outside(Arc::new(RecordedOutside(header["outside"].clone())));
+    host.serve_settings(Arc::new(RecordedSettings(
+        header["settings"].as_array().cloned().unwrap_or_default(),
+    )));
     host.serve_connections(Arc::new(RecordedConnections(header.clone())));
     let leaving = header["leaving"].as_array().into_iter().flatten();
     host.serve_webhooks_out(
@@ -200,6 +203,14 @@ impl Provider for RecordedProvider {
 }
 
 /// The connections of a recording: the app's, and each person's.
+struct RecordedSettings(Vec<Value>);
+
+impl sf_host::SettingSource for RecordedSettings {
+    fn given(&self, _app: &str) -> Result<Vec<Value>, sf_core::host::HostError> {
+        Ok(self.0.clone())
+    }
+}
+
 struct RecordedConnections(Value);
 
 impl Connections for RecordedConnections {

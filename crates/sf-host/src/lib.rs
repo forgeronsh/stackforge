@@ -31,6 +31,7 @@ mod people;
 mod proof;
 mod quotas;
 mod search;
+mod settings;
 mod store;
 mod telemetry;
 mod tickets;
@@ -76,6 +77,7 @@ pub use people::{Directory, DirectoryReader, People, Person, PersonKind};
 pub use quotas::{
     QUOTAS, is_unlimited, quota_amount, quota_text, read_mails, read_quotas, set_quota,
 };
+pub use settings::SettingSource;
 pub use telemetry::{AppError, HostCallSeen, RunEnd, RunStart, TELEMETRY_FILE, Telemetry};
 pub use tickets::{
     IssueError, JOB_TICKET_SECONDS, SignedTickets, TicketBook, TicketProblem, USER_TICKET_SECONDS,
@@ -363,6 +365,7 @@ pub struct Host {
     leaving: Vec<String>,
     /// Who knows the addresses they go to; `None`: nobody gave any.
     webhooks_out: Option<Arc<dyn WebhookTargets>>,
+    settings: Option<Arc<dyn SettingSource>>,
     ai: Option<Arc<dyn Ai>>,
     /// How the guests of the app come in; `None`: it takes none.
     guests: Option<GuestEntry>,
@@ -637,6 +640,7 @@ impl Host {
             connections: None,
             leaving: Vec::new(),
             webhooks_out: None,
+            settings: None,
             ai: None,
             guests: None,
             faults: None,
@@ -925,6 +929,11 @@ impl Host {
         self.webhooks_out = targets;
     }
 
+    /// Lets this app read what was given to its settings and flags.
+    pub fn serve_settings(&mut self, settings: Arc<dyn SettingSource>) {
+        self.settings = Some(settings);
+    }
+
     /// Lets this app ask the Organization's models (`ai.*`) through `ai`.
     pub fn serve_ai(&mut self, ai: Arc<dyn Ai>) {
         self.ai = Some(ai);
@@ -1166,6 +1175,13 @@ impl Host {
             if call.op == "rate.take" {
                 return self.simulated(&call, || {
                     lock(&self.store).take_rate(&call.args, &self.setup.clock.now())
+                });
+            }
+            if call.op == "settings.read" {
+                return self.simulated(&call, || {
+                    let given = self.settings.as_ref();
+                    let all = given.map_or(Ok(Vec::new()), |s| s.given(&self.setup.app_id))?;
+                    settings::read(all, &actor, &self.setup.people)
                 });
             }
             if host::is_person_op(&call.op) {

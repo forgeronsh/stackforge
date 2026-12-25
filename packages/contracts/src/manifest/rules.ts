@@ -309,6 +309,26 @@ export function manifestIssues(manifest: Manifest): Issue[] {
     });
   }
 
+  // One name, one thing: an admin, the command line and the store name both by it alone.
+  const [settings, flags] = [manifest.settings ?? {}, manifest.flags ?? {}];
+  const now = new Set([...Object.keys(settings), ...Object.keys(flags)]);
+  const before = new Set<string>();
+  for (const [kind, declared] of [
+    ["settings", settings],
+    ["flags", flags],
+  ] as const)
+    for (const [name, { module: owner, was }] of Object.entries(declared)) {
+      module([kind, name, "module"], owner);
+      if (was === undefined) continue;
+      if (now.has(was) || before.has(was))
+        add([kind, name, "was"], `"${was}" is still the name of another setting or flag.`);
+      before.add(was);
+    }
+  for (const [name, { schema }] of Object.entries(settings)) {
+    ref(["settings", name, "schema"], schema);
+    if (name in flags) add(["flags", name], `"${name}" is both a setting and a flag.`);
+  }
+
   for (const [name, channel] of Object.entries(manifest.resources.realtime)) {
     const path = ["resources", "realtime", name];
     level([...path, "access"], channel.access);

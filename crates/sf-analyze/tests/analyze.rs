@@ -38,7 +38,7 @@ fn the_crm_reads_clean() {
     let diagnostics = serde_json::to_value(&analysis.diagnostics).unwrap();
     assert_eq!(diagnostics, json!([]), "{diagnostics:#}");
     assert!(!analysis.has_errors());
-    assert_eq!(analysis.files_checked, 24);
+    assert_eq!(analysis.files_checked, 26);
     let names: Vec<&str> = analysis
         .migrations
         .iter()
@@ -102,6 +102,8 @@ fn the_skeleton_lists_definitions_as_the_worker_compares_them() {
         ("value_object", "app", "CompanyId"),
         ("value_object", "app", "PersonId"),
         ("event", "deals", "deal.moved"),
+        ("setting", "deals", "deals.stale-after"),
+        ("flag", "deals", "deals.new-board"),
         ("job", "deals", "remind-stale"),
         ("schedule", "deals", "deal-follow-up"),
         ("page", "deals", "deals.board"),
@@ -210,6 +212,25 @@ fn the_manifest_reads_the_literals_and_resolves_the_defaults() {
     assert_eq!(
         m["messages"]["deal-stale"]["channels"],
         json!(["in-app", "email"])
+    );
+    assert_eq!(
+        m["settings"],
+        json!({ "deals.stale-after": {
+            "module": "deals",
+            "label": "Days before a deal is stale",
+            "scope": "team",
+            "required": false,
+            "schema": "deals.stale-after.schema",
+        } })
+    );
+    assert_eq!(
+        m["flags"],
+        json!({ "deals.new-board": {
+            "module": "deals",
+            "description": "The new board of the pipeline.",
+            "default": false,
+            "until": "2027-03-31",
+        } })
     );
     assert_eq!(
         m["access"]["levels"],

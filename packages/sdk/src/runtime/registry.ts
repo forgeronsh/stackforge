@@ -20,6 +20,7 @@ import type { MailDefinition, WebhookDefinition } from "../trigger.ts";
 import { definitionOf, definitionsIn, type Branded, type DefinitionKind } from "../definition.ts";
 import type { OperationDefinition } from "../operations.ts";
 import type { RouteDefinition } from "../route.ts";
+import type { FlagDefinition, SettingDefinition } from "../setting.ts";
 import type { WorkflowDefinition } from "../workflow.ts";
 import { checkRelations } from "./columns.ts";
 import { workOf } from "./transfer.ts";
@@ -49,6 +50,8 @@ export class Registry {
   readonly messages = new Map<string, MessageDefinition>();
   readonly services = new Map<string, ServiceDefinition>();
   readonly publicApis = new Map<string, ServiceDefinition>();
+  readonly settings = new Map<string, SettingDefinition>();
+  readonly flags = new Map<string, FlagDefinition>();
   /** The operations of other apps this one consumes (Bridges v1), by name. */
   readonly consumes = new Map<string, Branded>();
   readonly all: Branded[] = [];
@@ -124,6 +127,10 @@ export class Registry {
         return this.services;
       case "public_api":
         return this.publicApis;
+      case "setting":
+        return this.settings;
+      case "flag":
+        return this.flags;
       case "consume":
         return this.consumes;
       default:

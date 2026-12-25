@@ -64,6 +64,7 @@ import { Registry, type Source } from "./runtime/registry.ts";
 import { refusal } from "./runtime/routes.ts";
 import { TestClock, type Span } from "./testing/clock.ts";
 import { testDatabases, testDatabaseUrl, type TestDatabase } from "./testing/databases.ts";
+import { TestSettings, type TestFlagsOf, type TestSettingsOf } from "./testing/settings.ts";
 import { TestPages, type TestPage } from "./testing/pages.ts";
 
 export { script, type AiScript, type Scripted } from "@stackforge/testing";
@@ -106,6 +107,13 @@ export interface TestAppOptions {
   databases?: Record<string, TestDatabase>;
   /** Values each person gave the person secrets app.ts declares, by person id then name. */
   personSecrets?: Record<string, Record<string, string>>;
+  /**
+   * The values given to everyone, by the name of the setting (`{ "approval.above": 1000 }`);
+   * without one, the test reads the default of the code. A value its schema refuses throws.
+   */
+  settings?: Record<string, unknown>;
+  /** The flags turned on or off for everyone, by name. */
+  flags?: Record<string, boolean>;
   /** Data domains whose owner approved the app; default: every domain app.ts asks for. */
   agreements?: string[];
   /** The Organization's instance the app runs in (`ctx.instance`); default: `main`. */
@@ -325,6 +333,9 @@ export interface TestApp {
     set(name: string, value: string, of?: { person: string }): void;
     unset(name: string, of?: { person: string }): void;
   };
+  /** What an admin gives to the settings and flags of the app while it runs. */
+  readonly settings: TestSettingsOf;
+  readonly flags: TestFlagsOf;
   /** Replaces names of the context (a service, a table) for the next calls. */
   override(values: Record<string, unknown>): void;
   readonly events: {
@@ -505,6 +516,7 @@ export function testApp(options: TestAppOptions): TestApp {
   const fileAccess = fileLimits({ resources: registry.app.resources });
   const addresses = new Map<string, FileUrlGrant>();
   const vault = { ...options.secrets };
+  const given = new TestSettings(registry, options.settings, options.flags);
   const connectors = registry.app.connectors ?? {};
   const connectionsOf = (all: Record<string, TestConnection> = {}): Record<string, Connection> =>
     Object.fromEntries(
@@ -685,6 +697,7 @@ export function testApp(options: TestAppOptions): TestApp {
         person === undefined ? vault[name] : personVaults.get(person)?.[name],
       connection: (name, person) =>
         (person === null ? undefined : personConnections.get(person)?.[name]) ?? connections[name],
+      settings: () => given.values,
       own: [SEED, ROWS],
       bridges: Object.fromEntries(
         [...registry.consumes.values()].map((c) => {
@@ -1020,6 +1033,8 @@ export function testApp(options: TestAppOptions): TestApp {
           delete vaultOf(name, of)[name];
         },
       },
+      settings: given,
+      flags: given,
       override: (values) => {
         overrides = { ...overrides, ...values };
       },

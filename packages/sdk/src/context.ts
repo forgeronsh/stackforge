@@ -9,6 +9,8 @@ import type {
 import type { Kysely } from "kysely";
 import type { z } from "zod";
 
+import type { FlagDefinition, SettingDefinition } from "./setting.ts";
+
 /*
  * What the code of an action, query, job or handler receives as its second argument. It is
  * destructured (`{ greetings, clock, events }`): only the names read are built, and a name that
@@ -697,6 +699,20 @@ export interface Secrets {
   get(name: string): Promise<string>;
 }
 
+export interface Settings {
+  /**
+   * The value of a `setting()` for whoever calls: the closest one given to them, or the default
+   * of the code. It does not change during a request. A job, which has no person, reads the value
+   * of everyone; a workflow that must keep one for days reads it in a step.
+   */
+  get<S extends z.ZodType>(setting: SettingDefinition<S>): z.output<S>;
+}
+
+export interface Flags {
+  /** Whether a `flag()` is on for whoever calls. It does not change during a request. */
+  on(flag: FlagDefinition): boolean;
+}
+
 export interface Http {
   /**
    * fetch, limited to the hosts app.ts lists under `network.fetch` (`api.stripe.com`,
@@ -1301,6 +1317,8 @@ export interface BaseContext {
   readonly workflows: Workflows;
   readonly approvals: Approvals;
   readonly secrets: Secrets;
+  readonly settings: Settings;
+  readonly flags: Flags;
   readonly http: Http;
   /** The connectors of app.ts, by name: `ctx.connectors.erp.fetch("/orders")`. */
   readonly connectors: Readonly<AppConnectors & Record<string, Connector & SqlConnector>>;

@@ -38,6 +38,7 @@ pub mod revoke;
 mod runs;
 pub mod serve;
 pub mod server;
+mod settings;
 pub mod sign_in;
 pub mod smtp;
 mod trust;
