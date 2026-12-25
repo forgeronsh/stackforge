@@ -1,0 +1,36 @@
+// The declarations of `records` that the pages and the other modules read, as types: nothing of
+// the server reaches a page.
+export type { CompanyRow } from "./domain/entities/company.entity.ts";
+export type { ContactRow } from "./domain/entities/contact.entity.ts";
+export { COMPANY_SIZES, COMPANY_TYPES } from "./domain/entities/company.entity.ts";
+export { DEAL_SOURCES } from "./domain/entities/deal.entity.ts";
+export type { addStep } from "./actions/add-step.action.ts";
+export type { createCompany } from "./actions/create-company.action.ts";
+export type { createDeal } from "./actions/create-deal.action.ts";
+export type { createPerson } from "./actions/create-person.action.ts";
+export type { defineField } from "./actions/define-field.action.ts";
+export type { editCompanies } from "./actions/edit-companies.action.ts";
+export type { editDeals } from "./actions/edit-deals.action.ts";
+export type { editField } from "./actions/edit-field.action.ts";
+export type { editPerson } from "./actions/edit-person.action.ts";
+export type { editStep } from "./actions/edit-step.action.ts";
+export type { finishStep } from "./actions/finish-step.action.ts";
+export type { importCompanies } from "./actions/import-companies.action.ts";
+export type { moveDeals } from "./actions/move-deals.action.ts";
+export type { removeField } from "./actions/remove-field.action.ts";
+export type { removeStage } from "./actions/remove-stage.action.ts";
+export type { restoreRecords } from "./actions/restore-records.action.ts";
+export type { restoreStage } from "./actions/restore-stage.action.ts";
+export type { trashRecords } from "./actions/trash-records.action.ts";
+export type { undoMove } from "./actions/undo-move.action.ts";
+export type { writeEntry } from "./actions/write-entry.action.ts";
+export type { findRecords } from "./queries/find-records.query.ts";
+export type { getRecord } from "./queries/get-record.query.ts";
+export type { getReports } from "./queries/get-reports.query.ts";
+export type { getToday } from "./queries/get-today.query.ts";
+export type { listCompanies } from "./queries/list-companies.query.ts";
+export type { listDeals } from "./queries/list-deals.query.ts";
+export type { listFields } from "./queries/list-fields.query.ts";
+export type { listPeople } from "./queries/list-people.query.ts";
+export type { listTeam } from "./queries/list-team.query.ts";
+export type { matchCompanies } from "./queries/match-companies.query.ts";
