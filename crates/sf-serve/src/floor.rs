@@ -128,6 +128,7 @@ impl Floor {
         }
         if let Some(live) = live {
             live.stop(std::time::Duration::from_secs(3)).await;
+            tokio::task::block_in_place(|| live.forget_pause());
         }
     }
 

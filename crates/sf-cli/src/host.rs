@@ -21,8 +21,8 @@ use sf_serve::smtp::MailEvent;
 use sf_term::Term;
 
 use crate::cli::{
-    HostAppArgs, HostArgs, HostCommand, HostInitArgs, HostInstallArgs, HostInviteArgs,
-    HostRestoreArgs, HostRevocationsArgs, HostRollbackArgs,
+    HostAppArgs, HostArgs, HostCommand, HostHeldMailsArgs, HostInitArgs, HostInstallArgs,
+    HostInviteArgs, HostPauseArgs, HostRestoreArgs, HostRevocationsArgs, HostRollbackArgs,
 };
 use crate::codes;
 use crate::failure::Failure;
@@ -45,6 +45,9 @@ pub fn run(term: &Term, args: &HostArgs) -> Result<Exit, Failure> {
             decide(term, &socket, app, "decline")
         }
         HostCommand::Rollback(back) => rollback(term, &Socket::of(path)?, back),
+        HostCommand::Pause(app) => pause(term, &Socket::of(path)?, app, true),
+        HostCommand::Resume(app) => pause(term, &Socket::of(path)?, app, false),
+        HostCommand::HeldMails(args) => held_mails(term, &Socket::of(path)?, args),
         HostCommand::Remove(app) => remove(term, &Socket::of(path)?, app),
         HostCommand::Invite(invite) => self::invite(term, &Socket::of(path)?, invite),
         HostCommand::Backup => back_up(term, path),
@@ -376,11 +379,17 @@ impl Printer {
                     app,
                     version,
                     reason,
+                    paused,
                 } in &flagged
                 {
+                    let what = if *paused {
+                        "paused by Forgeron"
+                    } else {
+                        "revoked"
+                    };
                     say(
-                        &format!("{} {app} {version} is revoked: {reason}", p.red("✗")),
-                        json!({ "kind": "revoked", "app": app, "version": version, "reason": reason }),
+                        &format!("{} {app} {version} is {what}: {reason}", p.red("✗")),
+                        json!({ "kind": "revoked", "app": app, "version": version, "reason": reason, "paused": paused }),
                     );
                 }
             }
@@ -601,6 +610,7 @@ fn status(term: &Term, socket: &Socket) -> Result<Exit, Failure> {
                 a.iter()
                     .any(|a| a["app"] == app["app"] && a["running"] == true)
             });
+        let paused = app.pointer("/pause/paused").is_some_and(|p| !p.is_null());
         let waiting = app
             .pointer("/state/pending/release/version")
             .and_then(Value::as_str)
@@ -610,7 +620,11 @@ fn status(term: &Term, socket: &Socket) -> Result<Exit, Failure> {
             "  {:<16} {:<12} {}{waiting}",
             text(app, "/app"),
             text(app, "/state/current/version"),
-            if running { "running" } else { "asleep" },
+            match (running, paused) {
+                (_, true) => "paused",
+                (true, false) => "running",
+                (false, false) => "asleep",
+            },
         ));
     }
     Ok(term.end(Exit::Done, json!({ "server": server, "apps": list })))
@@ -760,6 +774,35 @@ fn rollback(term: &Term, socket: &Socket, args: &HostRollbackArgs) -> Result<Exi
     Ok(term.end(Exit::Done, answer))
 }
 
+/// `stackforge host pause <app>` and `stackforge host resume <app>`.
+fn pause(
+    term: &Term,
+    socket: &Socket,
+    args: &HostPauseArgs,
+    paused: bool,
+) -> Result<Exit, Failure> {
+    let app = &args.app.app;
+    let view = socket.json(
+        "POST",
+        &format!("/v1/apps/{app}/pause"),
+        &json!({ "paused": paused, "message": args.message }),
+    )?;
+    crate::org::pause_lines(term, app, &view);
+    Ok(term.end(Exit::Done, json!({ "app": app, "pause": view })))
+}
+
+/// `stackforge host held-mails <app> [send|drop]`.
+fn held_mails(term: &Term, socket: &Socket, args: &HostHeldMailsArgs) -> Result<Exit, Failure> {
+    let app = &args.app.app;
+    let path = format!("/v1/apps/{app}/pause");
+    let view = match args.then {
+        Some(then) => socket.json("POST", &path, &json!({ "mails": then.word() }))?,
+        None => socket.json("GET", &path, &Value::Null)?,
+    };
+    crate::org::held_lines(term, args.then, &view);
+    Ok(term.end(Exit::Done, json!({ "app": app, "pause": view })))
+}
+
 fn remove(term: &Term, socket: &Socket, args: &HostAppArgs) -> Result<Exit, Failure> {
     let answer = socket.json("DELETE", &format!("/v1/apps/{}", args.app), &Value::Null)?;
     term.line(&format!(
@@ -785,8 +828,13 @@ fn revocations(term: &Term, socket: &Socket, args: &HostRevocationsArgs) -> Resu
 /// A live version that Forgeron's list takes down.
 fn revoked_line(app: &Value) -> String {
     let of = |key| word(app, key).unwrap_or("-");
+    let state = if app["paused"] == true {
+        "paused by Forgeron"
+    } else {
+        "revoked"
+    };
     format!(
-        "  {} {} is revoked ({}): update it, or remove it.",
+        "  {} {} is {state} ({}): update it, or remove it.",
         of("app"),
         of("version"),
         of("reason")

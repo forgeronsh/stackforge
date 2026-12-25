@@ -23,5 +23,5 @@ export const viewsApi = publicApi("views", (ctx) => ({
 }));
 
 /** The queries and actions pages of other modules call, as types. */
-export type { saveView } from "./actions/save-view.action.ts";
 export type { listViews } from "./queries/list-views.query.ts";
+export type { saveView } from "./actions/save-view.action.ts";

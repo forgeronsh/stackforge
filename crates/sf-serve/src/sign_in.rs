@@ -276,6 +276,11 @@ impl Org {
         )
     }
 
+    /// The name people see for the app at `label`.
+    pub(crate) fn app_name(&self, label: &str) -> Option<String> {
+        self.apps().get(label).map(|info| info.name.clone())
+    }
+
     /// The name people see for the Organization.
     #[must_use]
     pub fn name(&self) -> &str {
@@ -846,6 +851,24 @@ pub(crate) fn page(status: StatusCode, title: &str, body: &str) -> Response<Body
             .insert(header::CONTENT_SECURITY_POLICY, value);
     }
     response
+}
+
+/// What a person who opens a paused app reads (C9).
+pub(crate) fn paused_page(
+    text: &str,
+    since: chrono::DateTime<chrono::Utc>,
+    org: Option<&str>,
+) -> Response<Body> {
+    page(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "This app is paused",
+        &format!(
+            "<p>{}</p><p class=\"fg-muted\">Since {}. Its data is kept. An admin of {} can say when it is back.</p>",
+            escape(text),
+            since.format("%Y-%m-%d"),
+            escape(org.unwrap_or("the server")),
+        ),
+    )
 }
 
 /// A link drawn as a key of the kit, for the way on from a page.

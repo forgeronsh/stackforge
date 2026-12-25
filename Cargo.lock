@@ -2595,6 +2595,14 @@ dependencies = [
 [[package]]
 name = "sf-ai"
 version = "0.0.0"
+dependencies = [
+ "base64 0.23.1",
+ "jiff",
+ "rusqlite",
+ "serde_json",
+ "sf-core",
+ "url",
+]
 
 [[package]]
 name = "sf-analyze"
@@ -2840,6 +2848,7 @@ dependencies = [
  "rustls-native-certs",
  "serde",
  "serde_json",
+ "sf-ai",
  "sf-bundle",
  "sf-contract",
  "sf-core",

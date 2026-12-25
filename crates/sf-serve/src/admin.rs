@@ -239,6 +239,9 @@ impl sf_host::Admin for AdminFor {
                 }
                 Ok(trust_json(admin))
             }
+            "admin.ai.get" => book(admin)?.view(),
+            "admin.ai.set" => book(admin)?.set(args, by),
+            "admin.ai.usage" => book(admin)?.usage(args.get("month").and_then(Value::as_str)),
             "admin.trust.check" => Ok(trust_check(admin)),
             _ => Err(HostError::new(
                 ErrorKind::UnknownOp,
@@ -246,6 +249,12 @@ impl sf_host::Admin for AdminFor {
             )),
         }
     }
+}
+
+/// What the Organization's AI is and costs.
+fn book(admin: &OrgAdmin) -> Result<Arc<sf_ai::AiBook>, HostError> {
+    crate::ai::shared(&admin.state_dir)
+        .map_err(|e| HostError::new(ErrorKind::Internal, format!("The AI settings failed: {e}")))
 }
 
 fn vault_error(error: crate::vault::VaultError) -> HostError {
