@@ -30,6 +30,8 @@ pub struct HostOps {
     pub admin_apps_versions: HostOpsAdminAppsVersions,
     #[serde(rename = "admin.audit.search")]
     pub admin_audit_search: HostOpsAdminAuditSearch,
+    #[serde(rename = "admin.connectors.connect")]
+    pub admin_connectors_connect: HostOpsAdminConnectorsConnect,
     #[serde(rename = "admin.connectors.delete")]
     pub admin_connectors_delete: HostOpsAdminConnectorsDelete,
     #[serde(rename = "admin.connectors.list")]
@@ -62,6 +64,12 @@ pub struct HostOps {
     pub admin_members_set_disabled: HostOpsAdminMembersSetDisabled,
     #[serde(rename = "admin.metrics.get")]
     pub admin_metrics_get: HostOpsAdminMetricsGet,
+    #[serde(rename = "admin.oauth.delete")]
+    pub admin_oauth_delete: HostOpsAdminOauthDelete,
+    #[serde(rename = "admin.oauth.list")]
+    pub admin_oauth_list: HostOpsAdminOauthList,
+    #[serde(rename = "admin.oauth.set")]
+    pub admin_oauth_set: HostOpsAdminOauthSet,
     #[serde(rename = "admin.quotas.get")]
     pub admin_quotas_get: HostOpsAdminQuotasGet,
     #[serde(rename = "admin.quotas.set")]
@@ -4422,6 +4430,171 @@ pub struct HostOpsAdminAuditSearchResult {
     pub events: ::std::vec::Vec<Schema22>,
     pub more: bool,
 }
+#[doc = "`HostOpsAdminConnectorsConnect`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminConnectorsConnect {
+    pub args: HostOpsAdminConnectorsConnectArgs,
+    pub result: HostOpsAdminConnectorsConnectResult,
+}
+#[doc = "`HostOpsAdminConnectorsConnectArgs`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminConnectorsConnectArgs {
+    pub app: HostOpsAdminConnectorsConnectArgsApp,
+    pub name: HostOpsAdminConnectorsConnectArgsName,
+}
+#[doc = "`HostOpsAdminConnectorsConnectArgsApp`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsAdminConnectorsConnectArgsApp(::std::string::String);
+impl ::std::ops::Deref for HostOpsAdminConnectorsConnectArgsApp {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsAdminConnectorsConnectArgsApp> for ::std::string::String {
+    fn from(value: HostOpsAdminConnectorsConnectArgsApp) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsAdminConnectorsConnectArgsApp {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 63usize {
+            return Err("longer than 63 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsAdminConnectorsConnectArgsApp {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsAdminConnectorsConnectArgsApp {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsAdminConnectorsConnectArgsApp {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsAdminConnectorsConnectArgsApp {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsAdminConnectorsConnectArgsName`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsAdminConnectorsConnectArgsName(::std::string::String);
+impl ::std::ops::Deref for HostOpsAdminConnectorsConnectArgsName {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsAdminConnectorsConnectArgsName> for ::std::string::String {
+    fn from(value: HostOpsAdminConnectorsConnectArgsName) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsAdminConnectorsConnectArgsName {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| {
+                ::regress::Regex::with_flags("^[a-z][a-z0-9_-]{0,62}$", "u").unwrap()
+            });
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^[a-z][a-z0-9_-]{0,62}$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsAdminConnectorsConnectArgsName {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsAdminConnectorsConnectArgsName {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsAdminConnectorsConnectArgsName {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsAdminConnectorsConnectArgsName {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsAdminConnectorsConnectResult`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminConnectorsConnectResult {
+    pub url: ::std::string::String,
+}
 #[doc = "`HostOpsAdminConnectorsDelete`"]
 #[derive(
     :: serde :: Deserialize,
@@ -4709,8 +4882,11 @@ pub struct HostOpsAdminConnectorsListResult {
 #[serde(deny_unknown_fields)]
 pub struct HostOpsAdminConnectorsListResultConnectorsItem {
     #[serde(deserialize_with = "::std::option::Option::deserialize")]
+    pub account: ::std::option::Option<::std::string::String>,
+    #[serde(deserialize_with = "::std::option::Option::deserialize")]
     pub auth: ::std::option::Option<HostOpsAdminConnectorsListResultConnectorsItemAuth>,
     pub connected: bool,
+    pub mode: HostOpsAdminConnectorsListResultConnectorsItemMode,
     pub name: HostOpsAdminConnectorsListResultConnectorsItemName,
     #[serde(rename = "type")]
     pub type_: ::std::string::String,
@@ -4744,6 +4920,8 @@ pub enum HostOpsAdminConnectorsListResultConnectorsItemAuth {
     Basic,
     #[serde(rename = "header")]
     Header,
+    #[serde(rename = "oauth2")]
+    Oauth2,
 }
 impl ::std::convert::TryFrom<&str> for HostOpsAdminConnectorsListResultConnectorsItemAuth {
     type Error = self::error::ConversionError;
@@ -4768,6 +4946,7 @@ impl ::std::fmt::Display for HostOpsAdminConnectorsListResultConnectorsItemAuth 
             Self::Bearer => f.write_str("bearer"),
             Self::Basic => f.write_str("basic"),
             Self::Header => f.write_str("header"),
+            Self::Oauth2 => f.write_str("oauth2"),
         }
     }
 }
@@ -4779,6 +4958,60 @@ impl ::std::str::FromStr for HostOpsAdminConnectorsListResultConnectorsItemAuth 
             "bearer" => Ok(Self::Bearer),
             "basic" => Ok(Self::Basic),
             "header" => Ok(Self::Header),
+            "oauth2" => Ok(Self::Oauth2),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+#[doc = "`HostOpsAdminConnectorsListResultConnectorsItemMode`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum HostOpsAdminConnectorsListResultConnectorsItemMode {
+    #[serde(rename = "application")]
+    Application,
+    #[serde(rename = "delegated")]
+    Delegated,
+}
+impl ::std::convert::TryFrom<&str> for HostOpsAdminConnectorsListResultConnectorsItemMode {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostOpsAdminConnectorsListResultConnectorsItemMode
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for HostOpsAdminConnectorsListResultConnectorsItemMode {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Application => f.write_str("application"),
+            Self::Delegated => f.write_str("delegated"),
+        }
+    }
+}
+impl ::std::str::FromStr for HostOpsAdminConnectorsListResultConnectorsItemMode {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "application" => Ok(Self::Application),
+            "delegated" => Ok(Self::Delegated),
             _ => Err("invalid value".into()),
         }
     }
@@ -5029,6 +5262,255 @@ pub enum HostOpsAdminConnectorsSetArgsAuth {
         name: HostOpsAdminConnectorsSetArgsAuthName,
         value: HostOpsAdminConnectorsSetArgsAuthValue,
     },
+    #[serde(rename = "oauth2")]
+    Oauth2 {
+        authorize_url: HostOpsAdminConnectorsSetArgsAuthAuthorizeUrl,
+        #[serde(default = "defaults::host_ops_admin_connectors_set_args_auth_oauth2_client_auth")]
+        client_auth: HostOpsAdminConnectorsSetArgsAuthClientAuth,
+        client_id: HostOpsAdminConnectorsSetArgsAuthClientId,
+        client_secret: HostOpsAdminConnectorsSetArgsAuthClientSecret,
+        token_url: HostOpsAdminConnectorsSetArgsAuthTokenUrl,
+    },
+}
+#[doc = "`HostOpsAdminConnectorsSetArgsAuthAuthorizeUrl`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsAdminConnectorsSetArgsAuthAuthorizeUrl(::std::string::String);
+impl ::std::ops::Deref for HostOpsAdminConnectorsSetArgsAuthAuthorizeUrl {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsAdminConnectorsSetArgsAuthAuthorizeUrl> for ::std::string::String {
+    fn from(value: HostOpsAdminConnectorsSetArgsAuthAuthorizeUrl) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsAdminConnectorsSetArgsAuthAuthorizeUrl {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 2048usize {
+            return Err("longer than 2048 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostOpsAdminConnectorsSetArgsAuthAuthorizeUrl
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsAdminConnectorsSetArgsAuthAuthorizeUrl {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsAdminConnectorsSetArgsAuthAuthorizeUrl {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsAdminConnectorsSetArgsAuthAuthorizeUrl {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsAdminConnectorsSetArgsAuthClientAuth`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum HostOpsAdminConnectorsSetArgsAuthClientAuth {
+    #[serde(rename = "body")]
+    #[default]
+    Body,
+    #[serde(rename = "basic")]
+    Basic,
+}
+impl ::std::convert::TryFrom<&str> for HostOpsAdminConnectorsSetArgsAuthClientAuth {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostOpsAdminConnectorsSetArgsAuthClientAuth
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for HostOpsAdminConnectorsSetArgsAuthClientAuth {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Body => f.write_str("body"),
+            Self::Basic => f.write_str("basic"),
+        }
+    }
+}
+impl ::std::str::FromStr for HostOpsAdminConnectorsSetArgsAuthClientAuth {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "body" => Ok(Self::Body),
+            "basic" => Ok(Self::Basic),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+#[doc = "`HostOpsAdminConnectorsSetArgsAuthClientId`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsAdminConnectorsSetArgsAuthClientId(::std::string::String);
+impl ::std::ops::Deref for HostOpsAdminConnectorsSetArgsAuthClientId {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsAdminConnectorsSetArgsAuthClientId> for ::std::string::String {
+    fn from(value: HostOpsAdminConnectorsSetArgsAuthClientId) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsAdminConnectorsSetArgsAuthClientId {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 16384usize {
+            return Err("longer than 16384 characters".into());
+        }
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| ::regress::Regex::with_flags("^[ -~]+$", "u").unwrap());
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^[ -~]+$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsAdminConnectorsSetArgsAuthClientId {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsAdminConnectorsSetArgsAuthClientId {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsAdminConnectorsSetArgsAuthClientId {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsAdminConnectorsSetArgsAuthClientId {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsAdminConnectorsSetArgsAuthClientSecret`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsAdminConnectorsSetArgsAuthClientSecret(::std::string::String);
+impl ::std::ops::Deref for HostOpsAdminConnectorsSetArgsAuthClientSecret {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsAdminConnectorsSetArgsAuthClientSecret> for ::std::string::String {
+    fn from(value: HostOpsAdminConnectorsSetArgsAuthClientSecret) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsAdminConnectorsSetArgsAuthClientSecret {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 16384usize {
+            return Err("longer than 16384 characters".into());
+        }
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| ::regress::Regex::with_flags("^[ -~]+$", "u").unwrap());
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^[ -~]+$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostOpsAdminConnectorsSetArgsAuthClientSecret
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsAdminConnectorsSetArgsAuthClientSecret {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsAdminConnectorsSetArgsAuthClientSecret {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsAdminConnectorsSetArgsAuthClientSecret {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
 }
 #[doc = "`HostOpsAdminConnectorsSetArgsAuthName`"]
 #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -5194,6 +5676,63 @@ impl ::std::str::FromStr for HostOpsAdminConnectorsSetArgsAuthToken {
     }
 }
 impl<'de> ::serde::Deserialize<'de> for HostOpsAdminConnectorsSetArgsAuthToken {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsAdminConnectorsSetArgsAuthTokenUrl`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsAdminConnectorsSetArgsAuthTokenUrl(::std::string::String);
+impl ::std::ops::Deref for HostOpsAdminConnectorsSetArgsAuthTokenUrl {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsAdminConnectorsSetArgsAuthTokenUrl> for ::std::string::String {
+    fn from(value: HostOpsAdminConnectorsSetArgsAuthTokenUrl) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsAdminConnectorsSetArgsAuthTokenUrl {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 2048usize {
+            return Err("longer than 2048 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsAdminConnectorsSetArgsAuthTokenUrl {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsAdminConnectorsSetArgsAuthTokenUrl {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsAdminConnectorsSetArgsAuthTokenUrl {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsAdminConnectorsSetArgsAuthTokenUrl {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
         D: ::serde::Deserializer<'de>,
@@ -8806,6 +9345,584 @@ pub struct HostOpsAdminMetricsGetResultTotal {
     #[serde(deserialize_with = "::std::option::Option::deserialize")]
     pub p95: ::std::option::Option<f64>,
     pub runs: i64,
+}
+#[doc = "`HostOpsAdminOauthDelete`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminOauthDelete {
+    pub args: HostOpsAdminOauthDeleteArgs,
+    pub result: HostOpsAdminOauthDeleteResult,
+}
+#[doc = "`HostOpsAdminOauthDeleteArgs`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminOauthDeleteArgs {
+    pub provider: HostOpsAdminOauthDeleteArgsProvider,
+}
+#[doc = "`HostOpsAdminOauthDeleteArgsProvider`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum HostOpsAdminOauthDeleteArgsProvider {
+    #[serde(rename = "google")]
+    Google,
+    #[serde(rename = "microsoft")]
+    Microsoft,
+}
+impl ::std::convert::TryFrom<&str> for HostOpsAdminOauthDeleteArgsProvider {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsAdminOauthDeleteArgsProvider {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for HostOpsAdminOauthDeleteArgsProvider {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Google => f.write_str("google"),
+            Self::Microsoft => f.write_str("microsoft"),
+        }
+    }
+}
+impl ::std::str::FromStr for HostOpsAdminOauthDeleteArgsProvider {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "google" => Ok(Self::Google),
+            "microsoft" => Ok(Self::Microsoft),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+#[doc = "`HostOpsAdminOauthDeleteResult`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminOauthDeleteResult {
+    pub deleted: bool,
+}
+#[doc = "`HostOpsAdminOauthList`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminOauthList {
+    pub args: HostOpsAdminOauthListArgs,
+    pub result: HostOpsAdminOauthListResult,
+}
+#[doc = "`HostOpsAdminOauthListArgs`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminOauthListArgs {}
+#[doc = "`HostOpsAdminOauthListResult`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminOauthListResult {
+    pub callback_url: ::std::string::String,
+    pub clients: ::std::vec::Vec<HostOpsAdminOauthListResultClientsItem>,
+}
+#[doc = "`HostOpsAdminOauthListResultClientsItem`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminOauthListResultClientsItem {
+    pub client_id: ::std::string::String,
+    pub provider: HostOpsAdminOauthListResultClientsItemProvider,
+    #[serde(deserialize_with = "::std::option::Option::deserialize")]
+    pub tenant: ::std::option::Option<::std::string::String>,
+    pub updated_at: ::chrono::DateTime<::chrono::offset::Utc>,
+    pub updated_by: HostOpsAdminOauthListResultClientsItemUpdatedBy,
+}
+#[doc = "`HostOpsAdminOauthListResultClientsItemProvider`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum HostOpsAdminOauthListResultClientsItemProvider {
+    #[serde(rename = "google")]
+    Google,
+    #[serde(rename = "microsoft")]
+    Microsoft,
+}
+impl ::std::convert::TryFrom<&str> for HostOpsAdminOauthListResultClientsItemProvider {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostOpsAdminOauthListResultClientsItemProvider
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for HostOpsAdminOauthListResultClientsItemProvider {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Google => f.write_str("google"),
+            Self::Microsoft => f.write_str("microsoft"),
+        }
+    }
+}
+impl ::std::str::FromStr for HostOpsAdminOauthListResultClientsItemProvider {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "google" => Ok(Self::Google),
+            "microsoft" => Ok(Self::Microsoft),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+#[doc = "`HostOpsAdminOauthListResultClientsItemUpdatedBy`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsAdminOauthListResultClientsItemUpdatedBy(::std::string::String);
+impl ::std::ops::Deref for HostOpsAdminOauthListResultClientsItemUpdatedBy {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsAdminOauthListResultClientsItemUpdatedBy>
+    for ::std::string::String
+{
+    fn from(value: HostOpsAdminOauthListResultClientsItemUpdatedBy) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsAdminOauthListResultClientsItemUpdatedBy {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 128usize {
+            return Err("longer than 128 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostOpsAdminOauthListResultClientsItemUpdatedBy
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsAdminOauthListResultClientsItemUpdatedBy {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsAdminOauthListResultClientsItemUpdatedBy {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsAdminOauthListResultClientsItemUpdatedBy {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsAdminOauthSet`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminOauthSet {
+    pub args: HostOpsAdminOauthSetArgs,
+    pub result: HostOpsAdminOauthSetResult,
+}
+#[doc = "`HostOpsAdminOauthSetArgs`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminOauthSetArgs {
+    pub client_id: HostOpsAdminOauthSetArgsClientId,
+    pub client_secret: HostOpsAdminOauthSetArgsClientSecret,
+    pub provider: HostOpsAdminOauthSetArgsProvider,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub tenant: ::std::option::Option<HostOpsAdminOauthSetArgsTenant>,
+}
+#[doc = "`HostOpsAdminOauthSetArgsClientId`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsAdminOauthSetArgsClientId(::std::string::String);
+impl ::std::ops::Deref for HostOpsAdminOauthSetArgsClientId {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsAdminOauthSetArgsClientId> for ::std::string::String {
+    fn from(value: HostOpsAdminOauthSetArgsClientId) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsAdminOauthSetArgsClientId {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 16384usize {
+            return Err("longer than 16384 characters".into());
+        }
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| ::regress::Regex::with_flags("^[ -~]+$", "u").unwrap());
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^[ -~]+$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsAdminOauthSetArgsClientId {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsAdminOauthSetArgsClientId {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsAdminOauthSetArgsClientId {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsAdminOauthSetArgsClientId {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsAdminOauthSetArgsClientSecret`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsAdminOauthSetArgsClientSecret(::std::string::String);
+impl ::std::ops::Deref for HostOpsAdminOauthSetArgsClientSecret {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsAdminOauthSetArgsClientSecret> for ::std::string::String {
+    fn from(value: HostOpsAdminOauthSetArgsClientSecret) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsAdminOauthSetArgsClientSecret {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 16384usize {
+            return Err("longer than 16384 characters".into());
+        }
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| ::regress::Regex::with_flags("^[ -~]+$", "u").unwrap());
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^[ -~]+$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsAdminOauthSetArgsClientSecret {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsAdminOauthSetArgsClientSecret {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsAdminOauthSetArgsClientSecret {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsAdminOauthSetArgsClientSecret {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsAdminOauthSetArgsProvider`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum HostOpsAdminOauthSetArgsProvider {
+    #[serde(rename = "google")]
+    Google,
+    #[serde(rename = "microsoft")]
+    Microsoft,
+}
+impl ::std::convert::TryFrom<&str> for HostOpsAdminOauthSetArgsProvider {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsAdminOauthSetArgsProvider {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for HostOpsAdminOauthSetArgsProvider {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Google => f.write_str("google"),
+            Self::Microsoft => f.write_str("microsoft"),
+        }
+    }
+}
+impl ::std::str::FromStr for HostOpsAdminOauthSetArgsProvider {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "google" => Ok(Self::Google),
+            "microsoft" => Ok(Self::Microsoft),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+#[doc = "`HostOpsAdminOauthSetArgsTenant`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsAdminOauthSetArgsTenant(::std::string::String);
+impl ::std::ops::Deref for HostOpsAdminOauthSetArgsTenant {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsAdminOauthSetArgsTenant> for ::std::string::String {
+    fn from(value: HostOpsAdminOauthSetArgsTenant) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsAdminOauthSetArgsTenant {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| {
+                ::regress::Regex::with_flags("^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$", "u").unwrap()
+            });
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsAdminOauthSetArgsTenant {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsAdminOauthSetArgsTenant {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsAdminOauthSetArgsTenant {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsAdminOauthSetArgsTenant {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsAdminOauthSetResult`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsAdminOauthSetResult {
+    pub updated_at: ::chrono::DateTime<::chrono::offset::Utc>,
 }
 #[doc = "`HostOpsAdminQuotasGet`"]
 #[derive(
@@ -16390,7 +17507,6 @@ pub struct HostOpsConnectorFetchResultHeadersItem {
     :: serde :: Deserialize,
     :: serde :: Serialize,
     Clone,
-    Copy,
     Debug,
     Eq,
     Hash,
@@ -16424,7 +17540,6 @@ pub struct HostOpsConnectorStatusArgs {}
     :: serde :: Deserialize,
     :: serde :: Serialize,
     Clone,
-    Copy,
     Debug,
     Eq,
     Hash,
@@ -16434,6 +17549,10 @@ pub struct HostOpsConnectorStatusArgs {}
 )]
 #[serde(deny_unknown_fields)]
 pub struct HostOpsConnectorStatusResult {
+    #[serde(deserialize_with = "::std::option::Option::deserialize")]
+    pub account: ::std::option::Option<::std::string::String>,
+    #[serde(deserialize_with = "::std::option::Option::deserialize")]
+    pub connect: ::std::option::Option<::std::string::String>,
     pub connected: bool,
 }
 #[doc = "`HostOpsDatabaseBatch`"]
@@ -28098,6 +29217,10 @@ pub mod defaults {
     pub(super) fn host_ops_admin_apps_rollback_args_restore()
     -> super::HostOpsAdminAppsRollbackArgsRestore {
         super::HostOpsAdminAppsRollbackArgsRestore::CodeOnly
+    }
+    pub(super) fn host_ops_admin_connectors_set_args_auth_oauth2_client_auth()
+    -> super::HostOpsAdminConnectorsSetArgsAuthClientAuth {
+        super::HostOpsAdminConnectorsSetArgsAuthClientAuth::Body
     }
     pub(super) fn host_ops_admin_marketplace_request_args_note()
     -> super::HostOpsAdminMarketplaceRequestArgsNote {

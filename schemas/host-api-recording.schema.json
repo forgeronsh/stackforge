@@ -269,8 +269,85 @@
                           "value"
                         ],
                         "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "oauth2"
+                          },
+                          "authorize_url": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 2048
+                          },
+                          "token_url": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 2048
+                          },
+                          "client_id": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 16384,
+                            "pattern": "^[ -~]+$"
+                          },
+                          "client_secret": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 16384,
+                            "pattern": "^[ -~]+$"
+                          },
+                          "client_auth": {
+                            "default": "body",
+                            "type": "string",
+                            "enum": [
+                              "body",
+                              "basic"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "authorize_url",
+                          "token_url",
+                          "client_id",
+                          "client_secret"
+                        ],
+                        "additionalProperties": false
                       }
                     ]
+                  },
+                  "account": {
+                    "type": "object",
+                    "properties": {
+                      "label": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "maxLength": 320
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "hosts": {
+                        "maxItems": 20,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 253
+                        }
+                      }
+                    },
+                    "required": [
+                      "label",
+                      "hosts"
+                    ],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -278,6 +355,198 @@
                   "auth"
                 ],
                 "additionalProperties": false
+              }
+            },
+            "person_connections": {
+              "default": {},
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_-]{0,62}$"
+                },
+                "additionalProperties": {
+                  "type": "object",
+                  "properties": {
+                    "url": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2048
+                    },
+                    "auth": {
+                      "oneOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "none"
+                            }
+                          },
+                          "required": [
+                            "kind"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "bearer"
+                            },
+                            "token": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 16384,
+                              "pattern": "^[ -~]+$"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "token"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "basic"
+                            },
+                            "username": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 1024
+                            },
+                            "password": {
+                              "type": "string",
+                              "maxLength": 4096
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "username",
+                            "password"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "header"
+                            },
+                            "name": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z0-9!#$%&'*+.^_|~-]{1,128}$"
+                            },
+                            "value": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 16384,
+                              "pattern": "^[ -~]+$"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "name",
+                            "value"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "oauth2"
+                            },
+                            "authorize_url": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 2048
+                            },
+                            "token_url": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 2048
+                            },
+                            "client_id": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 16384,
+                              "pattern": "^[ -~]+$"
+                            },
+                            "client_secret": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 16384,
+                              "pattern": "^[ -~]+$"
+                            },
+                            "client_auth": {
+                              "default": "body",
+                              "type": "string",
+                              "enum": [
+                                "body",
+                                "basic"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "authorize_url",
+                            "token_url",
+                            "client_id",
+                            "client_secret"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    },
+                    "account": {
+                      "type": "object",
+                      "properties": {
+                        "label": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "maxLength": 320
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "hosts": {
+                          "maxItems": 20,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 253
+                          }
+                        }
+                      },
+                      "required": [
+                        "label",
+                        "hosts"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "url",
+                    "auth"
+                  ],
+                  "additionalProperties": false
+                }
               }
             },
             "grants": {

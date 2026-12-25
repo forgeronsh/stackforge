@@ -1175,6 +1175,7 @@ fn boot_app(
             admin: admin.map(|a| a.for_app(&spec.name)),
             ai: Some(crate::ai::for_app(book, &spec.name)),
             inbox: org.map(|org| crate::hub::inbox_for(org, &spec.name)),
+            connections: org.map(|org| crate::accounts::for_app(org, &spec.name)),
             realtime: Some(Arc::clone(&realtime)),
             file_origin: org.map(|org| org.origin(&spec.name)),
             bridges: Some((

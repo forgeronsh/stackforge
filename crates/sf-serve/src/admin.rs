@@ -18,13 +18,12 @@ use sf_core::access::platform::admin_op_permission;
 use sf_core::access::subject::{ADMIN_TEAM, Subject};
 use sf_core::host::{ErrorKind, HostError, OpResult};
 use sf_front::ByLabel;
-use sf_host::{Connection, connection_key, refused_connection};
 use sf_install::{Refusal, Release, Rollback, revocations};
 use sf_members::MemberError;
 
+use crate::accounts::Accounts;
 use crate::install::LiveApp;
-use crate::manifest::{ConnectorDecl, SecretDecl};
-use crate::outside::private_hosts;
+use crate::manifest::SecretDecl;
 use crate::sign_in::Org;
 use crate::trust::{ServerTrust, Setting};
 
@@ -212,9 +211,18 @@ impl sf_host::Admin for AdminFor {
             "admin.secrets.set" | "admin.secrets.delete" => {
                 secret_change(admin, op, text("app"), text("name"), args, by)
             }
-            "admin.connectors.list" => connectors_list(admin, text("app")),
-            "admin.connectors.set" | "admin.connectors.delete" => {
-                connector_change(admin, op, text("app"), text("name"), args, by)
+            "admin.connectors.list"
+            | "admin.connectors.set"
+            | "admin.connectors.connect"
+            | "admin.connectors.delete"
+            | "admin.oauth.list"
+            | "admin.oauth.set"
+            | "admin.oauth.delete" => {
+                let app = text("app");
+                if op.starts_with("admin.connectors.") && !admin.org.apps().contains_key(app) {
+                    return Err(refused(format!("No app `{app}` on this server.")));
+                }
+                Accounts(&*admin.org).admin(op, app, args, by)
             }
             "admin.trust.get" => Ok(trust_json(admin)),
             "admin.trust.set" => {
@@ -328,87 +336,6 @@ fn secret_change(
         .unwrap_or_default();
     let updated_at = vault
         .set(label, None, name, value, by)
-        .map_err(vault_error)?;
-    Ok(json!({ "updated_at": updated_at }))
-}
-
-/// The connectors an app declares, from the version that serves.
-fn declared_connectors(admin: &OrgAdmin, label: &str) -> Result<Vec<ConnectorDecl>, HostError> {
-    let info = admin
-        .org
-        .apps()
-        .remove(label)
-        .ok_or_else(|| refused(format!("No app `{label}` on this server.")))?;
-    Ok(info.connectors)
-}
-
-/// Each connector: where it leads, and only the kind of what proves who calls.
-fn connectors_list(admin: &OrgAdmin, label: &str) -> OpResult {
-    let declared = declared_connectors(admin, label)?;
-    let vault = admin.org.vault().map_err(vault_error)?;
-    let set = vault.list(Some(label)).map_err(vault_error)?;
-    let connectors: Vec<Value> = declared
-        .iter()
-        .map(|d| {
-            let key = connection_key(&d.name);
-            let connection: Option<Connection> = vault
-                .get(label, None, &key)
-                .ok()
-                .flatten()
-                .and_then(|kept| serde_json::from_str(&kept).ok());
-            let info = set
-                .iter()
-                .find(|s| connection.is_some() && s.person.is_none() && s.name == key);
-            json!({
-                "name": d.name,
-                "type": d.kind,
-                "why": d.why,
-                "connected": connection.is_some(),
-                "url": connection.as_ref().map(|c| c.url.clone()),
-                "auth": connection.as_ref().map(|c| c.auth.kind()),
-                "updated_at": info.map(|i| i.updated_at.clone()),
-                "updated_by": info.map(|i| i.updated_by.clone()),
-            })
-        })
-        .collect();
-    Ok(json!({ "connectors": connectors }))
-}
-
-/// Says where a declared connector leads, or forgets it, as the admin `by`.
-fn connector_change(
-    admin: &OrgAdmin,
-    op: &str,
-    label: &str,
-    name: &str,
-    args: &Value,
-    by: &str,
-) -> OpResult {
-    if !declared_connectors(admin, label)?
-        .iter()
-        .any(|d| d.name == name)
-    {
-        return Err(refused(format!(
-            "The app `{label}` declares no connector `{name}`."
-        )));
-    }
-    let vault = admin.org.vault().map_err(vault_error)?;
-    let key = connection_key(name);
-    if op == "admin.connectors.delete" {
-        let deleted = vault.delete(label, None, &key, by).map_err(vault_error)?;
-        return Ok(json!({ "deleted": deleted }));
-    }
-    let given = json!({ "url": args.get("url"), "auth": args.get("auth") });
-    let connection: Connection = serde_json::from_value(given)
-        .map_err(|_| refused("The connection cannot be read.".to_owned()))?;
-    let open = private_hosts();
-    let private = |host: &str| open.iter().any(|o| o.eq_ignore_ascii_case(host));
-    if let Some(why) = refused_connection(&connection.url, false, private) {
-        return Err(refused(why));
-    }
-    let value = serde_json::to_string(&connection)
-        .map_err(|_| refused("The connection cannot be kept.".to_owned()))?;
-    let updated_at = vault
-        .set(label, None, &key, &value, by)
         .map_err(vault_error)?;
     Ok(json!({ "updated_at": updated_at }))
 }
@@ -1013,10 +940,12 @@ mod tests {
                             help: None,
                             kind: None,
                         }],
-                        connectors: vec![ConnectorDecl {
+                        connectors: vec![crate::manifest::ConnectorDecl {
                             name: "erp".to_owned(),
                             kind: "http".to_owned(),
                             why: "Reads the orders.".to_owned(),
+                            per_person: false,
+                            scopes: Vec::new(),
                         }],
                     },
                 )]

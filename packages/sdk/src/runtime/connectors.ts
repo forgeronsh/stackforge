@@ -1,4 +1,4 @@
-import type { Connector, ConnectorInit } from "../context.ts";
+import type { Connector, ConnectorInit, ConnectorStatus } from "../context.ts";
 import { StackforgeError } from "../errors.ts";
 import { toBase64, type HostSession } from "./host.ts";
 import { responseOf, unlessAborted, type HostAnswer } from "./http.ts";
@@ -50,7 +50,12 @@ export const connectorsOf = (
       name,
       {
         fetch: (path, init) => connectorFetch(session, name, path, init),
-        status: () => session.call("connector.status", name, {}),
+        status: async () => {
+          const { connect, ...status } = await session.call<
+            Omit<ConnectorStatus, "connectUrl"> & { connect: string | null }
+          >("connector.status", name, {});
+          return { ...status, connectUrl: connect };
+        },
       } satisfies Connector,
     ]),
   );

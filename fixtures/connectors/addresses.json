@@ -24,6 +24,16 @@
     { "base": "https://erp.example.com", "path": "@evil.test/x", "url": null },
     { "base": "https://erp.example.com", "path": "orders", "url": null }
   ],
+  "hosts": [
+    { "path": "https://gmail.googleapis.com/gmail/v1", "url": "https://gmail.googleapis.com/gmail/v1" },
+    { "path": "/drive/v3/files", "url": "https://www.googleapis.com/drive/v3/files" },
+    { "path": "https://googleapis.com/a", "url": null },
+    { "path": "https://evilgoogleapis.com/a", "url": null },
+    { "path": "https://gmail.googleapis.com:8443/a", "url": null },
+    { "path": "http://gmail.googleapis.com/a", "url": null },
+    { "path": "https://me@gmail.googleapis.com/a", "url": null },
+    { "path": "https://gmail.googleapis.com/a/%2e%2e%2fb", "url": null }
+  ],
   "bases": [
     { "url": "https://erp.example.com/api", "accepted": true },
     { "url": "https://erp.example.com:8443", "accepted": true },

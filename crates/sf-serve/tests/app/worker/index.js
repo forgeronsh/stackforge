@@ -295,6 +295,11 @@ export default {
       const args = await request.json();
       return json(await call(env, "notification.send", null, args, ctx));
     }
+    if (url.pathname.startsWith("/connector/")) {
+      const name = url.pathname.slice("/connector/".length);
+      const status = await call(env, "connector.status", name, {}, ctx);
+      return json([status, await call(env, "connector.fetch", name, { path: "/me" }, ctx)]);
+    }
     if (url.pathname === "/secret") {
       const secret = await call(env, "secret.get", "NOTES_KEY", {}, ctx);
       return json(secret.ok ? secret.result.value.length : secret.error.kind);

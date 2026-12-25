@@ -8,7 +8,7 @@
 
 use std::collections::BTreeMap;
 use std::io::{Read as _, Write as _};
-use std::net::TcpStream;
+use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -575,6 +575,11 @@ fn the_hub_and_the_launcher_list_the_apps_of_each_member() {
             value["app"]["name"] = Value::from(*name);
             value["app"]["summary"] = Value::from(format!("The {name} of Acme."));
             value["app"]["icon"] = Value::from("assets/icon.svg");
+            if *label == "notes" {
+                value["connectors"]["crm"] = serde_json::json!({
+                    "type": "oauth2", "mode": "delegated", "scopes": ["read"], "why": "Reads it.",
+                });
+            }
             std::fs::write(
                 bundle.join("assets/icon.svg"),
                 format!("<svg xmlns=\"http://www.w3.org/2000/svg\"><title>{name}</title></svg>"),
@@ -810,6 +815,84 @@ fn the_hub_and_the_launcher_list_the_apps_of_each_member() {
     assert_eq!(inbox("")["unread"], 0);
     let nobody = request(&url, &hub, "GET", "/_sf/notifications", "", "");
     assert_eq!(nobody.status, 401);
+
+    // Ada connects an account of hers to Notes, and nobody else can end what she started.
+    let service = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", service.local_addr().unwrap());
+    let connection = serde_json::json!({
+        "url": origin,
+        "auth": {
+            "kind": "oauth2", "authorize_url": format!("{origin}/authorize"),
+            "token_url": format!("{origin}/token"), "client_id": "c", "client_secret": "s",
+        },
+    });
+    org.vault()
+        .unwrap()
+        .set(
+            "notes",
+            None,
+            "connector/crm",
+            &connection.to_string(),
+            &ada,
+        )
+        .unwrap();
+    let served = std::thread::spawn(move || {
+        let (mut stream, _) = service.accept().unwrap();
+        let mut got = String::new();
+        let mut buffer = [0_u8; 2048];
+        while !got.contains("client_secret=s") {
+            let read = stream.read(&mut buffer).unwrap();
+            assert!(read > 0, "{got}");
+            got.push_str(std::str::from_utf8(&buffer[..read]).unwrap());
+        }
+        let body = r#"{"access_token":"a-1"}"#;
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+        got
+    });
+    let connected = || {
+        let account = request(&url, &hub, "GET", "/_sf/account", &hub_session, "");
+        let account: Value = serde_json::from_str(&account.body).unwrap();
+        assert!(!account.to_string().contains("a-1"));
+        account["connections"].clone()
+    };
+    assert_eq!(connected()[0]["app"], "notes");
+    assert_eq!(connected()[0]["connected"], false);
+    let (_, _, notes_cookie) = follow(&url, &sign_in, &org_token, &notes, "/");
+    let notes_cookie = format!("__Host-sf_session={}", notes_cookie.unwrap());
+    let start = |cookie: &str| {
+        let path = "/_sf/connect/crm?return=/crm";
+        let away = request(&url, &notes, "GET", path, cookie, "");
+        away.header("location").unwrap().to_owned()
+    };
+    assert!(start("").starts_with(&format!("http://{sign_in}/?app=notes")));
+    let away = start(&notes_cookie);
+    assert!(away.starts_with(&format!("{origin}/authorize?")), "{away}");
+    let come_back = |away: &str, cookie: &str| {
+        let state = away.split('&').find(|p| p.starts_with("state=")).unwrap();
+        let path = format!("/_sf/connect/callback?code=c&{state}");
+        request(&url, &sign_in, "GET", &path, cookie, "")
+    };
+    assert_eq!(come_back(&away, "").status, 400);
+    let cookie = format!("__Host-sf_org={org_token}");
+    let back = come_back(&start(&notes_cookie), &cookie);
+    let home = format!("http://{notes}/crm");
+    assert_eq!(
+        back.header("location"),
+        Some(home.as_str()),
+        "{}",
+        back.body
+    );
+    assert!(served.join().unwrap().contains("code_verifier="));
+    assert_eq!(connected()[0]["connected"], true);
+    let path = "/_sf/account/connections/notes/crm/delete";
+    let deleted = request_with(&url, &hub, "POST", path, &hub_session, "", from_page);
+    assert_eq!(deleted.status, 200);
+    assert_eq!(connected()[0]["connected"], false);
 
     // The account, on the hub only: Ada sees her sessions and signs the other one out.
     let (_phone, _) = org
