@@ -14,7 +14,8 @@ import { type ReactNode } from "react";
 import { addDays, daysBetween, holidayOn } from "../../../../shared/days.ts";
 import { Face, Group, Ico, Row } from "../../../../shared/ui/parts.tsx";
 import { Page } from "../../../../shared/ui/shell.tsx";
-import { inPeople, useApp } from "../../../../shared/ui/store.tsx";
+import { inPeople } from "../../../../shared/ui/in-people.tsx";
+import { useApp } from "../../../../shared/ui/store.tsx";
 import {
   count,
   day,
@@ -123,7 +124,7 @@ function Waiting({ me }: { me: string }) {
           note={`${app.people.get(journey.personId)?.name ?? ""}, ${journey.kind}`}
           to={`/arrivals?see=${journey.id}`}
           end={
-            <span className={step.due <= app.today ? "pp-late" : ""}>
+            <span className={step.due < app.today ? "pp-late" : ""}>
               {day(step.due, app.today)}
             </span>
           }

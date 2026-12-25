@@ -306,7 +306,7 @@ button.pp-rm {
   display: flex;
   flex-wrap: wrap;
   gap: 12px 48px;
-  padding: 14px 10px 4px;
+  padding: 14px 10px 12px;
 }
 .pp-bal > div {
   display: grid;

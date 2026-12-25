@@ -1,31 +1,35 @@
 // What every page of People knows: who asks, the directory, who is away today and what waits.
 // The rights are the server's: what is not here, the person may not read.
-import { PixelLoader } from "@stackforge/ui/pixel-loader";
-import { Toaster, useToast } from "@stackforge/ui/overlays";
+import { useToast } from "@stackforge/ui/overlays";
 import { useAction, useQuery, type InputOf, type ResultOf } from "@stackforge/sdk/pages";
-import {
-  createContext,
-  useContext,
-  useEffect,
-  useMemo,
-  useState,
-  type ComponentType,
-  type ReactNode,
-} from "react";
+import { createContext, useContext, useEffect, useMemo, useState } from "react";
 
-import type { listChanges, overview } from "../../modules/directory/index.ts";
+import type { ChangeFieldValue, listChanges, overview } from "../../modules/directory/index.ts";
 import type { listDocuments } from "../../modules/documents/index.ts";
 import type { listJourneys } from "../../modules/journeys/index.ts";
 import type { calendar, ofPerson, toDecide } from "../../modules/timeoff/index.ts";
 import { dayOf } from "../days.ts";
-import { AskDialog, type Wish } from "./ask-dialog.tsx";
-import { ChangeDialog, type Planned } from "./change-dialog.tsx";
 
 export type Entry = ResultOf<typeof overview>["people"][number];
 export type Team = ResultOf<typeof overview>["teams"][number];
 export type Journey = ResultOf<typeof listJourneys>[number];
 export type CalendarLeave = ResultOf<typeof calendar>["leaves"][number];
 export type OwnLeave = ResultOf<typeof ofPerson>["leaves"][number];
+
+/** The days off a dialog starts from. */
+export interface Wish {
+  from: string | null;
+  to: string | null;
+  /** HR books it for someone else. */
+  personId?: string;
+}
+
+/** The change a dialog starts from. */
+export interface Planned {
+  /** Without a person, the form asks for one. */
+  personId?: string;
+  field?: ChangeFieldValue;
+}
 
 const kept = new Map<string, unknown>();
 
@@ -39,7 +43,7 @@ export function useData<D>(name: string, input?: InputOf<D>) {
   return { data: data ?? (kept.get(key) as ResultOf<D> | undefined), error };
 }
 
-function useStore() {
+export function useStore() {
   const directory = useData<typeof overview>("directory.overview", {});
   const today = directory.data?.today ?? dayOf(new Date());
   const now = useData<typeof calendar>("timeoff.calendar", { from: today, to: today }).data;
@@ -124,7 +128,7 @@ function useStore() {
   };
 }
 
-const StoreContext = createContext<ReturnType<typeof useStore> | null>(null);
+export const StoreContext = createContext<ReturnType<typeof useStore> | null>(null);
 
 export function useApp() {
   const store = useContext(StoreContext);
@@ -142,36 +146,3 @@ export function useRun<D>(name: string) {
       void run(input).then((result) => then?.(result), refused),
   };
 }
-
-function Store({ children }: { children: ReactNode }) {
-  const store = useStore();
-  if (!store.ready)
-    return (
-      <div className="pp-wait">
-        {store.error ? (
-          <p className="pp-error">{store.error.message}</p>
-        ) : (
-          <PixelLoader label="Loading" />
-        )}
-      </div>
-    );
-  return (
-    <StoreContext value={store}>
-      {children}
-      {store.wish ? <AskDialog wish={store.wish} /> : null}
-      {store.planned ? <ChangeDialog planned={store.planned} /> : null}
-    </StoreContext>
-  );
-}
-
-/** A page, with around it the toasts, what People knows and the two dialogs opened from anywhere. */
-export const inPeople = (Body: ComponentType) =>
-  function InPeople() {
-    return (
-      <Toaster>
-        <Store>
-          <Body />
-        </Store>
-      </Toaster>
-    );
-  };

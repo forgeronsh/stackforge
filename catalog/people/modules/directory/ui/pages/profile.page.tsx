@@ -13,7 +13,8 @@ import { useState } from "react";
 
 import { Face, Group, Ico, Row, Status } from "../../../../shared/ui/parts.tsx";
 import { Page } from "../../../../shared/ui/shell.tsx";
-import { inPeople, useApp, type Entry } from "../../../../shared/ui/store.tsx";
+import { inPeople } from "../../../../shared/ui/in-people.tsx";
+import { useApp, type Entry } from "../../../../shared/ui/store.tsx";
 import { long, role } from "../../../../shared/ui/words.ts";
 import { PersonFacts } from "../person-facts.tsx";
 import { ProfileDialog } from "../profile-dialog.tsx";

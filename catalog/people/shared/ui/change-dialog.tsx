@@ -7,14 +7,8 @@ import { useState } from "react";
 
 import type { ChangeFieldValue, changePerson } from "../../modules/directory/index.ts";
 import { Face } from "./parts.tsx";
-import { useApp, useRun, type Entry } from "./store.tsx";
+import { useApp, useRun, type Entry, type Planned } from "./store.tsx";
 import { CONTRACT, day, FIELD, long } from "./words.ts";
-
-export interface Planned {
-  /** Without a person, the form asks for one. */
-  personId?: string;
-  field?: ChangeFieldValue;
-}
 
 const NONE = "none";
 const PICKED = ["teamId", "managerId", "contract"];

@@ -23,15 +23,8 @@ import { daysBetween, gap, holidayOn, workedDays } from "../days.ts";
 import { about, FILES, MAX, send } from "./files.ts";
 import { Face } from "./parts.tsx";
 import { awayBetween, shortDay } from "./presence.ts";
-import { useApp, useData } from "./store.tsx";
+import { useApp, useData, type Wish } from "./store.tsx";
 import { count, day, first, KIND, span } from "./words.ts";
-
-export interface Wish {
-  from: string | null;
-  to: string | null;
-  /** HR books it for someone else. */
-  personId?: string;
-}
 
 export function AskDialog({ wish }: { wish: Wish }) {
   const app = useApp();

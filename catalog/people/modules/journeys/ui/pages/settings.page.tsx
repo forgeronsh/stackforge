@@ -6,7 +6,8 @@ import { useState } from "react";
 
 import { hrOnly } from "../../../../shared/ui/hr-only.tsx";
 import { Page } from "../../../../shared/ui/shell.tsx";
-import { inPeople, useData } from "../../../../shared/ui/store.tsx";
+import { inPeople } from "../../../../shared/ui/in-people.tsx";
+import { useData } from "../../../../shared/ui/store.tsx";
 import type { listChecklists } from "../../queries/list-checklists.query.ts";
 import { ChecklistDialog, type Checklist } from "../checklist-dialog.tsx";
 import { RulesSettings } from "../../../../shared/ui/rules-settings.tsx";

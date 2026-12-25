@@ -23,7 +23,8 @@ import { useEffect, useState } from "react";
 
 import { Face, Group, Row, Status } from "../../../../shared/ui/parts.tsx";
 import { Page } from "../../../../shared/ui/shell.tsx";
-import { inPeople, useApp, useRun, type Entry } from "../../../../shared/ui/store.tsx";
+import { inPeople } from "../../../../shared/ui/in-people.tsx";
+import { useApp, useRun, type Entry } from "../../../../shared/ui/store.tsx";
 import type { addMembers } from "../../actions/add-members.action.ts";
 import { AddDialog } from "../add-dialog.tsx";
 import { OrgChart } from "../org-chart.tsx";

@@ -7,7 +7,8 @@ import { save } from "../../../../shared/ui/files.ts";
 import { Group } from "../../../../shared/ui/parts.tsx";
 import { hrOnly } from "../../../../shared/ui/hr-only.tsx";
 import { Page } from "../../../../shared/ui/shell.tsx";
-import { inPeople, useApp } from "../../../../shared/ui/store.tsx";
+import { inPeople } from "../../../../shared/ui/in-people.tsx";
+import { useApp } from "../../../../shared/ui/store.tsx";
 import { CONTRACT, csv, day } from "../../../../shared/ui/words.ts";
 import { YearChart } from "../../../../shared/ui/year-chart.tsx";
 

@@ -7,7 +7,8 @@ import { PixelBar } from "@stackforge/ui/trame-marks";
 
 import { Face, Group, Row } from "../../../../shared/ui/parts.tsx";
 import { Page } from "../../../../shared/ui/shell.tsx";
-import { inPeople, useApp } from "../../../../shared/ui/store.tsx";
+import { inPeople } from "../../../../shared/ui/in-people.tsx";
+import { useApp } from "../../../../shared/ui/store.tsx";
 import { day } from "../../../../shared/ui/words.ts";
 import { JourneyPanel } from "../journey-panel.tsx";
 import { NewJourneyDialog } from "../new-journey-dialog.tsx";

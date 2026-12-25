@@ -9,7 +9,8 @@ import { DatePicker } from "@stackforge/ui/overlays";
 import { Face, Group, Row } from "../../../../shared/ui/parts.tsx";
 import { hrOnly } from "../../../../shared/ui/hr-only.tsx";
 import { Page } from "../../../../shared/ui/shell.tsx";
-import { inPeople, useApp, useRun } from "../../../../shared/ui/store.tsx";
+import { inPeople } from "../../../../shared/ui/in-people.tsx";
+import { useApp, useRun } from "../../../../shared/ui/store.tsx";
 import { FIELD, long, month, said } from "../../../../shared/ui/words.ts";
 import type { editChange } from "../../actions/edit-change.action.ts";
 
