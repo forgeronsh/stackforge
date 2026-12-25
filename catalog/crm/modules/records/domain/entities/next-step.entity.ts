@@ -1,7 +1,7 @@
 // What someone will do next for a company, a person or a deal.
 import { entity, z } from "@stackforge/sdk";
 
-import { Day } from "../../../../shared/domain/day.ts";
+import { Day } from "../../../../shared/domain/day-field.ts";
 
 export const StepKind = z.enum(["call", "email", "meeting", "todo"]);
 

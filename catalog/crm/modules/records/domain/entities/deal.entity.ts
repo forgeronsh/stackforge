@@ -1,15 +1,8 @@
 // A deal: what a company may buy, for how much, and where it stands in the pipeline.
 import { entity, z } from "@stackforge/sdk";
 
-import { Day } from "../../../../shared/domain/day.ts";
-
-export const DEAL_SOURCES = [
-  "Referral",
-  "Website",
-  "Trade fair",
-  "Outbound",
-  "Existing customer",
-] as const;
+import { DEAL_SOURCES } from "../../../../shared/domain/choices.ts";
+import { Day } from "../../../../shared/domain/day-field.ts";
 
 export const DealFields = z.object({
   id: z.string(),

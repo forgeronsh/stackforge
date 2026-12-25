@@ -2,8 +2,6 @@
 // the server reaches a page.
 export type { CompanyRow } from "./domain/entities/company.entity.ts";
 export type { ContactRow } from "./domain/entities/contact.entity.ts";
-export { COMPANY_SIZES, COMPANY_TYPES } from "./domain/entities/company.entity.ts";
-export { DEAL_SOURCES } from "./domain/entities/deal.entity.ts";
 export type { addStep } from "./actions/add-step.action.ts";
 export type { createCompany } from "./actions/create-company.action.ts";
 export type { createDeal } from "./actions/create-deal.action.ts";

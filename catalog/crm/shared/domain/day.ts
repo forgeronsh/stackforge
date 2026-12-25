@@ -1,8 +1,5 @@
 // Days as people say them: `2026-12-17`, without a time, and the quarters and months they fall in.
-import { z } from "@stackforge/sdk";
-
-export const Day = z.iso.date();
-
+// Without the SDK: the pages use them too.
 const DAY = 86_400_000;
 const utc = (day: string): number => Date.parse(`${day}T00:00:00Z`);
 const iso = (at: number): string => new Date(at).toISOString().slice(0, 10);

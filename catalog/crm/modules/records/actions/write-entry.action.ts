@@ -9,7 +9,7 @@ export const writeEntry = action(
   {
     name: "records.write",
     description:
-      "Write in the activity of a deal, a company or a person: a note for the team (note), what was said in a call or a meeting with these people (call, meeting), or an email that is sent to them now (out, with a subject). answers names the email it answers.",
+      "Write in the activity of a deal, a company or a person: a note for the team (note), what was said in a call or a meeting with these people (call, meeting), or an email that is sent to them now (out, with a subject). answers names the email it answers; replyTo is where answers go when the settings name no address.",
     access: "write",
     input: z.object({
       on: Target,
@@ -18,10 +18,11 @@ export const writeEntry = action(
       subject: z.string().trim().max(200).default(""),
       text: z.string().trim().min(1).max(100_000),
       answers: z.string().optional(),
+      replyTo: z.email().optional(),
     }),
     output: Entry,
   },
-  async ({ on, kind, personIds, subject, text, answers }, ctx) => {
+  async ({ on, kind, personIds, subject, text, answers, replyTo }, ctx) => {
     const { people, activity, email, person } = ctx;
     const ledger = ctx.ledger as Ledger;
     const deal = on.kind === "deal" ? await ctx.deals.get(on.id) : null;
@@ -41,7 +42,7 @@ export const writeEntry = action(
       if (to.length === 0) throw domainError("INVALID_INPUT", "Choose who the email is for.");
       const missing = to.find((p) => p.email === null);
       if (missing) throw domainError("INVALID_INPUT", `${missing.name} has no email address yet.`);
-      const { replyTo, showName } = await ledger.pipeline.settings();
+      const { replyTo: shared, showName } = await ledger.pipeline.settings();
       title = subject || deal?.name || company.name;
       const mail = await email.send({
         to: addresses,
@@ -49,7 +50,7 @@ export const writeEntry = action(
         text,
         tag: "record",
         thread: deal?.id ?? company.id,
-        ...(replyTo === null ? {} : { replyTo }),
+        ...((shared ?? replyTo) ? { replyTo: (shared ?? replyTo)! } : {}),
         ...(showName && person.name ? { fromName: person.name } : {}),
       });
       mailId = mail.id;

@@ -1,7 +1,6 @@
 import { entity, z } from "@stackforge/sdk";
 
-export const COMPANY_TYPES = ["Customer", "Prospect", "Supplier", "Partner"] as const;
-export const COMPANY_SIZES = ["1-10", "11-50", "51-200", "201-500", "500+"] as const;
+import { COMPANY_SIZES, COMPANY_TYPES } from "../../../../shared/domain/choices.ts";
 
 const line = z.string().trim().max(200);
 
