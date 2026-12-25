@@ -48,6 +48,7 @@ import {
   setRetention,
   type SqlDriver,
 } from "@stackforge/host-core";
+import { resizeHere } from "@stackforge/host-core/images";
 import type { z } from "zod";
 
 import { Faults } from "./faults.ts";
@@ -276,6 +277,7 @@ export class HostFake {
         quotas,
         telemetry: this.telemetry,
         ...(options.fileUrl === undefined ? {} : { fileUrl: options.fileUrl }),
+        picture: async (file, ask) => resizeHere(await file.read(), ask),
         databases: localDatabases(databases, now),
         audit: {
           lastHash: () => audit.at(-1)?.hash ?? null,
