@@ -4,22 +4,29 @@
 //! the Static Analyser (sf-analyze), the build worker (sf-worker), the bundle (sf-bundle) and the
 //! Local Runtime (sf-serve).
 
+mod agent;
 mod ai;
 mod audit;
 mod build;
+mod chat;
 mod cli;
 mod codes;
 mod create;
 mod deploy;
 mod dev;
+mod domain;
 mod failure;
 mod host;
 mod hostfile;
 mod identity;
 mod instance;
 mod jobs;
+mod machines;
+mod mail;
 mod observe;
 mod org;
+mod org_place;
+mod person;
 mod pipeline;
 mod project;
 mod runtime;
@@ -28,11 +35,13 @@ mod seal;
 mod secrets;
 mod serve;
 mod simulate;
+mod sms;
 mod submit;
 mod template;
 mod types;
 mod verify;
 mod watch;
+mod webhooks;
 
 use std::process::ExitCode;
 
@@ -41,8 +50,8 @@ use sf_core::exit::Exit;
 use sf_term::{Mode, Term};
 
 use crate::cli::{
-    AuditCommand, Cli, Command, DeveloperCommand, InstanceCommand, OrgCommand, SecretsCommand,
-    TrustCommand,
+    AuditCommand, BlockedCommand, Cli, Command, DeveloperCommand, InstanceCommand, MailCommand,
+    OrgCommand, SecretsCommand, SenderCommand, TrustCommand,
 };
 use crate::failure::Failure;
 
@@ -59,6 +68,7 @@ fn main() -> ExitCode {
         Command::Jobs(args) => jobs::run(&term, &args),
         Command::Simulate(command) => simulate::run(&term, &command),
         Command::Build(args) => build::run(&term, &args),
+        Command::Agent(args) => agent::run(&term, &args),
         Command::Serve(args) => serve::run(&term, &args),
         Command::Host(args) => host::run(&term, &args),
         Command::Trust(TrustCommand::InitRoot(args)) => seal::run_init_root(&term, &args),
@@ -67,12 +77,36 @@ fn main() -> ExitCode {
         Command::Metrics(args) => observe::metrics(&term, &args),
         Command::Errors(args) => observe::errors(&term, &args),
         Command::Quotas(args) => observe::quotas(&term, &args),
+        Command::Embeds(args) => observe::embeds(&term, &args),
+        Command::Mail(MailCommand::List(args)) => mail::list(&term, &args),
+        Command::Mail(MailCommand::Blocked(BlockedCommand::List(args))) => {
+            mail::blocked(&term, &args)
+        }
+        Command::Mail(MailCommand::Blocked(BlockedCommand::Remove(args))) => {
+            mail::unblock(&term, &args)
+        }
+        Command::Mail(MailCommand::Sender(SenderCommand::Set(args))) => {
+            mail::set_sender(&term, &args)
+        }
+        Command::Mail(MailCommand::Sender(SenderCommand::Show(args))) => {
+            mail::show_sender(&term, &args)
+        }
+        Command::Mail(MailCommand::Sender(SenderCommand::Remove(args))) => {
+            mail::remove_sender(&term, &args)
+        }
+        Command::Mail(MailCommand::Test(args)) => mail::test(&term, &args),
+        Command::Mail(MailCommand::Notices(args)) => mail::notices(&term, &args),
+        Command::Chat(command) => chat::run(&term, &command),
+        Command::Sms(command) => sms::run(&term, &command),
+        Command::Domain(command) => domain::run(&term, &command),
         Command::Audit(AuditCommand::Export(args)) => audit::export(&term, &args),
         Command::Audit(AuditCommand::Verify(args)) => audit::verify(&term, &args),
         Command::Secrets(SecretsCommand::Set(args)) => secrets::set(&term, &args),
         Command::Secrets(SecretsCommand::List(args)) => secrets::list(&term, &args),
         Command::Secrets(SecretsCommand::Rm(args)) => secrets::rm(&term, &args),
         Command::Ai(args) => ai::run(&term, &args),
+        Command::Machines(args) => machines::run(&term, &args),
+        Command::Webhooks(args) => webhooks::run(&term, &args),
         Command::Login(args) => identity::login(&term, &args),
         Command::Whoami => identity::whoami(&term),
         Command::Logout => identity::logout(&term),
@@ -84,6 +118,11 @@ fn main() -> ExitCode {
         Command::Org(OrgCommand::Pause(args)) => org::pause(&term, &args, true),
         Command::Org(OrgCommand::Resume(args)) => org::pause(&term, &args, false),
         Command::Org(OrgCommand::HeldMails(args)) => org::held_mails(&term, &args),
+        Command::Org(OrgCommand::Remove(args)) => org::remove(&term, &args),
+        Command::Org(OrgCommand::Removed(args)) => org::removed(&term, &args),
+        Command::Org(OrgCommand::PutBack(args)) => org::put_back(&term, &args),
+        Command::Org(OrgCommand::ExportPerson(args)) => person::org_export(&term, &args),
+        Command::Org(OrgCommand::ErasePerson(args)) => person::org_erase(&term, &args),
         Command::Org(OrgCommand::Backups(args)) => org::backups(&term, &args),
         Command::Org(OrgCommand::Backup(args)) => org::backup(&term, &args),
         Command::Org(OrgCommand::Restore(args)) => org::restore(&term, &args),

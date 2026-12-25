@@ -20,12 +20,12 @@ export const saveTemplate = action(
   },
   async (
     { templateId, archive, ...changes },
-    { templates, tracker, ids, clock, person, authorize },
+    { templates, tracker, ids, clock, caller, authorize },
   ) => {
     const before = templateId ? await templates.get(templateId) : null;
     const teamId = changes.teamId !== undefined ? changes.teamId : (before?.teamId ?? null);
     if (teamId === null) {
-      if (!person.has("admin"))
+      if (!caller.has("admin"))
         throw domainError("FORBIDDEN", "Only an admin keeps templates for every team.");
     } else authorize("team.file", await tracker.teams().team(teamId));
     const fields = IssueDraftFields.parse({ ...before?.fields, ...changes.fields });

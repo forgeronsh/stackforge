@@ -12,14 +12,20 @@ import {
   type OpResult,
 } from "@stackforge/contracts/host-api";
 import {
+  Accounts,
   BUILT_IN_TEAMS,
+  CONNECTED_PATH,
   Failure,
   adminOpPermission,
+  isAccountsOp,
   isMarketplaceOp,
   isOpenMarketplaceOp,
   marketplaceOp,
   platformPermissionsOf,
+  recordedOutside,
+  type ConnectorDeclaration,
   type MarketplaceApp,
+  type Outside,
   type MarketplaceRequest,
   type Grant,
   type Telemetry,
@@ -57,6 +63,8 @@ export interface OrgApp {
   waiting?: OrgVersion & { added?: string[] };
   /** The secrets it declares (`resources.secrets`), by name with why. */
   secrets?: Record<string, string>;
+  /** The connectors it declares, by name. */
+  connectors?: Record<string, Omit<ConnectorDeclaration, "name">>;
 }
 
 export interface OrgFakeOptions {
@@ -73,6 +81,8 @@ export interface OrgFakeOptions {
   /** The addresses the apps no longer write to, latest first. */
   blockedMail?: OpResult<"admin.mail.blocked">["addresses"];
   now?: () => string;
+  /** What the services of the connectors answer; nothing unless given. */
+  outside?: Outside;
   /** The Forgeron apps the Marketplace offers; installing one puts it in `apps`. */
   marketplace?: MarketplaceApp[];
 }
@@ -137,7 +147,10 @@ export class OrgFake {
   readonly #audit: () => AuditEvent[];
   readonly #telemetry: Record<string, Telemetry>;
   readonly #quotas: Record<string, AppQuotas>;
+  readonly #embeds = new Map<string, string[]>();
   readonly #now: () => string;
+  /** The accounts and the clients of `admin.connectors.*` and `admin.oauth.*`. */
+  readonly accounts: Accounts;
 
   constructor(options: OrgFakeOptions = {}) {
     this.people = new Map(
@@ -164,6 +177,37 @@ export class OrgFake {
     this.#telemetry = options.telemetry ?? {};
     this.#quotas = options.quotas ?? {};
     this.#now = options.now ?? (() => new Date().toISOString());
+    const at = (app: string, person: string, name: string) =>
+      person === "" ? `${app}/${name}` : `${app}/${person}/${name}`;
+    const flows = new Map<string, string>();
+    this.accounts = new Accounts({
+      open: async (app, person, name) => this.vault.get(at(app, person, name))?.value,
+      keep: async (app, person, name, value, by) =>
+        this.vault.set(at(app, person, name), { value, at: this.#now(), by }),
+      forget: (app, person, name) => this.vault.delete(at(app, person, name)),
+      known: (app) =>
+        new Map(
+          [...this.vault]
+            .filter(([key]) => key.startsWith(`${app}/`))
+            .map(([key, set]) => [key.slice(app.length + 1), set]),
+        ),
+      declared: (app) =>
+        Object.entries(this.apps.get(app)?.connectors ?? {}).map(([name, c]) => ({ name, ...c })),
+      flows: {
+        put: (state, flow) => void flows.set(state, flow),
+        take: (state) => {
+          const flow = flows.get(state) ?? null;
+          flows.delete(state);
+          return flow;
+        },
+      },
+      outside: options.outside ?? recordedOutside({}),
+      now: () => Date.parse(this.#now()),
+      random: () => crypto.randomUUID(),
+      ownDomains: [],
+      callback: () => `https://acme.test${CONNECTED_PATH}`,
+      agents: { connected: () => 0, close: () => {} },
+    });
   }
 
   #trust() {
@@ -194,6 +238,13 @@ export class OrgFake {
     const args = input as Record<string, any>;
     if (isMarketplaceOp(op))
       return this.#marketplace(op, args, by, held.includes("marketplace.write"));
+    if (isAccountsOp(op)) {
+      const { app = "" } = args;
+      if (app !== "") this.#app(app);
+      return this.accounts
+        .admin(op, app, args, by)
+        .then((done) => (done.ok ? done.value : refuse("precondition_failed", done.why)));
+    }
     switch (op) {
       case "admin.members.list":
         return {
@@ -389,6 +440,12 @@ export class OrgFake {
         const quotas = this.#quotasOf(args.app);
         quotas.set(args.name, args.limit);
         return quotas.read().then((all) => all.find((q) => q.name === args.name));
+      }
+      case "admin.embeds.get":
+      case "admin.embeds.set": {
+        if (!this.apps.has(args.app)) refuse("precondition_failed", `No app ${args.app} here.`);
+        if (op === "admin.embeds.set") this.#embeds.set(args.app, args.sites);
+        return { sites: this.#embeds.get(args.app) ?? [] };
       }
       case "admin.mail.blocked": {
         const found = this.blockedMail.filter((a) => a.email.includes(args.search ?? ""));

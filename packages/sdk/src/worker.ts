@@ -2,6 +2,8 @@ import {
   callbackPaths,
   type RunAdvance,
   type RunAdvanceReply as RunAdvanceReplySchema,
+  type PersonAsk,
+  type PersonAskReply,
   type RunReplay,
   type RunReplayReply,
 } from "@stackforge/contracts/host-api";
@@ -9,9 +11,10 @@ import type { z } from "zod";
 
 import { definitionOf, type Branded } from "./definition.ts";
 import { StackforgeError, isStackforgeError } from "./errors.ts";
-import { Engine, type Caller, type Delivery, type Sinks } from "./runtime/engine.ts";
+import { Engine, PERSON_JOB, type Caller, type Sinks } from "./runtime/engine.ts";
 import { httpTransport, type HostTransport } from "./runtime/host.ts";
 import { MCP_PATH, mcpEndpoint, offersMcp } from "./runtime/mcp.ts";
+import { OPENAPI_PATH, openApiFor } from "./runtime/openapi.ts";
 
 export type { HostCallInput, HostTransport } from "./runtime/host.ts";
 import { followed, refusal as fail } from "./runtime/routes.ts";
@@ -27,11 +30,13 @@ import { RunRecorder, inRun, print, printLine } from "./runtime/telemetry.ts";
  * - GET /api/<module.verb>?input=<json>: a query.
  *   Reply: { ok: true, result } or { ok: false, error: { code, message, ... } }, with the HTTP
  *   status of the code.
+ * - GET /api/openapi.json: what a caller may call, described in OpenAPI (runtime/openapi.ts).
  * - Any other path: the `route()` that has it, which gives its own response.
  * - POST /mcp: the actions and queries offered over MCP, as tools (runtime/mcp.ts), when app.ts
  *   lists the interface "mcp". Same actor, access and engine as the API.
  * - POST /__stackforge/host/run: the host hands over one attempt of a run, an event for a
  *   handler, a timer or a cron (contract C4); /schedule and /queue: the same from an older host.
+ * - POST /__stackforge/host/person: the host asks for the copy or the erasure of a person.
  *
  * The front door sets x-stackforge-request-id, x-stackforge-ticket and x-stackforge-actor
  * (JSON { kind, id, levels, name?, teams?, locale?, time_zone? }) and strips them from what a client sends. In dev, a request
@@ -50,6 +55,8 @@ interface CloudProps {
     call(call: unknown): Promise<unknown>;
     stream(call: unknown): Promise<unknown>;
   };
+  /** Where people reach the app. */
+  origin?: string;
 }
 
 /** A transport that has no host: outside a request on Forgeron Cloud, nothing reaches one. */
@@ -78,6 +85,8 @@ function capabilityOf(ctx: unknown): HostTransport | undefined {
 export interface WorkerEnv {
   host?: { url: string; token: string };
   dev?: boolean;
+  /** Where people reach the app; on Forgeron Cloud, in the props of each request. */
+  origin?: string;
 }
 
 export interface WorkerOptions {
@@ -90,7 +99,7 @@ const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 /** What runs outside a run, or without a host op of its own yet, is printed as JSON lines. */
-function consoleSinks(outbox: Delivery[]): Sinks {
+function consoleSinks(): Sinks {
   return {
     log: print,
     span: () => {},
@@ -98,13 +107,27 @@ function consoleSinks(outbox: Delivery[]): Sinks {
     trust: (record) => printLine("audit", record),
     // Kept by the host, in the audit log.
     business: () => {},
-    deliver: (delivery) => {
-      outbox.push(delivery);
-      if (outbox.length > 200) outbox.shift();
-      printLine("delivery", delivery);
-    },
     emitted: () => {},
   };
+}
+
+const KINDS = ["job", "none", "anyone", "guest"] as const;
+
+/**
+ * A machine comes without `id`, on purpose: an SDK from before machines finds nobody in such a
+ * header and refuses the call, where an `id` would have made the machine a person.
+ */
+function machineOf(actor: Record<string, unknown>, levels: string[]): Caller["person"] | null {
+  if (actor.kind !== "machine" || typeof actor.machine !== "string") return null;
+  const name = typeof actor.name === "string" ? actor.name : null;
+  return { kind: "machine", id: actor.machine, levels, name };
+}
+
+/** What the link they hold opens, as the front door found it. */
+function linkOf(link: unknown): Pick<Caller["person"], "link"> {
+  return typeof link === "object" && link !== null
+    ? { link: link as NonNullable<Caller["person"]["link"]> }
+    : {};
 }
 
 function actorOf(request: Request, levels: string[], dev: boolean): Caller["person"] {
@@ -115,15 +138,18 @@ function actorOf(request: Request, levels: string[], dev: boolean): Caller["pers
       const strings = (v: unknown) =>
         Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
       const text = (v: unknown) => (typeof v === "string" ? v : null);
+      const machine = machineOf(actor, strings(actor.levels));
+      if (machine !== null) return machine;
       if (typeof actor.id === "string") {
         return {
-          kind: actor.kind === "job" ? "job" : actor.kind === "none" ? "none" : "user",
+          kind: KINDS.find((kind) => kind === actor.kind) ?? "user",
           id: actor.id,
           levels: strings(actor.levels),
           name: text(actor.name),
           teams: strings(actor.teams),
           locale: text(actor.locale),
           timeZone: text(actor.time_zone),
+          ...linkOf(actor.link),
         };
       }
     } catch {
@@ -134,8 +160,7 @@ function actorOf(request: Request, levels: string[], dev: boolean): Caller["pers
 }
 
 export function createWorker(options: WorkerOptions) {
-  const outbox: Delivery[] = [];
-  const sinks = consoleSinks(outbox);
+  const sinks = consoleSinks();
   let engine: Engine | undefined;
   const engineFor = (env: WorkerEnv, capability: HostTransport | undefined) => {
     if (engine !== undefined) return engine;
@@ -159,13 +184,17 @@ export function createWorker(options: WorkerOptions) {
     recorder: RunRecorder,
     record: (requestId: string, ticket: string | null) => RunRecorder,
     later: (work: Promise<unknown>) => void,
+    origin: string | undefined,
   ): Promise<Response> => {
     const url = new URL(request.url);
     const dev = env.dev === true;
     const requestId = recorder.requestId;
     // Set by the platform only, for an instance beside the Organization's main one.
     const instance = request.headers.get("x-stackforge-instance");
-    const where = instance === null ? {} : { instance };
+    const where = {
+      ...(instance === null ? {} : { instance }),
+      ...(origin === undefined ? {} : { origin }),
+    };
     try {
       const app = engineFor(env, capability);
       const callerOf = (from: Request): Caller => {
@@ -182,7 +211,7 @@ export function createWorker(options: WorkerOptions) {
       const caller = () => callerOf(request);
 
       if (url.pathname === MCP_PATH) {
-        if (!offersMcp(app)) {
+        if (!offersMcp(app) || ["anyone", "guest"].includes(caller().person.kind)) {
           throw new StackforgeError(
             "NOT_FOUND",
             'This app does not offer MCP: add "mcp" to the interfaces of app.ts.',
@@ -205,6 +234,18 @@ export function createWorker(options: WorkerOptions) {
             }),
         });
         return await mcp.fetch(request);
+      }
+
+      if (url.pathname === OPENAPI_PATH) {
+        const { person } = caller();
+        // The description is for members and machines, not for who comes from outside.
+        if (["anyone", "guest"].includes(person.kind))
+          throw new StackforgeError("NOT_FOUND", `Nothing at ${url.pathname}.`);
+        if (person.kind === "none")
+          throw new StackforgeError("UNAUTHENTICATED", "Sign in, or send the key of a machine.");
+        if (request.method !== "GET" && request.method !== "HEAD")
+          throw new StackforgeError("METHOD_NOT_ALLOWED", "Read the description with GET.");
+        return json(200, openApiFor(app.registry, person.levels));
       }
 
       if (url.pathname.startsWith("/api/")) {
@@ -231,7 +272,13 @@ export function createWorker(options: WorkerOptions) {
             "Use GET for a query, POST for an action.",
           );
         }
-        return json(200, { ok: true, result: await app.run(definition, input, caller()) });
+        const key = request.headers.get("idempotency-key");
+        if (key === null)
+          return json(200, { ok: true, result: await app.run(definition, input, caller()) });
+        const { value, again } = await app.runOnce(definition, input, caller(), key);
+        const done = json(200, { ok: true, result: value });
+        if (again) done.headers.set("idempotent-replayed", "true");
+        return done;
       }
 
       if (url.pathname === callbackPaths["run.advance"] && request.method === "POST") {
@@ -241,6 +288,7 @@ export function createWorker(options: WorkerOptions) {
           person: { kind: "job", id: run.name, levels: [] },
           requestId,
           recorder,
+          ...where,
           ...(capability !== undefined
             ? { transport: capability }
             : ticket === undefined
@@ -264,6 +312,33 @@ export function createWorker(options: WorkerOptions) {
         } catch (error) {
           const why = isStackforgeError(error) ? `${error.code}: ${error.message}` : String(error);
           return json(200, { state: "failed", error: why } satisfies RunReplayReply);
+        }
+      }
+
+      if (url.pathname === callbackPaths["person.ask"] && request.method === "POST") {
+        const { ask, person, ticket } = (await request.json()) as PersonAsk;
+        const host: Caller = {
+          person: { kind: "job", id: PERSON_JOB, levels: [] },
+          requestId,
+          recorder,
+          ...where,
+          ...(capability !== undefined
+            ? { transport: capability }
+            : ticket === undefined
+              ? {}
+              : { ticket }),
+        };
+        try {
+          if (ask === "export") {
+            const copy = await app.copyPerson(person, host);
+            return json(200, { state: "copy", ...copy });
+          }
+          const report = await app.erasePerson(person, host, { plan: ask === "plan" });
+          return json(200, { state: "report", ...report } satisfies PersonAskReply);
+        } catch (error) {
+          recorder.fail(error);
+          const why = isStackforgeError(error) ? `${error.code}: ${error.message}` : String(error);
+          return json(200, { state: "failed", error: why } satisfies PersonAskReply);
         }
       }
 
@@ -335,9 +410,6 @@ export function createWorker(options: WorkerOptions) {
         return json(200, { ok: true, app: app.registry.app.id });
       }
 
-      if (dev && url.pathname === "/__stackforge/dev/outbox")
-        return json(200, { ok: true, result: outbox });
-
       if (!url.pathname.startsWith("/__stackforge/")) {
         const response = await app.answer(request, caller());
         if (response !== null)
@@ -385,8 +457,9 @@ export function createWorker(options: WorkerOptions) {
       // The person does not wait for the log.
       const later = (work: Promise<unknown>) =>
         (ctx as { waitUntil?(work: Promise<unknown>): void } | undefined)?.waitUntil?.(work);
-      return inRun(own, () => answer(request, env, capability, own, record, later)).finally(() =>
-        later(Promise.all(recorders.map((recorder) => recorder.flush()))),
+      const origin = (ctx as { props?: CloudProps } | undefined)?.props?.origin ?? env.origin;
+      return inRun(own, () => answer(request, env, capability, own, record, later, origin)).finally(
+        () => later(Promise.all(recorders.map((recorder) => recorder.flush()))),
       );
     },
   };

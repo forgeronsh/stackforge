@@ -17,9 +17,10 @@ test("numbers the request, asks the manager and tells them", async () => {
   expect(request.dueAt).toEqual(new Date("2027-01-04T09:00:00Z"));
   await app.clock.advance("1s");
   expect(app.outbox.email.map((m) => m.to)).toEqual(["ines@moreau.test"]);
+  // Behind the bell, the host tells the approval: the app does not say it twice.
+  expect(app.outbox["in-app"].map((m) => [m.message, m.to])).toEqual([["approval", "ines"]]);
   expect(app.outbox["in-app"][0]!.content).toMatchObject({
-    title: "Léa Martin asks for your approval",
-    link: `/r/${id}`,
+    title: expect.stringMatching(/^Léa Martin: /),
   });
   expect((await sent(app)).num).toBe("PUR-2");
 });

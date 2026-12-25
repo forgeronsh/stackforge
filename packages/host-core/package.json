@@ -8,10 +8,12 @@
     ".": "./src/index.ts",
     "./bytes": "./src/bytes.ts",
     "./ids": "./src/access/ids.ts",
-    "./install": "./src/install/index.ts"
+    "./install": "./src/install/index.ts",
+    "./mail-read": "./src/mail-read.ts"
   },
   "dependencies": {
     "@stackforge/contracts": "workspace:*",
+    "postal-mime": "4.3.0",
     "zod": "4.6.7"
   },
   "devDependencies": {

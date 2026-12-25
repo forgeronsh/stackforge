@@ -23,7 +23,7 @@ test("goes from one approver to the next, up to the end", async () => {
   expect(request.steps[1]!.lanes[0]!.answers).toMatchObject([
     { by: "sofia", ok: true, note: "Up to €6,000" },
   ]);
-  expect(app.outbox.email.filter((m) => m.to === "lea@moreau.test")).toHaveLength(1);
+  expect(app.outbox["in-app"].filter((m) => m.to === "lea")).toHaveLength(1);
   expect(app.logs.filter((l) => l.level === "error")).toEqual([]);
 });
 
@@ -44,9 +44,9 @@ test("one no ends it with its reason, for those asked at the same time too", asy
   await expect(
     app.as(people.camille).run(decideRequest, { id, approved: true }),
   ).rejects.toMatchObject({ code: "CONFLICT" });
-  const mail = app.outbox.email.at(-1)!;
-  expect(mail).toMatchObject({ to: "lea@moreau.test" });
-  expect(JSON.stringify(mail.content)).toContain("Sofia Dupont: Next year");
+  const news = app.outbox["in-app"].at(-1)!;
+  expect(news).toMatchObject({ to: "lea" });
+  expect(JSON.stringify(news.content)).toContain("Sofia Dupont: Next year");
 });
 
 test("only who is asked answers, once", async () => {

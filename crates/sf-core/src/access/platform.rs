@@ -219,13 +219,30 @@ pub fn admin_op_permission(op: &str) -> Option<&'static str> {
         "admin.marketplace.list" | "admin.marketplace.request" => "marketplace.read",
         "admin.marketplace.install" | "admin.marketplace.dismiss" => "marketplace.write",
         "admin.audit.search" => "audit.read",
-        "admin.secrets.list" | "admin.logs.search" | "admin.logs.run" | "admin.metrics.get"
-        | "admin.errors.list" | "admin.quotas.get" | "admin.mail.blocked" => "apps.read",
-        "admin.quotas.set" | "admin.mail.unblock" => "apps.write",
+        "admin.secrets.list"
+        | "admin.connectors.list"
+        | "admin.oauth.list"
+        | "admin.agents.list"
+        | "admin.logs.search"
+        | "admin.logs.run"
+        | "admin.metrics.get"
+        | "admin.errors.list"
+        | "admin.quotas.get"
+        | "admin.embeds.get"
+        | "admin.mail.blocked" => "apps.read",
+        "admin.quotas.set" | "admin.embeds.set" | "admin.mail.unblock" => "apps.write",
+        "admin.secrets.set"
+        | "admin.secrets.delete"
+        | "admin.connectors.set"
+        | "admin.connectors.connect"
+        | "admin.connectors.delete"
+        | "admin.oauth.set"
+        | "admin.oauth.delete"
+        | "admin.agents.create"
+        | "admin.agents.delete" => "apps.secrets",
         "admin.ai.get" => "settings.read",
         "admin.ai.set" => "settings.write",
         "admin.ai.usage" => "usage.read",
-        "admin.secrets.set" | "admin.secrets.delete" => "apps.secrets",
         _ => return None,
     })
 }

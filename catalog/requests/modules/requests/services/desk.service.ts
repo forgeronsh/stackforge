@@ -5,6 +5,7 @@ import { domainError, service, type Context, type z } from "@stackforge/sdk";
 import { euro, type Answer, type Approvers } from "../../../shared/flow/flow.ts";
 import type { PersonValue, RequestTypeRow } from "../../types/index.ts";
 import { Request, type RequestRow } from "../domain/entities/request.entity.ts";
+import { requestAsk } from "../messages/request-ask.message.ts";
 import { requestNews } from "../messages/request-news.message.ts";
 
 export interface TypesApi {
@@ -38,9 +39,12 @@ export const desk = service("desk", (ctx: Context) => {
     const already = before?.status === "sent-back" ? [] : (before?.waitingIds ?? []);
     const fresh = row.waitingIds.filter((id) => !already.includes(id));
     if (fresh.length > 0) {
-      const by = await nameOf(row.byId);
-      const task = row.status === "doing";
-      await tell(fresh, row, task ? `Yours to do: ${row.title}` : `${by} asks for your approval`);
+      if (row.status === "doing") await tell(fresh, row, `Yours to do: ${row.title}`);
+      else {
+        const title = `${await nameOf(row.byId)} asks for your approval`.slice(0, 200);
+        for (const id of new Set(fresh))
+          await notify(id, requestAsk, { title, body: line(row).slice(0, 1000) });
+      }
     }
     const wasWaiting = before?.status === "waiting";
     if (row.status === "declined" && wasWaiting) {

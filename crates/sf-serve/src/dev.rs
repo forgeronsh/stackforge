@@ -17,8 +17,10 @@ use std::sync::{Arc, RwLock};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use axum::extract::{Path as UrlPath, RawQuery};
+use axum::routing::get;
 use serde_json::Value;
-use sf_core::host::{ResourceKind, TicketIssuer};
+use sf_core::host::{Actor, ResourceKind, TicketIssuer};
 use sf_front::{BoxFuture, Lease, Upstream};
 use sf_host::{Clock, SignedTickets};
 use sf_supervisor::Launch;
@@ -27,10 +29,13 @@ use tokio::net::TcpListener;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle as Task;
 
+use crate::accounts::{Accounts, CONNECTED_PATH, DevPlace};
 use crate::app;
 use crate::dev_control::{self, Control};
 use crate::manifest::{self, AppBundle};
 use crate::people::DevPeople;
+use crate::settings::DevSettings;
+use crate::sign_in::{connected_page, leave_for, not_connected_page, parse_form, safe_return};
 
 /// What `stackforge dev` gives the Local Runtime.
 #[derive(Debug, Clone)]
@@ -123,6 +128,10 @@ pub enum DevEvent {
         title: String,
         link: Option<String>,
     },
+    /// The app posted in one of its chat channels (`chat.send`).
+    Chat { channel: String, title: String },
+    /// The app sent a text message to a number or a person (`sms.send`).
+    Sms { to: String, text: String },
     /// The host called the app back: a queue delivery, a timer or a cron.
     Fired {
         source: &'static str,
@@ -407,6 +416,7 @@ struct Runtime {
     realtime: Arc<sf_front::realtime::Hub>,
     /// The host of the running session, for the addresses of files and the log of its runs.
     files_host: Arc<RwLock<Option<Arc<sf_host::Host>>>>,
+    accounts: Arc<DevPlace>,
     live: Arc<Live>,
     session: Option<Session>,
     /// The versions replaced by a reload that still finish a request.
@@ -433,7 +443,8 @@ impl Runtime {
         let actor_header = Arc::new(RwLock::new(header));
         let tickets = Arc::new(
             SignedTickets::new(crate::LOCAL_HOST, bundle.id.clone(), Clock::System)
-                .map_err(DevError::Random)?,
+                .map_err(DevError::Random)?
+                .with_quick_proofs(),
         );
         let listener = TcpListener::bind(("127.0.0.1", config.port))
             .await
@@ -499,14 +510,25 @@ impl Runtime {
                 let current = Arc::clone(&files_host);
                 move || current.read().ok().and_then(|h| h.clone())
             }))),
+            guests: Some(Arc::new(crate::guests::HostGuests::new({
+                let current = Arc::clone(&files_host);
+                move || current.read().ok().and_then(|h| h.clone())
+            }))),
             paused: None,
             runs: Some(Arc::new(crate::runs::HostRuns::new({
                 let current = Arc::clone(&files_host);
                 move || current.read().ok().and_then(|h| h.clone())
             }))),
         });
+        // Services know a developer's machine as `localhost` only.
+        let accounts = Arc::new(DevPlace::new(
+            &paths.data,
+            &bundle.id,
+            &format!("http://localhost:{port}"),
+        ));
+        let router = connecting(&accounts, &front.actor).merge(sf_front::router(front));
         let front = tokio::spawn(async move {
-            let _ended = axum::serve(listener, sf_front::router(front)).await;
+            let _ended = axum::serve(listener, router).await;
         });
         let mut runtime = Self {
             config,
@@ -521,6 +543,7 @@ impl Runtime {
             actor_header,
             realtime,
             files_host,
+            accounts,
             live,
             session: None,
             retiring: Vec::new(),
@@ -600,6 +623,40 @@ impl Runtime {
         }
     }
 
+    /// Tells the developer of a name of `.stackforge/settings.json` the app does not declare.
+    fn check_settings(&mut self, bundle: &AppBundle) {
+        let message = match DevSettings::of(&self.config.project_root).unknown(&bundle.settings) {
+            Ok(names) if names.is_empty() => return,
+            Ok(names) => format!(
+                "The app has no setting or flag named {}: see .stackforge/settings.json.",
+                names.into_iter().collect::<Vec<_>>().join(", ")
+            ),
+            Err(why) => format!(".stackforge/settings.json cannot be read: {why}."),
+        };
+        if self.told.insert(message.clone()) {
+            (self.sink)(DevEvent::Warning { message });
+        }
+    }
+
+    /// The same for each connector.
+    fn check_connectors(&mut self, bundle: &AppBundle) {
+        for connector in &bundle.connectors {
+            let told = format!("connector/{}", connector.name);
+            let Some(variable) = self.accounts.missing(connector) else {
+                self.told.remove(&told);
+                continue;
+            };
+            if self.told.insert(told) {
+                (self.sink)(DevEvent::Warning {
+                    message: format!(
+                        "The connector `{}` leads nowhere here: add `{variable}=...` to .env.local.",
+                        connector.name
+                    ),
+                });
+            }
+        }
+    }
+
     /// Starts `bundle` beside the version that runs, switches to it once it is ready, then lets
     /// the old one finish. Until then nothing of the old one is touched.
     async fn switch_to(&mut self, bundle: AppBundle) -> Result<(), DevError> {
@@ -622,6 +679,8 @@ impl Runtime {
             });
             None
         });
+        self.accounts
+            .follow(&self.config.secrets, &bundle.connectors);
         let opened = app::open_host(
             bundle.setup(&self.config.secrets, people.people()),
             None,
@@ -631,21 +690,42 @@ impl Runtime {
             &self.sink,
             app::Extras {
                 mailer: None,
+                connections: Some(crate::accounts::for_app(
+                    &self.accounts,
+                    self.accounts.app(),
+                )),
+                settings: Some(Arc::new(DevSettings::of(&self.config.project_root))),
                 ai,
+                chat: None,
+                sms: None,
                 webhooks: bundle.webhooks.clone(),
+                leaving: bundle.leaving.clone(),
+                webhooks_out: None,
+                open: bundle.open.clone(),
+                guests: crate::guests::dev_entry(&bundle, &self.url, &self.paths.data, &self.sink),
                 mail_triggers: bundle.mail_triggers.clone(),
+                mailboxes: Some(dev_mailboxes(&bundle.id)),
                 faults: Some(self.controlled.faults()),
                 admin: None,
                 inbox: None,
                 realtime: Some(Arc::clone(&self.realtime)),
-                file_origin: Some(self.url.clone()),
+                file_origin: Some({
+                    let url = self.url.clone();
+                    Arc::new(move || url.clone())
+                }),
                 bridges: Some((
                     bundle.consumes.clone(),
                     Arc::new(crate::bridges::NoProviders) as Arc<dyn sf_host::Bridges>,
                 )),
             },
         )?;
-        let env = app::app_env(&host_socket, opened.token, &app_socket, true);
+        let env = app::app_env(
+            &host_socket,
+            opened.token,
+            &app_socket,
+            true,
+            Some(self.url.clone()),
+        );
         let launch = Launch {
             runtime: self.config.js_runtime.clone(),
             args: vec![
@@ -673,6 +753,8 @@ impl Runtime {
 
         // The new version is ready: from here on it answers.
         self.check_secrets(&bundle);
+        self.check_settings(&bundle);
+        self.check_connectors(&bundle);
         set(&self.actor_header, header);
         self.realtime.set_channels(bundle.realtime.clone());
         set(&self.files_host, Some(Arc::clone(&opened.host)));
@@ -716,6 +798,46 @@ impl Runtime {
         });
         Ok(())
     }
+}
+
+/// The addresses of the app here: nothing outside knows them.
+fn dev_mailboxes(app: &str) -> sf_host::Mailboxes {
+    let sender = sf_host::dev_sender(app);
+    Arc::new(move |name| format!("{name}.{sender}"))
+}
+
+/// Where the developer connects the accounts of the connectors, theirs and the app's:
+/// `/_sf/connect/<name>`, and back from the service.
+fn connecting(accounts: &Arc<DevPlace>, actor: &Actor) -> axum::Router {
+    let by = match actor {
+        Actor::User(id) | Actor::Job(id) => id.clone(),
+        Actor::Anyone(_) | Actor::Guest(_) | Actor::Machine { .. } | Actor::None => {
+            crate::LOCAL_PERSON.to_owned()
+        }
+    };
+    let (place, person) = (Arc::clone(accounts), by.clone());
+    let start = move |UrlPath(name): UrlPath<String>, RawQuery(query): RawQuery| async move {
+        let query = parse_form(&query.unwrap_or_default());
+        let back = safe_return(query.get("return").map(String::as_str));
+        Accounts(&*place)
+            .start(place.app(), &name, &person, Some(back), false)
+            .map_or_else(|why| not_connected_page(&why), |url| leave_for(&url))
+    };
+    let place = Arc::clone(accounts);
+    let finish = move |RawQuery(query): RawQuery| async move {
+        // It calls the service.
+        let done = tokio::task::spawn_blocking(move || {
+            let query = parse_form(&query.unwrap_or_default());
+            Accounts(&*place).finish(&query, Some(&by))
+        });
+        connected_page(
+            done.await
+                .unwrap_or_else(|_| Err("Try again in a moment.".into())),
+        )
+    };
+    axum::Router::new()
+        .route(&format!("{}{{name}}", sf_host::CONNECT_PATH), get(start))
+        .route(CONNECTED_PATH, get(finish))
 }
 
 /// What happens to the app's process, as the developer reads it. A start that fails before the

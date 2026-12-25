@@ -304,6 +304,19 @@ describe("stackforge deploy against Forgeron Cloud", () => {
     expect(wrong.status).toBe(400);
     expect(JSON.stringify(wrong.body)).not.toContain("k-fake");
     expect((await lea.call("GET", `${ai}?month=x`)).status).toBe(400);
+    // A program of theirs gets a key, told once, for what the app lets it do.
+    const machines = "/v1/orgs/moreau/machines";
+    const create = { do: "create", name: "nightly", access: { notes: ["read"] } };
+    const made = await lea.call("POST", machines, create);
+    expect(made).toMatchObject({
+      status: 200,
+      body: { key: { key: expect.stringMatching(/^sfk_/) }, machines: [{ access: create.access }] },
+    });
+    expect(await lea.call("POST", machines, create)).toMatchObject({ status: 409 });
+    expect(await lea.call("POST", machines, { do: "fly" })).toMatchObject({ status: 400 });
+    const listed = await lea.call("GET", machines);
+    expect(listed.body).toMatchObject({ machines: [{ name: "nightly", keys: [{ used: null }] }] });
+    expect(JSON.stringify(listed.body)).not.toContain((made.body.key as { key: string }).key);
     // What it may use: the owner sets less than the platform gives, never more.
     const quotas = "/v1/orgs/moreau/apps/notes/quotas";
     const limitOf = async (reply: Promise<{ body: unknown }>) =>
@@ -317,7 +330,85 @@ describe("stackforge deploy against Forgeron Cloud", () => {
     expect((await set(-1)).status).toBe(400);
     expect(await limitOf(set(null))).toBe(20_000);
     expect((await lea.call("GET", "/v1/orgs/moreau/apps/gone/quotas")).status).toBe(404);
+
+    // Which sites may show its pages in a frame.
+    const embeds = "/v1/orgs/moreau/apps/notes/embeds";
+    expect(await lea.call("GET", embeds)).toMatchObject({ status: 200, body: { sites: [] } });
+    const sites = ["https://www.example.com"];
+    expect(await lea.call("POST", embeds, { sites })).toMatchObject({ body: { sites } });
+    expect(await lea.call("GET", embeds)).toMatchObject({ body: { sites } });
+    expect((await lea.call("POST", embeds, { sites: ["*"] })).status).toBe(400);
+    expect((await lea.call("POST", embeds, { sites: [] })).body).toMatchObject({ sites: [] });
+
+    // What a removal takes away, and what it refuses.
+    const removal = "/v1/orgs/moreau/apps/lea.notes/removal";
+    expect(await lea.call("GET", removal)).toMatchObject({
+      status: 200,
+      body: { app: "lea.notes", database: expect.any(Number), usedBy: [], removed: null },
+    });
+    for (const [method, path, body, status] of [
+      ["POST", removal, { days: -1 }, 400],
+      ["POST", removal, { days: 1.5 }, 400],
+      ["DELETE", removal, undefined, 404],
+      ["GET", removal.replace("lea.notes", "lea.gone"), undefined, 404],
+    ] as const)
+      expect((await lea.call(method, path, body)).status).toBe(status);
+    expect((await lea.call("GET", "/v1/orgs/moreau/removed")).body).toMatchObject({ apps: [] });
+    // What is held of a person, and their erasure.
+    await org("addPerson", { name: "Max", email: "max@moreau.fr" });
+    const max = "/v1/orgs/moreau/people/max%40moreau.fr";
+    const person = { email: "max@moreau.fr" };
+    expect(await lea.call("GET", max)).toMatchObject({ status: 200, body: { person } });
+    expect((await lea.call("GET", `${max}?copy=1`)).body).toMatchObject({ person });
+    expect((await lea.call("POST", max, { force: "yes" })).status).toBe(400);
+    expect((await lea.call("POST", max, { force: true })).body).toMatchObject({ erased: true });
+    expect((await lea.call("GET", max)).status).toBe(404);
     expect((await lea.call("GET", "/v1/orgs/moreau/apps/notes/logs/%zz")).status).toBe(400);
+    // Its mails, and the addresses no app writes to any more.
+    const mails = await lea.call("GET", "/v1/orgs/moreau/apps/notes/mails?limit=5");
+    expect(mails).toMatchObject({ status: 200, body: { mails: [] } });
+    expect((await lea.call("GET", "/v1/orgs/moreau/apps/gone/mails")).status).toBe(404);
+    // Through the Organization's own mail server, for one of them.
+    const way = "/v1/orgs/moreau/apps/notes/mail-sender";
+    expect((await lea.call("GET", way)).body).toEqual({ sender: null });
+    const server = { email: "help@moreau.test", host: "smtp.moreau.test", port: 587, user: "help" };
+    for (const wrong of [{ port: 25 }, { host: "10.0.0.1" }, { host: "localhost" }, { email: "x" }])
+      expect(await lea.call("POST", way, { ...server, password: "p", ...wrong })).toMatchObject({
+        status: 400,
+      });
+    expect((await lea.call("POST", way, server)).status).toBe(400);
+    expect((await lea.call("POST", way, { ...server, password: "p" })).body).toEqual({
+      sender: server,
+    });
+    expect((await lea.call("GET", way)).body).toEqual({ sender: server });
+    expect((await lea.call("DELETE", way)).body).toEqual({ sender: null });
+    expect((await lea.call("POST", `${way.replace("sender", "tests")}`, { to: "x" })).status).toBe(
+      400,
+    );
+    // A domain of its own is taken only where the platform has a zone for them.
+    const domains = "/v1/orgs/moreau/domains";
+    expect((await lea.call("GET", domains)).body).toEqual({ domains: [] });
+    const own = { app: "notes", host: "support.moreau.test" };
+    expect(await lea.call("POST", domains, own)).toMatchObject({
+      status: 400,
+      body: { error: { message: expect.stringContaining("does not take domains") } },
+    });
+    expect((await lea.call("POST", domains, { app: "notes" })).status).toBe(400);
+    for (const [method, path] of [
+      ["DELETE", ""],
+      ["POST", "/check"],
+      ["POST", "/primary"],
+    ] as const)
+      expect((await lea.call(method, `${domains}/${own.host}${path}`)).status).toBe(404);
+    const dead = { email: "gone@example.com", why: "bounced", reason: "550", app: "lea.notes" };
+    await org("blockMail", dead);
+    const blocked = "/v1/orgs/moreau/blocked-mail";
+    expect((await lea.call("GET", `${blocked}?search=GONE`)).body).toEqual({
+      addresses: [{ ...dead, at: expect.stringMatching(/Z$/) }],
+    });
+    const unblock = `${blocked}/${encodeURIComponent("Gone@example.com")}`;
+    expect((await lea.call("DELETE", unblock)).body).toEqual({ unblocked: true });
+    expect((await lea.call("DELETE", unblock)).body).toEqual({ unblocked: false });
     const bad = encodeURIComponent('{"level":"loud"}');
     expect((await lea.call("GET", `/v1/orgs/moreau/apps/notes/logs?filter=${bad}`)).status).toBe(
       400,
@@ -392,7 +483,9 @@ describe("stackforge deploy against Forgeron Cloud", () => {
     expect((await eve.call("GET", "/v1/orgs/moreau/apps/lea.notes")).status).toBe(403);
     expect((await eve.call("GET", "/v1/orgs/moreau/apps/lea.notes/logs")).status).toBe(403);
     expect((await eve.call("GET", "/v1/orgs/moreau/apps/lea.notes/quotas")).status).toBe(403);
+    expect((await eve.call("GET", "/v1/orgs/moreau/apps/lea.notes/embeds")).status).toBe(403);
     expect((await eve.call("GET", "/v1/orgs/moreau/ai")).status).toBe(403);
+    expect((await eve.call("GET", "/v1/orgs/moreau/machines")).status).toBe(403);
 
     const bytes = new TextEncoder().encode("hello");
     const lie = await eve.call("PUT", `/v1/blobs/${sha256("other")}`, bytes);
@@ -463,6 +556,11 @@ describe("stackforge deploy against Forgeron Cloud", () => {
     // They read what their own app logs; the others' logs are the owner's to read.
     expect((await sam.call("GET", `${theirs}/logs`)).status).toBe(200);
     expect((await sam.call("GET", `${theirs}/quotas`)).status).toBe(200);
+    expect((await sam.call("GET", `${theirs}/mails`)).status).toBe(200);
+    expect(await sam.call("GET", `${theirs}/mail-sender`)).toMatchObject({ status: 403 });
+    expect(await sam.call("GET", "/v1/orgs/moreau/apps/notes/mails")).toMatchObject(refused);
+    expect(await sam.call("GET", "/v1/orgs/moreau/blocked-mail")).toMatchObject({ status: 403 });
+    expect(await sam.call("GET", "/v1/orgs/moreau/domains")).toMatchObject({ status: 403 });
     const more = { name: "http_calls", limit: null };
     expect(await sam.call("POST", `${theirs}/quotas`, more)).toMatchObject({ status: 403 });
     for (const app of ["lea.notes", "notes", "moreau.board"])

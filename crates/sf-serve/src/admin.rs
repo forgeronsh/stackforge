@@ -21,6 +21,7 @@ use sf_front::ByLabel;
 use sf_install::{Refusal, Release, Rollback, revocations};
 use sf_members::MemberError;
 
+use crate::accounts::Accounts;
 use crate::install::LiveApp;
 use crate::manifest::SecretDecl;
 use crate::sign_in::Org;
@@ -205,11 +206,40 @@ impl sf_host::Admin for AdminFor {
                 Ok(json!({ "quotas": sf_host::read_quotas(&data_of(admin, text("app"))?)? }))
             }
             "admin.quotas.set" => quota_set(admin, args),
+            "admin.embeds.get" => {
+                Ok(json!({ "sites": sf_host::read_embeds(&data_of(admin, text("app"))?)? }))
+            }
+            "admin.embeds.set" => {
+                let sites = args.get("sites").and_then(Value::as_array);
+                let sites: Vec<String> = sites
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|site| site.as_str().map(str::to_owned))
+                    .collect();
+                let data = data_of(admin, text("app"))?;
+                Ok(json!({ "sites": sf_host::set_embeds(&data, &sites)? }))
+            }
             "admin.mail.blocked" | "admin.mail.unblock" => blocked_mail(admin, op, args),
             "admin.secrets.list" => secrets_list(admin, text("app")),
             "admin.secrets.set" | "admin.secrets.delete" => {
                 secret_change(admin, op, text("app"), text("name"), args, by)
             }
+            "admin.connectors.list"
+            | "admin.connectors.set"
+            | "admin.connectors.connect"
+            | "admin.connectors.delete"
+            | "admin.oauth.list"
+            | "admin.oauth.set"
+            | "admin.oauth.delete" => {
+                let app = text("app");
+                if op.starts_with("admin.connectors.") && !admin.org.apps().contains_key(app) {
+                    return Err(refused(format!("No app `{app}` on this server.")));
+                }
+                Accounts(&*admin.org).admin(op, app, args, by)
+            }
+            "admin.agents.list" | "admin.agents.create" | "admin.agents.delete" => Err(refused(
+                "This host has no agents: it reaches the network it is in by itself.",
+            )),
             "admin.trust.get" => Ok(trust_json(admin)),
             "admin.trust.set" => {
                 let trust = admin.trust()?;
@@ -926,6 +956,15 @@ mod tests {
                             help: None,
                             kind: None,
                         }],
+                        leaving: Vec::new(),
+                        connectors: vec![crate::manifest::ConnectorDecl {
+                            name: "erp".to_owned(),
+                            kind: "http".to_owned(),
+                            why: "Reads the orders.".to_owned(),
+                            write: false,
+                            per_person: false,
+                            scopes: Vec::new(),
+                        }],
                     },
                 )]
                 .into(),
@@ -1018,6 +1057,43 @@ mod tests {
                 &f.camille,
             )
             .unwrap();
+        assert_eq!(deleted["deleted"], true);
+    }
+
+    #[test]
+    fn an_admin_connects_an_app_and_the_proof_is_never_read_back() {
+        let f = fixture("connectors");
+        let call = |op: &str, args: Value, by: &str| f.admin.call(op, &args, by);
+        let app = json!({ "app": "notes" });
+        let set = |url: &str, name: &str| json!({ "app": "notes", "name": name, "url": url, "auth": { "kind": "bearer", "token": "t-123" } });
+        let before = call("admin.connectors.list", app.clone(), &f.camille).unwrap();
+        assert_eq!(before["connectors"][0]["connected"], false);
+
+        let url = "https://erp.example.com/api";
+        call("admin.connectors.set", set(url, "erp"), &f.camille).unwrap();
+        let after = call("admin.connectors.list", app, &f.camille).unwrap();
+        let erp = &after["connectors"][0];
+        assert_eq!(
+            (erp["url"].as_str(), erp["auth"].as_str()),
+            (Some(url), Some("bearer"))
+        );
+        assert_eq!(erp["updated_by"], f.camille.as_str());
+        assert!(!after.to_string().contains("t-123"));
+
+        // Only a declared connector, outside the network, and with `apps.secrets`.
+        for (url, name) in [
+            (url, "crm"),
+            ("https://10.0.0.8", "erp"),
+            ("http://erp.example.com", "erp"),
+        ] {
+            let refused = call("admin.connectors.set", set(url, name), &f.camille).unwrap_err();
+            assert_eq!(refused.kind, ErrorKind::PreconditionFailed, "{url}");
+        }
+        let member = call("admin.connectors.set", set(url, "erp"), &f.jules).unwrap_err();
+        assert_eq!(member.kind, ErrorKind::PermissionDenied);
+
+        let one = json!({ "app": "notes", "name": "erp" });
+        let deleted = call("admin.connectors.delete", one, &f.camille).unwrap();
         assert_eq!(deleted["deleted"], true);
     }
 

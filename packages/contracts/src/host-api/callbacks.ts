@@ -116,10 +116,50 @@ export const RunAdvanceReply = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("failed"), error: z.string() }),
 ]);
 
+/**
+ * What an app holds of a person of the Organization, by the marks of its tables: what erasing them
+ * would do (`plan`), that erasure (`erase`), or the copy they asked for (`export`). An erasure cut
+ * half-way is asked again. An app built before it answers 404.
+ */
+export const PersonAsk = z.strictObject({
+  type: z.literal("person.ask"),
+  /** Absent where the platform holds the ticket itself. */
+  ticket: z.string().optional(),
+  person: z.string().min(1).max(256),
+  ask: z.enum(["plan", "erase", "export"]),
+});
+export type PersonAsk = z.infer<typeof PersonAsk>;
+
+const Counts = z.record(z.string(), z.int().positive());
+const Ids = z.record(z.string(), z.array(z.string()));
+
+export const PersonAskReply = z.discriminatedUnion("state", [
+  /** Of a plan or an erasure, by table. */
+  z.strictObject({
+    state: z.literal("report"),
+    /** Rows about the person, and those that go with them. */
+    deleted: Counts,
+    /** Rows that named the person, and name a former member instead. */
+    replaced: Counts,
+    /** Rows about the person that stay, as another row still points at them. */
+    kept: Ids,
+  }),
+  z.strictObject({
+    state: z.literal("copy"),
+    /** The rows about them, by table. */
+    about: z.record(z.string(), z.array(z.record(z.string(), z.json()))),
+    /** The ids of the rows that name them, by table. */
+    mentions: Ids,
+  }),
+  z.strictObject({ state: z.literal("failed"), error: z.string() }),
+]);
+export type PersonAskReply = z.infer<typeof PersonAskReply>;
+
 /** The paths of the app's server where the host posts callbacks. */
 export const callbackPaths = {
   "queue.deliver": "/__stackforge/host/queue",
   "schedule.fire": "/__stackforge/host/schedule",
   "run.advance": "/__stackforge/host/run",
   "run.replay": "/__stackforge/host/replay",
+  "person.ask": "/__stackforge/host/person",
 } as const;

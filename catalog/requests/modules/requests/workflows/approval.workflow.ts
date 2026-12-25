@@ -17,10 +17,11 @@ export const approval = workflow(
     input: z.object({ requestId: z.string() }),
   },
   async ({ requestId }, { step }) => {
-    const plan = await step.run("open", async ({ requests }: Context) => {
+    const plan = await step.run("open", async ({ desk, requests }: Context) => {
       const row: RequestRow = await requests.get(requestId);
       return {
-        title: row.title,
+        // Read alone behind the bell and on the Hub, so it says who asks.
+        title: `${await desk.nameOf(row.byId)}: ${row.title}`.slice(0, 200),
         show: { Type: row.typeName, ...(row.amount === null ? {} : { Amount: row.amount }) },
         stages: row.steps
           .filter((s) => s.state === "current" || s.state === "todo")

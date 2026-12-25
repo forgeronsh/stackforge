@@ -222,6 +222,10 @@ pub enum ShellMessageVariant1SkeletonDefinitionsItemKind {
     Entity,
     #[serde(rename = "value_object")]
     ValueObject,
+    #[serde(rename = "setting")]
+    Setting,
+    #[serde(rename = "flag")]
+    Flag,
     #[serde(rename = "event")]
     Event,
     #[serde(rename = "schedule")]
@@ -263,6 +267,8 @@ impl ::std::fmt::Display for ShellMessageVariant1SkeletonDefinitionsItemKind {
             Self::Table => f.write_str("table"),
             Self::Entity => f.write_str("entity"),
             Self::ValueObject => f.write_str("value_object"),
+            Self::Setting => f.write_str("setting"),
+            Self::Flag => f.write_str("flag"),
             Self::Event => f.write_str("event"),
             Self::Schedule => f.write_str("schedule"),
             Self::Webhook => f.write_str("webhook"),
@@ -285,6 +291,8 @@ impl ::std::str::FromStr for ShellMessageVariant1SkeletonDefinitionsItemKind {
             "table" => Ok(Self::Table),
             "entity" => Ok(Self::Entity),
             "value_object" => Ok(Self::ValueObject),
+            "setting" => Ok(Self::Setting),
+            "flag" => Ok(Self::Flag),
             "event" => Ok(Self::Event),
             "schedule" => Ok(Self::Schedule),
             "webhook" => Ok(Self::Webhook),

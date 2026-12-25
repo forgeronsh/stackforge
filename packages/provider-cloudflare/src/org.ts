@@ -12,7 +12,16 @@ import { euStub } from "./jurisdiction.ts";
 import { appCookie, cookieIn } from "./http.ts";
 import { DurableObject } from "cloudflare:workers";
 import type { InstallPlace } from "./grants.ts";
-import type { AuditEvent, QuotaName, QuotaView } from "@stackforge/contracts/host-api";
+import type {
+  AuditEvent,
+  OpResult,
+  PersonAsk,
+  PersonAskReply,
+  QuotaName,
+  QuotaView,
+} from "@stackforge/contracts/host-api";
+import type { MachineChange } from "@stackforge/contracts/machines";
+import type { WebhookChange } from "@stackforge/contracts/webhooks-out";
 import {
   revokedSet,
   stolenSince,
@@ -70,11 +79,13 @@ import {
   telemetryOp,
   type AdminReply,
   type AppTelemetry,
+  type AppEmbeds,
   type AppQuotas,
   type BlockedAddress,
   type TelemetryOp,
 } from "./admin.ts";
-import { LABEL_MAX, NAME, defaultAddress, mainPlace, type Place } from "./address.ts";
+import { AgentSockets } from "./agents.ts";
+import { LABEL_MAX, NAME, defaultAddress, mainPlace, orgOrigin, type Place } from "./address.ts";
 import {
   OAuthStore,
   type Bearer,
@@ -88,26 +99,61 @@ import {
 import { hasAssets, keepAssets } from "./assets.ts";
 import { backedUpRefs } from "./files.ts";
 import { keepCode } from "./code.ts";
+import {
+  MACHINE_SCHEMA,
+  MachineError,
+  MachineStore,
+  type MachineView,
+  type NewKey,
+} from "./machines.ts";
 import { openSecret, sealSecret, vaultKey } from "./vault.ts";
-import { dumpTables, loadTables, type TableDump } from "./dump.ts";
-import { domainsOf } from "./hosts.ts";
+import { WEBHOOK_SCHEMA, WebhookError, WebhookStore, type WebhookView } from "./webhooks-out.ts";
+import { dumpRows, dumpTables, insertRows, loadTables, type TableDump } from "./dump.ts";
+import { ErasureRegister, registerPrefix } from "./erasures.ts";
+import {
+  forgetMember,
+  memberCopy,
+  type AppUnable,
+  type PersonErasure,
+  type PersonExport,
+} from "./person.ts";
+import { domainsOf, ownDomainsOf } from "./hosts.ts";
+import type { MailSender } from "./smtp.ts";
+import { MAIL_PASSWORD } from "./smtp-mailer.ts";
+import type { ServedDomain } from "./own-domains.ts";
 import type {
   AiSpent,
   AppData,
   AppHostObject,
   BridgeRoute,
+  ChatTest,
   HostBindings,
+  MailTest,
   Outcome as HostOutcome,
   RestorePoint,
 } from "./hosts.ts";
+import { chatSecret, type ChatLogLine } from "./chat-queue.ts";
+import { askProvider, sendSms, type SmsAsk, type SmsLogLine, type SmsRoute } from "./sms-queue.ts";
 import { durableSql } from "./sql.ts";
 import type {
   AiModelInfo,
   AiSettings,
   AiSettingsPatch,
   AiUsageReport,
+  Connection,
 } from "@stackforge/contracts/host-api";
-import type { ListedPerson, MarketplaceApp, OutgoingNotification } from "@stackforge/host-core";
+import type {
+  AgentCall,
+  Finished,
+  ListedPerson,
+  MarketplaceApp,
+  OutgoingNotification,
+  Outside,
+  Started,
+  WebhookTarget,
+  WebhookTry,
+  MailLogLine,
+} from "@stackforge/host-core";
 import {
   ALGORITHMS,
   fromBase64Url,
@@ -138,7 +184,10 @@ import {
   touchSession,
   ulid,
   AiBook,
+  Accounts,
+  CONNECTED_PATH,
   Failure,
+  outsideFetch,
   type AiRequest,
   type AiReservation,
   type Assurance,
@@ -149,6 +198,13 @@ import {
   type OrgSession,
   type SessionRefusal,
   type Subject,
+  chatTool,
+  maskedNumber,
+  smsAccount,
+  type SmsAccount,
+  type ChatTool,
+  type MailChoice,
+  type MessageNotice,
 } from "@stackforge/host-core";
 
 /**
@@ -202,6 +258,10 @@ const SCHEMA = [
   // What an owner said of an app's pause, and what its host was last told. Not in a backup: a
   // restore neither pauses an app nor lets one run again.
   `CREATE TABLE IF NOT EXISTS sf_app_pause (app TEXT PRIMARY KEY, own TEXT NOT NULL, told TEXT)`,
+  // The apps an owner removed, and all this host held of them (their rows, by table), until they
+  // are put back or their time is over. Not in a backup: a restore leaves them as they are.
+  `CREATE TABLE IF NOT EXISTS sf_removed (app TEXT PRIMARY KEY, slug TEXT NOT NULL UNIQUE,
+    at INTEGER NOT NULL, until INTEGER NOT NULL, rows TEXT NOT NULL)`,
   // The admins still to be told of a revocation. Gone once the mail left.
   `CREATE TABLE IF NOT EXISTS sf_revoked_notice (app TEXT NOT NULL, version TEXT NOT NULL,
     reason TEXT NOT NULL, PRIMARY KEY (app, version, reason))`,
@@ -218,26 +278,67 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS notification (id INTEGER PRIMARY KEY AUTOINCREMENT,
     person TEXT NOT NULL REFERENCES person(id) ON DELETE CASCADE, app TEXT NOT NULL, tag TEXT,
     title TEXT NOT NULL, body TEXT, link TEXT, created INTEGER NOT NULL, read INTEGER)`,
+  // The number a person is proving, and the code sent to it.
+  `CREATE TABLE IF NOT EXISTS phone_code (person TEXT PRIMARY KEY REFERENCES person(id)
+    ON DELETE CASCADE, phone TEXT NOT NULL, code_sha256 TEXT NOT NULL, expires INTEGER NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0)`,
   "CREATE INDEX IF NOT EXISTS notification_person ON notification (person, id)",
+  // When the mail of a message leaves (`MailChoice`), named as in sf-members. `person` is empty
+  // for what an admin imposes, `app` for every app, `message` for every message of the app.
+  `CREATE TABLE IF NOT EXISTS message_mail (person TEXT NOT NULL, app TEXT NOT NULL,
+    message TEXT NOT NULL, mail TEXT NOT NULL, PRIMARY KEY (person, app, message))`,
   // The Marketplace: the Forgeron apps a member asked an admin to install.
   `CREATE TABLE IF NOT EXISTS sf_app_request (app TEXT NOT NULL, person TEXT NOT NULL
     REFERENCES person(id) ON DELETE CASCADE, note TEXT NOT NULL, requested INTEGER NOT NULL,
     PRIMARY KEY (app, person))`,
   // The Organization's MCP address (oauth.ts): clients, grants, codes and tokens.
   ...OAUTH_SCHEMA,
+  ...MACHINE_SCHEMA,
+  ...WEBHOOK_SCHEMA,
   // The Vault: each value sealed under the Organization's key (vault.ts); `person` is empty for
   // the app's own secret.
   `CREATE TABLE IF NOT EXISTS sf_vault (app TEXT NOT NULL, person TEXT NOT NULL, name TEXT NOT NULL,
     sealed BLOB NOT NULL, updated INTEGER NOT NULL, updated_by TEXT NOT NULL,
     PRIMARY KEY (app, person, name))`,
+  // Who is on their way to connect an account (accounts.ts): ten minutes, never in a backup.
+  `CREATE TABLE IF NOT EXISTS sf_connect (state TEXT PRIMARY KEY, flow TEXT NOT NULL,
+    until INTEGER NOT NULL)`,
   // The addresses its apps no longer write to. Not in a backup: a restore must not forget one.
   `CREATE TABLE IF NOT EXISTS sf_mail_blocked (email TEXT PRIMARY KEY, why TEXT NOT NULL,
     reason TEXT, app TEXT NOT NULL, at INTEGER NOT NULL)`,
+  // The mail servers of the Organization its apps write through; their passwords are in the Vault.
+  `CREATE TABLE IF NOT EXISTS sf_mail_sender (app TEXT PRIMARY KEY, sender TEXT NOT NULL,
+    updated INTEGER NOT NULL, updated_by TEXT NOT NULL)`,
+  // The domains its apps answer at, as the control plane says them (own-domains.ts): `main` for
+  // the one the app's other addresses lead to. Not in a backup: the DNS decides, not the past.
+  `CREATE TABLE IF NOT EXISTS sf_domain (host TEXT PRIMARY KEY, app TEXT NOT NULL,
+    main INTEGER NOT NULL)`,
   // What the Organization's MCP address did, as an admin reads it (kept short, never restored).
   `CREATE TABLE IF NOT EXISTS sf_mcp_log (seq INTEGER PRIMARY KEY AUTOINCREMENT,
     at INTEGER NOT NULL, person TEXT NOT NULL, session TEXT NOT NULL, op TEXT NOT NULL,
     detail TEXT NOT NULL)`,
 ];
+
+/** What this host holds of one app, by its id: what leaves with it when it is removed. */
+const APP_TABLES = [
+  "sf_app",
+  "sf_install",
+  "sf_app_code",
+  "sf_mail_sender",
+  "app_access",
+  "sf_vault",
+] as const;
+/** What is of no use once the app is gone for good. */
+const APP_LEFTOVERS = [
+  "notification",
+  "message_mail",
+  "sf_app_request",
+  "sf_app_pause",
+  "machine_access",
+] as const;
+/** How long a removed app can be put back, unless its owner says otherwise, and at most. */
+export const REMOVED_DAYS = { default: 30, max: 365 } as const;
+const DAY_MS = 86_400_000;
 
 /** How soon a host that did not hear of its pause is told again. */
 const PAUSE_RETRY_MS = 60_000;
@@ -273,6 +374,16 @@ export interface ResolvedPerson {
   assurance: Assurance;
   /** What the directory says of them, for `ctx.person`. */
   about?: PersonAbout;
+}
+
+/** A program that came with a key, for one app: never a person. */
+export interface ResolvedMachine {
+  kind: "machine";
+  id: string;
+  /** The key it came with. */
+  session: string;
+  name: string;
+  levels: string[];
 }
 
 export type Refusal = SessionRefusal | "unknown_session" | "app_not_installed";
@@ -318,12 +429,28 @@ export interface RelyingParty {
   rpId: string;
 }
 
+type Ceremony = "sign-in" | "register" | "approve";
+
+/** An approval a person may answer, for the page where they do. */
+export interface AskedApproval {
+  /** The app that asks, by its address, and its name. */
+  app: string;
+  appName: string;
+  run: string;
+  step: string;
+  title: string;
+  /** What it shows, by label, as JSON says it. */
+  show: { label: string; value: string }[];
+}
+
 /** What the page passes to `navigator.credentials` (its bytes in base64url). */
 export interface PasskeyOptions {
   challenge: string;
   /** Registering only: who the passkey is for, and the keys the person already has. */
   user?: { id: string; name: string; displayName: string };
   exclude?: string[];
+  /** Signing only: the passkeys of the person. */
+  allow?: string[];
   algorithms: readonly number[];
 }
 
@@ -340,6 +467,12 @@ export interface InstalledApp {
    * a Clearance's): `/` for the hub. Every other app has only its own address.
    */
   paths: string[];
+  /** What the live version opens to anyone (`public.expose`), as its admin approved it. */
+  open: string[];
+  /** What it opens to its guests, once signed in (`guests.sign-in`). */
+  guests: string[];
+  /** The domain of the Organization's own where people open it, once it is live. */
+  domain?: string;
   /** Why it is paused, when it is: nothing of it answers, its data stays. */
   paused?: AppPause;
 }
@@ -350,6 +483,26 @@ interface ToldPause {
   message: string;
   by: AppPause["by"];
   digest: string | null;
+}
+
+/** An app its owner removed: until when it can be put back. */
+export interface RemovedApp {
+  app: string;
+  slug: string;
+  at: string;
+  until: string;
+}
+
+/** What removing an app takes away, as its owner reads it before. */
+export interface RemovalPlan {
+  app: string;
+  /** Bytes; `null` when its host did not say. */
+  database: number | null;
+  files: number | null;
+  /** The apps that call it through a bridge. */
+  usedBy: string[];
+  /** Set once it is removed. */
+  removed: RemovedApp | null;
 }
 
 /** An app's pause, as its owner reads it. */
@@ -432,10 +585,15 @@ function expired(state: InstallState | null): boolean {
 
 /** The `system.address` paths of a live version's permissions. */
 function addressPaths(state: unknown): string[] {
+  return targetsOf(state, "system.address").filter((t) => ADDRESS_PATH.test(t));
+}
+
+/** What the live version names in the `targets` of a permission. */
+function targetsOf(state: unknown, permission: string): string[] {
   const current = (state as InstallState | null)?.current;
-  const request = current?.permissions["system.address"] as { targets?: unknown } | undefined;
+  const request = current?.permissions[permission] as { targets?: unknown } | undefined;
   const targets = Array.isArray(request?.targets) ? (request.targets as unknown[]) : [];
-  return targets.filter((t): t is string => typeof t === "string" && ADDRESS_PATH.test(t));
+  return targets.filter((t): t is string => typeof t === "string");
 }
 
 /** What the Organization trusts, and who it is: set by Forgeron Cloud's control plane. */
@@ -470,6 +628,61 @@ const placeOf = ({ handle, address = handle, storage = handle }: OrganizationCon
   address,
   storage,
 });
+
+/** The chat channels an admin connected for an app, and what it posted. */
+interface ChatChannels {
+  channels: { name: string; tool: ChatTool | null; at: string; by: string }[];
+  messages: ChatLogLine[];
+}
+
+/** Where the account the text messages leave from is in the Vault: no app has an empty name. */
+const SMS_ACCOUNT = "sms.account";
+/** What an app may send in a month when the owner set nothing. */
+const SMS_LIMIT = 500;
+
+interface SmsRules {
+  /** The countries the apps may write to (`+33`). */
+  prefixes: string[];
+  /** What each app may send in a month, as the provider bills it. */
+  limit: number;
+  /** For one app, by its id. */
+  apps: Record<string, number>;
+  at: string;
+  by: string;
+}
+
+/** What the owner sees of the text messages: never the keys of the account. */
+export interface SmsSettings {
+  account: { provider: SmsAccount["provider"]; sender: string } | null;
+  prefixes: string[];
+  limit: number;
+  /** Those that sent some lately, or have a limit of their own. */
+  apps: { app: string; limit: number; used: number; messages: SmsLogLine[] }[];
+  at: string | null;
+  by: string | null;
+}
+
+/** Why a number was not taken, or its code refused. */
+export type PhoneRefusal =
+  | "not_connected"
+  | "country_closed"
+  | "too_many"
+  | "not_sent"
+  | "wrong_code";
+
+/** What was chosen for the mails of the messages, and the messages known here. */
+interface MailChoices {
+  choices: {
+    /** Null for every app. */
+    app: string | null;
+    /** Null for every message of the app. */
+    message: string | null;
+    mail: MailChoice;
+    /** By an admin, over what the person chose. */
+    imposed: boolean;
+  }[];
+  messages: { app: string; message: string }[];
+}
 
 /** An installed version something was revoked under, and why. */
 export interface RevokedVersion {
@@ -527,10 +740,14 @@ const DIRECTORY = new Set([
   "sf_vault",
   // What was spent is not here: like the audit, a restore never rewinds it.
   "sf_ai_setting",
+  "sf_mail_sender",
   "notification",
+  "message_mail",
 ]);
 /** The keys of the AI sources in the Vault: an app's id has no colon. */
 const AI_LABEL = "sf:ai";
+/** The Vault's label of the secrets that sign the webhooks sent, by id. */
+const WEBHOOK_LABEL = "sf:webhooks";
 const backedUp = (table: string) => DIRECTORY.has(table);
 /** A restore keeps the install history as it is: like the audit, it is never rewound. */
 const restored = (table: string) => DIRECTORY.has(table) && table !== "sf_install_history";
@@ -634,8 +851,11 @@ export interface AppFacts {
 }
 
 export class OrgHostObject extends DurableObject<OrgBindings> {
+  readonly #agents: AgentSockets;
+
   constructor(ctx: DurableObjectState, env: OrgBindings) {
     super(ctx, env);
+    this.#agents = new AgentSockets(ctx);
     this.#init();
   }
 
@@ -643,6 +863,8 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
   #init(): void {
     const { ctx } = this;
     for (const statement of SCHEMA) ctx.storage.sql.exec(statement);
+    if (!this.#rows("PRAGMA table_info(sf_challenge)").some((column) => column[1] === "signed"))
+      ctx.storage.sql.exec("ALTER TABLE sf_challenge ADD COLUMN signed TEXT");
     // A passkey opens the address it was made at alone. Those kept from before that address was
     // noted were made under the first domain the Organizations had.
     if (!this.#rows("PRAGMA table_info(sf_passkey)").some((column) => column[1] === "rp")) {
@@ -654,6 +876,10 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
           `${this.#place().address}.${domains.formerDomains?.[0] ?? domains.domain}`,
         );
     }
+    if (!this.#rows("PRAGMA table_info(notification)").some((column) => column[1] === "message"))
+      ctx.storage.sql.exec("ALTER TABLE notification ADD COLUMN message TEXT");
+    if (!this.#rows("PRAGMA table_info(person)").some((column) => column[1] === "phone"))
+      ctx.storage.sql.exec("ALTER TABLE person ADD COLUMN phone TEXT");
     for (const team of BUILT_IN_TEAMS) {
       ctx.storage.sql.exec(
         "INSERT OR IGNORE INTO team (id, name, built_in) VALUES (?, ?, 1)",
@@ -1137,7 +1363,12 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
   #freeAddress(app: string, address?: string | null): string {
     const slug = address ?? defaultAddress(app);
     if (!NAME.test(slug)) throw new Error(`\`${slug}\` is not an address.`);
-    const held = this.#rows("SELECT app FROM sf_app WHERE slug = ? AND app <> ?", slug, app)[0];
+    const held = this.#rows(
+      `SELECT app FROM (SELECT app, slug FROM sf_app UNION ALL SELECT app, slug FROM sf_removed)
+       WHERE slug = ? AND app <> ?`,
+      slug,
+      app,
+    )[0];
     if (held !== undefined)
       throw new InstallError(
         "SF7009",
@@ -1250,6 +1481,114 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     };
   }
 
+  /** The app at an address of the Organization, and whose key this is in it. */
+  routeMachine(
+    slug: string,
+    key: string,
+  ): { installed: InstalledApp | null; machine: ResolvedMachine | null } {
+    const installed = this.appAt(slug);
+    return { installed, machine: installed && this.machineIn(key, installed.app) };
+  }
+
+  /** The machine a key names, with its levels in `app`; `null` for one that opens nothing. */
+  machineIn(key: string, app: string): ResolvedMachine | null {
+    const found = this.#app(app);
+    const held = found && this.#machines().holder(key, app, nowSeconds());
+    if (!found || !held) return null;
+    // A level the live version no longer has gives nothing.
+    const known = new Set(found.access.allLevels());
+    const levels = held.levels.filter((level) => known.has(level));
+    return { kind: "machine", id: held.id, session: held.key, name: held.name, levels };
+  }
+
+  #machines(): MachineStore {
+    return new MachineStore(this.ctx.storage.sql);
+  }
+
+  /** The machines of the Organization, their apps named by address. */
+  machines(): MachineView[] {
+    const slugs = new Map(this.apps().map((a) => [a.app, a.slug]));
+    return this.#machines()
+      .list()
+      .map((machine) => ({
+        ...machine,
+        access: Object.fromEntries(
+          Object.entries(machine.access).map(([app, levels]) => [slugs.get(app) ?? app, levels]),
+        ),
+      }));
+  }
+
+  /** Makes a change to them, all of it or nothing; `key` is told here and never again. */
+  changeMachine(change: MachineChange, by: string): { key: NewKey | null } | { refused: string } {
+    const known = (name: string, levels: string[]) => {
+      const app = this.apps().find((a) => a.slug === name || a.app === name)?.app;
+      const found = app === undefined ? null : this.#app(app);
+      if (app === undefined || found === null) throw new MachineError(`There is no app ${name}.`);
+      const all = found.access.allLevels();
+      const unknown = levels.find((level) => !all.includes(level));
+      if (unknown !== undefined)
+        throw new MachineError(`${name} has no access level ${unknown}: it has ${all.join(", ")}.`);
+      return app;
+    };
+    try {
+      return this.ctx.storage.transactionSync(() => ({
+        key: this.#machines().change(change, by, nowSeconds(), known),
+      }));
+    } catch (error) {
+      if (error instanceof MachineError) return { refused: error.message };
+      throw error;
+    }
+  }
+
+  #webhooksOut(): WebhookStore {
+    const name = (id: string, slot: string) => `${id}.${slot}`;
+    return new WebhookStore(this.ctx.storage.sql, {
+      get: (id, slot) => this.secretValue(WEBHOOK_LABEL, name(id, slot), null),
+      set: (id, slot, value) => this.setSecret(WEBHOOK_LABEL, "", name(id, slot), value, ""),
+      forget: (id) => {
+        for (const slot of ["now", "before"]) this.deleteSecret(WEBHOOK_LABEL, "", name(id, slot));
+      },
+    });
+  }
+
+  /** Where the events of the apps are sent, the apps named by address. */
+  webhooksOut(): WebhookView[] {
+    const slugs = new Map(this.apps().map((a) => [a.app, a.slug]));
+    return this.#webhooksOut()
+      .list()
+      .map((webhook) => ({ ...webhook, app: slugs.get(webhook.app) ?? webhook.app }));
+  }
+
+  /** Makes a change to them; `made` holds a new secret, told here and never again. */
+  async changeWebhook(
+    change: WebhookChange,
+    by: string,
+  ): Promise<{ made: { id: string; secret: string } | null } | { refused: string }> {
+    const find = (name: string) => {
+      const app = this.apps().find((a) => a.slug === name || a.app === name)?.app;
+      if (app === undefined) throw new WebhookError(`There is no app ${name}.`);
+      return { app, leaving: this.installState(app)?.current?.leaving ?? [] };
+    };
+    try {
+      const own = ownDomainsOf(this.env);
+      return { made: await this.#webhooksOut().change(change, by, nowSeconds(), find, own) };
+    } catch (error) {
+      if (error instanceof WebhookError) return { refused: error.message };
+      throw error;
+    }
+  }
+
+  /** For the App Host of `app`: what `webhook.send` asks of its Organization. */
+  webhooksFor(app: string, event: string): string[] {
+    return this.#webhooksOut().listening(app, event);
+  }
+  webhookTarget(app: string, id: string, event: string): Promise<WebhookTarget | null> {
+    return this.#webhooksOut().open(app, id, event, nowSeconds());
+  }
+  webhookTried(app: string, id: string, tried: WebhookTry): void {
+    this.#webhooksOut().tried(app, id, tried);
+  }
+
   #resolveCookie(
     found: { installed: InstalledApp; base: string } | null,
     cookieHeader: string | null,
@@ -1257,6 +1596,61 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     if (found === null) return null;
     const token = cookieIn(cookieHeader, appCookie(found.base));
     return token === undefined ? null : this.resolve(token, found.installed.app);
+  }
+
+  /** The app at a domain of the Organization's own, as `routeApp`. */
+  routeDomain(
+    host: string,
+    cookieHeader: string | null,
+  ): { installed: InstalledApp | null; resolved: Resolution | null } {
+    const [row] = this.#rows(
+      "SELECT a.slug FROM sf_domain d JOIN sf_app a ON a.app = d.app WHERE d.host = ?",
+      host,
+    );
+    return row === undefined
+      ? { installed: null, resolved: null }
+      : this.routeApp(String(row[0]), cookieHeader);
+  }
+
+  #domainOf(app: string): { domain?: string } {
+    const [row] = this.#rows("SELECT host FROM sf_domain WHERE app = ? AND main = 1", app);
+    return row === undefined ? {} : { domain: String(row[0]) };
+  }
+
+  /** The domains people are sent to from its sign-in address. */
+  mainDomains(): string[] {
+    return this.#rows("SELECT host FROM sf_domain WHERE main = 1 ORDER BY host").map((r) =>
+      String(r[0]),
+    );
+  }
+
+  /** Every domain its apps answer at from now on, each app told where people open it. */
+  async setDomains(domains: ServedDomain[]): Promise<void> {
+    const { sql } = this.ctx.storage;
+    const apps = this.apps().map((a) => a.app);
+    const before = new Map(apps.map((app) => [app, this.#domainOf(app).domain]));
+    this.ctx.storage.transactionSync(() => {
+      sql.exec("DELETE FROM sf_domain");
+      for (const { host, app, main } of domains)
+        sql.exec(
+          "INSERT INTO sf_domain (host, app, main) VALUES (?, ?, ?)",
+          host,
+          app,
+          main ? 1 : 0,
+        );
+    });
+    for (const app of apps) {
+      const { domain } = this.#domainOf(app);
+      if (domain === before.get(app)) continue;
+      await this.#appHost(this.#place().storage, app).setDomain(domain ?? null);
+    }
+  }
+
+  /** Writes to an app's audit log what its owner did with a domain. */
+  async noteDomain(app: string, op: string, host: string, by: string): Promise<void> {
+    await this.#appHost(this.#place().storage, app)
+      .note(op, host, by)
+      .catch(() => {});
   }
 
   #installed(row: unknown[]): InstalledApp {
@@ -1269,7 +1663,10 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       slug: String(row[1]),
       digest: row[2] === null || expired(state) || pause?.active === true ? null : String(row[2]),
       paths: addressPaths(state),
+      open: targetsOf(state, "public.expose"),
+      guests: targetsOf(state, "guests.sign-in"),
       ...paused,
+      ...this.#domainOf(app),
     };
   }
 
@@ -1316,15 +1713,23 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       if (!this.configured()) return;
       let failed = false;
       for (const row of this.#rows(
-        `SELECT i.app, i.state, p.told FROM sf_install i LEFT JOIN sf_app_pause p ON p.app = i.app`,
+        `SELECT i.app, i.state, p.told
+         FROM (SELECT app, state FROM sf_install UNION ALL SELECT app, NULL FROM sf_removed) i
+         LEFT JOIN sf_app_pause p ON p.app = i.app`,
       )) {
         const app = String(row[0]);
-        const live = (JSON.parse(String(row[1])) as InstallState).current;
+        const removed = row[1] === null ? this.#removed(app) : null;
+        const live = row[1] === null ? null : (JSON.parse(String(row[1])) as InstallState).current;
         const now = this.#pauseNow(app, live);
         const told = row[2] == null ? null : (JSON.parse(String(row[2])) as ToldPause);
         const next: ToldPause | null =
           now === null
-            ? null
+            ? removed && {
+                since: removed.at,
+                message: `${app} was removed.`,
+                by: "organization",
+                digest: null,
+              }
             : {
                 since: now.pause.since,
                 message: pauseText(now.pause, live?.about?.name ?? app),
@@ -1440,6 +1845,245 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     if (this.installState(app) === null) return null;
     await this.#appHost(this.#place().storage, app).settleHeldMails(how);
     return this.appPause(app);
+  }
+
+  // --- removing an app ---
+
+  #removed(app: string): RemovedApp | null {
+    return this.removedApps().find((r) => r.app === app) ?? null;
+  }
+
+  /** The apps that were removed and can still be put back, the first to go first. */
+  removedApps(): RemovedApp[] {
+    return this.#rows("SELECT app, slug, at, until FROM sf_removed ORDER BY until, app").map(
+      ([app, slug, at, until]) => ({
+        app: String(app),
+        slug: String(slug),
+        at: rfc3339(Number(at)),
+        until: rfc3339(Number(until)),
+      }),
+    );
+  }
+
+  /** What removing an app takes away; `null` when there is no such app. */
+  async removalPlan(app: string): Promise<RemovalPlan | null> {
+    const removed = this.#removed(app);
+    if (removed === null && this.#addressOf(app) === undefined) return null;
+    const sizes = await this.#appHost(this.#place().storage, app)
+      .sizes()
+      .catch(() => null);
+    return {
+      app,
+      database: sizes === null ? null : sizes.database + sizes.host,
+      files: sizes?.files ?? null,
+      usedBy: this.#consumers(app)
+        .filter((c) => Object.values(c.consumes).some((bridge) => bridge.app === app))
+        .map((c) => c.app),
+      removed,
+    };
+  }
+
+  /**
+   * Takes an app off the Organization: its address closes, nothing of it runs, and no list of
+   * apps, launcher or new backup has it. Its data waits `days` for {@link putBackApp}, then goes
+   * for good; `0` erases it now. Said again, it changes how long the data waits. An app that others call through a bridge needs `force`.
+   */
+  removeApp(
+    app: string,
+    given: { days: number; force: boolean },
+    by: string,
+  ): Promise<RemovalPlan | null | { refused: string }> {
+    return this.#alone(async () => {
+      const plan = await this.removalPlan(app);
+      if (plan === null) return null;
+      if (neverPaused(app)) return { refused: `${app} is part of every Organization: it stays.` };
+      if (plan.removed === null) {
+        if (plan.usedBy.length > 0 && !given.force)
+          return { refused: `${plan.usedBy.join(", ")} would stop working without ${app}.` };
+        await this.#takeOff(app, given.days, by);
+      } else
+        this.ctx.storage.sql.exec(
+          "UPDATE sf_removed SET until = at + ? WHERE app = ?",
+          given.days * DAY_MS,
+          app,
+        );
+      if (given.days === 0) await this.#eraseApp(app, by);
+      return { ...plan, removed: this.#removed(app) };
+    });
+  }
+
+  async #takeOff(app: string, days: number, by: string): Promise<void> {
+    const now = Date.now();
+    const at = rfc3339(now);
+    const live = this.installState(app)?.current ?? null;
+    this.ctx.storage.transactionSync(() => {
+      this.ctx.storage.sql.exec(
+        "INSERT INTO sf_removed (app, slug, at, until, rows) VALUES (?, ?, ?, ?, ?)",
+        app,
+        this.#addressOf(app),
+        now,
+        now + days * DAY_MS,
+        JSON.stringify(dumpRows(this.ctx.storage, APP_TABLES, "app", app)),
+      );
+      for (const table of APP_TABLES)
+        this.ctx.storage.sql.exec(`DELETE FROM ${table} WHERE app = ?`, app);
+      for (const table of ["app_session", "handshake_code"])
+        this.ctx.storage.sql.exec(`DELETE FROM ${table} WHERE app = ?`, app);
+      this.#history(app, [
+        { at, action: "removed", version: live?.version ?? "", digest: live?.digest ?? null, by },
+      ]);
+    });
+    // Its host stops now, or in a minute should it not answer.
+    await this.#syncPauses();
+  }
+
+  /** Puts a removed app back as it was, with its data; `null` when it is not one. */
+  putBackApp(app: string, by: string): Promise<RemovalPlan | null | { refused: string }> {
+    return this.#alone(async () => {
+      const row = this.#rows("SELECT rows FROM sf_removed WHERE app = ?", app)[0];
+      if (row === undefined) return null;
+      // A restore may have brought back an app that had this address before.
+      const holder = this.#rows(
+        "SELECT a.app FROM sf_app a JOIN sf_removed r ON r.slug = a.slug WHERE r.app = ?",
+        app,
+      )[0];
+      if (holder !== undefined)
+        return { refused: `${String(holder[0])} has its address: remove that one first.` };
+      this.ctx.storage.transactionSync(() => {
+        insertRows(this.ctx.storage, JSON.parse(String(row[0])) as TableDump["rows"]);
+        this.ctx.storage.sql.exec("DELETE FROM sf_removed WHERE app = ?", app);
+        const live = this.installState(app)?.current ?? null;
+        this.#history(app, [
+          {
+            at: rfc3339(Date.now()),
+            action: "put-back",
+            version: live?.version ?? "",
+            digest: live?.digest ?? null,
+            by,
+          },
+        ]);
+      });
+      await this.#syncPauses();
+      return this.removalPlan(app);
+    });
+  }
+
+  /** Erases a removed app for good. What a backup still holds of it never comes back. */
+  async #eraseApp(app: string, by: string | null): Promise<void> {
+    const at = Date.now();
+    await this.#erasures()?.add({ kind: "app", app, at });
+    await this.#appHost(this.#place().storage, app).destroy();
+    this.ctx.storage.transactionSync(() => {
+      for (const table of ["sf_removed", ...APP_LEFTOVERS])
+        this.ctx.storage.sql.exec(`DELETE FROM ${table} WHERE app = ?`, app);
+      this.#webhooksOut().forgetApp(app);
+      this.#history(app, [{ at: rfc3339(at), action: "erased", version: "", by }]);
+    });
+  }
+
+  /** Each night: the removed apps whose time is over go. One that fails waits for the next. */
+  #eraseRemoved(): Promise<void> {
+    return this.#alone(async () => {
+      for (const { app, until } of this.removedApps())
+        if (Date.parse(until) <= Date.now())
+          await this.#eraseApp(app, null).catch((error: unknown) =>
+            console.error(JSON.stringify({ erase: app, error: String(error) })),
+          );
+    });
+  }
+
+  /** The id of a person, by it or by their address; `null` when unknown. */
+  #whoIs(person: string): string | null {
+    const row = this.#rows(
+      "SELECT id FROM person WHERE id = ? OR email = ?",
+      person,
+      normalizeEmail(person),
+    )[0];
+    return row === undefined ? null : String(row[0]);
+  }
+
+  /** What each app answers about a person, and those that could not. A removed one is not asked. */
+  async #askApps(person: string, ask: PersonAsk["ask"]) {
+    const { storage } = this.#place();
+    const removed: AppUnable[] = this.removedApps().map(({ app }) => ({
+      app,
+      why: "it is removed, and its data waits: put it back or erase it",
+    }));
+    const asked = async (app: string): Promise<PersonAskReply> => {
+      try {
+        // The copy of a row is any JSON: too deep for the types of a call between objects.
+        const host = this.#appHost(storage, app) as unknown as {
+          askPerson(person: string, ask: PersonAsk["ask"]): Promise<PersonAskReply>;
+        };
+        return await host.askPerson(person, ask);
+      } catch (error) {
+        return { state: "failed", error: String(error) };
+      }
+    };
+    const answers = await Promise.all(
+      this.#hostedApps().map(async (app) => ({ app, reply: await asked(app) })),
+    );
+    return { answers, removed };
+  }
+
+  /** The copy of all that is held of a person, by id or address; `null` when unknown. */
+  async exportPerson(who: string): Promise<PersonExport | null> {
+    const person = this.#whoIs(who);
+    if (person === null) return null;
+    const { answers, removed } = await this.#askApps(person, "export");
+    const copy: PersonExport = {
+      person: memberCopy(this.ctx.storage, person),
+      apps: {},
+      unable: removed,
+    };
+    for (const { app, reply } of answers)
+      if (reply.state === "copy") copy.apps[app] = { about: reply.about, mentions: reply.mentions };
+      else copy.unable.push({ app, why: reply.state === "failed" ? reply.error : "" });
+    return copy;
+  }
+
+  /**
+   * Erases a person for good, by id or address: in each app, then in the Organization. They are
+   * shut out first. While an app was unable to, the Organization keeps who they are, so that it can
+   * be asked again; `force` goes on without it. `plan`: says what that would do, and does nothing.
+   */
+  erasePerson(
+    who: string,
+    { plan = false, force = false }: { plan?: boolean; force?: boolean } = {},
+  ): Promise<PersonErasure | null | { refused: string }> {
+    const work = async (): Promise<PersonErasure | null | { refused: string }> => {
+      const id = this.#whoIs(who);
+      const person = id === null ? null : this.person(id);
+      if (id === null || person === null) return null;
+      const admins = this.people().filter((p) => !p.disabled && p.teams.includes(ADMIN_TEAM));
+      if (admins.length === 1 && admins[0]?.id === id)
+        return { refused: `${person.email} is the only admin: name another one first.` };
+      if (!plan) this.setActive(id, false);
+      const at = Date.now();
+      const { answers, removed } = await this.#askApps(id, plan ? "plan" : "erase");
+      const done: PersonErasure = {
+        person: { id, email: person.email, name: person.name },
+        apps: {},
+        unable: removed,
+        erased: false,
+      };
+      for (const { app, reply } of answers)
+        if (reply.state === "report")
+          done.apps[app] = { deleted: reply.deleted, replaced: reply.replaced, kept: reply.kept };
+        else done.unable.push({ app, why: reply.state === "failed" ? reply.error : "" });
+      if (plan || (done.unable.length > 0 && !force)) return done;
+      await this.#erasures()?.add({ kind: "person", person: id, at });
+      this.ctx.storage.transactionSync(() => forgetMember(this.ctx.storage, id));
+      return { ...done, erased: true };
+    };
+    return plan ? work() : this.#alone(work);
+  }
+
+  /** What was erased while a backup may hold it; `null` where nothing is backed up. */
+  #erasures(): ErasureRegister | null {
+    if (this.backupStore() === null || this.env.SF_BACKUP_KEY === undefined) return null;
+    const { store, secret, org } = this.#backups();
+    return new ErasureRegister(store, secret, org);
   }
 
   /**
@@ -2307,6 +2951,8 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     }
     await this.#dropUnusedFiles(store, org);
     await this.#dropUnusedParts(store, org);
+    const oldest = (await store.list(`${org}/`))[0] ?? key;
+    await new ErasureRegister(store, secret, org).prune(takenAt(oldest));
     return { key, apps: Object.keys(apps).length };
   }
 
@@ -2487,7 +3133,8 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
   /**
    * Puts the Organization back as a backup holds it: its people, teams, grants, apps and each
    * app's data and version. Every session ends (people sign in again); the audit and the
-   * install history are kept as they are. An app installed since the backup is erased.
+   * install history are kept as they are. An app installed since the backup is erased. One that
+   * was removed since stays removed, with its data; an app or a person erased does not come back.
    *
    * The Organization as it is now is backed up first (`before`, to come back from a restore of
    * the wrong day). When that fails nothing is touched: `withoutBackup` goes on without it, for
@@ -2515,7 +3162,22 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         return { ok: false, reason: "backup_failed" };
       }
     const parts = backupPartsPrefix(org, key);
-    const apps = Object.entries(backup.apps);
+    let gone: Set<string>;
+    let people: string[];
+    try {
+      const register = await new ErasureRegister(store, secret, org).read();
+      const erased = register.filter((e) => e.at >= Date.parse(backup.at));
+      people = erased.flatMap((e) => (e.kind === "person" ? [e.person] : []));
+      gone = new Set([
+        ...erased.flatMap((e) => (e.kind === "app" ? [e.app] : [])),
+        ...this.removedApps().map((r) => r.app),
+      ]);
+    } catch (error) {
+      console.error("restore failed", error instanceof Error ? error.message : error);
+      return { ok: false, reason: "damaged_backup" };
+    }
+    const apps = Object.entries(backup.apps).filter(([app]) => !gone.has(app));
+    const back = new Set(apps.map(([app]) => app));
     try {
       for (const [app, data] of apps)
         await this.#appHost(org, app).prepareImport(data, { org, app, parts });
@@ -2525,7 +3187,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     }
     await this.ctx.blockConcurrencyWhile(async () => {
       for (const app of this.#hostedApps())
-        if (!(app in backup.apps)) await this.#appHost(org, app).destroy();
+        if (!back.has(app)) await this.#appHost(org, app).destroy();
       for (const [app, data] of apps)
         await this.#appHost(org, app).finishImport(data, { org, app, parts });
       const settings = this.#organization();
@@ -2534,6 +3196,10 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       loadTables(this.ctx.storage, { schema, slices: [rows] }, restored);
       // A backup from before a table existed took it away.
       this.#init();
+      for (const app of gone)
+        for (const table of APP_TABLES)
+          this.ctx.storage.sql.exec(`DELETE FROM ${table} WHERE app = ?`, app);
+      for (const person of people) forgetMember(this.ctx.storage, person);
       // Its id, what it trusts and its safeguards (isolation mode, ...) stay as they are now: an
       // older backup neither lowers them nor makes it another instance.
       this.ctx.storage.sql.exec(
@@ -2547,8 +3213,10 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     for (const [app, data] of apps)
       await this.#appHost(org, app).importFiles(data, { org, app, parts });
     // The hosts of the apps erased just now hold no pause any more.
-    for (const [app] of this.#rows("SELECT app FROM sf_app_pause"))
-      if (!(String(app) in backup.apps))
+    for (const [app] of this.#rows(
+      "SELECT app FROM sf_app_pause WHERE app NOT IN (SELECT app FROM sf_removed)",
+    ))
+      if (!back.has(String(app)))
         this.ctx.storage.sql.exec("UPDATE sf_app_pause SET told = NULL WHERE app = ?", app);
     await this.#syncPauses();
     await this.#tellRevoked();
@@ -2610,7 +3278,8 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     const org = this.configured() ? this.#place().storage : null;
     await this.ctx.blockConcurrencyWhile(async () => {
       if (org !== null) {
-        for (const app of this.#hostedApps()) await this.#appHost(org, app).destroy();
+        for (const app of [...this.#hostedApps(), ...this.removedApps().map((r) => r.app)])
+          await this.#appHost(org, app).destroy();
         const store = this.backupStore();
         if (store !== null) {
           const keys = [
@@ -2619,12 +3288,14 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
             ...(await store.list(`${org}.meta/`)),
             ...(await store.list(`${org}.parts/`)),
             ...(await store.list(`${org}.files/`)),
+            ...(await store.list(registerPrefix(org))),
           ];
           if (keys.length > 0) await store.delete(keys);
         }
       }
       await this.ctx.storage.deleteAlarm();
       await this.ctx.storage.deleteAll();
+      for (const socket of this.ctx.getWebSockets()) socket.close(1001, "This is gone.");
       // An address that still reaches this object finds a new, empty Organization.
       this.#init();
     });
@@ -2643,6 +3314,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     let next: number;
     try {
       const { org } = this.#backups();
+      await this.#eraseRemoved();
       await this.backup();
       next = nextBackupAt(org, Date.now());
     } catch (error) {
@@ -2691,6 +3363,14 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
           };
         throw error;
       }
+      const removed = this.#removed(app);
+      if (removed !== null)
+        return {
+          ok: false,
+          code: "SF7009",
+          message: `${app} was removed from this Organization, which keeps its data until ${removed.until.slice(0, 10)}: put it back, or delete it for good, first.`,
+          details: [],
+        };
       const row = this.#rows("SELECT state FROM sf_install WHERE app = ?", app)[0];
       const state = row ? (JSON.parse(String(row[0])) as InstallState) : emptyInstallState();
       // The build seals that vouch for migrations: Forgeron's release key, and its official key,
@@ -2775,6 +3455,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
             grants: Object.keys(release.permissions),
             // What an admin approved: a version that names more hosts waits for an approval.
             network: networkTargets(release.permissions),
+            leaving: release.leaving ?? [],
             integrity: "official",
             ...(release.files === undefined ? {} : { files: release.files }),
             ...bridgesOf(release),
@@ -2789,6 +3470,9 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
           crons: release.crons,
           webhooks: release.webhooks ?? {},
           mail: release.mail ?? {},
+          ...(release.guests === undefined ? {} : { guests: release.guests }),
+          ...this.#senderOf(app),
+          ...this.#domainOf(app),
           digest: release.digest,
           realtime: release.realtime,
         });
@@ -3021,12 +3705,14 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         auditOfApps: () => this.#auditOfApps(),
         telemetryOf: (a) => this.#telemetryOf(a),
         quotasOf: (a) => this.#quotasOf(a),
+        embedsOf: (a) => this.#embedsOf(a),
         blockedAddresses: (search, limit) => this.blockedAddresses(search, limit),
         unblockMail: (email) => this.unblockMail(email),
         secretDeclarations: (a) => this.secretDeclarations(a),
         secretsSet: (a) => this.secretsSet(a, ""),
         setSecret: (a, n, v, b) => this.setSecret(a, "", n, v, b),
         deleteSecret: (a, n) => this.deleteSecret(a, "", n),
+        accounts: () => this.#accounts(),
         ai: (by) => this.#ai(by),
         isActive: (id) => this.person(id)?.disabled === false,
         marketplace: () => ({
@@ -3138,8 +3824,283 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     return row === undefined ? null : telemetryOp(this.#telemetryOf(row.app), op, args);
   }
 
+  /** The mails an app sent and received, for the same people; null when the app is not here. */
+  async appMails(app: string, limit: number): Promise<MailLogLine[] | null> {
+    const row = this.apps().find((a) => a.app === app || a.slug === app);
+    return row === undefined
+      ? null
+      : await this.#appHost(this.#place().storage, row.app).mailLog(limit);
+  }
+
+  /**
+   * The chat channels of an app that an admin connected, and what it posted lately (never the
+   * text, nor the addresses); null when the app is not here.
+   */
+  async chatChannels(app: string, limit: number): Promise<ChatChannels | null> {
+    const row = this.apps().find((a) => a.app === app || a.slug === app);
+    if (row === undefined) return null;
+    const prefix = chatSecret("");
+    const channels = [];
+    for (const [name, { updated, by }] of this.secretsSet(row.app, "")) {
+      if (!name.startsWith(prefix)) continue;
+      const address = await this.secretValue(row.app, name, null);
+      channels.push({
+        name: name.slice(prefix.length),
+        tool: address === undefined ? null : chatTool(address),
+        at: new Date(updated * 1000).toISOString(),
+        by,
+      });
+    }
+    const messages = await this.#appHost(this.#place().storage, row.app).chatLog(limit);
+    return { channels, messages };
+  }
+
+  /** Connects a channel of an app to `address`; null disconnects it. False without the app. */
+  async connectChat(
+    app: string,
+    channel: string,
+    address: string | null,
+    by: string,
+  ): Promise<boolean> {
+    const row = this.apps().find((a) => a.app === app || a.slug === app);
+    if (row === undefined) return false;
+    if (address === null) this.deleteSecret(row.app, "", chatSecret(channel));
+    else await this.setSecret(row.app, "", chatSecret(channel), address, by);
+    return true;
+  }
+
+  /** Posts one message in a channel, to try it; null when the app is not here. */
+  async testChat(app: string, channel: string): Promise<ChatTest | null> {
+    const row = this.apps().find((a) => a.app === app || a.slug === app);
+    return row === undefined
+      ? null
+      : await this.#appHost(this.#place().storage, row.app).testChat(channel);
+  }
+
+  /** The way to the providers of text messages. */
+  protected smsAsk(): SmsAsk {
+    return askProvider;
+  }
+
+  async #smsAccount(): Promise<SmsAccount | null> {
+    const kept = await this.secretValue("", SMS_ACCOUNT, null);
+    return kept === undefined ? null : smsAccount(JSON.parse(kept));
+  }
+
+  #smsRules(): SmsRules | null {
+    const row = this.#rows("SELECT v FROM sf_org_config WHERE k = 'sms'")[0];
+    return row === undefined ? null : (JSON.parse(String(row[0])) as SmsRules);
+  }
+
+  #setSmsRules(rules: SmsRules): void {
+    this.#rows(
+      "INSERT OR REPLACE INTO sf_org_config (k, v) VALUES ('sms', ?)",
+      JSON.stringify(rules),
+    );
+  }
+
+  /** What an app may send text messages with; null when no account is connected. */
+  async smsRoute(app: string): Promise<SmsRoute | null> {
+    const [account, rules] = [await this.#smsAccount(), this.#smsRules()];
+    if (account === null || rules === null) return null;
+    return { account, prefixes: rules.prefixes, limit: rules.apps[app] ?? rules.limit };
+  }
+
+  /** The account, its limits, and what each app sent lately: never a text nor a whole number. */
+  async smsSettings(messages: number): Promise<SmsSettings> {
+    const [account, rules] = [await this.#smsAccount(), this.#smsRules()];
+    const limit = rules?.limit ?? SMS_LIMIT;
+    const apps = [];
+    for (const { app, slug } of this.apps()) {
+      const own = rules?.apps[app];
+      const sent = await this.#appHost(this.#place().storage, app).smsLog(messages);
+      if (own !== undefined || sent.messages.length > 0)
+        apps.push({ app: slug, limit: own ?? limit, ...sent });
+    }
+    return {
+      account: account === null ? null : { provider: account.provider, sender: account.sender },
+      prefixes: rules?.prefixes ?? [],
+      limit,
+      apps,
+      at: rules?.at ?? null,
+      by: rules?.by ?? null,
+    };
+  }
+
+  /** Has the apps send their text messages through `account`; null forgets it, not the limits. */
+  async connectSms(account: SmsAccount | null, prefixes: string[], by: string): Promise<void> {
+    if (account === null) {
+      this.deleteSecret("", "", SMS_ACCOUNT);
+      return;
+    }
+    await this.setSecret("", "", SMS_ACCOUNT, JSON.stringify(account), by);
+    const { limit = SMS_LIMIT, apps = {} } = this.#smsRules() ?? {};
+    this.#setSmsRules({ prefixes, limit, apps, at: new Date().toISOString(), by });
+  }
+
+  /**
+   * What each app may send in a month, or this one alone; null goes back to what is set for all.
+   * False when the app is not here, or no account was ever connected.
+   */
+  setSmsLimit(app: string | null, limit: number | null): boolean {
+    const rules = this.#smsRules();
+    if (rules === null) return false;
+    if (app === null) {
+      this.#setSmsRules({ ...rules, limit: limit ?? SMS_LIMIT });
+      return true;
+    }
+    const row = this.apps().find((a) => a.app === app || a.slug === app);
+    if (row === undefined) return false;
+    const { [row.app]: _replaced, ...apps } = rules.apps;
+    this.#setSmsRules({ ...rules, apps: limit === null ? apps : { ...apps, [row.app]: limit } });
+    return true;
+  }
+
+  /** Sends one text message at once, for the owner who tries the account; why it did not leave. */
+  async testSms(to: string): Promise<{ sent: boolean; reason: string | null }> {
+    const route = await this.smsRoute("");
+    if (route === null) return { sent: false, reason: "not_connected" };
+    if (!route.prefixes.some((prefix) => to.startsWith(prefix)))
+      return { sent: false, reason: "country_closed" };
+    const text = "This is a test: the text messages of your apps leave from here.";
+    const answer = await sendSms(this.smsAsk(), route.account, { to, text });
+    return answer.taken ? { sent: true, reason: null } : { sent: false, reason: answer.reason };
+  }
+
+  /** The number a person proved; null when they gave none, or left. */
+  phoneOf(person: string): string | null {
+    const row = this.#rows("SELECT phone FROM person WHERE id = ? AND disabled = 0", person)[0];
+    return row?.[0] == null ? null : String(row[0]);
+  }
+
+  /** Sends a code to the number a person gives as theirs; null once it left. */
+  async givePhone(person: string, phone: string): Promise<PhoneRefusal | null> {
+    const route = await this.smsRoute("");
+    if (route === null) return "not_connected";
+    if (!route.prefixes.some((prefix) => phone.startsWith(prefix))) return "country_closed";
+    if (!this.#maySendCode(`phone:${person}`)) return "too_many";
+    const code = randomDigits(SIGN_IN_CODE.digits);
+    this.#rows(
+      `INSERT OR REPLACE INTO phone_code (person, phone, code_sha256, expires) VALUES (?, ?, ?, ?)`,
+      person,
+      phone,
+      sha256(code),
+      nowSeconds() + SIGN_IN_CODE.seconds,
+    );
+    const text = `${code} is your code to receive the urgent messages of your apps here.`;
+    const answer = await sendSms(this.smsAsk(), route.account, { to: phone, text });
+    return answer.taken ? null : "not_sent";
+  }
+
+  /** Keeps the number once its code is given back: right, in time, within 5 tries. */
+  provePhone(person: string, code: string): PhoneRefusal | null {
+    const row = this.#rows(
+      "SELECT code_sha256, expires, attempts, phone FROM phone_code WHERE person = ?",
+      person,
+    )[0];
+    if (!row || Number(row[2]) >= SIGN_IN_CODE.attempts || nowSeconds() >= Number(row[1]))
+      return "wrong_code";
+    if (!sameText(String(row[0]), sha256(code.trim()))) {
+      this.#rows("UPDATE phone_code SET attempts = attempts + 1 WHERE person = ?", person);
+      return "wrong_code";
+    }
+    this.#rows("DELETE FROM phone_code WHERE person = ?", person);
+    this.#rows("UPDATE person SET phone = ? WHERE id = ?", row[3], person);
+    return null;
+  }
+
+  forgetPhone(person: string): void {
+    this.#rows("DELETE FROM phone_code WHERE person = ?", person);
+    this.#rows("UPDATE person SET phone = NULL WHERE id = ?", person);
+  }
+
+  /** A person's own number as their account shows it. */
+  phoneShown(person: string): string | null {
+    const phone = this.phoneOf(person);
+    return phone === null ? null : maskedNumber(phone);
+  }
+
+  #senderOf(app: string): { sender?: MailSender } {
+    const [row] = this.#rows("SELECT sender FROM sf_mail_sender WHERE app = ?", app);
+    return row === undefined ? {} : { sender: JSON.parse(String(row[0])) as MailSender };
+  }
+
+  /** The mail server of the Organization an app writes through; undefined without the app. */
+  mailSender(app: string): MailSender | null | undefined {
+    const row = this.apps().find((a) => a.app === app || a.slug === app);
+    return row === undefined ? undefined : (this.#senderOf(row.app).sender ?? null);
+  }
+
+  /**
+   * Has an app write from an address of the Organization, through its own mail server; null for
+   * the platform's address again, and the password is erased. False when the app is not here.
+   */
+  async setMailSender(
+    app: string,
+    given: (MailSender & { password: string }) | null,
+    by: string,
+  ): Promise<boolean> {
+    const row = this.apps().find((a) => a.app === app || a.slug === app);
+    if (row === undefined) return false;
+    const { sql } = this.ctx.storage;
+    if (given === null) {
+      sql.exec("DELETE FROM sf_mail_sender WHERE app = ?", row.app);
+      this.deleteSecret(row.app, "", MAIL_PASSWORD);
+    } else {
+      const { password, ...sender } = given;
+      await this.setSecret(row.app, "", MAIL_PASSWORD, password, by);
+      sql.exec(
+        "INSERT OR REPLACE INTO sf_mail_sender (app, sender, updated, updated_by) VALUES (?, ?, ?, ?)",
+        row.app,
+        JSON.stringify(sender),
+        nowSeconds(),
+        by,
+      );
+    }
+    const { sender = null } = this.#senderOf(row.app);
+    await this.#appHost(this.#place().storage, row.app).setMailSender(sender);
+    return true;
+  }
+
+  /**
+   * Sends one mail of an app at once, to try its settings; null when the app is not here. From
+   * the platform's address, only to someone of the Organization: a stranger never asked for it.
+   */
+  async testMail(app: string, to: string): Promise<MailTest | null> {
+    const row = this.apps().find((a) => a.app === app || a.slug === app);
+    if (row === undefined) return null;
+    const { sender } = this.#senderOf(row.app);
+    const refused = (reason: string): MailTest => ({
+      from: sender?.email ?? null,
+      sent: false,
+      step: "recipient",
+      reason,
+    });
+    if (sender === undefined && this.memberByEmail(to) === null)
+      return refused(`${to} is not someone of the Organization.`);
+    if (this.blockedMail([to.toLowerCase()]).length > 0)
+      return refused(`${to} is blocked: a mail came back from it, or its owner complained.`);
+    return await this.#appHost(this.#place().storage, row.app).testMail(to);
+  }
+
   #quotasOf(app: string): AppQuotas {
     return this.#appHost(this.#place().storage, app) as unknown as AppQuotas;
+  }
+
+  #embedsOf(app: string): AppEmbeds {
+    return this.#appHost(this.#place().storage, app) as unknown as AppEmbeds;
+  }
+
+  /**
+   * The sites that may show the app in a frame, after replacing them if asked, for the owner of
+   * the Organization at their terminal; null when the app is not here.
+   */
+  async appEmbeds(app: string, set?: string[]): Promise<{ sites: string[] } | null> {
+    const row = this.apps().find((a) => a.app === app || a.slug === app);
+    if (row === undefined) return null;
+    const host = this.#embedsOf(row.app);
+    const sites = set === undefined ? await host.embeds() : await host.setEmbeds(set);
+    return sites === null ? null : { sites };
   }
 
   /**
@@ -3219,6 +4180,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
           body: `${quotaText(name, used)} so far, and it may use ${quotaText(name, limit)}.`,
           link: null,
           tag: `quota.${name}`,
+          message: null,
         });
   }
 
@@ -3361,6 +4323,150 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     }
   }
 
+  // --- the accounts the apps act with (host-core, accounts.ts) ---
+
+  /** How the Organization calls a service that gives tokens. The tests answer it themselves. */
+  protected outside(): Outside {
+    return outsideFetch((url, init) => fetch(url, { ...init, cache: "no-store" }));
+  }
+
+  /** One for the life of this object: it holds the renewals under way. */
+  #accountsBook: Accounts | undefined;
+  #accounts(): Accounts {
+    const { sql } = this.ctx.storage;
+    return (this.#accountsBook ??= new Accounts({
+      open: (app, person, name) => this.secretValue(app, name, person),
+      keep: (app, person, name, value, by) => this.setSecret(app, person, name, value, by),
+      forget: (app, person, name) => this.deleteSecret(app, person, name),
+      known: (app) =>
+        new Map(
+          Array.from(this.secretsSet(app, ""), ([name, { updated, by }]) => [
+            name,
+            { at: new Date(updated * 1000).toISOString(), by },
+          ]),
+        ),
+      declared: (app) => this.installState(app)?.current?.connectors ?? [],
+      flows: {
+        put: (state, flow, until) => {
+          sql.exec("DELETE FROM sf_connect WHERE until < ?", Date.now());
+          sql.exec(
+            "INSERT INTO sf_connect (state, flow, until) VALUES (?, ?, ?)",
+            state,
+            flow,
+            until,
+          );
+        },
+        take: (state) => {
+          const row = this.#rows("DELETE FROM sf_connect WHERE state = ? RETURNING flow", state)[0];
+          return row === undefined ? null : String(row[0]);
+        },
+      },
+      outside: this.outside(),
+      now: () => Date.now(),
+      random: randomToken,
+      ownDomains: ownDomainsOf(this.env),
+      callback: () => {
+        const domains = domainsOf(this.env);
+        const origin = domains === null ? "" : orgOrigin(this.#place().address, domains.domain);
+        return `${origin}${CONNECTED_PATH}`;
+      },
+      agents: this.#agents,
+    }));
+  }
+
+  /** An agent connects from the Organization's network, with the token an admin gave it. */
+  override async fetch(request: Request): Promise<Response> {
+    const token = /^Bearer (.+)$/.exec(request.headers.get("authorization") ?? "")?.[1];
+    const name = token === undefined ? null : await this.#accounts().agentOf(token);
+    if (name === null) return new Response("This token opens nothing here.", { status: 401 });
+    if (request.headers.get("upgrade")?.toLowerCase() !== "websocket")
+      return new Response("An agent opens a WebSocket here.", { status: 426 });
+    return this.#agents.accept(name);
+  }
+
+  override webSocketMessage(socket: WebSocket, message: string | ArrayBuffer): void {
+    this.#agents.receive(socket, message);
+  }
+
+  override webSocketClose(socket: WebSocket): void {
+    this.#agents.gone(socket);
+  }
+
+  override webSocketError(socket: WebSocket): void {
+    this.#agents.gone(socket);
+  }
+
+  /** A call of an app that one of the agents makes. */
+  async callAgent(name: string, call: AgentCall): Promise<HostOutcome<object>> {
+    try {
+      return { ok: true, result: await this.#agents.call(name, call) };
+    } catch (error) {
+      if (Failure.is(error)) return { ok: false, error: error.error };
+      throw error;
+    }
+  }
+
+  /** What an App Host calls a connector with; null, it is not connected. */
+  async connectionOf(
+    app: string,
+    name: string,
+    person: string | null,
+    stale?: string,
+  ): Promise<HostOutcome<Connection | null>> {
+    try {
+      const found = await this.#accounts().connection(app, name, person, stale);
+      return { ok: true, result: found ?? null };
+    } catch (error) {
+      if (Failure.is(error)) return { ok: false, error: error.error };
+      throw error;
+    }
+  }
+
+  /** Sends a person to connect their own account, for an app they may open. */
+  async startConnecting(app: string, name: string, by: string, back: string): Promise<Started> {
+    const own = this.#accounts();
+    const asked = (await own.ofPerson(app, by)).some((c) => c.name === name);
+    return asked
+      ? own.start(app, name, { by, person: by, back })
+      : { ok: false, why: "This app asks you for no such account." };
+  }
+
+  /** They come back from the service, with the Organization's session: they have to be the same. */
+  async finishConnecting(query: string, orgToken: string | undefined): Promise<Finished> {
+    const session =
+      orgToken === undefined ? null : this.#orgSession("token_sha256", sha256(orgToken));
+    const by = session === null || typeof session === "string" ? null : session.person;
+    const done = await this.#accounts().finish(new URLSearchParams(query), by);
+    if (done.ok) await this.#noteAccount(done.app, "account.connect", done.connector, by ?? "");
+    return done;
+  }
+
+  async #noteAccount(app: string, op: string, name: string, person: string): Promise<void> {
+    await this.#appHost(this.#place().storage, app)
+      .note(op, name, person)
+      .catch(() => {});
+  }
+
+  /** The accounts the apps `person` may open ask them for, connected or not. */
+  async accountsOf(person: string) {
+    const all = this.launcherOf(person).apps.map(async (app) =>
+      (await this.#accounts().ofPerson(app.app, person)).map((c) => ({
+        app: app.slug,
+        appName: app.name,
+        ...c,
+      })),
+    );
+    return (await Promise.all(all)).flat();
+  }
+
+  /** A person takes their account back from the app at `slug`. */
+  async disconnectOwn(person: string, slug: string, name: string): Promise<boolean> {
+    const app = this.launcherOf(person).apps.find((a) => a.slug === slug);
+    if (app === undefined || !this.#accounts().disconnect(app.app, name, person)) return false;
+    await this.#noteAccount(app.app, "account.disconnect", name, person);
+    return true;
+  }
+
   /**
    * The Organization's AI: its settings and counts here, the keys of its sources in the Vault
    * under a label no app can have. `by`: who writes a key.
@@ -3416,8 +4522,8 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
   /** Leaves a notification of `app` in a person's inbox, and forgets the oldest past the bound. */
   notify(app: string, n: OutgoingNotification): string {
     const id = this.#rows(
-      `INSERT INTO notification (person, app, tag, title, body, link, created)
-       VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+      `INSERT INTO notification (person, app, tag, title, body, link, created, message)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
       n.person,
       app,
       n.tag,
@@ -3425,6 +4531,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       n.body,
       n.link,
       nowSeconds(),
+      n.message ?? null,
     )[0]?.[0];
     this.#rows(
       `DELETE FROM notification WHERE person = ?1 AND id <= (SELECT id FROM notification
@@ -3432,6 +4539,84 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       n.person,
     );
     return String(id);
+  }
+
+  /** What was chosen for the mail of a message, and whether the person saw its notification. */
+  notice(
+    app: string,
+    person: string,
+    { id, tag }: { id: string; tag: string | null },
+  ): MessageNotice {
+    // What an admin imposes comes first, then the closest choice of the person.
+    const chosen = this.#rows(
+      `SELECT mail FROM message_mail WHERE person IN ('', ?1) AND app IN ('', ?2)
+       AND message IN ('', ?3) ORDER BY person <> '', message = '', app = '' LIMIT 1`,
+      person,
+      app,
+      tag ?? "",
+    )[0]?.[0];
+    const read = this.#rows(
+      `SELECT 1 FROM notification WHERE person = ? AND app = ? AND message = ?
+       AND read IS NOT NULL`,
+      person,
+      app,
+      id,
+    );
+    return { mail: (chosen as MailChoice | undefined) ?? "wait", read: read.length > 0 };
+  }
+
+  /**
+   * What was chosen for the mails of the messages: by the admins alone (`null`), or by them and
+   * by this person, with the messages this person had lately.
+   */
+  mailChoices(person: string | null): MailChoices {
+    const slugs = new Map(this.apps().map((a) => [a.app, a.slug]));
+    const opens =
+      person === null ? null : new Set(this.launcherOf(person).apps.map(({ app }) => app));
+    const shown = (app: string) => app === "" || (slugs.has(app) && opens?.has(app) !== false);
+    const choices = this.#rows(
+      "SELECT person, app, message, mail FROM message_mail WHERE person IN ('', ?) ORDER BY 1, 2, 3",
+      person ?? "",
+    )
+      .filter(([, app]) => shown(String(app)))
+      .map(([who, app, message, mail]) => ({
+        app: slugs.get(String(app)) ?? null,
+        message: message === "" ? null : String(message),
+        mail: mail as MailChoice,
+        imposed: who === "",
+      }));
+    const messages = this.#rows(
+      `SELECT DISTINCT app, tag FROM notification WHERE tag IS NOT NULL AND message IS NOT NULL
+       AND (?1 IS NULL OR person = ?1) ORDER BY 1, 2`,
+      person,
+    )
+      .filter(([app]) => shown(String(app)))
+      .map(([app, message]) => ({ app: slugs.get(String(app))!, message: String(message) }));
+    return { choices, messages };
+  }
+
+  /**
+   * Chooses when the mails of a message leave, or forgets it (`mail` null): for `person`, or for
+   * everyone as an admin (`null`). `app` null is every app, `message` null every message of it.
+   * False when the app is not here, or not theirs.
+   */
+  chooseMail(
+    person: string | null,
+    { app, message, mail }: { app: string | null; message: string | null; mail: MailChoice | null },
+  ): boolean {
+    const apps = person === null ? this.apps() : this.launcherOf(person).apps;
+    const id = app === null ? "" : apps.find((a) => a.app === app || a.slug === app)?.app;
+    if (id === undefined || (app === null && message !== null)) return false;
+    const key = [person ?? "", id, message ?? ""];
+    if (mail === null)
+      this.#rows("DELETE FROM message_mail WHERE person = ? AND app = ? AND message = ?", ...key);
+    else
+      this.#rows(
+        "INSERT OR REPLACE INTO message_mail (person, app, message, mail) VALUES (?, ?, ?, ?)",
+        ...key,
+        mail,
+      );
+    return true;
   }
 
   /** A person's inbox, newest first: what the apps they may open now sent them. */
@@ -3575,6 +4760,27 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     };
   }
 
+  /** Counts one more code to an address or a phone; false past those of an hour. */
+  #maySendCode(address: string): boolean {
+    const now = nowSeconds();
+    const rate = this.#rows(
+      "SELECT window_start, sent FROM sign_in_rate WHERE email = ?",
+      address,
+    )[0];
+    const current = rate && now < Number(rate[0]) + SIGN_IN_CODE.window;
+    const start = current ? Number(rate[0]) : now;
+    const sent = current ? Number(rate[1]) : 0;
+    if (sent >= SIGN_IN_CODE.perHour) return false;
+    this.ctx.storage.sql.exec(
+      `INSERT INTO sign_in_rate (email, window_start, sent) VALUES (?, ?, ?)
+       ON CONFLICT (email) DO UPDATE SET window_start = excluded.window_start, sent = excluded.sent`,
+      address,
+      start,
+      sent + 1,
+    );
+    return true;
+  }
+
   /**
    * A code for an address, to send by mail. `null` when nothing is to be sent: nobody active has
    * this address, or it got too many codes this hour. The page says the same either way, so it
@@ -3585,21 +4791,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     if (!person || person.disabled) return null;
     const address = normalizeEmail(email);
     const now = nowSeconds();
-    const rate = this.#rows(
-      "SELECT window_start, sent FROM sign_in_rate WHERE email = ?",
-      address,
-    )[0];
-    const current = rate && now < Number(rate[0]) + SIGN_IN_CODE.window;
-    const start = current ? Number(rate[0]) : now;
-    const sent = current ? Number(rate[1]) : 0;
-    if (sent >= SIGN_IN_CODE.perHour) return null;
-    this.ctx.storage.sql.exec(
-      `INSERT INTO sign_in_rate (email, window_start, sent) VALUES (?, ?, ?)
-       ON CONFLICT (email) DO UPDATE SET window_start = excluded.window_start, sent = excluded.sent`,
-      address,
-      start,
-      sent + 1,
-    );
+    if (!this.#maySendCode(address)) return null;
     const code = randomDigits(SIGN_IN_CODE.digits);
     // A new code replaces the last one.
     this.ctx.storage.sql.exec(
@@ -3638,15 +4830,21 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     return { ok: true, token: opened.token, expires: opened.expires };
   }
 
-  #challenge(purpose: "sign-in" | "register", session: string | null): string {
-    const challenge = toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
+  /** `signed`: what an answer says, whose digest is then the challenge. */
+  #challenge(
+    purpose: Ceremony,
+    session: string | null,
+    challenge = toBase64Url(crypto.getRandomValues(new Uint8Array(32))),
+    signed: string | null = null,
+  ): string {
     this.ctx.storage.sql.exec("DELETE FROM sf_challenge WHERE expires <= ?", nowSeconds());
     this.ctx.storage.sql.exec(
-      "INSERT INTO sf_challenge (challenge, purpose, session, expires) VALUES (?, ?, ?, ?)",
+      "INSERT INTO sf_challenge (challenge, purpose, session, expires, signed) VALUES (?, ?, ?, ?, ?)",
       sha256(challenge),
       purpose,
       session,
       nowSeconds() + CHALLENGE_SECONDS,
+      signed,
     );
     return challenge;
   }
@@ -3654,8 +4852,8 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
   /** Takes a challenge back, once: the session it was given to, or `null` when it is not one. */
   #redeem(
     clientDataJSON: string,
-    purpose: "sign-in" | "register",
-  ): { challenge: string; session: string | null } | null {
+    purpose: Ceremony,
+  ): { challenge: string; session: string | null; signed: string | null } | null {
     const raw = fromBase64Url(clientDataJSON);
     if (!raw) return null;
     let challenge: unknown;
@@ -3667,12 +4865,13 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     if (typeof challenge !== "string") return null;
     const hash = sha256(challenge);
     const row = this.#rows(
-      "SELECT purpose, session, expires FROM sf_challenge WHERE challenge = ?",
+      "SELECT purpose, session, expires, signed FROM sf_challenge WHERE challenge = ?",
       hash,
     )[0];
     this.ctx.storage.sql.exec("DELETE FROM sf_challenge WHERE challenge = ?", hash);
     if (!row || row[0] !== purpose || Number(row[2]) <= nowSeconds()) return null;
-    return { challenge, session: row[1] === null ? null : String(row[1]) };
+    const text = (cell: unknown) => (cell === null ? null : String(cell));
+    return { challenge, session: text(row[1]), signed: text(row[3]) };
   }
 
   /** Options to sign in with a passkey: any passkey of the Organization may answer. */
@@ -3741,25 +4940,163 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       String(credential?.id ?? ""),
     )[0];
     if (!row) return { ok: false, reason: "unknown_passkey" };
-    const stored: StoredPasskey = {
+    const checked = await this.#checkPasskey(credential, row, {
+      ...at,
+      challenge: taken.challenge,
+    });
+    if (!checked.ok) return checked;
+    const opened = this.#open(String(row[0]), "passkey");
+    return { ok: true, token: opened.token, expires: opened.expires };
+  }
+
+  /** Checks what a passkey signed; `row`: its person, algorithm, key and counter. */
+  async #checkPasskey(
+    credential: AssertionResponse,
+    row: unknown[],
+    expected: RelyingParty & { challenge: string },
+  ): Promise<{ ok: true; passkey: StoredPasskey } | { ok: false; reason: PasskeyRefusal }> {
+    const passkey: StoredPasskey = {
       id: String(credential.id),
       alg: Number(row[1]) as StoredPasskey["alg"],
       jwk: JSON.parse(String(row[2])) as JsonWebKey,
       counter: Number(row[3]),
     };
-    const checked = await verifyAssertion(credential, stored, {
-      ...at,
-      challenge: taken.challenge,
-    });
+    const checked = await verifyAssertion(credential, passkey, expected);
     if (!checked.ok) return checked;
     this.ctx.storage.sql.exec(
       "UPDATE sf_passkey SET counter = ?, used = ? WHERE id = ?",
       checked.counter,
       nowSeconds(),
-      stored.id,
+      passkey.id,
     );
-    const opened = this.#open(String(row[0]), "passkey");
-    return { ok: true, token: opened.token, expires: opened.expires };
+    return { ok: true, passkey };
+  }
+
+  // --- approvals: an answer signed with a passkey, out of reach of the app that asks ---
+
+  /** An App Host, for the approvals of its app. */
+  #approvalsIn(app: string): Pick<AppHostObject, "approvalFor"> {
+    const host: unknown = this.#appHost(this.#place().storage, app);
+    return host as Pick<AppHostObject, "approvalFor">;
+  }
+
+  /** The approval of an app (by its address) that waits for a person. */
+  async #asked(person: string, slug: string, run: string, step: string) {
+    const installed = this.appAt(slug);
+    if (installed === null) return null;
+    const reply = await this.#approvalsIn(installed.app).approvalFor(person, null);
+    if (!reply.ok) return null;
+    const { approvals } = reply.result as OpResult<"approval.list">;
+    const asked = approvals.find((a) => a.run === run && a.step === step);
+    return asked === undefined ? null : { ...asked, app: installed.app };
+  }
+
+  /** The approval that waits for the person of an Organization session, for the page to show. */
+  async approvalOf(
+    orgToken: string,
+    slug: string,
+    run: string,
+    step: string,
+  ): Promise<AskedApproval | null> {
+    const org = this.#orgSession("token_sha256", sha256(orgToken));
+    const asked = typeof org === "string" ? null : await this.#asked(org.person, slug, run, step);
+    if (asked === null) return null;
+    const row = this.#rows("SELECT state FROM sf_install WHERE app = ?", asked.app)[0];
+    const state = row === undefined ? null : (JSON.parse(String(row[0])) as InstallState);
+    return {
+      app: slug,
+      appName: state?.current?.about?.name || slug,
+      run,
+      step,
+      title: asked.title,
+      show: Object.entries(asked.show).map(([label, value]) => ({
+        label,
+        value: JSON.stringify(value),
+      })),
+    };
+  }
+
+  /**
+   * Options to sign an answer: the challenge is the digest of what the person reads and says, so
+   * the signature is worth for that alone.
+   */
+  async approvalOptions(
+    orgToken: string,
+    { app, run, step, approved }: { app: string; run: string; step: string; approved: boolean },
+    at: RelyingParty,
+  ): Promise<PasskeyOptions | null> {
+    const org = this.#orgSession("token_sha256", sha256(orgToken));
+    if (typeof org === "string") return null;
+    const asked = await this.#asked(org.person, app, run, step);
+    if (asked === null) return null;
+    const signed = JSON.stringify({
+      format: "stackforge.approval-answer/1",
+      origin: at.origin,
+      person: org.person,
+      app,
+      run,
+      step,
+      title: asked.title,
+      show: asked.show,
+      approved,
+      nonce: randomToken(),
+    });
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(signed));
+    return {
+      challenge: this.#challenge("approve", org.id, toBase64Url(new Uint8Array(digest)), signed),
+      allow: this.#rows(
+        "SELECT id FROM sf_passkey WHERE person = ? AND (rp IS NULL OR rp = ?)",
+        org.person,
+        at.rpId,
+      ).map((row) => String(row[0])),
+      algorithms: ALGORITHMS,
+    };
+  }
+
+  /** The answer of the person of the session, once their passkey signed it. */
+  async signApproval(
+    orgToken: string,
+    credential: AssertionResponse,
+    at: RelyingParty,
+  ): Promise<{ ok: true } | { ok: false; reason: SignInRefusal | Refusal | "refused" }> {
+    const org = this.#orgSession("token_sha256", sha256(orgToken));
+    if (typeof org === "string") return { ok: false, reason: org };
+    const taken = this.#redeem(credential?.response?.clientDataJSON ?? "", "approve");
+    if (!taken || taken.session !== org.id || taken.signed === null)
+      return { ok: false, reason: "wrong_challenge" };
+    const row = this.#rows(
+      "SELECT person, alg, jwk, counter FROM sf_passkey WHERE id = ? AND person = ?",
+      String(credential?.id ?? ""),
+      org.person,
+    )[0];
+    if (!row) return { ok: false, reason: "unknown_passkey" };
+    const checked = await this.#checkPasskey(credential, row, {
+      ...at,
+      challenge: taken.challenge,
+    });
+    if (!checked.ok) return checked;
+    const { app, run, step, approved } = JSON.parse(taken.signed) as {
+      app: string;
+      run: string;
+      step: string;
+      approved: boolean;
+    };
+    const installed = this.appAt(app);
+    if (installed === null) return { ok: false, reason: "refused" };
+    const { alg, jwk } = checked.passkey;
+    const { clientDataJSON, authenticatorData, signature } = credential.response;
+    const reply = await this.#approvalsIn(installed.app).approvalFor(org.person, {
+      args: { run, step, approved },
+      // All it takes to check it again, even once the passkey is gone.
+      signature: JSON.stringify({
+        signed: taken.signed,
+        passkey: { id: checked.passkey.id, alg, jwk },
+        clientDataJSON,
+        authenticatorData,
+        signature,
+      }),
+    });
+    return reply.ok ? { ok: true } : { ok: false, reason: "refused" };
   }
 
   /** Signs out from an app's address: its Organization session ends, so every app session. */
