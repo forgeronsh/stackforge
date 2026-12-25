@@ -1,4 +1,4 @@
-// The frame of every screen: the kit's workspace shell, with the pages of the wiki as its menu.
+// The frame of every screen: the frame of every app, with the pages of the wiki as its menu.
 import {
   Add01Icon,
   Delete02Icon,
@@ -7,17 +7,10 @@ import {
   Home01Icon,
   InboxIcon,
   Search01Icon,
-  UserCircleIcon,
 } from "@forgeron/icons";
-import { Link, navigate, useLauncher, useLocation } from "@stackforge/sdk/pages";
-import {
-  AccountMenu,
-  AppSwitcher,
-  WorkspaceFoot,
-  WorkspaceShell,
-  type WorkspaceLink,
-} from "@stackforge/ui/blocks/workspace";
+import { navigate, useLocation } from "@stackforge/sdk/pages";
 import { CommandPalette } from "@stackforge/ui/command-palette";
+import { AppFrame } from "@stackforge/ui/frame";
 import { IconButton } from "@stackforge/ui/identity";
 import { useEffect, useState, type ReactNode } from "react";
 
@@ -25,15 +18,8 @@ import { Places, Tree } from "./nav.tsx";
 import { useWaiting } from "./waiting.ts";
 import { pathOf, titleOf, useWiki } from "./wiki.tsx";
 
-const RouterLink: WorkspaceLink = (props) => (
-  <Link to={props.href} className={props.className} aria-current={props["aria-current"]}>
-    {props.children}
-  </Link>
-);
-
 export function Shell(props: { title: ReactNode; actions?: ReactNode; children: ReactNode }) {
   const wiki = useWiki();
-  const launcher = useLauncher();
   const waiting = useWaiting().data?.length ?? 0;
   const { pathname } = useLocation();
   const [searching, setSearching] = useState(false);
@@ -58,19 +44,10 @@ export function Shell(props: { title: ReactNode; actions?: ReactNode; children: 
 
   return (
     <>
-      <WorkspaceShell
+      <AppFrame
         wide
         label="Knowledge"
-        link={RouterLink}
         bodyClassName="fg-ap-fill"
-        switcher={
-          <AppSwitcher
-            organization={launcher?.organization.name ?? "Knowledge"}
-            apps={launcher?.apps ?? []}
-            current={launcher?.current ?? "knowledge"}
-            hub={launcher?.hub ?? null}
-          />
-        }
         tools={
           <>
             <IconButton icon={Search01Icon} label="Search" onClick={() => setSearching(true)} />
@@ -78,31 +55,11 @@ export function Shell(props: { title: ReactNode; actions?: ReactNode; children: 
           </>
         }
         nav={[{ content: <Places waiting={waiting} /> }, { content: <Tree /> }]}
-        account={
-          <WorkspaceFoot>
-            {launcher ? (
-              <AccountMenu
-                wide
-                person={{
-                  name: launcher.person.name ?? launcher.person.email ?? "You",
-                  email: launcher.person.email,
-                }}
-                links={
-                  launcher.account
-                    ? [{ label: "Your account", href: launcher.account, icon: UserCircleIcon }]
-                    : []
-                }
-                signOut={{ label: "Sign out of every app", href: launcher.signOut }}
-              />
-            ) : null}
-            <IconButton icon={Delete02Icon} label="Trash" onClick={() => navigate("/trash")} />
-          </WorkspaceFoot>
-        }
         title={props.title}
         actions={props.actions}
       >
         {props.children}
-      </WorkspaceShell>
+      </AppFrame>
       <CommandPalette
         open={searching}
         onOpenChange={setSearching}

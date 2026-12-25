@@ -1,7 +1,14 @@
 // The menu: favorites, the pages of each space as a tree, what is shared with the person and what
 // is only theirs. A page is moved by dragging it: onto another page to go under it, onto its top
 // edge to go before it.
-import { Add01Icon, Home01Icon, InboxIcon, MoreIcon, Settings01Icon } from "@forgeron/icons";
+import {
+  Add01Icon,
+  Delete02Icon,
+  Home01Icon,
+  InboxIcon,
+  MoreIcon,
+  Settings01Icon,
+} from "@forgeron/icons";
 import { navigate, useAction, useLocation } from "@stackforge/sdk/pages";
 import { ActionMenu } from "@stackforge/ui/action-menu";
 import { IconButton } from "@stackforge/ui/identity";
@@ -222,6 +229,9 @@ export function Tree() {
         />
       </div>
       {wiki.tree.own.map((p) => branch(p, 0))}
+      <div className="k-nav-z">
+        <Row to="/trash" label="Trash" icon={Delete02Icon} on={pathname === "/trash"} />
+      </div>
       {adding ? <NewSpace onClose={() => setAdding(false)} /> : null}
     </>
   );
