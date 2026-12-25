@@ -28,6 +28,8 @@ import {
   type HostBindings,
   domainsOf,
 } from "./hosts.ts";
+import { onMail, onMailEvents, type ComingMail } from "./mail-door.ts";
+import type { MailEvent } from "./mail-provider.ts";
 import { emailServiceMailer, type AppMailer } from "./mail-queue.ts";
 import type { PlatformMail } from "./http.ts";
 import type { InstallPlace } from "./grants.ts";
@@ -108,6 +110,11 @@ export class AppHostObject extends BaseAppHost {
     return email === undefined || domain === undefined
       ? null
       : emailServiceMailer(email, domain, org, app);
+  }
+
+  protected override async noteMailLabel(label: string): Promise<void> {
+    const { SF_CONTROL: control } = this.env as PlatformBindings;
+    await control.get(control.idFromName("control")).noteMailLabel(label);
   }
 
   protected override runIn(target: BridgeTarget, request: Request): Promise<Response> {
@@ -331,5 +338,23 @@ export default {
     // A deploy without what its mode needs answers nothing rather than half.
     codeMode(env);
     return frontDoor(request, platformDoor(env, ctx));
+  },
+
+  /** A mail for an address of an app (Email Routing's catch-all of SF_APP_MAIL_DOMAIN). */
+  async email(
+    message: ComingMail & Pick<ForwardableEmailMessage, "setReject">,
+    env: PlatformBindings,
+    ctx: PlatformContext,
+  ): Promise<void> {
+    await onMail(message, env.SF_APP_MAIL_DOMAIN, platformDoor(env, ctx));
+  },
+
+  /** What became of the apps' mails (Email Sending's event subscription, through a queue). */
+  async queue(
+    batch: Pick<MessageBatch<MailEvent>, "messages">,
+    env: PlatformBindings,
+    ctx: PlatformContext,
+  ): Promise<void> {
+    await onMailEvents(batch, platformDoor(env, ctx));
   },
 };

@@ -58,6 +58,10 @@ import {
   HostState,
   mailBlocks,
   mailRuns,
+  receivedAddresses,
+  type IncomingMail,
+  type MailAnswer,
+  type MailLogLine,
   type MailNews,
   type Start,
   receiveWebhook,
@@ -144,6 +148,7 @@ import { FILE_URL_PATH, signFileUrl, type UploadAnswer } from "./file-url.ts";
 import { backUpFiles, restoreFiles, r2FileStore, type BackedUpFile } from "./files.ts";
 import { PROOF_MAX, Proofs, type ProofGiven } from "./proof.ts";
 import { CLOUD_QUOTAS, UNLIMITED_APPS } from "./quotas.ts";
+import { needsMailCode } from "./mail-address.ts";
 import { MailQueue, isMailTable, type AppMailer } from "./mail-queue.ts";
 import { socketTo } from "./sockets.ts";
 import { durableSql } from "./sql.ts";
@@ -216,6 +221,8 @@ interface DirectoryHost extends DurableObject {
   /** Those of these addresses no app of the Organization writes to any more. */
   blockedMail(emails: string[]): Promise<string[]>;
   blockMail(blocked: Omit<BlockedAddress, "at">): Promise<void>;
+  /** The person who has this address. */
+  memberByEmail(email: string): Promise<{ id: string; disabled: boolean } | null>;
   /** Where a bridge call of the app `from` goes (Bridges v1). */
   bridgeTarget(
     from: string,
@@ -1079,6 +1086,9 @@ export class AppHostObject extends DurableObject<HostBindings> {
     }
     this.#host = null;
     this.#open();
+    const [storage, app = ""] = config.name?.split("/") ?? [];
+    const label = `${config.slug ?? defaultAddress(app)}-${config.address ?? storage}`;
+    if (needsMailCode(receivedAddresses(config.mail ?? {}), label)) await this.noteMailLabel(label);
     // Crons seen for the first time start from now.
     this.#state?.planCrons(this.#now(), config.crons ?? []);
     await this.#arm();
@@ -1395,7 +1405,8 @@ export class AppHostObject extends DurableObject<HostBindings> {
 
   /**
    * Who sends this app's mails. The platform worker's subclass says (Email Service); without it,
-   * mails are kept in the host as on a developer's machine (`captured`).
+   * mails are kept in the host as on a developer's machine (`captured`). `app` is its name in
+   * addresses.
    */
   protected mailer(_where: { org: string; app: string }): AppMailer | null {
     return null;
@@ -1456,7 +1467,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
     const org = this.#config?.address ?? storage;
     return org === undefined || app === undefined || org === "" || app === ""
       ? null
-      : this.mailer({ org, app });
+      : this.mailer({ org, app: this.#config?.slug ?? defaultAddress(app) });
   }
 
   /**
@@ -1523,6 +1534,44 @@ export class AppHostObject extends DurableObject<HostBindings> {
     await this.#tellMails();
     await this.#arm();
   }
+
+  /** The same, of the mail the provider names `provider`; false when none left under that name. */
+  async mailEvent(provider: string, news: MailNews): Promise<boolean> {
+    const id = this.#open() ? this.#mails.sentAs(provider) : null;
+    if (id === null) return false;
+    await this.mailNews(id, news);
+    return true;
+  }
+
+  /** The mails of the app, sent and received, latest first; never their content. */
+  mailLog(limit: number): MailLogLine[] {
+    this.#open();
+    return this.#state?.mailLog(limit) ?? [];
+  }
+
+  /** A mail for one of the app's addresses; accepted once its trigger is sure to run. */
+  async receiveMail(mail: IncomingMail): Promise<MailAnswer> {
+    const host = this.#open();
+    if (host === null)
+      return { accepted: false, later: false, reason: "There is no such address." };
+    if (this.#paused() !== null)
+      return { accepted: false, later: true, reason: "This app is paused." };
+    // Only a proven sender is taken for a person of the Organization.
+    const person =
+      mail.auth.dmarc === "pass"
+        ? await this.#mailList()?.memberByEmail(mail.from.email)
+        : undefined;
+    return host.receiveMail(mail, {
+      member: () => (person && !person.disabled ? person.id : undefined),
+      start: (run) => this.#database(WORK_DATABASE).startRuns([run], this.#caller()),
+    });
+  }
+
+  /**
+   * Notes the label of the app's addresses where a mail's own is too long for it (mail-address.ts).
+   * The platform worker's subclass does, in the control plane.
+   */
+  protected async noteMailLabel(_label: string): Promise<void> {}
 
   /**
    * Runs a bridge call (Bridges v1): the Org Host says where it goes, then the provider's action
@@ -2475,7 +2524,9 @@ export class AppHostObject extends DurableObject<HostBindings> {
     const bucket = this.env.SF_BLOB_BUCKET;
     const mailer = config.now === undefined ? this.#mailer() : null;
     const bridge = this.bridges();
-    this.#host = new Host(config.setup, {
+    const mailbox = mailer?.mailbox;
+    const setup = { ...config.setup, ...(config.mail ? { mail: config.mail } : {}) };
+    this.#host = new Host(setup, {
       state: this.#state,
       quotas: this.#quotas,
       telemetry: this.#telemetry,
@@ -2561,6 +2612,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
       // On a platform that sends mail, it waits in the queue for the alarm; else it is kept here.
       sender: (appId, fromName) =>
         mailer?.sender(fromName) ?? { email: `${appId}@apps.localhost`, name: fromName ?? appId },
+      ...(mailbox === undefined ? {} : { mailbox }),
       mailStatus: mailer === null ? "captured" : "queued",
       mail: (message) => {
         if (mailer !== null) return this.#mails.add(message);

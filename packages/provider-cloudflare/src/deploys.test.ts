@@ -331,6 +331,19 @@ describe("stackforge deploy against Forgeron Cloud", () => {
     expect(await limitOf(set(null))).toBe(20_000);
     expect((await lea.call("GET", "/v1/orgs/moreau/apps/gone/quotas")).status).toBe(404);
     expect((await lea.call("GET", "/v1/orgs/moreau/apps/notes/logs/%zz")).status).toBe(400);
+    // Its mails, and the addresses no app writes to any more.
+    const mails = await lea.call("GET", "/v1/orgs/moreau/apps/notes/mails?limit=5");
+    expect(mails).toMatchObject({ status: 200, body: { mails: [] } });
+    expect((await lea.call("GET", "/v1/orgs/moreau/apps/gone/mails")).status).toBe(404);
+    const dead = { email: "gone@example.com", why: "bounced", reason: "550", app: "lea.notes" };
+    await org("blockMail", dead);
+    const blocked = "/v1/orgs/moreau/blocked-mail";
+    expect((await lea.call("GET", `${blocked}?search=GONE`)).body).toEqual({
+      addresses: [{ ...dead, at: expect.stringMatching(/Z$/) }],
+    });
+    const unblock = `${blocked}/${encodeURIComponent("Gone@example.com")}`;
+    expect((await lea.call("DELETE", unblock)).body).toEqual({ unblocked: true });
+    expect((await lea.call("DELETE", unblock)).body).toEqual({ unblocked: false });
     const bad = encodeURIComponent('{"level":"loud"}');
     expect((await lea.call("GET", `/v1/orgs/moreau/apps/notes/logs?filter=${bad}`)).status).toBe(
       400,
@@ -477,6 +490,9 @@ describe("stackforge deploy against Forgeron Cloud", () => {
     // They read what their own app logs; the others' logs are the owner's to read.
     expect((await sam.call("GET", `${theirs}/logs`)).status).toBe(200);
     expect((await sam.call("GET", `${theirs}/quotas`)).status).toBe(200);
+    expect((await sam.call("GET", `${theirs}/mails`)).status).toBe(200);
+    expect(await sam.call("GET", "/v1/orgs/moreau/apps/notes/mails")).toMatchObject(refused);
+    expect(await sam.call("GET", "/v1/orgs/moreau/blocked-mail")).toMatchObject({ status: 403 });
     const more = { name: "http_calls", limit: null };
     expect(await sam.call("POST", `${theirs}/quotas`, more)).toMatchObject({ status: 403 });
     for (const app of ["lea.notes", "notes", "moreau.board"])

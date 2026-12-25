@@ -97,7 +97,7 @@ const LISTED_FOR_MS = 15_000;
 const listed = new Map<string, { place: Place; until: number }>();
 
 /** What the instance at the label `address` goes by, `null` when none answers there. */
-async function placeAt(door: Door, address: string): Promise<Place | null> {
+export async function placeAt(door: Door, address: string): Promise<Place | null> {
   if (door.control === undefined) return mainPlace(address);
   const now = Date.now();
   const known = listed.get(address);

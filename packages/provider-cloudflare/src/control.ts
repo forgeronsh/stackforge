@@ -26,6 +26,7 @@ import {
   readPlace,
   type Place,
 } from "./address.ts";
+import { mailCode } from "./mail-address.ts";
 import { r2BackupStore, type BackupStore } from "./backup.ts";
 import type { BuildObject } from "./builds.ts";
 import type { StoredIcon } from "./icon.ts";
@@ -281,6 +282,10 @@ export class ControlObject extends DurableObject<ControlBindings> {
     ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS instance (address TEXT PRIMARY KEY,
       organization TEXT NOT NULL, name TEXT NOT NULL, storage TEXT NOT NULL UNIQUE,
       created INTEGER NOT NULL, deleting INTEGER NOT NULL DEFAULT 0)`);
+    // The labels too long for the address of a mail, by what stands for them there.
+    ctx.storage.sql.exec(
+      "CREATE TABLE IF NOT EXISTS mail_label (code TEXT PRIMARY KEY, label TEXT NOT NULL)",
+    );
     // Forgeron's revocation list as last read from the Seal Worker, and which one each
     // Organization holds.
     ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS revocation_list (one INTEGER PRIMARY KEY
@@ -2067,6 +2072,23 @@ export class ControlObject extends DurableObject<ControlBindings> {
       .toArray()[0];
     if (row === undefined) throw new Error(`There is no instance at ${address}.`);
     return { organization: read.organization, address, storage: String(row.storage) };
+  }
+
+  /** Notes the label a mail's address says by its code (mail-address.ts). */
+  noteMailLabel(label: string): void {
+    this.ctx.storage.sql.exec(
+      "INSERT OR IGNORE INTO mail_label (code, label) VALUES (?, ?)",
+      mailCode(label),
+      label,
+    );
+  }
+
+  /** The label behind a code; `null` when no app has it. */
+  mailLabel(code: string): string | null {
+    const row = this.ctx.storage.sql
+      .exec("SELECT label FROM mail_label WHERE code = ?", code)
+      .toArray()[0];
+    return row === undefined ? null : String(row["label"]);
   }
 
   /**

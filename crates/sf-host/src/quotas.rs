@@ -247,6 +247,15 @@ fn size_of(path: &Path) -> Result<i64, rusqlite::Error> {
     crate::database::size(&rusqlite::Connection::open(path)?)
 }
 
+/// The latest `limit` mails of the app whose host keeps its data in `data`, sent and received,
+/// never their content. The server may be running.
+///
+/// # Errors
+/// When the data cannot be read.
+pub fn read_mails(data: &Path, limit: u32) -> Result<Value, HostError> {
+    store_of(data)?.mail_log(limit)
+}
+
 /// Every quota of the app whose host keeps its data in `data`, with what it used
 /// (`admin.quotas.get`). The server may be running.
 ///

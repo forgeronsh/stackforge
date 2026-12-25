@@ -142,6 +142,7 @@ export {
   type CronJob,
   type DueMessage,
   type DueTimer,
+  type MailLogLine,
   type StateClock,
 } from "./state.ts";
 export {

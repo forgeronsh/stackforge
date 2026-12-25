@@ -17,6 +17,7 @@
  *   GET  /v1/orgs/{org}/apps/{app}/logs/{run}              one run in full
  *   GET  /v1/orgs/{org}/apps/{app}/metrics?filter=<json>   how it runs, by minute or hour
  *   GET  /v1/orgs/{org}/apps/{app}/errors                  its errors, grouped
+ *   GET  /v1/orgs/{org}/apps/{app}/mails?limit=<n>         the mails it sent and received
  *   GET  /v1/orgs/{org}/apps/{app}/versions/{version}/bundle   its sealed .sfb
  *   GET  /v1/orgs/{org}/developers             who the Organization counts among its developers
  *   POST /v1/orgs/{org}/developers {handle, publishes}   its owner vouches for a developer
@@ -28,6 +29,8 @@
  *   POST /v1/orgs/{org}/isolation {on, allow}  its owner turns it on or off
  *   GET  /v1/orgs/{org}/ai?month=<YYYY-MM>     its AI: sources, models, budgets, what was spent
  *   POST /v1/orgs/{org}/ai {sources, models, budgets, ...}   its owner changes the fields given
+ *   GET  /v1/orgs/{org}/blocked-mail?search=<text>   the addresses its apps no longer write to
+ *   DELETE /v1/orgs/{org}/blocked-mail/{email}       they write to it again
  *   GET  /v1/orgs/{org}/developer              its own place in the Developer Program
  *   POST /v1/orgs/{org}/developer {name}       it joins, to publish in its own name
  *   POST /v1/orgs/{org}/partner {note}         it asks to become a Partner
@@ -92,7 +95,10 @@ const OWNER_ONLY = [
   "machines",
   "developer",
   "partner",
+  "blocked-mail",
 ];
+/** The most lines a list of mails holds. */
+const MAILS = 500;
 /** What an owner says of an app's pause, or of the mails that waited; `null` when malformed. */
 function pauseRequest(
   given: unknown,
@@ -467,6 +473,19 @@ export async function deployApi(
         ? apiError(409, "SF7001", made.refused)
         : ok({ machines: await host.machines(), ...(made.key === null ? {} : { key: made.key }) });
     }
+    if (parts[2] === "blocked-mail") {
+      const place = await placed();
+      if (place === null) return noInstance();
+      const host = door.orgHost(place.storage);
+      if (parts.length === 3 && request.method === "GET") {
+        const found = await host.blockedAddresses(url.searchParams.get("search") ?? "", MAILS);
+        const addresses = found.map((a) => ({ ...a, at: new Date(a.at).toISOString() }));
+        return ok({ addresses });
+      }
+      if (parts.length === 4 && request.method === "DELETE")
+        return ok({ unblocked: await host.unblockMail(decodeURIComponent(parts[3] ?? "")) });
+      return apiError(405, "SF7001", "GET, or DELETE …/blocked-mail/{email}.");
+    }
     if (parts[2] === "developer" && parts.length === 3) {
       if (request.method === "POST") {
         const joined = await control.joinAsOrganization(
@@ -540,6 +559,20 @@ export async function deployApi(
       return found === null
         ? apiError(404, "SF7001", `There is no app ${app} in ${label}.`)
         : ok(found);
+    }
+    if (parts.length === 5 && parts[4] === "mails" && request.method === "GET") {
+      if (organization.owner !== signed.account && app.split(".")[0] !== signed.handle)
+        return apiError(
+          403,
+          "SF7002",
+          `Only the owner of ${org} reads the mails of ${app}: it is not one of your apps.`,
+        );
+      const asked = Number(url.searchParams.get("limit") ?? 50);
+      const limit = Number.isInteger(asked) ? Math.min(Math.max(asked, 1), MAILS) : 50;
+      const mails = await host.appMails(app, limit);
+      return mails === null
+        ? apiError(404, "SF7001", `There is no app ${app} in ${label}.`)
+        : ok({ mails });
     }
     // What an app may use: read by the same people, set by the owner alone.
     if (parts.length === 5 && parts[4] === "quotas") {

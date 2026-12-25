@@ -135,6 +135,22 @@ function nextFire(job: CronJob, now: string): string {
   return at === null ? "" : at.toISOString().replace(".000Z", "Z");
 }
 
+/** A mail an app sent to one recipient, or received. */
+export interface MailLogLine {
+  direction: "sent" | "received";
+  id: string;
+  at: string;
+  /** The recipient of a mail sent, the sender of one received. */
+  email: string;
+  /** What became of it (`MailStatus`), or `received`. */
+  status: string;
+  reason: string | null;
+  /** Of a mail sent. */
+  subject: string | null;
+  /** The address a mail was received at. */
+  box: string | null;
+}
+
 export interface StateClock {
   now(): string;
   nextId(prefix: string): string;
@@ -820,6 +836,28 @@ export class HostState {
         VALUES (?, ?, ?, ?, ?, ?)`,
       [mail.id, now, mail.box, mail.sender, mail.messageId, mail.references],
     );
+  }
+
+  /** The mails of the last 30 days, sent (a line for each recipient) and received, latest first. */
+  mailLog(limit: number): MailLogLine[] {
+    return this.#sql
+      .exec(
+        `SELECT 'sent', m.id, t.at, t.email, t.status, t.reason, m.subject, NULL
+           FROM sf_mail_to t JOIN sf_mail m ON m.id = t.mail
+         UNION ALL SELECT 'received', id, at, sender, 'received', NULL, NULL, box FROM sf_mail_in
+         ORDER BY 3 DESC, 2, 4 LIMIT ?`,
+        [limit],
+      )
+      .rows.map(([direction, id, at, email, status, reason, subject, box]) => ({
+        direction: direction as MailLogLine["direction"],
+        id: String(id),
+        at: String(at),
+        email: String(email),
+        status: String(status),
+        reason: reason === null ? null : String(reason),
+        subject: subject === null ? null : String(subject),
+        box: box === null ? null : String(box),
+      }));
   }
 
   /** A mail received in the last 30 days, as an answer to it needs it; null when unknown. */

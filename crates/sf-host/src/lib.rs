@@ -68,7 +68,9 @@ pub use mail_door::Mailboxes;
 pub use mail_in::{IncomingMail, MailAddress, MailAnswer, MailAuth};
 pub use mail_states::{MailNews, MailTrigger};
 pub use people::{Directory, DirectoryReader, People, Person, PersonKind};
-pub use quotas::{QUOTAS, is_unlimited, quota_amount, quota_text, read_quotas, set_quota};
+pub use quotas::{
+    QUOTAS, is_unlimited, quota_amount, quota_text, read_mails, read_quotas, set_quota,
+};
 pub use telemetry::{AppError, HostCallSeen, RunEnd, RunStart, TELEMETRY_FILE, Telemetry};
 pub use tickets::{
     IssueError, JOB_TICKET_SECONDS, SignedTickets, TicketBook, TicketProblem, USER_TICKET_SECONDS,
