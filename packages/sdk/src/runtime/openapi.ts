@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import type { Interface } from "../app.ts";
+import { definitionOf, type DefinitionInfo } from "../definition.ts";
 import { ERROR_CODES } from "../errors.ts";
 import type { OperationDefinition } from "../operations.ts";
 import type { Registry } from "./registry.ts";
@@ -27,6 +28,8 @@ export interface OpenApiDocument {
   security: Json[];
   tags: { name: string }[];
   paths: Record<string, { post: Json }>;
+  /** The events the app sends to the addresses an owner gives (`webhook: true`). */
+  webhooks?: Record<string, { post: Json }>;
   components: { schemas: Record<string, Json>; responses: Json; securitySchemes: Json };
 }
 
@@ -224,6 +227,44 @@ const ERROR: Json = {
   required: ["ok", "error"],
 };
 
+/** The headers of Standard Webhooks, which a library checks for who receives them. */
+const SIGNED = {
+  "webhook-id": "The same at each try: what was already received is left alone.",
+  "webhook-timestamp": "When it was signed, in seconds.",
+  "webhook-signature": "`v1,` and the signature in base64; two while a secret is replaced.",
+};
+
+/** What the app sends for an event, as `webhookRequest` of the host writes it. */
+const sentOf = ({ name, options }: DefinitionInfo, payload: Json): Json => ({
+  operationId: `on${pascal(name)}`,
+  summary: typeof options["description"] === "string" ? options["description"] : name,
+  // Signed with the secret of the address, not with a key of the API.
+  security: [],
+  parameters: Object.entries(SIGNED).map(([header, description]) => ({
+    name: header,
+    in: "header",
+    required: true,
+    description,
+    schema: { type: "string" },
+  })),
+  requestBody: {
+    required: true,
+    ...jsonBody({
+      type: "object",
+      properties: {
+        type: { type: "string", const: name },
+        timestamp: { type: "string", format: "date-time" },
+        data: payload,
+      },
+      required: ["type", "timestamp", "data"],
+    }),
+  },
+  responses: {
+    "2XX": { description: "Received. Any other answer is tried again, for about a day." },
+    410: { description: "Nobody listens here any more: nothing is sent again." },
+  },
+});
+
 /** The operations of the API, sorted by name so that two documents of one app are equal. */
 function apiOperations(registry: Registry): OperationDefinition[] {
   const offered = registry.app.interfaces ?? DEFAULT_INTERFACES;
@@ -269,6 +310,12 @@ function draw(registry: Registry): OpenApiDocument {
       },
     };
   }
+  const webhooks: NonNullable<OpenApiDocument["webhooks"]> = {};
+  for (const [name, event] of [...registry.events].sort(([a], [b]) => (a < b ? -1 : 1))) {
+    if (!event.webhook) continue;
+    const payload = components.add(`${pascal(name)}Event`, event.payload, "output");
+    webhooks[name] = { post: sentOf(definitionOf(event)!, payload) };
+  }
   const { app } = registry;
   return {
     openapi: "3.1.1",
@@ -282,6 +329,7 @@ function draw(registry: Registry): OpenApiDocument {
     security: [{ machineKey: [] }],
     tags: [...new Set(operations.map((d) => d.name.split(".", 1)[0]!))].map((name) => ({ name })),
     paths,
+    ...(Object.keys(webhooks).length === 0 ? {} : { webhooks }),
     components: {
       schemas: { ...components.schemas, Error: ERROR },
       responses: Object.fromEntries(
@@ -338,6 +386,7 @@ export function openApiFor(registry: Registry, levels: readonly string[]): OpenA
     }
   };
   follow(paths);
+  follow(whole.webhooks);
   return {
     ...whole,
     tags: whole.tags.filter(({ name }) => modules.has(name)),

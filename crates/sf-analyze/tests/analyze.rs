@@ -196,8 +196,12 @@ fn the_manifest_reads_the_literals_and_resolves_the_defaults() {
     );
     assert_eq!(m["jobs"]["remind-stale"]["timezone"], "Europe/Paris");
     assert_eq!(
-        m["events"]["emits"]["deal.moved"]["payload"],
-        "deal.moved.payload"
+        m["events"]["emits"]["deal.moved"],
+        json!({
+            "payload": "deal.moved.payload",
+            "description": "A deal changed stage.",
+            "webhook": true
+        })
     );
     assert_eq!(
         m["events"]["handlers"]["create-invoice-draft"],

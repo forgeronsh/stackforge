@@ -2000,6 +2000,9 @@ fn build_manifest(
                 let mut e = Map::new();
                 e.insert("payload".to_owned(), json!(format!("{name}.payload")));
                 insert_opt(&mut e, "description", d.field("description"));
+                if d.field("webhook").and_then(Node::to_json) == Some(json!(true)) {
+                    e.insert("webhook".to_owned(), json!(true));
+                }
                 emits.insert(name, Json::Object(e));
             }
             "handler" => {

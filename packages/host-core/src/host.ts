@@ -66,6 +66,7 @@ import {
   type HttpHeader,
   type Outside,
 } from "./http.ts";
+import { webhookRequest, type WebhookTargets } from "./webhooks-out.ts";
 import type { Quotas } from "./quotas.ts";
 import type { HostState } from "./state.ts";
 import type { Telemetry } from "./telemetry.ts";
@@ -137,6 +138,8 @@ export interface HostSetup {
   bridges?: Record<string, ConsumedBridge>;
   /** The hosts `network.fetch` names (`targets`), approved at install: what `http.fetch` reaches. */
   network?: string[];
+  /** The events that may leave as webhooks (`events.emits` of the manifest, marked `webhook`). */
+  leaving?: readonly string[];
   /** The triggers of its mails (`mail` of the manifest): the addresses it receives at. */
   mail?: Readonly<Record<string, MailTrigger>>;
 }
@@ -288,6 +291,8 @@ export interface HostDeps {
   ai?: AiService | undefined;
   /** Makes an app's call outside (`http.fetch`), once checked. Absent: nothing is reachable. */
   outside?: Outside;
+  /** Where the webhooks of the app go (`webhook.send`). Absent: nobody listens. */
+  webhooks?: WebhookTargets;
   /** The platform's own domains, which no app reaches through `http.fetch`. */
   ownDomains?: readonly string[];
   /**
@@ -351,9 +356,11 @@ function seenOf(op: OpName, resource: unknown, input: unknown) {
       ? (url?.hostname ?? null)
       : op === "ai.generate"
         ? String(args.model).slice(0, 128)
-        : typeof resource === "string"
-          ? resource.slice(0, 128)
-          : null;
+        : op === "webhook.send"
+          ? String(args.event).slice(0, 128)
+          : typeof resource === "string"
+            ? resource.slice(0, 128)
+            : null;
   const statements = Array.isArray(args.statements) ? args.statements : [];
   const sql = op === "database.batch" ? (statements[0] as { sql?: unknown })?.sql : args.sql;
   const more = statements.length > 1 ? `(${statements.length} statements) ` : "";
@@ -475,6 +482,8 @@ export class Host {
       this.#record({ ...call, resource: event }, "allow", null, actor, undefined, null, details);
       return ok({});
     }
+
+    if (call.op === "webhook.send") return this.#webhook(call, actor);
 
     // A limit the app declares on itself: nothing to allow, only to count.
     if (call.op === "rate.take") {
@@ -1043,6 +1052,54 @@ export class Host {
       return fail("permission_denied", refused, { permission });
     }
     return this.#outside(audited, call, args, url, actor, permission, (headers) => headers);
+  }
+
+  /** An event of the app, to one of the addresses an admin gave for it, or which they are. */
+  async #webhook(call: Call, actor: Actor): Promise<HostReply> {
+    const { to, ...message } = operations["webhook.send"].args.parse(call.args);
+    const deny = (reply: HostReply) => {
+      if (!reply.ok) this.#record(call, "deny", reply.error.kind, actor, undefined, null);
+      return reply;
+    };
+    if (this.#setup.leaving?.includes(message.event) !== true)
+      return deny(
+        fail(
+          "permission_denied",
+          `The event \`${message.event}\` stays inside the app: mark it \`webhook: true\`.`,
+        ),
+      );
+    const { webhooks, outside, ownDomains } = this.#deps;
+    if (to === undefined)
+      return this.#guard(call, async () => ({
+        to: (await webhooks?.listening(message.event)) ?? [],
+      }));
+    if (this.#setup.integrity === "modified")
+      return deny(fail("integrity_degraded", "This installation was modified: sending is paused."));
+    return this.#guard(call, async () => {
+      const target = await webhooks?.open(to, message.event);
+      if (webhooks === undefined || target === undefined || target === null) return { to: [] };
+      const url = new URL(target.url);
+      // Checked when it was given too: what is refused may have changed since.
+      const refused = refusedHost(url, {
+        development: this.#setup.integrity === "development",
+        anyPort: true,
+        ...(ownDomains === undefined ? {} : { ownDomains }),
+      });
+      if (refused !== null) throw new Failure(hostError("permission_denied", refused));
+      if (outside === undefined)
+        throw new Failure(hostError("unavailable", "This host does not call outside addresses."));
+      await this.#deps.quotas.take("http_calls");
+      this.#record({ ...call, resource: url.hostname }, "allow", null, actor, undefined, null);
+      const now = this.#deps.now();
+      let status: number | null = null;
+      try {
+        ({ status } = await outside(await webhookRequest(target, message, Date.parse(now))));
+      } finally {
+        await webhooks.tried(to, { at: now, status });
+      }
+      if (status === 410 || (status >= 200 && status < 300)) return { to: [to] };
+      throw new Failure(hostError("unavailable", `\`${url.hostname}\` answered ${status}.`));
+    });
   }
 
   /** The call itself, counted and audited, once its address passed the checks. */

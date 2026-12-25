@@ -86,6 +86,10 @@ pub enum Command {
     /// The Organization's machines: programs that call its apps with a key of their own
     #[command(args_conflicts_with_subcommands = true)]
     Machines(MachinesArgs),
+
+    /// The addresses the events of the Organization's apps are sent to
+    #[command(args_conflicts_with_subcommands = true)]
+    Webhooks(WebhooksArgs),
     /// Sign this computer in to your Forgeron Cloud account
     Login(LoginArgs),
     /// Show the Identity of this computer, renewed when it is due
@@ -1170,6 +1174,69 @@ pub struct MachineEndKeyArgs {
 
     /// The key's id, as the list shows it (`key_…`)
     pub key: String,
+
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Args)]
+pub struct WebhooksArgs {
+    #[command(subcommand)]
+    pub change: Option<WebhooksCommand>,
+
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum WebhooksCommand {
+    /// Send events of an app to an address; its secret is shown once
+    Add(WebhookAddArgs),
+    /// Change the events sent to it
+    Events(WebhookEventsArgs),
+    /// Send nothing there for now
+    Stop(WebhookArgs),
+    /// Send there again, from the next event on
+    Start(WebhookArgs),
+    /// Make it another secret, shown once; the one before still signs for a day
+    NewSecret(WebhookArgs),
+    /// Remove it, for good
+    Remove(WebhookArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct WebhookArgs {
+    /// Its id, as the list shows it (`whk_…`)
+    pub id: String,
+
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Args)]
+pub struct WebhookAddArgs {
+    /// The app, by the first label of its address (`crm`)
+    pub app: String,
+
+    /// Where to send them (`https://hooks.example.com/crm`)
+    pub url: String,
+
+    /// The events, by name (`deal.won`): those the app marks `webhook: true`
+    #[arg(required = true)]
+    pub events: Vec<String>,
+
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Args)]
+pub struct WebhookEventsArgs {
+    /// Its id, as the list shows it (`whk_…`)
+    pub id: String,
+
+    /// The events, in place of those it had
+    #[arg(required = true)]
+    pub events: Vec<String>,
 
     #[command(flatten)]
     pub at: AiWhere,

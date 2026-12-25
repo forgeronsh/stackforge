@@ -168,6 +168,8 @@ pub enum HostRecordingLine {
         guests: ::std::option::Option<Guests>,
         #[serde(default = "defaults::host_recording_line_variant0_integrity")]
         integrity: HostRecordingLineVariant0Integrity,
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        leaving: ::std::vec::Vec<::std::string::String>,
         name: ::std::string::String,
         #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
         network: ::std::vec::Vec<::std::string::String>,
@@ -220,6 +222,11 @@ pub enum HostRecordingLine {
         tickets: ::std::collections::HashMap<
             ::std::string::String,
             HostRecordingLineVariant0TicketsValue,
+        >,
+        #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
+        webhooks_out: ::std::collections::HashMap<
+            ::std::string::String,
+            HostRecordingLineVariant0WebhooksOutValue,
         >,
     },
     Variant1 {
@@ -3887,6 +3894,24 @@ impl ::std::str::FromStr for HostRecordingLineVariant0TicketsValueKind {
             _ => Err("invalid value".into()),
         }
     }
+}
+#[doc = "`HostRecordingLineVariant0WebhooksOutValue`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostRecordingLineVariant0WebhooksOutValue {
+    pub events: ::std::vec::Vec<::std::string::String>,
+    pub secrets: ::std::vec::Vec<::std::string::String>,
+    pub url: ::std::string::String,
 }
 #[doc = "`HostRecordingLineVariant1AuditItem`"]
 #[derive(

@@ -53,6 +53,9 @@ pub struct AppBundle {
     pub crons: Vec<CronJob>,
     /// What other services may post to it, by name (`webhooks`): none without the permission.
     pub webhooks: BTreeMap<String, sf_host::Webhook>,
+    /// The events that leave the app for the addresses an owner gives (`events.emits`, marked
+    /// `webhook`).
+    pub leaving: Vec<String>,
     /// What it does of the mails it receives and of what became of those it sent (`mail`), as
     /// far as it asks for the permission.
     pub mail_triggers: BTreeMap<String, sf_host::MailTrigger>,
@@ -369,6 +372,14 @@ impl AppBundle {
             .transpose()
             .map_err(|e| invalid(&manifest_path, &format!("webhooks: {e}")))?
             .unwrap_or_default();
+        let leaving = manifest
+            .pointer("/events/emits")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten()
+            .filter(|(_, event)| event.get("webhook") == Some(&Value::Bool(true)))
+            .map(|(name, _)| name.clone())
+            .collect();
         let mut mail_triggers: BTreeMap<String, sf_host::MailTrigger> = manifest
             .get("mail")
             .map(|mail| serde_json::from_value(mail.clone()))
@@ -439,6 +450,7 @@ impl AppBundle {
             resources,
             crons,
             webhooks,
+            leaving,
             mail_triggers,
             permissions,
             access,

@@ -108,6 +108,19 @@ export const RecordingHeader = z.strictObject({
   integrity: z.enum(["official", "community", "modified", "development"]).default("development"),
   /** The hosts `network.fetch` names (`targets` of the manifest): what http.fetch may reach. */
   network: z.array(z.string()).default([]),
+  /** The events that may leave as webhooks (`events.emits` marked `webhook` in the manifest). */
+  leaving: z.array(z.string()).default([]),
+  /** The addresses an admin gave for them, by id. */
+  webhooks_out: z
+    .record(
+      z.string(),
+      z.strictObject({
+        url: z.string(),
+        events: z.array(z.string()),
+        secrets: z.array(z.string()),
+      }),
+    )
+    .default({}),
   /**
    * The world outside, as http.fetch finds it: what each address answers. Any other address is
    * unreachable. A replay never touches the network.

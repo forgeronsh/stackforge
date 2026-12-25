@@ -265,6 +265,8 @@ pub enum HostCallOp {
     PersonPreferencesPut,
     #[serde(rename = "audit.record")]
     AuditRecord,
+    #[serde(rename = "webhook.send")]
+    WebhookSend,
     #[serde(rename = "rate.take")]
     RateTake,
     #[serde(rename = "telemetry.write")]
@@ -428,6 +430,7 @@ impl ::std::fmt::Display for HostCallOp {
             Self::PersonPreferencesGet => f.write_str("person.preferences.get"),
             Self::PersonPreferencesPut => f.write_str("person.preferences.put"),
             Self::AuditRecord => f.write_str("audit.record"),
+            Self::WebhookSend => f.write_str("webhook.send"),
             Self::RateTake => f.write_str("rate.take"),
             Self::TelemetryWrite => f.write_str("telemetry.write"),
             Self::AiGenerate => f.write_str("ai.generate"),
@@ -532,6 +535,7 @@ impl ::std::str::FromStr for HostCallOp {
             "person.preferences.get" => Ok(Self::PersonPreferencesGet),
             "person.preferences.put" => Ok(Self::PersonPreferencesPut),
             "audit.record" => Ok(Self::AuditRecord),
+            "webhook.send" => Ok(Self::WebhookSend),
             "rate.take" => Ok(Self::RateTake),
             "telemetry.write" => Ok(Self::TelemetryWrite),
             "ai.generate" => Ok(Self::AiGenerate),
