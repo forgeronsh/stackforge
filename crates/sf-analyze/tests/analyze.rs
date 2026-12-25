@@ -395,9 +395,9 @@ export default bridge({ major: 1, provides: { moved: { event: "deal.moved" }, mo
 "#,
         ),
         (
-            "modules/deals/handlers/paid.handler.ts",
-            r#"import { handler } from "@stackforge/sdk";
-export const paid = handler({ name: "paid", event: "invoice.paid", mode: "queue", from: "acme.billing" }, async () => {});
+            "modules/deals/triggers/paid.trigger.ts",
+            r#"import { on, trigger } from "@stackforge/sdk";
+export const paid = trigger({ name: "paid", on: on.event("invoice.paid", { mode: "queue", from: "acme.billing" }) }, async () => {});
 "#,
         ),
         (

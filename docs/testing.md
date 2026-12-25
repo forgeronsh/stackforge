@@ -39,7 +39,8 @@ expect(t.outbox.email).toHaveLength(1);
 - `t.clock.set(date)` and `t.clock.jump(span)` go there at once. The crons in between do not fire.
 - After each `t.run`, the handlers of the events it emitted have run. One that fails is in `t.logs`,
   with the time of its next try, and `advance` brings that try.
-- `t.runJob(job)` and `t.runSchedule(schedule, input)` run one now. Its failure fails the test.
+- `t.runJob(trigger)`, `t.runSchedule(trigger, input)` and `t.runWebhook(trigger, { event, data })`
+  run now a trigger of `on.cron`, `on.timer` or `on.webhook`. Its failure fails the test.
 
 ## A server that stops
 
@@ -168,3 +169,16 @@ stackforge simulate fail "kv.*"
 stackforge simulate fail            # what fails now
 stackforge simulate fail --clear    # every call goes through again
 ```
+
+## A webhook in `stackforge dev`
+
+`stackforge simulate webhook` hands the app a delivery, as if its service had sent it. Nothing is
+signed, so the secret needs no value.
+
+```sh
+stackforge simulate webhook                  # the webhooks of the app
+stackforge simulate webhook invoice-paid --event invoice.paid --data '{ "amount": 1200 }'
+stackforge simulate webhook invoice-paid --data @invoice.json --id evt_1
+```
+
+The same `--id` sent again starts nothing, as with the service.

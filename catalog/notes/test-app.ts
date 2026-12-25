@@ -13,7 +13,7 @@ import { trashNote } from "./modules/notes/actions/trash-note.action.ts";
 import { notes } from "./modules/notes/data/tables/notes.table.ts";
 import { noteCreated } from "./modules/notes/events/note-created.event.ts";
 import { noteTrashed } from "./modules/notes/events/note-trashed.event.ts";
-import { emptyTrash } from "./modules/notes/jobs/empty-trash.job.ts";
+import { emptyTrash } from "./modules/notes/triggers/empty-trash.trigger.ts";
 import { notePolicy } from "./modules/notes/policies/note.policy.ts";
 import { getNote } from "./modules/notes/queries/get-note.query.ts";
 import { listNotes } from "./modules/notes/queries/list-notes.query.ts";
