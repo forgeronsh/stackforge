@@ -13,6 +13,8 @@ use crate::store::{MemberError, Members};
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS company_sign_in (id INTEGER PRIMARY KEY CHECK (id = 1), declared TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS company_link (issuer TEXT NOT NULL, subject TEXT NOT NULL, person TEXT NOT NULL REFERENCES person(id) ON DELETE CASCADE, created INTEGER NOT NULL, PRIMARY KEY (issuer, subject), UNIQUE (issuer, person));
+CREATE TABLE IF NOT EXISTS oauth_company_grant (grant_id TEXT PRIMARY KEY REFERENCES oauth_grant(id) ON DELETE CASCADE);
+CREATE TABLE IF NOT EXISTS oauth_approval (id_sha256 TEXT PRIMARY KEY, expires INTEGER NOT NULL);
 ";
 
 /// One change, as the control plane of Forgeron Cloud takes it too (`CompanyChange`).
@@ -36,6 +38,10 @@ pub enum CompanyChange {
         on: bool,
     },
     Remove {},
+    /// Whether an assistant that the company approves connects without asking each member.
+    Assistants {
+        on: bool,
+    },
     /// The company's directory (SCIM): on makes a new token, off ends it.
     Directory {
         on: bool,
@@ -53,6 +59,9 @@ pub struct Company {
     pub by_address: bool,
     /// Only admins keep another way in.
     pub required: bool,
+    /// Whether an assistant the company approves connects without a consent screen.
+    #[serde(default)]
+    pub assistants: bool,
     /// Where the service is, for who calls it.
     pub service: Value,
     /// Why the service last signed nobody in, until it does again.
@@ -90,7 +99,7 @@ impl Members {
     }
 
     /// Keeps what the admin declared; `None` forgets it. The links stay: the same service,
-    /// declared again, knows its people.
+    /// declared again, knows its people. What it approved ends with its approval.
     ///
     /// # Errors
     /// When the store fails.
@@ -102,6 +111,9 @@ impl Members {
                 params![serde_json::json!(company).to_string()],
             )?,
         };
+        if !company.is_some_and(|company| company.assistants) {
+            self.end_approved()?;
+        }
         Ok(())
     }
 

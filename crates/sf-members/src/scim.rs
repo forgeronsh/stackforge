@@ -1254,6 +1254,7 @@ mod tests {
                 domain: None,
                 by_address: false,
                 required: false,
+                assistants: false,
                 service: json!({}),
                 refusal: None,
             }))

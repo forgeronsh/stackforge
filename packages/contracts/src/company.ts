@@ -21,6 +21,8 @@ export const CompanyChange = z.discriminatedUnion("do", [
   }),
   z.strictObject({ do: z.literal("require"), on: z.boolean() }),
   z.strictObject({ do: z.literal("remove") }),
+  /** Whether an assistant that the company approves connects without asking each member. */
+  z.strictObject({ do: z.literal("assistants"), on: z.boolean() }),
   /** The company's directory (SCIM): on makes a new token, off ends it. */
   z.strictObject({ do: z.literal("directory"), on: z.boolean() }),
 ]);

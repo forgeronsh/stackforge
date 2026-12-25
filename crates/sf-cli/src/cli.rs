@@ -1704,6 +1704,8 @@ pub enum SignInCommand {
     Company(SignInCompanyArgs),
     /// Leave only the company's accounts, admins aside (`off`: the other ways come back)
     Require(SignInRequireArgs),
+    /// Let an assistant the company approves, such as Claude, connect without asking each member
+    Assistants(SignInAssistantsArgs),
     /// Let the company's directory add and remove members (SCIM): gives its token, once
     Directory(SignInDirectoryArgs),
     /// Stop signing in with the company's accounts; the members stay
@@ -1731,6 +1733,16 @@ pub struct SignInCompanyArgs {
     /// Never recognize a member by their address: only invitations bring people in
     #[arg(long)]
     pub not_by_address: bool,
+
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Args)]
+pub struct SignInAssistantsArgs {
+    /// `off` ends the connections made this way
+    #[arg(value_enum)]
+    pub set: OnOff,
 
     #[command(flatten)]
     pub at: AiWhere,

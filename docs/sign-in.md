@@ -94,12 +94,42 @@ URL" and the "HTTP Header" authorization at Okta.
 Only names, addresses and ids are kept: a password, a department or a manager that a directory sends
 is passed over.
 
+## Let Claude in without asking each member
+
+Someone who connects Claude to the MCP address of your Organization (`<its address>/mcp`) agrees on a page first.
+Your company can agree for them: its service then says which assistant may act for whom, and Claude
+connects by itself.
+
+```bash
+stackforge sign-in assistants on --cloud
+```
+
+It shows the two addresses to give your service: the `issuer` and the `resource`. Then:
+
+1. **At your service**, approve the assistant for this Organization. It has to issue ID-JAG tokens
+   (Okta calls this Cross App Access), from the issuer you set for the sign-in.
+2. **In Claude**, on a Team or Enterprise plan, an admin turns on Enterprise Managed Auth and adds
+   the MCP address.
+
+- **Who gets in** is who signs in: a member whose account is known here, from a sign-in, from your
+  directory, or by an address your service says it proved. Claude sees and does what they can.
+- **How long**: one hour at a time, then your service is asked again. Someone it stops approving is
+  out within the hour; someone turned off here is out at once.
+- **A member** finds it among their connections. If they end it, it comes back as long as your
+  service approves it.
+- `stackforge sign-in assistants off` ends every connection made this way. The page where each member
+  agrees works in both cases.
+
+An approval opens one connection, once, for this Organization alone. Assistants prove who they are to
+your service, not here: Claude has no secret with your Organization.
+
 ## Change, check, stop
 
 | Command | What it does |
 | ------- | ------------ |
 | `stackforge sign-in` | Shows what is set, how many members used it, and why the last sign-in failed |
 | `stackforge sign-in company …` | Run again with a new secret before the old one ends |
+| `stackforge sign-in assistants on` | Lets in the assistants your company approves; `off` ends it |
 | `stackforge sign-in directory` | Gives your directory a new token; `off` ends it |
 | `stackforge sign-in remove` | Stops it; the members stay, and are known again if you set it back |
 

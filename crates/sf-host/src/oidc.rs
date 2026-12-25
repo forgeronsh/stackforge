@@ -23,7 +23,7 @@ pub const COMPANY_PATH: &str = "/company/callback";
 
 const GOOGLE: &str = "https://accounts.google.com";
 /// How far the clocks of the service and of this host may be apart, in seconds.
-const SKEW: i64 = 60;
+pub(crate) const SKEW: i64 = 60;
 
 /// What a service says of itself (OpenID Connect Discovery 1.0).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -329,7 +329,7 @@ fn key_for<'a>(keys: &'a [Value], header: &Claims, kty: &str) -> Option<&'a Clai
     clippy::cast_possible_truncation,
     reason = "a time out of range is refused like any other wrong one"
 )]
-fn seconds(claims: &Claims, name: &str) -> Option<i64> {
+pub(crate) fn seconds(claims: &Claims, name: &str) -> Option<i64> {
     claims
         .get(name)
         .and_then(Value::as_f64)
@@ -409,13 +409,24 @@ fn check_identity(
         let party = claims.get("azp");
         ours && (!(several || party.is_some()) || party.is_some_and(|azp| *azp == client.id))
     })?;
+    if claims.get("nonce").and_then(Value::as_str) != Some(nonce) {
+        return Err("nonce");
+    }
+    person_in(&claims, made, client, now)
+}
+
+/// The person whom a checked token of the company, made at `made`, names.
+pub(crate) fn person_in(
+    claims: &Claims,
+    made: i64,
+    client: &CompanyClient,
+    now: i64,
+) -> Result<CompanyPerson, &'static str> {
+    let issuer = client.service.issuer.as_str();
     let text = |name: &str| {
         let value = claims.get(name).and_then(Value::as_str);
         value.filter(|value| !value.is_empty())
     };
-    if text("nonce") != Some(nonce) {
-        return Err("nonce");
-    }
     let microsoft = microsoft(issuer);
     // `sub` changes with the application at Microsoft; `oid` is the person's in the tenant.
     let subject = text(if microsoft { "oid" } else { "sub" })
@@ -445,7 +456,7 @@ fn check_identity(
         subject: subject.to_owned(),
         email: proven.filter(|address| reads(address)).map(str::to_owned),
         name: (!name.is_empty()).then_some(name),
-        at: seconds(&claims, "auth_time").unwrap_or(made).min(now),
+        at: seconds(claims, "auth_time").unwrap_or(made).min(now),
     })
 }
 

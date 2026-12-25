@@ -15,7 +15,7 @@ export const COMPANY_PATH = "/company/callback";
 const GOOGLE = "https://accounts.google.com";
 const MICROSOFT = /^https:\/\/login\.microsoftonline\.(?:com|us)\/[^/]+\/v2\.0$/;
 /** How far the clocks of the service and of this host may be apart, in seconds. */
-const SKEW = 60;
+export const SKEW = 60;
 
 /** What a service says of itself (OpenID Connect Discovery 1.0). */
 export interface CompanyService {
@@ -58,7 +58,11 @@ export type IdentityRefusal =
   | "time"
   | "nonce"
   | "subject"
-  | "directory";
+  | "directory"
+  | "type"
+  | "client"
+  | "resource"
+  | "id";
 
 export type CompanyAnswer =
   | { ok: true; person: CompanyPerson }
@@ -316,21 +320,28 @@ export async function checkIdentity(
   keys: unknown,
   now: number,
 ): Promise<CompanyPerson | IdentityRefusal> {
-  const { issuer } = client.service;
-  const checked = await checkToken(token, issuer, keys, now, (claims) => {
+  const checked = await checkToken(token, client.service.issuer, keys, now, (claims) => {
     const all = audiences(claims);
     const party = all.length > 1 || claims.azp !== undefined;
     return all.includes(client.id) && (!party || claims.azp === client.id);
   });
   if (typeof checked === "string") return checked;
-  const { claims, iat } = checked;
+  if (checked.claims.nonce !== nonce) return "nonce";
+  return personIn(checked, client, now);
+}
+
+/** The person whom a checked token of the company names. */
+export function personIn(
+  { claims, iat }: { claims: Claims; iat: number },
+  { service: { issuer }, domain }: CompanyClient,
+  now: number,
+): CompanyPerson | IdentityRefusal {
   const signedIn = claims.auth_time;
-  if (claims.nonce !== nonce) return "nonce";
   const microsoft = MICROSOFT.test(issuer);
   // `sub` changes with the application at Microsoft; `oid` is the person's in the tenant.
   const subject = microsoft ? claims.oid : claims.sub;
   if (typeof subject !== "string" || subject === "" || subject.length > 255) return "subject";
-  if (issuer === GOOGLE && claims.hd !== client.domain) return "directory";
+  if (issuer === GOOGLE && claims.hd !== domain) return "directory";
   const text = (value: unknown) => (typeof value === "string" && value !== "" ? value : null);
   // Microsoft's `email` is what anyone wrote there. The sign-in name is on a domain the tenant
   // proved, but for a guest, whom another directory names.

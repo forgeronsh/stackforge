@@ -55,6 +55,7 @@ fn an_admin_reads_requires_and_removes_the_company_sign_in() {
             domain: None,
             by_address: true,
             required: false,
+            assistants: false,
             service: json!({}),
             refusal: None,
         }))
@@ -66,6 +67,9 @@ fn an_admin_reads_requires_and_removes_the_company_sign_in() {
         "{text}"
     );
     assert_eq!(found["company"]["people"], 0);
+    let (code, found, text) = sign_in(root, &["assistants", "on"], "");
+    let on = &found["company"]["assistants"];
+    assert_eq!((code, on), (0, &json!(true)), "{text}");
     let (code, found, _) = sign_in(root, &["remove"], "");
     assert_eq!((code, &found["company"]), (0, &Value::Null));
     assert_eq!(members.company().unwrap(), None);

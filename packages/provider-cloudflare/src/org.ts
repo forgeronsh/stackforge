@@ -94,6 +94,7 @@ import {
   type Consent,
   type McpConnection,
   type OAuthClient,
+  type Refused,
   type Result,
   type Tokens,
   OAUTH_SCHEMA,
@@ -201,6 +202,9 @@ import {
   scim,
   type ScimReply,
   companyAddress,
+  companyApproval,
+  type Asks,
+  type CompanyPerson as CompanyAccount,
   companyPerson,
   issuerOf,
   machineKeys,
@@ -782,6 +786,13 @@ const DIRECTORY = new Set([
 const AI_LABEL = "sf:ai";
 /** The Vault's label of the secrets that sign the webhooks sent, by id. */
 const WEBHOOK_LABEL = "sf:webhooks";
+/** Why an approval of the company opens nothing, for who set it up. */
+const NOT_APPROVED = {
+  method_off: "this Organization does not take approvals",
+  not_member: "nobody here is this account: its person signs in here once, or is invited",
+  linked_elsewhere: "the member with this address signs in with another account",
+  person_disabled: "this member is turned off",
+};
 /** The Vault's label of the secret of the company's sign-in. */
 const COMPANY_LABEL = "sf:sign-in";
 const backedUp = (table: string) => DIRECTORY.has(table);
@@ -1397,6 +1408,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     redirect: string;
     directory: DirectoryView | null;
     directory_address: string;
+    assistant_address: string;
   } {
     const domains = domainsOf(this.env);
     const origin = domains === null ? "" : orgOrigin(this.#place().address, domains.domain);
@@ -1405,6 +1417,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       redirect: `${origin}${COMPANY_PATH}`,
       directory: this.#directory().view(),
       directory_address: `${origin}${SCIM_PATH}`,
+      assistant_address: origin,
     };
   }
 
@@ -1429,6 +1442,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         : this.setSecret(COMPANY_LABEL, "", "secret", value, by);
     try {
       await this.#company().change(change, this.outside(), ownDomainsOf(this.env), secret);
+      if (!this.#company().declared()?.assistants) this.#oauth().endApproved();
       return null;
     } catch (error) {
       if (error instanceof CompanyError) return { refused: error.message };
@@ -1500,7 +1514,21 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       return { ok: false, reason: answer.reason };
     }
     company.note(null);
-    const { subject, email, name, at } = answer.person;
+    const found = this.#companyMember(answer.person, invitation, now);
+    if (typeof found === "string") return { ok: false, reason: found };
+    const opened = this.#open(found.person, "company", answer.person.at);
+    return { ok: true, token: opened.token, expires: opened.expires };
+  }
+
+  /** The active member an account of the company is, linked for good the first time. */
+  #companyMember(
+    { subject, email, name }: CompanyAccount,
+    invitation: string | null,
+    now: number,
+  ): { person: string } | "method_off" | "not_member" | "linked_elsewhere" | "person_disabled" {
+    const company = this.#company();
+    const declared = company.declared();
+    if (declared === null) return "method_off";
     const { issuer } = declared.client.service;
     let person = company.personOf(issuer, subject);
     // The company's directory may have said who this account is, whatever its address.
@@ -1514,22 +1542,58 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       const held = invitation === null ? null : this.#invitation(invitation);
       const asked = held && invitationRefusal(held, held.email, now) === null ? held : null;
       const address = asked?.email ?? (declared.byAddress && email ? normalizeEmail(email) : null);
-      if (address === null) return { ok: false, reason: "not_member" };
+      if (address === null) return "not_member";
       const member = this.#personByEmail(address);
       if (member !== null) {
-        if (company.taken(issuer, member.id)) return { ok: false, reason: "linked_elsewhere" };
+        if (company.taken(issuer, member.id)) return "linked_elsewhere";
         person = member.id;
       } else {
         const invited = asked ?? this.#invited(address, now);
-        if (invited === null) return { ok: false, reason: "not_member" };
+        if (invited === null) return "not_member";
         person = this.#accept(invited, name, now);
       }
       company.link(issuer, subject, person, now);
     }
     const row = this.#rows("SELECT disabled FROM person WHERE id = ?", person)[0];
-    if (!row || Number(row[0]) === 1) return { ok: false, reason: "person_disabled" };
-    const opened = this.#open(person, "company", at);
-    return { ok: true, token: opened.token, expires: opened.expires };
+    if (!row || Number(row[0]) === 1) return "person_disabled";
+    return { person };
+  }
+
+  /** Whether an assistant that the company approves connects without a consent screen. */
+  companyApproves(): boolean {
+    return this.#company().declared()?.assistants === true;
+  }
+
+  /** An assistant presents what the company approved: a token of the MCP address. */
+  async oauthApproved(assertion: string, asks: Asks, scope: string): Promise<Result<Tokens>> {
+    const no = (error: Refused["error"], description: string): Refused => ({
+      ok: false,
+      error,
+      description,
+    });
+    const off = no("unsupported_grant_type", "this Organization does not take approvals");
+    const company = this.#company();
+    const declared = company.declared();
+    if (!declared?.assistants) return off;
+    const now = nowSeconds();
+    const approval = await companyApproval(this.outside(), assertion, declared.client, asks, now);
+    if (approval === null)
+      return no("temporarily_unavailable", "the company's service does not give its keys now");
+    if (typeof approval === "string")
+      return no("invalid_grant", `this approval is not taken: ${approval}`);
+    // Read again: the owner may have changed it while the service answered.
+    if (company.declared()?.client.service.issuer !== declared.client.service.issuer) return off;
+    if (!this.companyApproves()) return off;
+    return this.ctx.storage.transactionSync(() => {
+      if (!this.#oauth().takeApproval(approval.id, approval.until, now))
+        return no("invalid_grant", "this approval was used already");
+      const found = this.#companyMember(approval.person, null, now);
+      if (typeof found === "string") return no("invalid_grant", NOT_APPROVED[found]);
+      const { person } = found;
+      const assurance = { method: "company", at: approval.person.at } as const;
+      const { client, resource } = asks;
+      return this.#oauth().approved({ client, person, resource, scope, assurance }, now);
+    });
   }
 
   // --- apps and grants ---

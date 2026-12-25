@@ -311,6 +311,13 @@ export {
   type MachineTrust,
 } from "./trust.ts";
 export {
+  APPROVAL_GRANT,
+  APPROVAL_PROFILE,
+  companyApproval,
+  type Approval,
+  type Asks,
+} from "./approval.ts";
+export {
   OLD_SECRET_SECONDS,
   newWebhookSecret,
   webhookRequest,

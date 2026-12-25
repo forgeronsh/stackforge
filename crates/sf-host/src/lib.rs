@@ -5,6 +5,7 @@
 //! clock) and the Local Runtime (`stackforge dev`, on disk, system clock).
 
 mod agents;
+pub mod approval;
 mod approvals;
 mod audit;
 mod check;
