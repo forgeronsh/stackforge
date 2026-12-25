@@ -312,3 +312,10 @@ export {
 export { eraseAgain, type Erased, erasedRows } from "./erased.ts";
 export { keepFields } from "./fields.ts";
 export { dropHistory, historyTriggers, keepHistory, type HistoryRules } from "./history.ts";
+export {
+  declaredSettings,
+  SETTING_SCHEMA,
+  SettingRefused,
+  SettingStore,
+  type DeclaredSettings,
+} from "./settings.ts";
