@@ -137,7 +137,10 @@ export async function hubAnswer(request: Request, url: URL, c: HubContext): Prom
         app: app.slug,
         appName: app.name,
         icon: app.icon === null ? null : `${ICONS_PREFIX}${app.slug}`,
-        url: `${addressOfApp(app, c.org, c.domain)}${(link ?? "/").slice(1)}`,
+        // An app gives a path of its own; only the host names another address.
+        url: link?.startsWith("https://")
+          ? link
+          : `${addressOfApp(app, c.org, c.domain)}${(link ?? "/").slice(1)}`,
       })),
       next: inbox.next,
     });

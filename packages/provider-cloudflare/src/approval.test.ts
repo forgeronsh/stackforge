@@ -81,6 +81,7 @@ beforeAll(async () => {
   });
   await org("configureOrganization", { handle: "acme", root: trustRoot("acme") });
   await org("installApp", "local.pay", {});
+  await org("openAtForTest", "local.pay", []);
 }, 60_000);
 
 afterAll(async () => {
@@ -111,6 +112,8 @@ async function member(name: string) {
   const traded = await at(handed.headers.get("location") ?? "");
   const own = (traded.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
   return {
+    /** What the shared bar and the hub read. */
+    bar: async (path: string) => (await at(`${PAY}/_sf/${path}`, own)).json() as Promise<unknown>,
     page: async (url: string) => {
       const reply = await at(url, cookie);
       return { status: reply.status, text: await reply.text() };
@@ -156,6 +159,9 @@ describe("an approval signed with a passkey", () => {
     const ada = await member("ada");
     const { run, step, signAt } = await ada.asked("one");
     expect(new URL(signAt).origin).toBe(ORG);
+    // It is in their inbox, which leads to the page.
+    const told = { title: "Buy a press", app: "pay", url: signAt };
+    expect(await ada.bar("notifications")).toMatchObject({ unread: 1, notifications: [told] });
     // The app cannot say yes for them.
     expect(await ada.app("pay.say", { run, step, approved: true })).toMatchObject({
       ok: false,
