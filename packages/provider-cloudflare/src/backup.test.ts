@@ -336,4 +336,87 @@ describe("backups of an Organization", () => {
     for (const kept of ["/", ".parts/", ".meta/", ".files-refs/"])
       expect(await bucketKeys(`globex${kept}`)).toEqual([]);
   }, 30_000);
+
+  it("removes an app, puts it back, and never brings back one that was erased", async () => {
+    await org("configureOrganization", { handle: "globex", root: trustRoot("globex") });
+    const v1 = await sealedBundle({
+      org: "globex",
+      app: "local.hello",
+      version: "1.0.0",
+      migrations: [GREETINGS],
+    });
+    const install = () =>
+      post("/__test/install?org=globex", { files: v1.files, update: { seq: 1 } });
+    expect(await install()).toMatchObject({ ok: true });
+    const eve = (await org("addPerson", { name: "Eve", email: "eve@globex.test" })) as string;
+    await org("addToTeam", eve, "admin");
+    const cookie = await signIn(eve);
+    expect((await say(cookie, "Ada")).status).toBe(200);
+    const { key } = (await org("backup")) as { key: string };
+
+    // Removed: its address closes, nothing of it runs, and its place is kept.
+    const day = 86_400_000;
+    const removed = (await org("removeApp", "local.hello", { days: 30, force: false }, "acc")) as {
+      removed: { slug: string; at: string; until: string };
+    };
+    expect(removed.removed.slug).toBe("hello");
+    const wait = Date.parse(removed.removed.until) - Date.parse(removed.removed.at);
+    expect(wait).toBe(30 * day);
+    expect((await at(`${APP}/`, cookie)).status).toBe(404);
+    expect(await appHost("pauseFacts")).toMatchObject({ paused: true });
+    expect(((await org("hosting")) as { apps: unknown[] }).apps).toEqual([]);
+    expect(await install()).toMatchObject({ ok: false, code: "SF7009" });
+
+    // A restore leaves it removed, with the data it had when it was.
+    expect(await org("restoreBackup", key, { withoutBackup: true })).toMatchObject({
+      ok: true,
+      apps: 0,
+    });
+    expect((await at(`${APP}/`)).status).toBe(404);
+    expect(await appHost("pauseFacts")).toMatchObject({ paused: true });
+
+    // Put back, it goes on where it was.
+    expect(await org("putBackApp", "local.hello", "acc")).toMatchObject({ removed: null });
+    expect(await names(await signIn(eve))).toEqual(["Ada"]);
+    expect(await org("putBackApp", "local.hello", "acc")).toBeNull();
+
+    // Erased at once: the backup taken before still holds it, and its restore leaves it out.
+    expect(await org("removeApp", "local.hello", { days: 0, force: false }, "acc")).toMatchObject({
+      removed: null,
+    });
+    expect(await org("removedApps")).toEqual([]);
+    expect(await bucketKeys("globex.erased/")).toHaveLength(1);
+    expect(await org("restoreBackup", key, { withoutBackup: true })).toMatchObject({
+      ok: true,
+      apps: 0,
+    });
+    expect((await at(`${APP}/`)).status).toBe(404);
+    const left = (await appHost("exportData")) as {
+      host: { rows: Record<string, { values: unknown[] }> };
+    };
+    expect(Object.values(left.host.rows).every((t) => t.values.length === 0)).toBe(true);
+
+    // Installed again it starts empty, and backups made from then on hold it.
+    expect(await install()).toMatchObject({ ok: true });
+    expect(await names(await signIn(eve))).toEqual([]);
+    const { key: later } = (await org("backup")) as { key: string };
+    expect(await org("restoreBackup", later, { withoutBackup: true })).toMatchObject({ apps: 1 });
+
+    // Each night, those whose time is over go.
+    await org("removeApp", "local.hello", { days: 1e-9, force: false }, "acc");
+    expect(await org("removedApps")).toHaveLength(1);
+    await org("removeApp", "local.hello", { days: 90, force: false }, "acc");
+    await org("night");
+    expect(await org("removedApps")).toHaveLength(1);
+    await org("removeApp", "local.hello", { days: 1e-9, force: false }, "acc");
+    await org("night");
+    expect(await org("removedApps")).toEqual([]);
+    expect(await install()).toMatchObject({ ok: true });
+
+    // The register goes with the Organization, and so does an app that waited.
+    await org("removeApp", "local.hello", { days: 30, force: false }, "acc");
+    await org("destroy");
+    expect(await bucketKeys("globex.erased/")).toEqual([]);
+    expect(await org("removedApps")).toEqual([]);
+  }, 60_000);
 });

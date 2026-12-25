@@ -330,6 +330,21 @@ describe("stackforge deploy against Forgeron Cloud", () => {
     expect((await set(-1)).status).toBe(400);
     expect(await limitOf(set(null))).toBe(20_000);
     expect((await lea.call("GET", "/v1/orgs/moreau/apps/gone/quotas")).status).toBe(404);
+
+    // What a removal takes away, and what it refuses.
+    const removal = "/v1/orgs/moreau/apps/lea.notes/removal";
+    expect(await lea.call("GET", removal)).toMatchObject({
+      status: 200,
+      body: { app: "lea.notes", database: expect.any(Number), usedBy: [], removed: null },
+    });
+    for (const [method, path, body, status] of [
+      ["POST", removal, { days: -1 }, 400],
+      ["POST", removal, { days: 1.5 }, 400],
+      ["DELETE", removal, undefined, 404],
+      ["GET", removal.replace("lea.notes", "lea.gone"), undefined, 404],
+    ] as const)
+      expect((await lea.call(method, path, body)).status).toBe(status);
+    expect((await lea.call("GET", "/v1/orgs/moreau/removed")).body).toMatchObject({ apps: [] });
     expect((await lea.call("GET", "/v1/orgs/moreau/apps/notes/logs/%zz")).status).toBe(400);
     const bad = encodeURIComponent('{"level":"loud"}');
     expect((await lea.call("GET", `/v1/orgs/moreau/apps/notes/logs?filter=${bad}`)).status).toBe(

@@ -18,6 +18,10 @@
  *   GET  /v1/orgs/{org}/apps/{app}/metrics?filter=<json>   how it runs, by minute or hour
  *   GET  /v1/orgs/{org}/apps/{app}/errors                  its errors, grouped
  *   GET  /v1/orgs/{org}/apps/{app}/versions/{version}/bundle   its sealed .sfb
+ *   GET  /v1/orgs/{org}/apps/{app}/removal     what removing it takes away, and whether it is removed
+ *   POST /v1/orgs/{org}/apps/{app}/removal {days, force}   its owner removes it, for `days` days
+ *   DELETE /v1/orgs/{org}/apps/{app}/removal   puts a removed app back, with its data
+ *   GET  /v1/orgs/{org}/removed                the apps removed that can still be put back
  *   GET  /v1/orgs/{org}/developers             who the Organization counts among its developers
  *   POST /v1/orgs/{org}/developers {handle, publishes}   its owner vouches for a developer
  *                                              (Countersign), who may also publish in its name
@@ -61,6 +65,7 @@ import { appOrigin, orgOrigin, readPlace, type Place } from "./address.ts";
 import { organizationPublisher } from "./developer.ts";
 import { blobKey, type BlobStore, type DeployObject, type DeployOrgHost } from "./deploys.ts";
 import { NO_STORE, type PlatformMail } from "./http.ts";
+import { REMOVED_DAYS } from "./org.ts";
 import { writeZip } from "./zip.ts";
 
 /** What the deploy API reaches. */
@@ -92,6 +97,7 @@ const OWNER_ONLY = [
   "machines",
   "developer",
   "partner",
+  "removed",
 ];
 /** What an owner says of an app's pause, or of the mails that waited; `null` when malformed. */
 function pauseRequest(
@@ -103,6 +109,13 @@ function pauseRequest(
     return null;
   const text = message?.trim() ?? "";
   return text.length > 500 ? null : { paused, message: text === "" ? null : text };
+}
+/** How long a removed app waits, and whether others may lose it; `null` when malformed. */
+function removalRequest(given: unknown): { days: number; force: boolean } | null {
+  const { days = REMOVED_DAYS.default, force = false } = (given ?? {}) as Record<string, unknown>;
+  if (typeof days !== "number" || !Number.isInteger(days) || typeof force !== "boolean")
+    return null;
+  return days < 0 || days > REMOVED_DAYS.max ? null : { days, force };
 }
 const DEPLOY_ID = /^dep_[0-9A-HJKMNP-TV-Z]{26}$/;
 
@@ -413,6 +426,12 @@ export async function deployApi(
       await host.setDeveloperMode(given.enabled, signed.account);
       return ok(await host.developerMode());
     }
+    if (parts[2] === "removed" && parts.length === 3) {
+      const place = await placed();
+      if (place === null) return noInstance();
+      if (request.method !== "GET") return apiError(405, "SF7001", "GET.");
+      return ok({ apps: await door.orgHost(place.storage).removedApps() });
+    }
     if (parts[2] === "isolation" && parts.length === 3) {
       const place = await placed();
       if (place === null) return noInstance();
@@ -582,6 +601,35 @@ export async function deployApi(
             : await host.setAppPause(app, asked, signed.account);
       if (found === null) return apiError(404, "SF7001", `There is no app ${app} in ${label}.`);
       return "refused" in found ? apiError(409, "SF6005", found.refused) : ok(found);
+    }
+    // Removing an app too.
+    if (parts.length === 5 && parts[4] === "removal") {
+      if (organization.owner !== signed.account)
+        return apiError(403, "SF7002", `Only the owner of ${org} removes its apps.`);
+      if (!["GET", "POST", "DELETE"].includes(request.method))
+        return apiError(405, "SF7001", "GET, POST {days, force}, or DELETE to put it back.");
+      const asked = removalRequest(body());
+      if (asked === null)
+        return apiError(
+          400,
+          "SF7001",
+          `POST {days: 0 to ${REMOVED_DAYS.max}, force: true or false}.`,
+        );
+      const found =
+        request.method === "GET"
+          ? await host.removalPlan(app)
+          : request.method === "POST"
+            ? await host.removeApp(app, asked, signed.account)
+            : await host.putBackApp(app, signed.account);
+      if (found === null)
+        return apiError(
+          404,
+          "SF7001",
+          request.method === "DELETE"
+            ? `${app} is not among the apps removed from ${label}.`
+            : `There is no app ${app} in ${label}.`,
+        );
+      return "refused" in found ? apiError(409, "SF7009", found.refused) : ok(found);
     }
     const [owner] = app.split(".");
     if (owner !== org && owner !== signed.handle)

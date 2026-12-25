@@ -155,6 +155,11 @@ export class OrgHostObject extends BaseOrgHost {
     return ns === undefined ? null : ns.get(ns.idFromName("system"));
   }
 
+  /** The alarm rings, which nothing calls from outside. */
+  night(): Promise<void> {
+    return this.alarm();
+  }
+
   protected override async marketplaceCatalog() {
     return [
       {
