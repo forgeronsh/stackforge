@@ -4245,7 +4245,7 @@ impl<'de> ::serde::Deserialize<'de> for HostOpsAdminAppsVersionsArgsApp {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HostOpsAdminAppsVersionsResult {
-    pub history: ::std::vec::Vec<Schema25>,
+    pub history: ::std::vec::Vec<Schema27>,
     pub kept: ::std::vec::Vec<HostOpsAdminAppsVersionsResultKeptItem>,
     #[serde(deserialize_with = "::std::option::Option::deserialize")]
     pub live: ::std::option::Option<HostOpsAdminAppsVersionsResultLive>,
@@ -4924,7 +4924,7 @@ impl<'de> ::serde::Deserialize<'de> for HostOpsAdminAuditSearchArgsPerson {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HostOpsAdminAuditSearchResult {
-    pub events: ::std::vec::Vec<Schema26>,
+    pub events: ::std::vec::Vec<Schema28>,
     pub more: bool,
 }
 #[doc = "`HostOpsAdminConnectorsConnect`"]
@@ -7411,7 +7411,7 @@ impl ::std::str::FromStr for HostOpsAdminLogsRunResultDetailRunKind {
 pub struct HostOpsAdminLogsRunResultDetailRunLinesItem {
     pub at: ::chrono::DateTime<::chrono::offset::Utc>,
     #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
-    pub fields: ::std::collections::HashMap<::std::string::String, Schema20>,
+    pub fields: ::std::collections::HashMap<::std::string::String, Schema22>,
     pub level: HostOpsAdminLogsRunResultDetailRunLinesItemLevel,
     pub message: HostOpsAdminLogsRunResultDetailRunLinesItemMessage,
 }
@@ -8131,7 +8131,7 @@ impl ::std::str::FromStr for HostOpsAdminLogsSearchResultRunsItemKind {
 pub struct HostOpsAdminLogsSearchResultRunsItemLinesItem {
     pub at: ::chrono::DateTime<::chrono::offset::Utc>,
     #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
-    pub fields: ::std::collections::HashMap<::std::string::String, Schema20>,
+    pub fields: ::std::collections::HashMap<::std::string::String, Schema22>,
     pub level: HostOpsAdminLogsSearchResultRunsItemLinesItemLevel,
     pub message: HostOpsAdminLogsSearchResultRunsItemLinesItemMessage,
 }
@@ -13026,13 +13026,13 @@ pub enum HostOpsAiGenerateArgsMessagesItemAssistantItem {
             deserialize_with = "::json_serde::deserialize_some",
             skip_serializing_if = "::std::option::Option::is_none"
         )]
-        opaque: ::std::option::Option<Schema21>,
+        opaque: ::std::option::Option<Schema23>,
         text: ::std::string::String,
     },
     #[serde(rename = "tool_call")]
     ToolCall {
         id: HostOpsAiGenerateArgsMessagesItemAssistantItemId,
-        input: Schema22,
+        input: Schema24,
         name: HostOpsAiGenerateArgsMessagesItemAssistantItemName,
     },
 }
@@ -13238,7 +13238,7 @@ pub struct HostOpsAiGenerateArgsMessagesItemToolItem {
     pub error: ::std::option::Option<bool>,
     pub id: HostOpsAiGenerateArgsMessagesItemToolItemId,
     pub name: HostOpsAiGenerateArgsMessagesItemToolItemName,
-    pub output: Schema23,
+    pub output: Schema25,
     #[serde(rename = "type")]
     pub type_: HostOpsAiGenerateArgsMessagesItemToolItemType,
 }
@@ -13685,7 +13685,7 @@ impl<'de> ::serde::Deserialize<'de> for HostOpsAiGenerateArgsModel {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HostOpsAiGenerateArgsOutput {
-    pub schema: ::std::collections::HashMap<::std::string::String, Schema24>,
+    pub schema: ::std::collections::HashMap<::std::string::String, Schema26>,
     #[serde(default)]
     pub strict: bool,
 }
@@ -13694,7 +13694,7 @@ pub struct HostOpsAiGenerateArgsOutput {
 #[serde(deny_unknown_fields)]
 pub struct HostOpsAiGenerateArgsToolsItem {
     pub description: HostOpsAiGenerateArgsToolsItemDescription,
-    pub input: ::std::collections::HashMap<::std::string::String, Schema24>,
+    pub input: ::std::collections::HashMap<::std::string::String, Schema26>,
     pub name: HostOpsAiGenerateArgsToolsItemName,
     #[serde(default)]
     pub strict: bool,
@@ -13841,13 +13841,13 @@ pub enum HostOpsAiGenerateResultMessageContentItem {
             deserialize_with = "::json_serde::deserialize_some",
             skip_serializing_if = "::std::option::Option::is_none"
         )]
-        opaque: ::std::option::Option<Schema21>,
+        opaque: ::std::option::Option<Schema23>,
         text: ::std::string::String,
     },
     #[serde(rename = "tool_call")]
     ToolCall {
         id: HostOpsAiGenerateResultMessageContentItemId,
-        input: Schema22,
+        input: Schema24,
         name: HostOpsAiGenerateResultMessageContentItemName,
     },
 }
@@ -14602,7 +14602,7 @@ pub struct HostOpsApprovalListResultApprovalsItem {
     pub name: ::std::string::String,
     pub need: i64,
     pub run: ::std::string::String,
-    pub show: ::std::collections::HashMap<::std::string::String, Schema6>,
+    pub show: ::std::collections::HashMap<::std::string::String, Schema8>,
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -17777,7 +17777,7 @@ pub struct HostOpsBridgeCall {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HostOpsBridgeCallArgs {
-    pub input: Schema14,
+    pub input: Schema16,
 }
 #[doc = "`HostOpsBridgeCallResult`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, Default, PartialEq)]
@@ -17794,7 +17794,7 @@ pub struct HostOpsBridgeCallResult {
         deserialize_with = "::json_serde::deserialize_some",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
-    pub output: ::std::option::Option<Schema15>,
+    pub output: ::std::option::Option<Schema17>,
 }
 #[doc = "`HostOpsBridgeCallResultError`"]
 #[derive(
@@ -19110,7 +19110,7 @@ pub enum HostOpsConnectorQueryArgsParamsItem {
     Variant3(bool),
     Variant4 {
         #[serde(rename = "$json")]
-        json: Schema9,
+        json: Schema11,
     },
     Variant5 {
         #[serde(rename = "$date")]
@@ -19261,7 +19261,7 @@ pub struct HostOpsConnectorQueryResult {
     pub affected: i64,
     pub columns: ::std::vec::Vec<::std::string::String>,
     pub inserted: HostOpsConnectorQueryResultInserted,
-    pub rows: ::std::vec::Vec<::std::vec::Vec<Schema10>>,
+    pub rows: ::std::vec::Vec<::std::vec::Vec<Schema12>>,
 }
 #[doc = "`HostOpsConnectorQueryResultInserted`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq, PartialOrd)]
@@ -19963,6 +19963,12 @@ pub struct HostOpsDatabaseBatchArgsWork {
         deserialize_with = "::json_serde::deserialize_some",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
+    pub once: ::std::option::Option<HostOpsDatabaseBatchArgsWorkOnce>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
     pub output: ::std::option::Option<Schema2>,
     #[serde(
         default,
@@ -20289,6 +20295,250 @@ impl ::std::str::FromStr for HostOpsDatabaseBatchArgsWorkError {
     }
 }
 impl<'de> ::serde::Deserialize<'de> for HostOpsDatabaseBatchArgsWorkError {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsDatabaseBatchArgsWorkOnce`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsDatabaseBatchArgsWorkOnce {
+    pub attempt: HostOpsDatabaseBatchArgsWorkOnceAttempt,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub digest: ::std::option::Option<HostOpsDatabaseBatchArgsWorkOnceDigest>,
+    #[serde(rename = "do")]
+    pub do_: HostOpsDatabaseBatchArgsWorkOnceDo,
+    pub key: HostOpsDatabaseBatchArgsWorkOnceKey,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub result: ::std::option::Option<Schema5>,
+}
+#[doc = "`HostOpsDatabaseBatchArgsWorkOnceAttempt`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsDatabaseBatchArgsWorkOnceAttempt(::std::string::String);
+impl ::std::ops::Deref for HostOpsDatabaseBatchArgsWorkOnceAttempt {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsDatabaseBatchArgsWorkOnceAttempt> for ::std::string::String {
+    fn from(value: HostOpsDatabaseBatchArgsWorkOnceAttempt) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsDatabaseBatchArgsWorkOnceAttempt {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 64usize {
+            return Err("longer than 64 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsDatabaseBatchArgsWorkOnceAttempt {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsDatabaseBatchArgsWorkOnceAttempt {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsDatabaseBatchArgsWorkOnceAttempt {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsDatabaseBatchArgsWorkOnceAttempt {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsDatabaseBatchArgsWorkOnceDigest`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsDatabaseBatchArgsWorkOnceDigest(::std::string::String);
+impl ::std::ops::Deref for HostOpsDatabaseBatchArgsWorkOnceDigest {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsDatabaseBatchArgsWorkOnceDigest> for ::std::string::String {
+    fn from(value: HostOpsDatabaseBatchArgsWorkOnceDigest) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsDatabaseBatchArgsWorkOnceDigest {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 128usize {
+            return Err("longer than 128 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsDatabaseBatchArgsWorkOnceDigest {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsDatabaseBatchArgsWorkOnceDigest {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsDatabaseBatchArgsWorkOnceDigest {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsDatabaseBatchArgsWorkOnceDigest {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostOpsDatabaseBatchArgsWorkOnceDo`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum HostOpsDatabaseBatchArgsWorkOnceDo {
+    #[serde(rename = "take")]
+    Take,
+    #[serde(rename = "keep")]
+    Keep,
+    #[serde(rename = "drop")]
+    Drop,
+}
+impl ::std::convert::TryFrom<&str> for HostOpsDatabaseBatchArgsWorkOnceDo {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsDatabaseBatchArgsWorkOnceDo {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for HostOpsDatabaseBatchArgsWorkOnceDo {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Take => f.write_str("take"),
+            Self::Keep => f.write_str("keep"),
+            Self::Drop => f.write_str("drop"),
+        }
+    }
+}
+impl ::std::str::FromStr for HostOpsDatabaseBatchArgsWorkOnceDo {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "take" => Ok(Self::Take),
+            "keep" => Ok(Self::Keep),
+            "drop" => Ok(Self::Drop),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+#[doc = "`HostOpsDatabaseBatchArgsWorkOnceKey`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostOpsDatabaseBatchArgsWorkOnceKey(::std::string::String);
+impl ::std::ops::Deref for HostOpsDatabaseBatchArgsWorkOnceKey {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostOpsDatabaseBatchArgsWorkOnceKey> for ::std::string::String {
+    fn from(value: HostOpsDatabaseBatchArgsWorkOnceKey) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostOpsDatabaseBatchArgsWorkOnceKey {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 1024usize {
+            return Err("longer than 1024 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsDatabaseBatchArgsWorkOnceKey {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostOpsDatabaseBatchArgsWorkOnceKey {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostOpsDatabaseBatchArgsWorkOnceKey {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostOpsDatabaseBatchArgsWorkOnceKey {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
         D: ::serde::Deserializer<'de>,
@@ -21390,10 +21640,84 @@ impl<'de> ::serde::Deserialize<'de> for HostOpsDatabaseBatchArgsWorkWaitsItemSte
     }
 }
 #[doc = "`HostOpsDatabaseBatchResult`"]
-#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq, PartialOrd)]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HostOpsDatabaseBatchResult {
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub once: ::std::option::Option<HostOpsDatabaseBatchResultOnce>,
     pub results: ::std::vec::Vec<HostOpsDatabaseBatchResultResultsItem>,
+}
+#[doc = "`HostOpsDatabaseBatchResultOnce`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpsDatabaseBatchResultOnce {
+    pub digest: ::std::string::String,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub result: ::std::option::Option<Schema6>,
+    pub state: HostOpsDatabaseBatchResultOnceState,
+}
+#[doc = "`HostOpsDatabaseBatchResultOnceState`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum HostOpsDatabaseBatchResultOnceState {
+    #[serde(rename = "new")]
+    New,
+    #[serde(rename = "running")]
+    Running,
+    #[serde(rename = "done")]
+    Done,
+}
+impl ::std::convert::TryFrom<&str> for HostOpsDatabaseBatchResultOnceState {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostOpsDatabaseBatchResultOnceState {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for HostOpsDatabaseBatchResultOnceState {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::New => f.write_str("new"),
+            Self::Running => f.write_str("running"),
+            Self::Done => f.write_str("done"),
+        }
+    }
+}
+impl ::std::str::FromStr for HostOpsDatabaseBatchResultOnceState {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "new" => Ok(Self::New),
+            "running" => Ok(Self::Running),
+            "done" => Ok(Self::Done),
+            _ => Err("invalid value".into()),
+        }
+    }
 }
 #[doc = "`HostOpsDatabaseBatchResultResultsItem`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq, PartialOrd)]
@@ -22770,7 +23094,7 @@ pub struct HostOpsDatabaseRunResultRun {
         deserialize_with = "::json_serde::deserialize_some",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
-    pub output: ::std::option::Option<Schema5>,
+    pub output: ::std::option::Option<Schema7>,
     pub state: HostOpsDatabaseRunResultRunState,
 }
 #[doc = "`HostOpsDatabaseRunResultRunState`"]
@@ -29982,7 +30306,7 @@ pub struct HostOpsPersonPreferencesGetArgs {}
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HostOpsPersonPreferencesGetResult {
-    pub value: Schema16,
+    pub value: Schema18,
 }
 #[doc = "`HostOpsPersonPreferencesPut`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
@@ -29995,7 +30319,7 @@ pub struct HostOpsPersonPreferencesPut {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HostOpsPersonPreferencesPutArgs {
-    pub value: Schema17,
+    pub value: Schema19,
 }
 #[doc = "`HostOpsPersonPreferencesPutResult`"]
 #[derive(
@@ -30024,7 +30348,7 @@ pub struct HostOpsQueueSend {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HostOpsQueueSendArgs {
-    pub body: Schema7,
+    pub body: Schema9,
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -30109,7 +30433,7 @@ pub struct HostOpsQueueSendBatchArgs {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HostOpsQueueSendBatchArgsMessagesItem {
-    pub body: Schema7,
+    pub body: Schema9,
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -30335,7 +30659,7 @@ pub struct HostOpsRealtimePublish {
 #[serde(deny_unknown_fields)]
 pub struct HostOpsRealtimePublishArgs {
     #[serde(default = "defaults::host_ops_realtime_publish_args_data")]
-    pub data: Schema13,
+    pub data: Schema15,
     pub event: HostOpsRealtimePublishArgsEvent,
     #[serde(
         default,
@@ -30495,7 +30819,7 @@ pub struct HostOpsScheduleAtArgs {
     )]
     pub key: ::std::option::Option<HostOpsScheduleAtArgsKey>,
     #[serde(default = "defaults::host_ops_schedule_at_args_payload")]
-    pub payload: Schema8,
+    pub payload: Schema10,
     pub run_at: ::chrono::DateTime<::chrono::offset::Utc>,
 }
 #[doc = "`HostOpsScheduleAtArgsKey`"]
@@ -30717,7 +31041,7 @@ pub struct HostOpsSettingsReadResultValuesItem {
     )]
     pub percent: ::std::option::Option<i64>,
     pub to: HostOpsSettingsReadResultValuesItemTo,
-    pub value: Schema19,
+    pub value: Schema21,
 }
 #[doc = "`HostOpsSettingsReadResultValuesItemTo`"]
 #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -31635,7 +31959,7 @@ impl<'de> ::serde::Deserialize<'de> for HostOpsStepGetArgsStep {
 #[serde(deny_unknown_fields)]
 pub struct HostOpsStepGetResult {
     pub found: bool,
-    pub value: Schema11,
+    pub value: Schema13,
 }
 #[doc = "`HostOpsStepPut`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
@@ -31650,7 +31974,7 @@ pub struct HostOpsStepPut {
 pub struct HostOpsStepPutArgs {
     pub run_id: HostOpsStepPutArgsRunId,
     pub step: HostOpsStepPutArgsStep,
-    pub value: Schema12,
+    pub value: Schema14,
 }
 #[doc = "`HostOpsStepPutArgsRunId`"]
 #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -32185,7 +32509,7 @@ impl<'de> ::serde::Deserialize<'de> for HostOpsTelemetryWriteArgsErrorType {
 pub struct HostOpsTelemetryWriteArgsLinesItem {
     pub at: ::chrono::DateTime<::chrono::offset::Utc>,
     #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
-    pub fields: ::std::collections::HashMap<::std::string::String, Schema20>,
+    pub fields: ::std::collections::HashMap<::std::string::String, Schema22>,
     pub level: HostOpsTelemetryWriteArgsLinesItemLevel,
     pub message: HostOpsTelemetryWriteArgsLinesItemMessage,
 }
@@ -32399,7 +32723,7 @@ pub struct HostOpsWebhookSendArgs {
     pub at: ::chrono::DateTime<::chrono::offset::Utc>,
     pub event: EventName,
     pub id: HostOpsWebhookSendArgsId,
-    pub payload: Schema18,
+    pub payload: Schema20,
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -33192,6 +33516,72 @@ impl ::std::convert::From<::std::collections::HashMap<::std::string::String, Sch
         Self::Object(value)
     }
 }
+#[doc = "`Schema27`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(untagged)]
+pub enum Schema27 {
+    String(::std::string::String),
+    Number(f64),
+    Boolean(bool),
+    Null,
+    Array(::std::vec::Vec<Schema27>),
+    Object(::std::collections::HashMap<::std::string::String, Schema27>),
+}
+impl ::std::convert::From<f64> for Schema27 {
+    fn from(value: f64) -> Self {
+        Self::Number(value)
+    }
+}
+impl ::std::convert::From<bool> for Schema27 {
+    fn from(value: bool) -> Self {
+        Self::Boolean(value)
+    }
+}
+impl ::std::convert::From<::std::vec::Vec<Schema27>> for Schema27 {
+    fn from(value: ::std::vec::Vec<Schema27>) -> Self {
+        Self::Array(value)
+    }
+}
+impl ::std::convert::From<::std::collections::HashMap<::std::string::String, Schema27>>
+    for Schema27
+{
+    fn from(value: ::std::collections::HashMap<::std::string::String, Schema27>) -> Self {
+        Self::Object(value)
+    }
+}
+#[doc = "`Schema28`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(untagged)]
+pub enum Schema28 {
+    String(::std::string::String),
+    Number(f64),
+    Boolean(bool),
+    Null,
+    Array(::std::vec::Vec<Schema28>),
+    Object(::std::collections::HashMap<::std::string::String, Schema28>),
+}
+impl ::std::convert::From<f64> for Schema28 {
+    fn from(value: f64) -> Self {
+        Self::Number(value)
+    }
+}
+impl ::std::convert::From<bool> for Schema28 {
+    fn from(value: bool) -> Self {
+        Self::Boolean(value)
+    }
+}
+impl ::std::convert::From<::std::vec::Vec<Schema28>> for Schema28 {
+    fn from(value: ::std::vec::Vec<Schema28>) -> Self {
+        Self::Array(value)
+    }
+}
+impl ::std::convert::From<::std::collections::HashMap<::std::string::String, Schema28>>
+    for Schema28
+{
+    fn from(value: ::std::collections::HashMap<::std::string::String, Schema28>) -> Self {
+        Self::Object(value)
+    }
+}
 #[doc = "`Schema3`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(untagged)]
@@ -33528,11 +33918,11 @@ pub mod defaults {
     pub(super) fn host_ops_people_search_args_query() -> super::HostOpsPeopleSearchArgsQuery {
         super::HostOpsPeopleSearchArgsQuery("".to_string())
     }
-    pub(super) fn host_ops_realtime_publish_args_data() -> super::Schema13 {
-        super::Schema13::Null
+    pub(super) fn host_ops_realtime_publish_args_data() -> super::Schema15 {
+        super::Schema15::Null
     }
-    pub(super) fn host_ops_schedule_at_args_payload() -> super::Schema8 {
-        super::Schema8::Null
+    pub(super) fn host_ops_schedule_at_args_payload() -> super::Schema10 {
+        super::Schema10::Null
     }
 }
 #[doc = " Error types."]

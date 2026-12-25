@@ -265,6 +265,16 @@ const sentOf = ({ name, options }: DefinitionInfo, payload: Json): Json => ({
   },
 });
 
+/** On every action: a program that got no answer calls again without doing it twice. */
+const IDEMPOTENCY_KEY: Json = {
+  name: "Idempotency-Key",
+  in: "header",
+  required: false,
+  description:
+    "A key of your own for this call, such as a UUID. Sent again within a day with the same key and input, it gives the first answer and does nothing twice.",
+  schema: { type: "string", minLength: 1, maxLength: 255 },
+};
+
 /** The operations of the API, sorted by name so that two documents of one app are equal. */
 function apiOperations(registry: Registry): OperationDefinition[] {
   const offered = registry.app.interfaces ?? DEFAULT_INTERFACES;
@@ -287,7 +297,7 @@ function draw(registry: Registry): OpenApiDocument {
     ]),
   );
   const paths: OpenApiDocument["paths"] = {};
-  for (const { name, options } of operations) {
+  for (const { name, options, effect } of operations) {
     const input = components.add(`${pascal(name)}Input`, options.input, "input");
     const result = results.get(name);
     const typeName = pascal(name);
@@ -297,6 +307,7 @@ function draw(registry: Registry): OpenApiDocument {
         summary: options.description,
         tags: [name.split(".", 1)[0]],
         "x-stackforge-access": options.access,
+        ...(effect === "write" ? { parameters: [IDEMPOTENCY_KEY] } : {}),
         requestBody: { required: true, ...jsonBody(input) },
         responses: {
           200: {

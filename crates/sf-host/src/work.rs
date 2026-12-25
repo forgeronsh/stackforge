@@ -45,6 +45,9 @@ CREATE INDEX IF NOT EXISTS _sf_approval_open ON _sf_approval (asked_at) WHERE st
 CREATE TABLE IF NOT EXISTS _sf_answer (run TEXT NOT NULL, step TEXT NOT NULL,
   person TEXT NOT NULL, approved INTEGER NOT NULL, comment TEXT, at INTEGER NOT NULL,
   PRIMARY KEY (run, step, person));
+CREATE TABLE IF NOT EXISTS _sf_once (key TEXT PRIMARY KEY, digest TEXT NOT NULL, attempt TEXT,
+  result TEXT, until INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS _sf_once_until ON _sf_once (until);
 ";
 
 /// Columns that came after the tables: an app installed before gets them here.
@@ -98,6 +101,10 @@ const WEBHOOK_INPUT_BYTES: usize = WEBHOOK_BYTES + 4096;
 /// How long a run that ended stays readable.
 const KEEP_DONE: i64 = 7 * DAY;
 const KEEP_FAILED: i64 = 30 * DAY;
+/// How long an action asked with a key is held by an attempt that says nothing more.
+const ONCE_HELD: i64 = 60 * SECOND;
+/// How long its answer is given again.
+const ONCE_KEPT: i64 = DAY;
 
 /// One attempt of a run.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -242,8 +249,14 @@ impl Work<'_> {
             .map_err(|e| failed(&e))
     }
 
-    /// Saves the work of a batch, in the batch's own transaction.
-    pub(crate) fn apply(&self, work: &Value, now: i64, by: Option<&str>) -> Result<(), HostError> {
+    /// Saves the work of a batch, in the batch's own transaction. Gives what a `once` that takes
+    /// an action found.
+    pub(crate) fn apply(
+        &self,
+        work: &Value,
+        now: i64,
+        by: Option<&str>,
+    ) -> Result<Option<Value>, HostError> {
         let run = work.get("run").map(|run| Attempt {
             id: text(run, "id").unwrap_or_default().to_owned(),
             attempt: run.get("attempt").and_then(Value::as_i64).unwrap_or(0),
@@ -316,7 +329,59 @@ impl Work<'_> {
         for event in list(work, "signal") {
             self.signal(event, now)?;
         }
-        Ok(())
+        work.get("once")
+            .map_or(Ok(None), |once| self.once(once, now))
+    }
+
+    /// Takes, keeps or gives back an action asked with a key.
+    fn once(&self, once: &Value, now: i64) -> Result<Option<Value>, HostError> {
+        let of = |field: &str| text(once, field).unwrap_or_default();
+        let (key, attempt, digest) = (of("key"), of("attempt"), of("digest"));
+        match of("do") {
+            "drop" => {
+                self.exec(
+                    "DELETE FROM _sf_once WHERE key = ?1 AND attempt = ?2",
+                    [key, attempt],
+                )?;
+                return Ok(None);
+            }
+            "keep" => {
+                let result = once.get("result").map(step_text).transpose()?;
+                let kept = self.exec(
+                    "UPDATE _sf_once SET attempt = NULL, result = ?3, until = ?4 WHERE key = ?1 AND attempt = ?2",
+                    params![key, attempt, result, now + ONCE_KEPT],
+                )?;
+                if kept == 0 {
+                    return Err(HostError::new(
+                        ErrorKind::Unavailable,
+                        "This took too long: another call with the same key took over.",
+                    ));
+                }
+                return Ok(None);
+            }
+            _ => {}
+        }
+        self.exec("DELETE FROM _sf_once WHERE until <= ?1", [now])?;
+        let taken = self.exec(
+            "INSERT OR IGNORE INTO _sf_once (key, digest, attempt, until) VALUES (?1, ?2, ?3, ?4)",
+            params![key, digest, attempt, now + ONCE_HELD],
+        )?;
+        if taken > 0 {
+            return Ok(Some(json!({ "state": "new", "digest": digest })));
+        }
+        let (first, held, answer): (String, bool, Option<String>) = self
+            .0
+            .query_row(
+                "SELECT digest, attempt IS NOT NULL, result FROM _sf_once WHERE key = ?1",
+                [key],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .map_err(|e| failed(&e))?;
+        let mut found = json!({ "state": if held { "running" } else { "done" }, "digest": first });
+        if let (Some(answer), Some(found)) = (answer, found.as_object_mut()) {
+            found.insert("result".to_owned(), parsed(&answer));
+        }
+        Ok(Some(found))
     }
 
     /// Refuses what an attempt sends once the run went on without it.

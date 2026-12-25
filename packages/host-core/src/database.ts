@@ -201,7 +201,7 @@ export class AppDatabase {
     { statements, reads, work }: Batch,
     now: number,
     by: string | null = null,
-  ): { results: QueryResult[] } {
+  ): OpResult<"database.batch"> {
     // Before the transaction: it may create its tables.
     const runs = work === undefined ? undefined : this.#work();
     return this.#guarded(() => {
@@ -212,9 +212,9 @@ export class AppDatabase {
         const statement = statements[index];
         if (statement !== undefined) results.push(this.#run(statement, index));
       }
-      if (work !== undefined) runs?.apply(work, now, by);
+      const once = work === undefined ? undefined : runs?.apply(work, now, by);
       if (touchesFields(statements)) keepFields(this.#driver);
-      return { results };
+      return { results, ...(once === undefined ? {} : { once }) };
     });
   }
 
