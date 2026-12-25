@@ -74,6 +74,9 @@ pub enum Command {
     /// The mails of an app, and the addresses the apps no longer write to
     #[command(subcommand)]
     Mail(MailCommand),
+    /// The domains of your own where people open your apps, on Forgeron Cloud
+    #[command(subcommand)]
+    Domain(DomainCommand),
     /// Export the audit log, or check an export offline
     #[command(subcommand)]
     Audit(AuditCommand),
@@ -264,6 +267,53 @@ pub enum MailCommand {
     Sender(SenderCommand),
     /// Send one real mail from an app now, and say what stops it (Forgeron Cloud)
     Test(MailTestArgs),
+}
+
+#[derive(Debug, Subcommand)]
+pub enum DomainCommand {
+    /// Open an app at a domain of yours, and say which line to add to your DNS
+    Add(DomainAddArgs),
+    /// Your domains, and what each one still lacks
+    List(DomainListArgs),
+    /// Look at the DNS and the certificate of a domain now
+    Check(DomainArgs),
+    /// Send people to this domain from the app's other addresses
+    Primary(DomainArgs),
+    /// Take a domain away from its app, which goes on at its first address
+    Remove(DomainArgs),
+}
+
+/// Which Organization of Forgeron Cloud.
+#[derive(Debug, Args)]
+pub struct DomainListArgs {
+    /// The Organization (default: your account's only one)
+    #[arg(long, value_name = "HANDLE")]
+    pub org: Option<String>,
+
+    #[command(flatten)]
+    pub instance: InstanceArg,
+}
+
+#[derive(Debug, Args)]
+pub struct DomainArgs {
+    /// The domain (`support.example.com`)
+    pub host: String,
+
+    #[command(flatten)]
+    pub at: DomainListArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct DomainAddArgs {
+    /// The domain (`support.example.com`)
+    pub host: String,
+
+    /// The app: its name in its address, or its id
+    #[arg(long, value_name = "APP")]
+    pub app: String,
+
+    #[command(flatten)]
+    pub at: DomainListArgs,
 }
 
 #[derive(Debug, Subcommand)]

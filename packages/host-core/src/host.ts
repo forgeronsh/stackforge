@@ -295,6 +295,8 @@ export interface HostDeps {
   webhooks?: WebhookTargets;
   /** The platform's own domains, which no app reaches through `http.fetch`. */
   ownDomains?: readonly string[];
+  /** Whether an app of this platform answers at a name outside `ownDomains`: refused as they are. */
+  servedHere?(host: string): Promise<boolean>;
   /**
    * Runs the work of a call that passed every check, or something in its place: how a test makes
    * a call fail as it would in production. A host that serves people never sets it.
@@ -1042,11 +1044,19 @@ export class Host {
     const args = operations["http.fetch"].args.parse(call.args);
     const url = new URL(args.url);
     const audited: Call = { ...call, resource: url.hostname };
-    const { ownDomains } = this.#deps;
-    const refused = refusedAddress(url, this.#setup.network ?? [], {
-      development: this.#setup.integrity === "development",
+    const { ownDomains, servedHere } = this.#deps;
+    const targets = this.#setup.network ?? [];
+    const development = this.#setup.integrity === "development";
+    let refused = refusedAddress(url, targets, {
+      development,
       ...(ownDomains === undefined ? {} : { ownDomains }),
     });
+    if (refused === null && servedHere !== undefined) {
+      const asked = await this.#attempt(() => servedHere(url.hostname));
+      if (!asked.ok) return asked;
+      if (asked.result === true)
+        refused = refusedAddress(url, targets, { development, ownDomains: [url.hostname] });
+    }
     if (refused !== null) {
       this.#record(audited, "deny", "permission_denied", actor, undefined, permission);
       return fail("permission_denied", refused, { permission });

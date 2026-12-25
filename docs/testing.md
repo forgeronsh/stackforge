@@ -42,6 +42,17 @@ expect(t.outbox.email).toHaveLength(1);
 - `t.runJob(trigger)`, `t.runSchedule(trigger, input)` and `t.runWebhook(trigger, { event, data })`
   run now a trigger of `on.cron`, `on.timer` or `on.webhook`. Its failure fails the test.
 
+## The address of the app
+
+`app.url("/orders/12")` gives an app the full address of one of its pages, in an action as in a job.
+It is the address of the members, also when a visitor or a guest asks. A test sets it with the option `domain`:
+
+```ts
+const t = testApp({ app, definitions: [orders], domain: "orders.example.com" });
+await t.run(orders.remind, { order: "12", days: 0 });
+expect(t.outbox.email[0].text).toContain("https://orders.example.com/orders/12");
+```
+
 ## A server that stops
 
 `t.crash(job, { afterStep: "charge" })` stops the app in the middle of the next run of a job, a

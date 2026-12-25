@@ -1,10 +1,10 @@
 /**
  * The front door of Forgeron Cloud (C10): every request of an Organization comes through here.
  * The address says which Organization and which app (`<app>-<org>.<domain>`; `<org>.<domain>`
- * is the sign-in's own, see address.ts). A person is let in by an app session in that app's own cookie, made by
- * the handshake: the app's address sends the browser to the sign-in address, which holds the
- * Organization session and answers with a one-time code; the app's address trades it for its
- * cookie. The app never sees a cookie of the platform, nor a header it did not get from here.
+ * is the sign-in's own, see address.ts), or is a domain of the Organization's (own-domains.ts).
+ * A person is let in by an app session in that app's own cookie, made by the handshake: the app's
+ * address sends the browser to the sign-in address, which holds the Organization session and
+ * answers with a one-time code; the app's address trades it for its cookie. The app never sees a cookie of the platform, nor a header it did not get from here.
  */
 import { RESERVED_PAGE_PATHS } from "@stackforge/contracts/manifest";
 import { REALTIME_PATH } from "@stackforge/contracts/realtime";
@@ -24,6 +24,7 @@ import {
   addressOf,
   consoleOrigin,
   mainPlace,
+  ofPlatform,
   orgOrigin,
   type Place,
 } from "./address.ts";
@@ -51,6 +52,7 @@ import { accountService, type AccountDoor } from "./account.ts";
 import type { ControlObject } from "./control.ts";
 import type { InstalledApp, Resolution } from "./org.ts";
 import { pausedPage } from "./sign-in-page.tsx";
+import { placeOfDomain } from "./own-domains.ts";
 import { signIn, type SignInDoor } from "./sign-in.ts";
 import { FILE_URL_PATH, openFileUrl, serveFileUrl } from "./file-url.ts";
 
@@ -114,8 +116,7 @@ export async function placeAt(door: Door, address: string): Promise<Place | null
 export async function frontDoor(request: Request, door: Door): Promise<Response> {
   const url = new URL(request.url);
   const hostname = url.hostname.toLowerCase();
-  const address = addressOf(hostname, door);
-  if (!address) return json(404, "NOT_FOUND", "Nothing is served at this address.");
+  const address = addressOf(hostname, door) ?? ({ kind: "domain" } as const);
   // The developer accounts of Forgeron Cloud, outside every Organization.
   if (address.kind === "console") {
     if (!door.accounts) return json(404, "NOT_FOUND", "Nothing is served at this address.");
@@ -131,9 +132,25 @@ export async function frontDoor(request: Request, door: Door): Promise<Response>
   }
   if (address.kind === "apex")
     return redirect(consoleOrigin(door), { "cache-control": "no-store" });
-  // An Organization answers only while the control plane lists it: deleted, it is gone.
-  const place = await placeAt(door, address.org);
-  if (place === null) return json(404, "NOT_FOUND", "No such Organization.");
+  // A domain of an Organization's own (own-domains.ts), or a name that is nobody's.
+  const place =
+    address.kind === "domain"
+      ? door.control === undefined || ofPlatform(hostname, door)
+        ? null
+        : await placeOfDomain(door.control(), hostname)
+      : // An Organization answers only while the control plane lists it: deleted, it is gone.
+        await placeAt(door, address.org);
+  if (place === null)
+    return json(
+      404,
+      "NOT_FOUND",
+      address.kind === "domain" ? "Nothing is served at this address." : "No such Organization.",
+    );
+  if (address.kind === "domain" && url.protocol === "http:") {
+    const secure = new URL(url);
+    secure.protocol = "https:";
+    return redirect(secure.toString(), { "cache-control": "no-store" }, 308);
+  }
   if (address.kind === "moved") return movedAnswer(request, url, address.hostname);
   const org = door.orgHost(place.storage);
 
@@ -200,14 +217,34 @@ export async function frontDoor(request: Request, door: Door): Promise<Response>
   }
   if (address.kind === "public") return publicApp(request, url, door, place, address.app);
   const key = bearerKey(request.headers.get("authorization"));
-  if (key !== null) return machineCall(request, url, door, place, address.app, key);
-  const routed = await org.routeApp(address.app, request.headers.get("cookie"));
+  if (key !== null) {
+    const slug =
+      address.kind === "domain"
+        ? (await org.routeDomain(hostname, null)).installed?.slug
+        : address.app;
+    if (slug === undefined) return json(404, "NOT_FOUND", "No such app in this Organization.");
+    return machineCall(request, url, door, place, slug, key);
+  }
+  const cookies = request.headers.get("cookie");
+  const routed =
+    address.kind === "domain"
+      ? await org.routeDomain(hostname, cookies)
+      : await org.routeApp(address.app, cookies);
   const installed = routed.installed;
   if (!installed) return json(404, "NOT_FOUND", "No such app in this Organization.");
   // An app that opens at the Organization's address has that address alone: the same pages there.
   const moved = installed.paths.includes("/") ? "" : installed.paths[0];
   if (moved !== undefined && (request.method === "GET" || request.method === "HEAD"))
-    return redirect(`${orgOrigin(address.org, door.domain)}${moved}${url.pathname}${url.search}`, {
+    return redirect(
+      `${orgOrigin(place.address, door.domain)}${moved}${url.pathname}${url.search}`,
+      { "cache-control": "no-store" },
+    );
+  // Its people are at one address: a page opened at another leads there. What a page or another
+  // service calls stays where it was asked, and works there too.
+  const { domain } = installed;
+  const elsewhere = domain !== undefined && domain !== hostname;
+  if (elsewhere && opensPage(request) && !url.pathname.startsWith("/_sf/"))
+    return redirect(`https://${domain}${url.pathname}${url.search}`, {
       "cache-control": "no-store",
     });
   return app(request, url, door, place, installed, "", routed.resolved);
@@ -228,6 +265,10 @@ function movedAnswer(request: Request, url: URL, hostname: string): Response {
     "cache-control": "no-store",
   });
 }
+
+/** Whether a browser asks for a page, rather than a page or a program for its data. */
+const opensPage = (request: Request) =>
+  request.method === "GET" && (request.headers.get("accept") ?? "").includes("text/html");
 
 /** What a request carries, to send it on at another URL. */
 const requestInit = (request: Request): RequestInit => ({
@@ -531,9 +572,7 @@ async function app(
     there.searchParams.set("app", installed.slug);
     there.searchParams.set("return", `${full.pathname}${full.search}`);
     // A page is sent to sign in; an API call is told why.
-    const page =
-      request.method === "GET" && (request.headers.get("accept") ?? "").includes("text/html");
-    return page
+    return opensPage(request)
       ? redirect(there.toString(), { "cache-control": "no-store" })
       : json(401, "UNAUTHENTICATED", "Sign in to use this app.", {
           "x-stackforge-sign-in": there.toString(),

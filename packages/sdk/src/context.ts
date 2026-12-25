@@ -1187,6 +1187,15 @@ export interface Instance {
   readonly main: boolean;
 }
 
+/** The app itself, as its people reach it. */
+export interface AppAddress {
+  /**
+   * The full address of a page of the app, for a mail or another tool: `app.url("/orders/12")`.
+   * It follows the app to its Organization's own domain, so never write an address by hand.
+   */
+  url(path?: string): string;
+}
+
 /** What `workflows` needs of a `workflow()`. */
 interface WorkflowOf<I extends z.ZodType, O extends z.ZodType | undefined> {
   readonly name: string;
@@ -1283,6 +1292,8 @@ export interface BaseContext {
   readonly asApp: Context;
   /** The instance this runs in: an app can say that it is not the main one. */
   readonly instance: Instance;
+  /** The app's own address, whoever asks and in a job too: `app.url("/orders/12")`. */
+  readonly app: AppAddress;
   readonly requestId: string;
   /** Throws FORBIDDEN unless the policy rule (`"deal.move"`) allows `subject` for this person. */
   authorize(rule: string, subject?: unknown): void;

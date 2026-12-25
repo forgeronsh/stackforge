@@ -407,10 +407,24 @@ pub struct Sites {
     /// The domain the apps live under (`acme.forgeron.cloud`): `notes.acme.forgeron.cloud` goes
     /// to `notes`. `None` takes the first label of any address (`notes.localhost`).
     pub base_domain: Option<String>,
+    /// The domains of their own that apps have, and the label of each one's app:
+    /// `support.acme.com` goes to `helpdesk`.
+    pub domains: BTreeMap<String, String>,
     /// The apps, which may come and go while the server runs.
     pub apps: ByLabel<Arc<Front>>,
     /// Sites that are not apps, by their label (`sign-in`).
     pub sites: BTreeMap<String, Arc<dyn Site>>,
+}
+
+/// The name in a `Host` header, without its port, in lower case.
+#[must_use]
+pub fn host_name(host: &str) -> String {
+    let host = host.trim();
+    let name = match host.rsplit_once(':') {
+        Some((name, port)) if port.bytes().all(|b| b.is_ascii_digit()) => name,
+        _ => host,
+    };
+    name.trim_end_matches('.').to_ascii_lowercase()
 }
 
 impl Sites {
@@ -433,14 +447,12 @@ impl Sites {
         labels
     }
 
-    /// The first label of an address under the base domain.
+    /// The first label of an address under the base domain, or of the app whose domain it is.
     fn label(&self, host: &str) -> Option<String> {
-        let host = host.trim().trim_end_matches('.');
-        let host = match host.rsplit_once(':') {
-            Some((name, port)) if port.bytes().all(|b| b.is_ascii_digit()) => name,
-            _ => host,
-        };
-        let host = host.to_ascii_lowercase();
+        let host = host_name(host);
+        if let Some(label) = self.domains.get(&host) {
+            return Some(label.clone());
+        }
         let label = match &self.base_domain {
             Some(base) => {
                 let base = base.trim_end_matches('.').to_ascii_lowercase();
@@ -934,6 +946,7 @@ mod tests {
     fn sites(base: Option<&str>) -> Sites {
         Sites {
             base_domain: base.map(str::to_owned),
+            domains: BTreeMap::from([("support.acme.example".to_owned(), "tasks".to_owned())]),
             apps: BTreeMap::from([("notes".to_owned(), front()), ("tasks".to_owned(), front())])
                 .into(),
             sites: BTreeMap::new(),
@@ -1037,6 +1050,8 @@ mod tests {
         assert!(s.app_for("x.notes.acme.forgeron.cloud").is_none());
         assert!(s.app_for("notes.other.forgeron.cloud").is_none());
         assert!(s.app_for("notesacme.forgeron.cloud").is_none());
+        assert!(s.app_for("Support.acme.example:443").is_some());
+        assert!(s.app_for("acme.example").is_none());
     }
 
     #[test]

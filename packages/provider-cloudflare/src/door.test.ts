@@ -383,7 +383,7 @@ describe("the front door of an Organization", () => {
         ).json()) as { result: unknown }
       ).result;
     const person = (await org("addPerson", { name: "Nora", email: "nora@acme.test" })) as string;
-    const ticket = await app(
+    const { ticket } = (await app(
       "issueRequestTicket",
       {
         kind: "user",
@@ -393,7 +393,7 @@ describe("the front door of an Organization", () => {
         assurance: { method: "passkey", at: Math.floor(Date.now() / 1000) },
       },
       "req-directory",
-    );
+    )) as { ticket: string };
     const call = (op: string, args: unknown) =>
       app("call", { op, resource: null, args, ctx: { request_id: "r", ticket } });
     // The person is listed by the Org Host, so their own ops answer.
@@ -455,7 +455,7 @@ describe("the front door of an Organization", () => {
     expect((await inbox()).unread).toBe(0);
     expect((await at(`${APP}/_sf/notifications`)).status).toBe(401);
     // A person it does not list is unknown.
-    const ghost = await app(
+    const { ticket: ghost } = (await app(
       "issueRequestTicket",
       {
         kind: "user",
@@ -465,7 +465,7 @@ describe("the front door of an Organization", () => {
         assurance: { method: "passkey", at: Math.floor(Date.now() / 1000) },
       },
       "req-ghost",
-    );
+    )) as { ticket: string };
     expect(
       await app("call", {
         op: "person.preferences.get",
@@ -927,7 +927,7 @@ describe("the Administration ops of an Organization", () => {
       ).result;
     const boss = (await org("addPerson", { name: "Bea", email: "bea@admin.test" })) as string;
     await org("addToTeam", boss, "admin");
-    const ticket = await app(
+    const { ticket } = (await app(
       "issueRequestTicket",
       {
         kind: "user",
@@ -937,7 +937,7 @@ describe("the Administration ops of an Organization", () => {
         assurance: { method: "passkey", at: Math.floor(Date.now() / 1000) },
       },
       "req-admin",
-    );
+    )) as { ticket: string };
     const reply = (await app("call", {
       op: "admin.members.list",
       resource: null,

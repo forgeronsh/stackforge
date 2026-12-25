@@ -452,6 +452,7 @@ impl LiveApp {
             (&self.live_dir(), &bundle.entry),
             (&self.host_socket, &self.app_socket),
             opened.token.clone(),
+            self.org.as_ref().map(|org| org.own_origin(&self.name)),
         )
         .map_err(|e| e.to_string())?;
         // The other versions are unpacked beside this one, each in the folder of its digest.
@@ -464,6 +465,7 @@ impl LiveApp {
                 launcher: self.launcher.clone(),
                 host_socket: self.host_socket.clone(),
                 token: opened.token,
+                origin: self.org.as_ref().map(|org| org.own_origin(&self.name)),
                 policy: self.slot_policy.clone(),
                 on_event: Arc::new(slot_events(&self.name, &self.sink, &self.stopped)),
                 still_good: self.still_good(),
@@ -565,7 +567,10 @@ impl LiveApp {
                     .as_ref()
                     .map(|org| crate::accounts::for_app(org, &self.name)),
                 realtime: Some(Arc::clone(&self.realtime)),
-                file_origin: self.org.as_ref().map(|org| org.origin(&self.name)),
+                file_origin: self
+                    .org
+                    .as_ref()
+                    .map(|org| Org::origin_now(org, &self.name)),
                 bridges: Some((
                     bundle.consumes.clone(),
                     Arc::clone(&self.bridges) as Arc<dyn sf_host::Bridges>,

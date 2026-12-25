@@ -52,6 +52,8 @@ interface CloudProps {
     call(call: unknown): Promise<unknown>;
     stream(call: unknown): Promise<unknown>;
   };
+  /** Where people reach the app. */
+  origin?: string;
 }
 
 /** A transport that has no host: outside a request on Forgeron Cloud, nothing reaches one. */
@@ -80,6 +82,8 @@ function capabilityOf(ctx: unknown): HostTransport | undefined {
 export interface WorkerEnv {
   host?: { url: string; token: string };
   dev?: boolean;
+  /** Where people reach the app; on Forgeron Cloud, in the props of each request. */
+  origin?: string;
 }
 
 export interface WorkerOptions {
@@ -175,13 +179,17 @@ export function createWorker(options: WorkerOptions) {
     recorder: RunRecorder,
     record: (requestId: string, ticket: string | null) => RunRecorder,
     later: (work: Promise<unknown>) => void,
+    origin: string | undefined,
   ): Promise<Response> => {
     const url = new URL(request.url);
     const dev = env.dev === true;
     const requestId = recorder.requestId;
     // Set by the platform only, for an instance beside the Organization's main one.
     const instance = request.headers.get("x-stackforge-instance");
-    const where = instance === null ? {} : { instance };
+    const where = {
+      ...(instance === null ? {} : { instance }),
+      ...(origin === undefined ? {} : { origin }),
+    };
     try {
       const app = engineFor(env, capability);
       const callerOf = (from: Request): Caller => {
@@ -269,6 +277,7 @@ export function createWorker(options: WorkerOptions) {
           person: { kind: "job", id: run.name, levels: [] },
           requestId,
           recorder,
+          ...where,
           ...(capability !== undefined
             ? { transport: capability }
             : ticket === undefined
@@ -413,8 +422,9 @@ export function createWorker(options: WorkerOptions) {
       // The person does not wait for the log.
       const later = (work: Promise<unknown>) =>
         (ctx as { waitUntil?(work: Promise<unknown>): void } | undefined)?.waitUntil?.(work);
-      return inRun(own, () => answer(request, env, capability, own, record, later)).finally(() =>
-        later(Promise.all(recorders.map((recorder) => recorder.flush()))),
+      const origin = (ctx as { props?: CloudProps } | undefined)?.props?.origin ?? env.origin;
+      return inRun(own, () => answer(request, env, capability, own, record, later, origin)).finally(
+        () => later(Promise.all(recorders.map((recorder) => recorder.flush()))),
       );
     },
   };

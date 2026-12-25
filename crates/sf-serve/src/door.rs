@@ -10,7 +10,7 @@
 //! redirect to HTTPS for the rest. When the server stops, the requests in progress get
 //! [`DRAIN`] to end; no new connection is taken.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError, RwLock};
@@ -428,6 +428,8 @@ pub(crate) async fn listen(
 #[derive(Clone)]
 pub(crate) struct Plain {
     pub domain: String,
+    /// The domains of their own that the apps have.
+    pub others: Arc<BTreeSet<String>>,
     pub challenges: Arc<Challenges>,
     /// The HTTPS port visitors use, when not 443.
     pub port: Option<u16>,
@@ -463,6 +465,7 @@ fn plain_answer(plain: &Plain, request: &Request<Body>) -> Response<Body> {
         .to_ascii_lowercase();
     // Only to this server's own addresses: never a redirect to a host a stranger names.
     let ours = name == plain.domain
+        || plain.others.contains(&name)
         || name
             .strip_suffix(&plain.domain)
             .is_some_and(|rest| rest.ends_with('.'));
@@ -534,6 +537,7 @@ mod tests {
         challenges.put("tok", "tok.key");
         let plain = Plain {
             domain: "acme.test".into(),
+            others: Arc::new(BTreeSet::from(["support.acme.example".to_owned()])),
             challenges,
             port: None,
         };
@@ -552,6 +556,10 @@ mod tests {
         assert_eq!(
             ask("notes.acme.test:80", "/a?b=1"),
             (308, Some("https://notes.acme.test/a?b=1".into()))
+        );
+        assert_eq!(
+            ask("support.acme.example", "/a"),
+            (308, Some("https://support.acme.example/a".into()))
         );
         assert_eq!(ask("evil.test", "/"), (404, None));
         assert_eq!(ask("evilacme.test", "/"), (404, None));

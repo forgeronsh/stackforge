@@ -13,6 +13,7 @@ mod codes;
 mod create;
 mod deploy;
 mod dev;
+mod domain;
 mod failure;
 mod host;
 mod hostfile;
@@ -90,6 +91,7 @@ fn main() -> ExitCode {
             mail::remove_sender(&term, &args)
         }
         Command::Mail(MailCommand::Test(args)) => mail::test(&term, &args),
+        Command::Domain(command) => domain::run(&term, &command),
         Command::Audit(AuditCommand::Export(args)) => audit::export(&term, &args),
         Command::Audit(AuditCommand::Verify(args)) => audit::verify(&term, &args),
         Command::Secrets(SecretsCommand::Set(args)) => secrets::set(&term, &args),

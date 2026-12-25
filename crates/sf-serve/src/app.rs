@@ -58,7 +58,7 @@ pub(crate) struct Extras {
     /// The inboxes of the Organization's people; `None`: there is no Organization.
     pub inbox: Option<Arc<dyn sf_host::Inbox>>,
     /// The origin that serves the app's file addresses (`blob.url`); `None`: none are handed out.
-    pub file_origin: Option<String>,
+    pub file_origin: Option<Arc<dyn Fn() -> String + Send + Sync>>,
     /// The other apps it reaches through bridges (Bridges v1); `None`: none.
     pub bridges: Option<HostBridges>,
     /// Who knows where its connectors lead; `None`: none is connected.
@@ -176,7 +176,7 @@ pub(crate) fn open_host(
     }
     // The addresses of its files (`blob.url`): the front of this origin serves them.
     if let Some(origin) = extras.file_origin {
-        host.serve_file_urls(sf_host::FileUrls::random(&origin).map_err(DevError::Random)?);
+        host.serve_file_urls(sf_host::FileUrls::random(origin).map_err(DevError::Random)?);
     }
     let audit_sink = Arc::clone(sink);
     host.on_event(move |event| match event {
@@ -295,12 +295,13 @@ pub(crate) fn launch(
     (folder, entry): (&Path, &Path),
     (host_socket, app_socket): (&Path, &Path),
     token: String,
+    origin: Option<String>,
 ) -> std::io::Result<Launch> {
     let own = app_socket.parent().unwrap_or(Path::new("/"));
     // What a run left there ends with it.
     let _absent = std::fs::remove_dir_all(own);
     std::fs::create_dir_all(own)?;
-    let mut env = app_env(host_socket, token, app_socket, false);
+    let mut env = app_env(host_socket, token, app_socket, false, origin);
     env.insert("TMPDIR".into(), own.display().to_string());
     // The version's folder may be a link: the rule is on what it names.
     let folder = std::fs::canonicalize(folder)?;
@@ -319,12 +320,14 @@ pub(crate) fn launch(
     })
 }
 
-/// The environment of the app's process: where the host is, its token, where to listen.
+/// The environment of the app's process: where the host is, its token, where to listen, and
+/// where people reach the app (`app.url`).
 pub(crate) fn app_env(
     host_socket: &Path,
     token: String,
     app_socket: &Path,
     dev: bool,
+    origin: Option<String>,
 ) -> BTreeMap<String, String> {
     let mut env = BTreeMap::new();
     env.insert(
@@ -336,6 +339,9 @@ pub(crate) fn app_env(
         "STACKFORGE_APP_URL".into(),
         format!("unix:{}", app_socket.display()),
     );
+    if let Some(origin) = origin {
+        env.insert("STACKFORGE_APP_ORIGIN".into(), origin);
+    }
     if dev {
         env.insert("STACKFORGE_DEV".into(), "1".into());
     }

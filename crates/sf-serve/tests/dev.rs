@@ -178,6 +178,8 @@ fn runs_an_app_end_to_end() {
 
     // Secrets and the Trust refusals, audited.
     assert_eq!(get_json(&url, "/secret"), json!(11));
+    // `app.url`: where people reach the app.
+    assert_eq!(get_json(&url, "/origin"), json!(url));
     // Without --as, the front door says the local developer holds every level of the app.
     let actor = get_json(&url, "/actor");
     assert_eq!(actor["id"], sf_serve::LOCAL_PERSON, "{actor}");

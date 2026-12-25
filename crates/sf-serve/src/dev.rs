@@ -686,14 +686,23 @@ impl Runtime {
                 admin: None,
                 inbox: None,
                 realtime: Some(Arc::clone(&self.realtime)),
-                file_origin: Some(self.url.clone()),
+                file_origin: Some({
+                    let url = self.url.clone();
+                    Arc::new(move || url.clone())
+                }),
                 bridges: Some((
                     bundle.consumes.clone(),
                     Arc::new(crate::bridges::NoProviders) as Arc<dyn sf_host::Bridges>,
                 )),
             },
         )?;
-        let env = app::app_env(&host_socket, opened.token, &app_socket, true);
+        let env = app::app_env(
+            &host_socket,
+            opened.token,
+            &app_socket,
+            true,
+            Some(self.url.clone()),
+        );
         let launch = Launch {
             runtime: self.config.js_runtime.clone(),
             args: vec![

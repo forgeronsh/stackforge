@@ -1053,3 +1053,87 @@ fn a_guest_signs_in_at_the_public_address_with_a_code() {
     server.shutdown();
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn an_app_lives_at_a_domain_of_its_own() {
+    let root = std::env::temp_dir().join(format!("sf-own-domain-{}", std::process::id()));
+    let _fresh = std::fs::remove_dir_all(&root).is_ok();
+    let crate_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let bundle = root.join("bundle");
+    copy_dir(&crate_dir.join("tests/app"), &bundle);
+    let _pinned = std::fs::copy(
+        crate_dir.join("../../.prototools"),
+        root.join(".prototools"),
+    )
+    .is_ok();
+    let config = ServeConfig {
+        server: None,
+        apps: vec![AppConfig {
+            name: "notes".to_owned(),
+            bundle_dir: bundle,
+            secrets: BTreeMap::new(),
+            always_on: false,
+        }],
+        state_dir: root.join("state"),
+        listen: "127.0.0.1:0".parse().unwrap(),
+        base_domain: Some("acme.localhost".into()),
+        js_runtime: std::env::var_os("STACKFORGE_TEST_JS")
+            .map_or_else(|| "bun".into(), PathBuf::from),
+        policy: quick_policy(None),
+        trust: None,
+        install: None,
+        sign_in: Some(SignInConfig {
+            scheme: "http".into(),
+            domains: BTreeMap::from([(
+                "notes".to_owned(),
+                vec![
+                    "support.acme.example".to_owned(),
+                    "help.acme.example".to_owned(),
+                ],
+            )]),
+            ..SignInConfig::default()
+        }),
+    };
+    let server = serve(config, |_| {}).expect("the server starts (is Bun on the PATH?)");
+    let url = server.url().to_owned();
+    let port = url.rsplit(':').next().unwrap();
+    let own = format!("support.acme.example:{port}");
+    let org = server.org().unwrap();
+    org.invite("ada@acme.test", &["admin"], None).unwrap();
+    let link = last_mail(&root.join("state/outbox"), "ada@acme.test");
+    let token = link.split("token=").nth(1).unwrap();
+    let token = token.split_whitespace().next().unwrap();
+
+    // The other addresses lead to the first one, page for page.
+    let page = "Accept: text/html\r\nSec-Fetch-Mode: navigate\r\n";
+    for other in ["notes.acme.localhost", "help.acme.example"] {
+        let host = format!("{other}:{port}");
+        let sent = request_with(&url, &host, "GET", "/a?b=1", "", "", page);
+        assert_eq!(sent.status, 303, "{other}");
+        let there = format!("http://{own}/a?b=1");
+        assert_eq!(sent.header("location"), Some(there.as_str()));
+    }
+
+    // Signing in stays where the session lives, and comes back to the app's domain.
+    let asked = request_with(&url, &own, "GET", "/origin", "", "", page);
+    let (sign_in, start) = split(asked.header("location").unwrap());
+    assert_eq!(sign_in, format!("sign-in.acme.localhost:{port}"));
+    let form = format!("token={token}&email=ada%40acme.test&name=Ada&app=notes&return=/origin");
+    let joined = request(&url, &sign_in, "POST", "/invite", "", &form);
+    let cookie = joined.cookie("__Host-sf_org").unwrap();
+    let cookie = format!("__Host-sf_org={cookie}");
+    let handed = request(&url, &sign_in, "GET", &start, &cookie, "");
+    let (host, session) = split(handed.header("location").unwrap());
+    assert_eq!(host, own);
+    let traded = request(&url, &host, "GET", &session, "", "");
+    let app = traded.cookie("__Host-sf_session").unwrap();
+    let app = format!("__Host-sf_session={app}");
+    let said = request(&url, &own, "GET", "/origin", &app, "");
+    assert_eq!(said.body, format!("\"http://{own}\""));
+
+    let form_page = request(&url, &sign_in, "GET", "/", "", "");
+    let csp = form_page.header("content-security-policy").unwrap();
+    assert!(csp.contains(&format!("http://{own}")), "{csp}");
+    server.shutdown();
+    let _cleaned = std::fs::remove_dir_all(&root);
+}

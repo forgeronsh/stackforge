@@ -271,7 +271,9 @@ const DIRECTORY_TTL = 30_000;
 /** The code of an app as the platform reaches it, whatever loads it. */
 export interface AppCode {
   /** The app's entrypoint with these props: valid for one request. */
-  entrypoint(props: { host: unknown }): { fetch(request: Request): Promise<Response> };
+  entrypoint(props: { host: unknown; origin?: string }): {
+    fetch(request: Request): Promise<Response>;
+  };
 }
 
 /**
@@ -303,6 +305,8 @@ export interface AppHostConfig {
   guests?: GuestRules;
   /** The Organization's own mail server, when its admin gave the app one; else the platform's. */
   sender?: MailSender;
+  /** The domain of the Organization's own where people open the app, once it is live. */
+  domain?: string;
   /** The bundle that serves (`sha256:` of its bundle.json): where the platform finds its code. */
   digest?: string;
   now?: string;
@@ -1058,7 +1062,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
       }
     ).exports;
     const capability = exports.HostCapability({ props: { host: config.name, ticket } });
-    const asked = code.entrypoint({ host: capability }).fetch(
+    const asked = code.entrypoint({ host: capability, ...this.#origin() }).fetch(
       new Request(`https://app.internal${path}`, {
         method: "POST",
         headers: {
@@ -1542,6 +1546,22 @@ export class AppHostObject extends DurableObject<HostBindings> {
     this.#host = null;
     this.#open();
     await this.#arm();
+  }
+
+  /** Where people open the app from now on: a domain of the Organization's, or its first address. */
+  setDomain(domain: string | null): void {
+    if (!this.#open() || this.#config === null) return;
+    const { domain: _before, ...config } = this.#config;
+    this.#config = domain === null ? config : { ...config, domain };
+    this.ctx.storage.sql.exec(
+      "INSERT OR REPLACE INTO sf_config (k, v) VALUES ('config', ?)",
+      JSON.stringify(this.#config),
+    );
+  }
+
+  /** Whether an app of the platform answers at `host`, a domain of an Organization's own. */
+  protected async servedHere(_host: string): Promise<boolean> {
+    return false;
   }
 
   /** Sends one mail to `to` at once, for an admin who tries the settings: what stops it. */
@@ -2045,7 +2065,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
         }
       ).exports;
       const capability = exports.HostCapability({ props: { host, ticket } });
-      const response = await code.entrypoint({ host: capability }).fetch(
+      const response = await code.entrypoint({ host: capability, ...this.#origin() }).fetch(
         new Request(url, {
           method: "POST",
           headers: {
@@ -2099,7 +2119,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
     actor: TicketActor,
     requestId: string,
     run?: RunStart,
-  ): Promise<string | { refused: HostError }> {
+  ): Promise<{ ticket: string; origin?: string } | { refused: HostError }> {
     const paused = this.#paused();
     if (paused !== null) return { refused: paused };
     const refused =
@@ -2108,7 +2128,18 @@ export class AppHostObject extends DurableObject<HostBindings> {
         : undefined;
     if (refused) return { refused };
     if (run !== undefined) this.#telemetry.open(run);
-    return this.#issue(actor, requestId, this.requestTicketSeconds());
+    const ticket = await this.#issue(actor, requestId, this.requestTicketSeconds());
+    return { ticket, ...this.#origin() };
+  }
+
+  /** Where people reach the app (`app.url`); nothing on a host without a domain. */
+  #origin(): { origin?: string } {
+    const { SF_DOMAIN: domain } = this.env;
+    const [storage, app] = this.#config?.name?.split("/") ?? [];
+    if (domain === undefined || !storage || !app) return {};
+    if (this.#config?.domain !== undefined) return { origin: `https://${this.#config.domain}` };
+    const slug = this.#config?.slug ?? defaultAddress(app);
+    return { origin: appOrigin(slug, this.#config?.address ?? storage, domain) };
   }
 
   /**
@@ -2121,7 +2152,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
     requestId: string,
     run: RunStart,
   ): Promise<
-    | { ticket: string; who: { kind: "anyone" | "guest"; id: string } }
+    | { ticket: string; who: { kind: "anyone" | "guest"; id: string }; origin?: string }
     | { refused: HostError }
     | { closed: true }
     | { challenge: string }
@@ -2142,7 +2173,8 @@ export class AppHostObject extends DurableObject<HostBindings> {
       if (challenge !== null) return { challenge };
     }
     this.#telemetry.open(run);
-    return { ticket: await this.#issue(who, requestId, this.requestTicketSeconds()), who };
+    const ticket = await this.#issue(who, requestId, this.requestTicketSeconds());
+    return { ticket, who, ...this.#origin() };
   }
 
   /** What stands for a network address, for a day: nobody finds the address again from it. */
@@ -2376,7 +2408,6 @@ export class AppHostObject extends DurableObject<HostBindings> {
     if (bucket === undefined || domain === undefined || secret === undefined) return {};
     if (org === undefined || app === undefined || org === "" || app === "") return {};
     const host = this.ctx.id.toString();
-    const slug = config.slug ?? defaultAddress(app);
     return {
       fileUrl: async (grant) => {
         const token = await signFileUrl(secret, {
@@ -2390,7 +2421,8 @@ export class AppHostObject extends DurableObject<HostBindings> {
           ...(grant.upload === undefined ? {} : { u: grant.upload }),
           ...(grant.filename === undefined ? {} : { n: grant.filename }),
         });
-        return `${appOrigin(slug, org, domain)}${FILE_URL_PATH}${token}`;
+        // Where the page is that asks: a browser sends a file to its own address only.
+        return `${this.#origin().origin ?? ""}${FILE_URL_PATH}${token}`;
       },
     };
   }
@@ -2779,6 +2811,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
       database: this.database(),
       ownDomains: ownDomainsOf(this.env),
       ...this.#webhooksOut(config),
+      servedHere: (host) => this.servedHere(host),
       // The app's message to the pages that joined the channel.
       realtime: (channel, key, event, data) => this.#hub().publish(channel, key, event, data),
       // On a platform that sends mail, it waits in the queue for the alarm; else it is kept here.

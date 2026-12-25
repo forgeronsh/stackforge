@@ -56,6 +56,9 @@ pub struct SignInConfig {
     /// port it listens on, none when that is the scheme's own.
     pub port: Option<u16>,
     pub policy: SessionPolicy,
+    /// The domains of their own that apps have, by the app's label (`support.acme.com` for
+    /// `helpdesk`): the first is where people are, the others lead there.
+    pub domains: BTreeMap<String, Vec<String>>,
     /// The name mails and pages show.
     pub org_name: String,
     /// How the MCP address reads the metadata document of a client (`client_id` an https
@@ -72,6 +75,7 @@ impl Default for SignInConfig {
             scheme: "https".to_owned(),
             port: None,
             policy: SessionPolicy::default(),
+            domains: BTreeMap::new(),
             org_name: "Organization".to_owned(),
             client_documents: crate::mcp::ClientDocuments::default(),
             mcp_tools: crate::McpTools::default(),
@@ -132,6 +136,8 @@ pub enum SignInError {
     NoDomain,
 }
 
+type Answers = Box<dyn Fn(&str) -> bool + Send + Sync>;
+
 /// The members of the Organization and how they sign in: one per server.
 pub struct Org {
     members: Mutex<Members>,
@@ -144,6 +150,8 @@ pub struct Org {
     outbox: PathBuf,
     /// Who sends the mails; none: they stay in `outbox`.
     mail: OnceLock<Arc<crate::smtp::MailQueue>>,
+    /// Whether an app's own domain can be used; none: all can.
+    answers: OnceLock<Answers>,
     /// The server's state folder: where its Vault is.
     state_dir: PathBuf,
     /// The accounts being connected or renewed.
@@ -199,6 +207,7 @@ impl Org {
             apps: RwLock::new(apps),
             outbox: state_dir.join("outbox"),
             mail: OnceLock::new(),
+            answers: OnceLock::new(),
             state_dir: state_dir.to_path_buf(),
             accounts: Running::default(),
             on_mail: Box::new(on_mail),
@@ -362,15 +371,71 @@ impl Org {
         self.members.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// `scheme://<label>.<domain>[:port]`.
+    fn at(&self, host: &str) -> String {
+        let port = self.port.get().map_or("", String::as_str);
+        format!("{}://{host}{port}", self.config.scheme)
+    }
+
+    /// Where people are in an app or a site: `scheme://<label>.<domain>[:port]`, or the app's own
+    /// domain once it answers.
     #[must_use]
     pub fn origin(&self, label: &str) -> String {
-        format!(
-            "{}://{label}.{}{}",
-            self.config.scheme,
-            self.domain,
-            self.port.get().map_or("", String::as_str)
-        )
+        match self.moved(label) {
+            Some(own) => self.at(own),
+            None => self.at(&format!("{label}.{}", self.domain)),
+        }
+    }
+
+    /// [`Self::origin`], asked each time: an app's domain starts to answer while it runs.
+    pub(crate) fn origin_now(
+        org: &Arc<Self>,
+        label: &str,
+    ) -> Arc<dyn Fn() -> String + Send + Sync> {
+        let (org, label) = (Arc::clone(org), label.to_owned());
+        Arc::new(move || org.origin(&label))
+    }
+
+    /// The address an app writes in its mails (`app.url`): its own domain as soon as it has one,
+    /// since a mail is read later.
+    pub(crate) fn own_origin(&self, app: &str) -> String {
+        match self.config.domains.get(app).and_then(|own| own.first()) {
+            Some(own) => self.at(own),
+            None => self.origin(app),
+        }
+    }
+
+    /// The first domain of an app, when it answers: until then people stay where they were.
+    fn moved(&self, app: &str) -> Option<&str> {
+        let own = self.config.domains.get(app)?.first()?;
+        self.answers
+            .get()
+            .is_none_or(|answers| answers(own))
+            .then_some(own)
+    }
+
+    /// Says from now on which of the apps' domains answer.
+    pub(crate) fn answers_when(&self, answers: impl Fn(&str) -> bool + Send + Sync + 'static) {
+        let _set = self.answers.set(Box::new(answers));
+    }
+
+    /// Every address an app may be at, for a content security policy.
+    fn every_app(&self) -> String {
+        let own = self.domains().into_keys().map(|name| self.at(&name));
+        std::iter::once(self.origin("*"))
+            .chain(own)
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// Every domain of an app, and its app.
+    pub(crate) fn domains(&self) -> BTreeMap<String, String> {
+        let of = |(app, own): (&String, &Vec<String>)| {
+            let app = app.clone();
+            own.iter()
+                .map(move |name| (name.clone(), app.clone()))
+                .collect::<Vec<_>>()
+        };
+        self.config.domains.iter().flat_map(of).collect()
     }
 
     /// Invites an address into teams: mails the link, and returns it.
@@ -657,6 +722,15 @@ impl Gate for AppGate {
         if let Some(key) = key_of(request) {
             return self.machine(key, path);
         }
+        // A page asked at another address of the app: people have one session, at one address.
+        if let Some(own) = org.moved(&self.app)
+            && sf_front::assets::is_navigation(request.method(), request.headers())
+            && let Some(host) = request.headers().get(header::HOST)
+            && sf_front::host_name(host.to_str().unwrap_or_default()) != own
+        {
+            let rest = request.uri().path_and_query().map_or("/", |p| p.as_str());
+            return Admission::Answer(redirect(&format!("{}{rest}", org.at(own)), None));
+        }
         let query = parse_form(request.uri().query().unwrap_or(""));
         if path == SESSION_PATH {
             let code = query.get("code").map_or("", String::as_str);
@@ -783,7 +857,7 @@ impl Site for SignInSite {
                 .map(|v| {
                     v.replace(
                         "form-action 'self'",
-                        &format!("form-action 'self' {}", self.0.origin("*")),
+                        &format!("form-action 'self' {}", self.0.every_app()),
                     )
                 });
             if let Some(value) = csp.and_then(|v| HeaderValue::from_str(&v).ok()) {

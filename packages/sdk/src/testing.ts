@@ -110,6 +110,8 @@ export interface TestAppOptions {
   agreements?: string[];
   /** The Organization's instance the app runs in (`ctx.instance`); default: `main`. */
   instance?: string;
+  /** Where people reach the app (`app.url`): its Organization's own domain; default `app.test`. */
+  domain?: string;
   /** The start of the clock; default 2027-01-01T09:00:00Z. */
   now?: string;
   /**
@@ -485,7 +487,11 @@ export function testApp(options: TestAppOptions): TestApp {
   let counter = 0;
   let idCounter = 0;
   const now = (): Date => clock.now();
-  const where = options.instance === undefined ? {} : { instance: options.instance };
+  const origin = `https://${options.domain ?? "app.test"}`;
+  const where = {
+    origin,
+    ...(options.instance === undefined ? {} : { instance: options.instance }),
+  };
   let overrides: Record<string, unknown> = {};
   const outbox = { email: [], sms: [], chat: [], "in-app": [] } as Record<string, Delivery[]>;
   const trust: TrustRecord[] = [];
@@ -982,8 +988,7 @@ export function testApp(options: TestAppOptions): TestApp {
         ),
       crash: (target, how = {}) => clock.stop(target.name, how.afterStep),
       fetch: async (url, init) => {
-        if (url.startsWith("/"))
-          return settled(routed(new Request(`https://app.test${url}`, init)));
+        if (url.startsWith("/")) return settled(routed(new Request(`${origin}${url}`, init)));
         const grant = addresses.get(url.split("?")[0]!);
         if (grant === undefined || Date.parse(grant.expiresAt) <= now().getTime())
           return Response.json(

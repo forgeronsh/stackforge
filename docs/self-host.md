@@ -136,6 +136,26 @@ mail provider: an answer to it comes back to the box.
 | `files` | You: `cert` and `key`, read again when the files change. |
 | `proxy` | A reverse proxy in front. It must pass `Host` and set `X-Forwarded-For`. The server then listens on `127.0.0.1:8080`: in a container, set `listen = "0.0.0.0:8080"` and publish that port to the proxy only. |
 
+## A domain of its own for an app
+
+`helpdesk.apps.example.com` can be `support.example.com`:
+
+1. In your DNS, make `support.example.com` name this server, like the other names.
+2. Add it to `host.toml`, and restart the server:
+
+```toml
+[apps.helpdesk]
+domains = ["support.example.com"]
+```
+
+The server gets its certificate by itself. When you give your own certificate, it must cover this
+name too. People who open `helpdesk.apps.example.com` are sent to `support.example.com`, once it has
+its certificate: until then nothing changes for them. They still sign in at
+`sign-in.apps.example.com`. With several domains, the first one is where people are, and the others
+lead there.
+
+In the code of an app, `app.url("/tickets/12")` gives the full address of a page, wherever the app is.
+
 ## Backups
 
 The server writes one encrypted file each day, in `/var/lib/stackforge/backups`, and keeps 30 of
