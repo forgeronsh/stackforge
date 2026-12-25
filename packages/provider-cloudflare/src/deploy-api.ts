@@ -40,6 +40,11 @@
  *   POST /v1/orgs/{org}/ai {sources, models, budgets, ...}   its owner changes the fields given
  *   GET  /v1/orgs/{org}/blocked-mail?search=<text>   the addresses its apps no longer write to
  *   DELETE /v1/orgs/{org}/blocked-mail/{email}       they write to it again
+ *   GET  /v1/orgs/{org}/domains                its own domains, and the DNS lines they need
+ *   POST /v1/orgs/{org}/domains {app, host}    an app answers at a domain of its own
+ *   POST /v1/orgs/{org}/domains/{host}/check   looks at its DNS and certificate now
+ *   POST /v1/orgs/{org}/domains/{host}/primary   the app's other addresses lead there
+ *   DELETE /v1/orgs/{org}/domains/{host}       the app leaves it
  *   GET  /v1/orgs/{org}/developer              its own place in the Developer Program
  *   POST /v1/orgs/{org}/developer {name}       it joins, to publish in its own name
  *   POST /v1/orgs/{org}/partner {note}         it asks to become a Partner
@@ -70,7 +75,7 @@ import type { AccountsObject } from "./accounts.ts";
 import type { TelemetryOp } from "./admin.ts";
 import type { Owned } from "./attestations.ts";
 import type { ControlObject } from "./control.ts";
-import { appOrigin, orgOrigin, readPlace, type Place } from "./address.ts";
+import { HOST_NAME, appOrigin, orgOrigin, readPlace, type Place } from "./address.ts";
 import { organizationPublisher } from "./developer.ts";
 import { blobKey, type BlobStore, type DeployObject, type DeployOrgHost } from "./deploys.ts";
 import { NO_STORE, type PlatformMail } from "./http.ts";
@@ -110,6 +115,7 @@ const OWNER_ONLY = [
   "partner",
   "removed",
   "blocked-mail",
+  "domains",
 ];
 /** The most lines a list of mails holds. */
 const MAILS = 500;
@@ -135,7 +141,6 @@ const DEPLOY_ID = /^dep_[0-9A-HJKMNP-TV-Z]{26}$/;
 
 /** An address, as far as a mail server is needed to know more. */
 const EMAIL = /^[^\s@<>\p{Cc}]{1,64}@[^\s@<>\p{Cc}]{1,255}$/u;
-const HOST = /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]$/;
 
 /** The mail server an owner gives, or what is wrong with it. */
 function senderIn(given: unknown): (MailSender & { password: string }) | string {
@@ -143,7 +148,7 @@ function senderIn(given: unknown): (MailSender & { password: string }) | string 
   const short = (text: unknown): text is string =>
     typeof text === "string" && text !== "" && text.length <= 1000;
   if (!short(email) || !EMAIL.test(email)) return "`email` is not an address.";
-  if (!short(host) || !HOST.test(host.toLowerCase()))
+  if (!short(host) || !HOST_NAME.test(host.toLowerCase()))
     return "`host` is not the name of a server, such as smtp.example.com.";
   if (port !== 465 && port !== 587)
     return "`port` is 465 or 587, where a mail server takes mail from an account.";
@@ -545,6 +550,36 @@ export async function deployApi(
       if (parts.length === 4 && request.method === "DELETE")
         return ok({ unblocked: await host.unblockMail(decodeURIComponent(parts[3] ?? "")) });
       return apiError(405, "SF7001", "GET, or DELETE …/blocked-mail/{email}.");
+    }
+    if (parts[2] === "domains") {
+      const place = await placed();
+      if (place === null) return noInstance();
+      const { address } = place;
+      if (parts.length === 3 && request.method === "GET")
+        return ok({ domains: await control.domains(address) });
+      if (parts.length === 3 && request.method === "POST") {
+        const { app, host } = given;
+        if (typeof app !== "string" || typeof host !== "string")
+          return apiError(400, "SF7001", "POST {app, host}: the app, and its domain.");
+        const added = await control.addDomain(address, app, host, identity);
+        return added.ok ? ok(added.domain, 201) : apiError(400, "SF7001", added.message);
+      }
+      const written = `https://${decodeURIComponent(parts[3] ?? "")}`;
+      const host = URL.canParse(written) ? new URL(written).hostname : "";
+      const unknown = () => apiError(404, "SF7001", `${label} has no domain ${host}.`);
+      if (parts.length === 4 && request.method === "DELETE")
+        return (await control.removeDomain(address, host, identity))
+          ? ok({ removed: host })
+          : unknown();
+      if (parts.length === 5 && request.method === "POST") {
+        if (parts[4] === "primary" && !(await control.setMainDomain(address, host, identity)))
+          return unknown();
+        if (parts[4] === "check" || parts[4] === "primary") {
+          const domain = await control.checkDomain(address, host);
+          return domain === null ? unknown() : ok(domain);
+        }
+      }
+      return apiError(405, "SF7001", "GET, POST {app, host}, or DELETE …/domains/{host}.");
     }
     if (parts[2] === "developer" && parts.length === 3) {
       if (request.method === "POST") {

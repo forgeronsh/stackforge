@@ -64,6 +64,7 @@ import { sequencesOf } from "./sequences.ts";
 import { takeOnce } from "./once.ts";
 import { CLOSED_OUTSIDE, outsideRepo } from "./outside.ts";
 import { tableRepo } from "./table-repo.ts";
+import { ownAddress } from "./address.ts";
 import { dropFields } from "./fields.ts";
 import { forget, opening } from "./history.ts";
 import { giveInside } from "./inside.ts";
@@ -93,6 +94,8 @@ export interface Caller {
   requestId: string;
   /** The Organization's instance, by name; absent, the main one. */
   instance?: string;
+  /** Where people reach the app, `https://crm-moreau.forgeron.run`. */
+  origin?: string;
   ticket?: string;
   /**
    * The host of this request only. On Forgeron Cloud the platform hands the app a capability per
@@ -627,7 +630,7 @@ export class Engine {
       for (const { id } of gone.guests) {
         after = id;
         scope.writes.forgetReads();
-        await eraseRows(this.registry.tables, scope.writes, id);
+        await eraseRows(this.registry.tables, scope.writes, id, at.toISOString());
         try {
           await scope.writes.flush();
         } catch (error) {
@@ -1176,6 +1179,7 @@ export class Engine {
         const name = scope.caller.instance ?? "main";
         return Object.freeze({ name, main: name === "main" });
       },
+      app: () => Object.freeze({ url: (path = "/") => ownAddress(scope.caller.origin, path) }),
       requestId: () => scope.caller.requestId,
       authorize: () => (rule: string, subject?: unknown) => {
         const dot = rule.lastIndexOf(".");
@@ -1312,7 +1316,7 @@ export class Engine {
           },
           remove: async (id: string) => {
             if ((await get(id)) === null) return false;
-            await eraseRows(this.registry.tables, scope.writes, id);
+            await eraseRows(this.registry.tables, scope.writes, id, at());
             // Until their rows are gone, the night still finds them.
             scope.afterCommit.push(async () => void (await call("guests.remove", { id })));
             return true;
@@ -1609,6 +1613,7 @@ export class Engine {
           "asApp",
           "settings",
           "flags",
+          "app",
         ].includes(name) &&
         (table !== undefined || service !== undefined);
       if (Object.hasOwn(builtins, name) && !own) {

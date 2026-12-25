@@ -634,6 +634,12 @@ export interface TableRepo<Row extends { id: string }, Rel = unknown> {
   /** Deletes every row that matches; how many did. An empty `where` is refused. */
   deleteMany(options: { where: Where<Row, Rel>; forever?: boolean | undefined }): Promise<number>;
   /**
+   * Erases the row for real, with those that point at it with `onDelete: "cascade"`: it leaves the
+   * table or its trash, and the history, and a backup put back later does not bring it back. A row
+   * deleted before is erased from what is left of it. CONFLICT when another row still points at it.
+   */
+  erase(id: string): Promise<void>;
+  /**
    * Takes a row out of the trash, with what was deleted along with it. NOT_FOUND when it is not
    * there, CONFLICT when what it points at is still there or its unique fields were taken since.
    */
@@ -1221,6 +1227,15 @@ export interface Instance {
   readonly main: boolean;
 }
 
+/** The app itself, as its people reach it. */
+export interface AppAddress {
+  /**
+   * The full address of a page of the app, for a mail or another tool: `app.url("/orders/12")`.
+   * It follows the app to its Organization's own domain, so never write an address by hand.
+   */
+  url(path?: string): string;
+}
+
 /** What `workflows` needs of a `workflow()`. */
 interface WorkflowOf<I extends z.ZodType, O extends z.ZodType | undefined> {
   readonly name: string;
@@ -1317,6 +1332,8 @@ export interface BaseContext {
   readonly asApp: Context;
   /** The instance this runs in: an app can say that it is not the main one. */
   readonly instance: Instance;
+  /** The app's own address, whoever asks and in a job too: `app.url("/orders/12")`. */
+  readonly app: AppAddress;
   readonly requestId: string;
   /** Throws FORBIDDEN unless the policy rule (`"deal.move"`) allows `subject` for this person. */
   authorize(rule: string, subject?: unknown): void;

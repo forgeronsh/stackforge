@@ -36,6 +36,8 @@ pub(crate) struct Older {
     pub launcher: PathBuf,
     pub host_socket: PathBuf,
     pub token: String,
+    /// Where people reach the app.
+    pub origin: Option<String>,
     pub policy: SlotPolicy,
     pub on_event: Arc<dyn Fn(SlotEvent) + Send + Sync>,
     /// Why a version, by digest, may not run any more: it was revoked since, or it expired.
@@ -72,6 +74,7 @@ impl Older {
             (&folder, &bundle.entry),
             (&self.host_socket, &socket),
             self.token.clone(),
+            self.origin.clone(),
         )
         .map_err(|e| e.to_string())?;
         let mut policy = self.policy.clone();

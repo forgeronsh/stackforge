@@ -33,6 +33,7 @@ import type { MailEvent } from "./mail-provider.ts";
 import { emailServiceMailer, type AppMailer } from "./mail-queue.ts";
 import type { PlatformMail } from "./http.ts";
 import type { InstallPlace } from "./grants.ts";
+import { placeOfDomain } from "./own-domains.ts";
 import { OrgHostObject as BaseOrgHost, type RevokedVersion } from "./org.ts";
 
 export { AccountsObject } from "./accounts.ts";
@@ -119,6 +120,13 @@ export class AppHostObject extends BaseAppHost {
   protected override async noteMailLabel(label: string): Promise<void> {
     const { SF_CONTROL: control } = this.env as PlatformBindings;
     await control.get(control.idFromName("control")).noteMailLabel(label);
+  }
+
+  protected override async servedHere(host: string): Promise<boolean> {
+    const env = this.env as PlatformBindings;
+    if (env.SF_DOMAINS_ZONE === undefined) return false;
+    const control = env.SF_CONTROL.get(env.SF_CONTROL.idFromName("control"));
+    return (await placeOfDomain(control, host)) !== null;
   }
 
   protected override runIn(target: BridgeTarget, request: Request): Promise<Response> {

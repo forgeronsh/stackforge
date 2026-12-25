@@ -105,6 +105,7 @@ import { ErasureRegister, registerPrefix } from "./erasures.ts";
 import { domainsOf, ownDomainsOf } from "./hosts.ts";
 import type { MailSender } from "./smtp.ts";
 import { MAIL_PASSWORD } from "./smtp-mailer.ts";
+import type { ServedDomain } from "./own-domains.ts";
 import type {
   AiSpent,
   AppData,
@@ -275,6 +276,10 @@ const SCHEMA = [
   // The mail servers of the Organization its apps write through; their passwords are in the Vault.
   `CREATE TABLE IF NOT EXISTS sf_mail_sender (app TEXT PRIMARY KEY, sender TEXT NOT NULL,
     updated INTEGER NOT NULL, updated_by TEXT NOT NULL)`,
+  // The domains its apps answer at, as the control plane says them (own-domains.ts): `main` for
+  // the one the app's other addresses lead to. Not in a backup: the DNS decides, not the past.
+  `CREATE TABLE IF NOT EXISTS sf_domain (host TEXT PRIMARY KEY, app TEXT NOT NULL,
+    main INTEGER NOT NULL)`,
   // What the Organization's MCP address did, as an admin reads it (kept short, never restored).
   `CREATE TABLE IF NOT EXISTS sf_mcp_log (seq INTEGER PRIMARY KEY AUTOINCREMENT,
     at INTEGER NOT NULL, person TEXT NOT NULL, session TEXT NOT NULL, op TEXT NOT NULL,
@@ -427,6 +432,8 @@ export interface InstalledApp {
   open: string[];
   /** What it opens to its guests, once signed in (`guests.sign-in`). */
   guests: string[];
+  /** The domain of the Organization's own where people open it, once it is live. */
+  domain?: string;
   /** Why it is paused, when it is: nothing of it answers, its data stays. */
   paused?: AppPause;
 }
@@ -1492,6 +1499,61 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     return token === undefined ? null : this.resolve(token, found.installed.app);
   }
 
+  /** The app at a domain of the Organization's own, as `routeApp`. */
+  routeDomain(
+    host: string,
+    cookieHeader: string | null,
+  ): { installed: InstalledApp | null; resolved: Resolution | null } {
+    const [row] = this.#rows(
+      "SELECT a.slug FROM sf_domain d JOIN sf_app a ON a.app = d.app WHERE d.host = ?",
+      host,
+    );
+    return row === undefined
+      ? { installed: null, resolved: null }
+      : this.routeApp(String(row[0]), cookieHeader);
+  }
+
+  #domainOf(app: string): { domain?: string } {
+    const [row] = this.#rows("SELECT host FROM sf_domain WHERE app = ? AND main = 1", app);
+    return row === undefined ? {} : { domain: String(row[0]) };
+  }
+
+  /** The domains people are sent to from its sign-in address. */
+  mainDomains(): string[] {
+    return this.#rows("SELECT host FROM sf_domain WHERE main = 1 ORDER BY host").map((r) =>
+      String(r[0]),
+    );
+  }
+
+  /** Every domain its apps answer at from now on, each app told where people open it. */
+  async setDomains(domains: ServedDomain[]): Promise<void> {
+    const { sql } = this.ctx.storage;
+    const apps = this.apps().map((a) => a.app);
+    const before = new Map(apps.map((app) => [app, this.#domainOf(app).domain]));
+    this.ctx.storage.transactionSync(() => {
+      sql.exec("DELETE FROM sf_domain");
+      for (const { host, app, main } of domains)
+        sql.exec(
+          "INSERT INTO sf_domain (host, app, main) VALUES (?, ?, ?)",
+          host,
+          app,
+          main ? 1 : 0,
+        );
+    });
+    for (const app of apps) {
+      const { domain } = this.#domainOf(app);
+      if (domain === before.get(app)) continue;
+      await this.#appHost(this.#place().storage, app).setDomain(domain ?? null);
+    }
+  }
+
+  /** Writes to an app's audit log what its owner did with a domain. */
+  async noteDomain(app: string, op: string, host: string, by: string): Promise<void> {
+    await this.#appHost(this.#place().storage, app)
+      .note(op, host, by)
+      .catch(() => {});
+  }
+
   #installed(row: unknown[]): InstalledApp {
     const state = row[3] === null ? null : (JSON.parse(String(row[3])) as InstallState);
     const app = String(row[0]);
@@ -1505,6 +1567,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       open: targetsOf(state, "public.expose"),
       guests: targetsOf(state, "guests.sign-in"),
       ...paused,
+      ...this.#domainOf(app),
     };
   }
 
@@ -3219,6 +3282,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
           mail: release.mail ?? {},
           ...(release.guests === undefined ? {} : { guests: release.guests }),
           ...this.#senderOf(app),
+          ...this.#domainOf(app),
           digest: release.digest,
           realtime: release.realtime,
         });

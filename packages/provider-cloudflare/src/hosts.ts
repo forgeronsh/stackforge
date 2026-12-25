@@ -48,6 +48,9 @@ import {
   dropSearch,
   isSearchTable,
   dropHistory,
+  eraseAgain,
+  type Erased,
+  erasedRows,
   HOST_TABLES,
   type HistoryRules,
   keepFields,
@@ -271,7 +274,9 @@ const DIRECTORY_TTL = 30_000;
 /** The code of an app as the platform reaches it, whatever loads it. */
 export interface AppCode {
   /** The app's entrypoint with these props: valid for one request. */
-  entrypoint(props: { host: unknown }): { fetch(request: Request): Promise<Response> };
+  entrypoint(props: { host: unknown; origin?: string }): {
+    fetch(request: Request): Promise<Response>;
+  };
 }
 
 /**
@@ -303,6 +308,8 @@ export interface AppHostConfig {
   guests?: GuestRules;
   /** The Organization's own mail server, when its admin gave the app one; else the platform's. */
   sender?: MailSender;
+  /** The domain of the Organization's own where people open the app, once it is live. */
+  domain?: string;
   /** The bundle that serves (`sha256:` of its bundle.json): where the platform finds its code. */
   digest?: string;
   now?: string;
@@ -620,6 +627,16 @@ export class DatabaseObject extends DurableObject<HostBindings> {
     this.ctx.abort();
   }
 
+  /** The rows the app erased so far: read before a bookmark is restored, for {@link eraseAgain}. */
+  erased(): Erased[] {
+    return erasedRows(durableSql(this.ctx.storage));
+  }
+
+  /** Erases again what was erased since the copy just put back. */
+  eraseAgain(erased: Erased[]): void {
+    this.ctx.storage.transactionSync(() => eraseAgain(durableSql(this.ctx.storage), erased));
+  }
+
   /** Every table of the app, with its rows: what a backup keeps of a small database. */
   exportTables(): TableDump {
     return dumpTables(this.ctx.storage);
@@ -782,9 +799,11 @@ export class DatabaseObject extends DurableObject<HostBindings> {
       ),
     );
     this.ctx.storage.transactionSync(() => {
+      const driver = durableSql(this.ctx.storage);
+      const erased = erasedRows(driver);
       // Tables come back in any order: references are checked when the transaction ends.
       sql.exec("PRAGMA defer_foreign_keys = ON");
-      dropSearch(durableSql(this.ctx.storage));
+      dropSearch(driver);
       for (const name of dropOrder(this.#tables().map((t) => ({ ...t, table: t.name }))))
         sql.exec(`DROP TABLE "${name}"`);
       for (const t of this.#tables())
@@ -796,6 +815,7 @@ export class DatabaseObject extends DurableObject<HostBindings> {
       }
       // A copy from before one of these tables existed has it all the same.
       for (const statement of HOST_TABLES) sql.exec(statement);
+      eraseAgain(driver, erased);
     });
   }
 
@@ -1062,7 +1082,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
       }
     ).exports;
     const capability = exports.HostCapability({ props: { host: config.name, ticket } });
-    const asked = code.entrypoint({ host: capability }).fetch(
+    const asked = code.entrypoint({ host: capability, ...this.#origin() }).fetch(
       new Request(`https://app.internal${path}`, {
         method: "POST",
         headers: {
@@ -1145,11 +1165,15 @@ export class AppHostObject extends DurableObject<HostBindings> {
   /** Puts each database back as it was at its restore point. */
   async restore(points: Record<string, RestorePoint>): Promise<void> {
     for (const [name, point] of Object.entries(points)) {
-      const restoring = this.#database(name).restore(point);
-      // A bookmark restore ends the database's session (ctx.abort): its call fails by design,
-      // and the next call opens the database on the bookmark. Not reproducible in workerd.
-      if (point.kind === "bookmark") await restoring.catch(() => undefined);
-      else await restoring;
+      if (point.kind === "bookmark") {
+        const erased = await this.#database(name).erased();
+        // A bookmark restore ends the database's session (ctx.abort): its call fails by design,
+        // and the next call opens the database on the bookmark. Not reproducible in workerd.
+        await this.#database(name)
+          .restore(point)
+          .catch(() => undefined);
+        await this.#database(name).eraseAgain(erased);
+      } else await this.#database(name).restore(point);
       if (name === WORK_DATABASE) await this.#database(name).resumeRuns(this.#caller());
     }
   }
@@ -1290,7 +1314,11 @@ export class AppHostObject extends DurableObject<HostBindings> {
     // A database made after the backup goes: the version put back does not know it.
     for (const name of this.#databaseNames())
       if (!(name in data.databases)) await this.#database(name).destroy();
-    loadTables(this.ctx.storage, { schema: data.host.schema, slices }, backedUp);
+    this.ctx.storage.transactionSync(() => {
+      const gone = this.#guestBook().erased();
+      loadTables(this.ctx.storage, { schema: data.host.schema, slices }, backedUp);
+      this.#guestBook().eraseAgain(gone);
+    });
     for (const name of Object.keys(data.databases)) await this.#database(name).importEnd();
     this.#host = null;
     this.#state = null;
@@ -1546,6 +1574,22 @@ export class AppHostObject extends DurableObject<HostBindings> {
     this.#host = null;
     this.#open();
     await this.#arm();
+  }
+
+  /** Where people open the app from now on: a domain of the Organization's, or its first address. */
+  setDomain(domain: string | null): void {
+    if (!this.#open() || this.#config === null) return;
+    const { domain: _before, ...config } = this.#config;
+    this.#config = domain === null ? config : { ...config, domain };
+    this.ctx.storage.sql.exec(
+      "INSERT OR REPLACE INTO sf_config (k, v) VALUES ('config', ?)",
+      JSON.stringify(this.#config),
+    );
+  }
+
+  /** Whether an app of the platform answers at `host`, a domain of an Organization's own. */
+  protected async servedHere(_host: string): Promise<boolean> {
+    return false;
   }
 
   /** Sends one mail to `to` at once, for an admin who tries the settings: what stops it. */
@@ -2049,7 +2093,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
         }
       ).exports;
       const capability = exports.HostCapability({ props: { host, ticket } });
-      const response = await code.entrypoint({ host: capability }).fetch(
+      const response = await code.entrypoint({ host: capability, ...this.#origin() }).fetch(
         new Request(url, {
           method: "POST",
           headers: {
@@ -2103,7 +2147,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
     actor: TicketActor,
     requestId: string,
     run?: RunStart,
-  ): Promise<string | { refused: HostError }> {
+  ): Promise<{ ticket: string; origin?: string } | { refused: HostError }> {
     const paused = this.#paused();
     if (paused !== null) return { refused: paused };
     const refused =
@@ -2112,7 +2156,18 @@ export class AppHostObject extends DurableObject<HostBindings> {
         : undefined;
     if (refused) return { refused };
     if (run !== undefined) this.#telemetry.open(run);
-    return this.#issue(actor, requestId, this.requestTicketSeconds());
+    const ticket = await this.#issue(actor, requestId, this.requestTicketSeconds());
+    return { ticket, ...this.#origin() };
+  }
+
+  /** Where people reach the app (`app.url`); nothing on a host without a domain. */
+  #origin(): { origin?: string } {
+    const { SF_DOMAIN: domain } = this.env;
+    const [storage, app] = this.#config?.name?.split("/") ?? [];
+    if (domain === undefined || !storage || !app) return {};
+    if (this.#config?.domain !== undefined) return { origin: `https://${this.#config.domain}` };
+    const slug = this.#config?.slug ?? defaultAddress(app);
+    return { origin: appOrigin(slug, this.#config?.address ?? storage, domain) };
   }
 
   /**
@@ -2125,7 +2180,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
     requestId: string,
     run: RunStart,
   ): Promise<
-    | { ticket: string; who: Outsider }
+    | { ticket: string; who: Outsider; origin?: string }
     | { refused: HostError }
     | { closed: true }
     | { challenge: string }
@@ -2148,7 +2203,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
     }
     this.#telemetry.open(run);
     const ticket = await this.#issue(who, requestId, this.requestTicketSeconds());
-    return { ticket, who: link === null ? who : { ...who, link } };
+    return { ticket, who: link === null ? who : { ...who, link }, ...this.#origin() };
   }
 
   /** What stands for a network address, for a day: nobody finds the address again from it. */
@@ -2387,7 +2442,6 @@ export class AppHostObject extends DurableObject<HostBindings> {
     if (bucket === undefined || domain === undefined || secret === undefined) return {};
     if (org === undefined || app === undefined || org === "" || app === "") return {};
     const host = this.ctx.id.toString();
-    const slug = config.slug ?? defaultAddress(app);
     return {
       fileUrl: async (grant) => {
         const token = await signFileUrl(secret, {
@@ -2401,7 +2455,8 @@ export class AppHostObject extends DurableObject<HostBindings> {
           ...(grant.upload === undefined ? {} : { u: grant.upload }),
           ...(grant.filename === undefined ? {} : { n: grant.filename }),
         });
-        return `${appOrigin(slug, org, domain)}${FILE_URL_PATH}${token}`;
+        // Where the page is that asks: a browser sends a file to its own address only.
+        return `${this.#origin().origin ?? ""}${FILE_URL_PATH}${token}`;
       },
     };
   }
@@ -2795,6 +2850,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
       database: this.database(),
       ownDomains: ownDomainsOf(this.env),
       ...this.#webhooksOut(config),
+      servedHere: (host) => this.servedHere(host),
       settings: () => config.settings ?? [],
       // The app's message to the pages that joined the channel.
       realtime: (channel, key, event, data) => this.#hub().publish(channel, key, event, data),

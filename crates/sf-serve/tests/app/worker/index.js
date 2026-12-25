@@ -137,6 +137,7 @@ export default {
       }
       return json({ ok: true });
     }
+    if (url.pathname === "/origin") return json(env.origin);
     if (url.pathname === "/pid") return json(process.pid);
     if (url.pathname === "/ai") {
       // The answer of a model as it comes: a JSON object per line, the reply last.

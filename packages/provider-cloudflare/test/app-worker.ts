@@ -40,10 +40,47 @@ export { AccountsObject } from "../src/accounts.ts";
 import { ControlObject as BaseControl } from "../src/control.ts";
 
 /** The control plane of the tests: the system apps' files in a bucket of the tests. */
+import type { HostnameStatus, Hostnames, Lookup } from "../src/own-domains.ts";
+
 export class ControlObject extends BaseControl {
   protected override systemStore(): BackupStore | null {
     const ns = (this.env as unknown as Env).SF_BACKUP_BUCKET;
     return ns === undefined ? null : ns.get(ns.idFromName("system"));
+  }
+
+  /** The DNS of the tests, by name and type, and the names their Cloudflare for SaaS serves. */
+  #dns: Record<string, string[]> = {};
+  #served = new Map<string, HostnameStatus>();
+
+  setDns(lines: Record<string, string[]>): void {
+    this.#dns = lines;
+  }
+
+  setCertificate(host: string, change: Partial<HostnameStatus>): void {
+    const known = this.#served.get(host);
+    if (known !== undefined) this.#served.set(host, { ...known, ...change });
+  }
+
+  protected override dns(): Lookup {
+    return async (name, type) => this.#dns[`${name} ${type}`] ?? [];
+  }
+
+  protected override hostnames(): Hostnames | null {
+    if (this.env.SF_DOMAINS_ZONE === undefined) return null;
+    return {
+      ensure: async (host) => {
+        const made = {
+          id: `ch_${host}`,
+          routed: true,
+          certificate: "pending",
+          errors: [],
+        } as const;
+        const status: HostnameStatus = this.#served.get(host) ?? { ...made, errors: [] };
+        this.#served.set(host, status);
+        return status;
+      },
+      remove: async (id) => void this.#served.delete(id.slice("ch_".length)),
+    };
   }
 
   /** The files deploys and submissions send: the deploys' bucket of the tests. */
@@ -437,6 +474,11 @@ export class AppHostObject extends BaseAppHost {
 
   stop(): void {
     this.ctx.abort("stopped by a test");
+  }
+
+  protected override async servedHere(host: string): Promise<boolean> {
+    const ns = (this.env as Env).SF_CONTROL;
+    return ns !== undefined && (await ns.get(ns.idFromName("control")).domainAt(host)) !== null;
   }
 
   // Every app runs the bundled test app, whatever its digest: a bridge reaches it too.

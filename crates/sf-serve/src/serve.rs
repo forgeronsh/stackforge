@@ -609,6 +609,10 @@ impl Server {
         let production = config.server.clone().unwrap_or_default();
         // What can be wrong in the operator's settings is told before any app starts.
         let listener = bind(config.listen).await?;
+        // Before any app starts: each is told its own address.
+        if let (Some(org), Ok(address)) = (&org, listener.local_addr()) {
+            org.listening_on(address.port());
+        }
         let plain_listener = match production
             .plain_listen
             .filter(|_| production.tls.is_https())
@@ -821,7 +825,14 @@ impl Server {
         let url = format!("{scheme}://{address}");
         let mut sites = BTreeMap::new();
         if let Some(org) = &org {
-            org.listening_on(address.port());
+            if matches!(production.tls, Tls::Acme(_)) {
+                // A domain whose DNS does not lead here gets no certificate, and moves nobody.
+                let certs = Arc::clone(&certs);
+                org.answers_when(move |name| {
+                    let now = crate::sign_in::now();
+                    certs.validity(name).is_some_and(|(_, until)| until > now)
+                });
+            }
             let site: Arc<dyn sf_front::Site> = Arc::new(SignInSite(Arc::clone(org)));
             sites.insert(SIGN_IN_LABEL.to_owned(), site);
             let code_mode = match config.sign_in.as_ref().map(|s| s.mcp_tools) {
@@ -841,6 +852,7 @@ impl Server {
         }
         let sites = Arc::new(Sites {
             base_domain: config.base_domain.clone(),
+            domains: org.as_ref().map(|org| org.domains()).unwrap_or_default(),
             apps: known.fronts.clone(),
             sites,
         });
@@ -1031,6 +1043,7 @@ fn keep_certificates(
     if let Some(listener) = plain {
         let router = door::plain_router(Plain {
             domain: domain.clone(),
+            others: Arc::new(sites.domains.keys().cloned().collect()),
             challenges: Arc::clone(&challenges),
             port: (public != 443).then_some(public),
         });
@@ -1063,6 +1076,8 @@ fn keep_certificates(
                         .labels()
                         .into_iter()
                         .map(|label| format!("{label}.{domain}"))
+                        // Only those the admin gave: a stranger's name costs no certificate.
+                        .chain(sites.domains.keys().cloned())
                         .collect()
                 }),
                 wake: Arc::clone(changed),
@@ -1199,7 +1214,7 @@ fn boot_app(
             settings: None,
             connections: org.map(|org| crate::accounts::for_app(org, &spec.name)),
             realtime: Some(Arc::clone(&realtime)),
-            file_origin: org.map(|org| org.origin(&spec.name)),
+            file_origin: org.map(|org| Org::origin_now(org, &spec.name)),
             bridges: Some((
                 bundle.consumes.clone(),
                 Arc::clone(bridges) as Arc<dyn sf_host::Bridges>,
@@ -1230,6 +1245,7 @@ fn boot_app(
         (&spec.bundle_dir, &bundle.entry),
         (&host_socket, &app_socket),
         opened.token,
+        org.map(|org| org.own_origin(&spec.name)),
     )
     .map_err(|source| DevError::State {
         path: app_socket.clone(),

@@ -83,7 +83,7 @@ function lasting(response: Response, d: Dispatch, requestId: string): Response {
 }
 
 type Issued =
-  | { ticket: string; actor: string }
+  | { ticket: string; actor: string; origin?: string }
   | { refused: HostError }
   /** An admin closed the public address. */
   | { closed: true }
@@ -102,9 +102,7 @@ async function ticketFor(
 ): Promise<Issued> {
   if ("visitor" in p) {
     const issued = await host.issueVisitorTicket(p, requestId, run);
-    return "ticket" in issued
-      ? { ticket: issued.ticket, actor: outsiderHeader(issued.who) }
-      : issued;
+    return "ticket" in issued ? { ...issued, actor: outsiderHeader(issued.who) } : issued;
   }
   const { id, session, levels: access } = p;
   const issued = await host.issueRequestTicket(
@@ -114,8 +112,10 @@ async function ticketFor(
     requestId,
     run,
   );
-  if (typeof issued !== "string") return issued;
-  return { ticket: issued, actor: p.kind === "machine" ? machineHeader(p) : actorHeader(p) };
+  // A host still on the version from before a deploy gives the ticket alone.
+  const told = typeof issued === "string" ? { ticket: issued as string } : issued;
+  if ("refused" in told) return told;
+  return { ...told, actor: p.kind === "machine" ? machineHeader(p) : actorHeader(p) };
 }
 
 /** Headers only the platform may set: whatever a client sends under these names is dropped. */
@@ -185,7 +185,7 @@ export async function dispatch(d: Dispatch): Promise<Response> {
       { status: 429, headers: { "retry-after": String(wait) } },
     );
   }
-  const { ticket, actor } = issued;
+  const { ticket, actor, origin } = issued;
   const headers = new Headers(d.request.headers);
   for (const name of PLATFORM_HEADERS) headers.delete(name);
   headers.set("x-stackforge-request-id", requestId);
@@ -197,7 +197,9 @@ export async function dispatch(d: Dispatch): Promise<Response> {
   let failure: string | undefined;
   let error: RunEnd["error"];
   try {
-    response = await code.entrypoint({ host }).fetch(new Request(d.request, { headers }));
+    response = await code
+      .entrypoint({ host, ...(origin === undefined ? {} : { origin }) })
+      .fetch(new Request(d.request, { headers }));
   } catch (thrown) {
     // The app's code did not load, ran out of memory or time, or threw past its own handler.
     failure = thrown instanceof Error ? thrown.message : String(thrown);
