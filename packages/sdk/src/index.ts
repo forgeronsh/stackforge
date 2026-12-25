@@ -65,6 +65,7 @@ export type {
   CustomWhere,
   FieldFilter,
   FindOptions,
+  Flags,
   HistoryEntry,
   InTrash,
   ListOptions,
@@ -96,6 +97,7 @@ export type {
   SearchResult,
   Secrets,
   Sequences,
+  Settings,
   TableRepo,
   Timers,
   Trashed,
@@ -116,6 +118,15 @@ export {
   type TableOptions,
   type TableRights,
 } from "./data.ts";
+export {
+  flag,
+  setting,
+  type FlagDefinition,
+  type FlagOptions,
+  type SettingDefinition,
+  type SettingOptions,
+  type SettingScope,
+} from "./setting.ts";
 export {
   CHANNEL_PERMISSIONS,
   bridge,

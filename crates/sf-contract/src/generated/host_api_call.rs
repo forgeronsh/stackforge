@@ -273,6 +273,8 @@ pub enum HostCallOp {
     WebhookSend,
     #[serde(rename = "rate.take")]
     RateTake,
+    #[serde(rename = "settings.read")]
+    SettingsRead,
     #[serde(rename = "telemetry.write")]
     TelemetryWrite,
     #[serde(rename = "ai.generate")]
@@ -438,6 +440,7 @@ impl ::std::fmt::Display for HostCallOp {
             Self::AuditRecord => f.write_str("audit.record"),
             Self::WebhookSend => f.write_str("webhook.send"),
             Self::RateTake => f.write_str("rate.take"),
+            Self::SettingsRead => f.write_str("settings.read"),
             Self::TelemetryWrite => f.write_str("telemetry.write"),
             Self::AiGenerate => f.write_str("ai.generate"),
             Self::AiModels => f.write_str("ai.models"),
@@ -545,6 +548,7 @@ impl ::std::str::FromStr for HostCallOp {
             "audit.record" => Ok(Self::AuditRecord),
             "webhook.send" => Ok(Self::WebhookSend),
             "rate.take" => Ok(Self::RateTake),
+            "settings.read" => Ok(Self::SettingsRead),
             "telemetry.write" => Ok(Self::TelemetryWrite),
             "ai.generate" => Ok(Self::AiGenerate),
             "ai.models" => Ok(Self::AiModels),

@@ -562,6 +562,7 @@ impl LiveApp {
                     .org
                     .as_ref()
                     .map(|org| crate::hub::inbox_for(org, &self.name)),
+                settings: None,
                 connections: self
                     .org
                     .as_ref()

@@ -28,6 +28,7 @@ describe("the host-api/1 suite", () => {
       "realtime",
       "search",
       "secrets",
+      "settings",
       "steps",
       "telemetry",
       "trust",

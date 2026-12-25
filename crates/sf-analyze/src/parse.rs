@@ -45,6 +45,8 @@ pub const SDK_FUNCTIONS: &[&str] = &[
     "service",
     "publicApi",
     "event",
+    "setting",
+    "flag",
 ];
 
 /// Query builder methods whose first argument names a table (Kysely).

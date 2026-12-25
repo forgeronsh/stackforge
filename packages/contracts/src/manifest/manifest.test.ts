@@ -22,6 +22,7 @@ describe("manifest", () => {
       "notes",
       "public",
       "routes",
+      "settings",
       "views",
     ]);
   });
@@ -54,6 +55,8 @@ describe("manifest", () => {
     "reserved-route-path": "reserved path",
     "route-hides-page": 'hides the page "detail"',
     "sensitive-without-why": "say why",
+    "setting-and-flag-of-one-name": "is both a setting and a flag",
+    "setting-was-still-used": "is still the name of another setting or flag",
     "unknown-access-level": 'Access level "exporter"',
     "unknown-permission": 'Unknown permission "files.everything"',
     "unknown-schema-ref": 'Schema "DealView"',

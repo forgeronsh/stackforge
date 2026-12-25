@@ -313,6 +313,7 @@ export interface AppHostConfig {
   connections?: RecordingHeader["connections"];
   webhooksOut?: RecordingHeader["webhooks_out"];
   personConnections?: RecordingHeader["person_connections"];
+  settings?: RecordingHeader["settings"];
   people?: Record<string, ListedPerson>;
   teams?: Record<string, { name: string }>;
   /** The realtime channels of the manifest (`resources.realtime`), by name. */
@@ -358,6 +359,7 @@ export function configFromHeader(header: RecordingHeader): AppHostConfig {
     connections: header.connections,
     webhooksOut: header.webhooks_out,
     personConnections: header.person_connections,
+    settings: header.settings,
     personSecrets: header.person_secrets,
     people: header.people,
     teams: header.teams,
@@ -2793,6 +2795,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
       database: this.database(),
       ownDomains: ownDomainsOf(this.env),
       ...this.#webhooksOut(config),
+      settings: () => config.settings ?? [],
       // The app's message to the pages that joined the channel.
       realtime: (channel, key, event, data) => this.#hub().publish(channel, key, event, data),
       // On a platform that sends mail, it waits in the queue for the alarm; else it is kept here.
