@@ -32,6 +32,11 @@ pub trait Outside: Send + Sync {
     /// `timeout`, `unavailable` when the address cannot be reached, `too_large` when its answer
     /// passes `http_body_bytes`.
     fn call(&self, request: &OutsideRequest) -> Result<OutsideReply, HostError>;
+
+    /// Whether the operator lets the apps reach this host inside the network.
+    fn opens(&self, _host: &str) -> bool {
+        false
+    }
 }
 
 /// Names that only mean something inside a private network: never outside, even declared.
@@ -60,12 +65,22 @@ pub(crate) fn refused_address(url: &Url, targets: &[String], development: bool) 
     if !declared {
         return Some(format!("`{host}` is not among the hosts of network.fetch."));
     }
+    refused_host(url, development, false)
+}
+
+/// Why no app may reach `url`, whoever chose the address, or `None`. `any_port`: an admin chose
+/// it, and says on which port the service listens.
+pub(crate) fn refused_host(url: &Url, development: bool, any_port: bool) -> Option<String> {
+    let host = url.host_str().unwrap_or_default();
     // A developer's own services: only a development host has a machine of its own to call.
     if development && matches!(host, "localhost" | "127.0.0.1") {
         return None;
     }
-    if url.scheme() != "https" || url.port().is_some() {
-        return Some("An app calls https addresses only, on their usual port.".to_owned());
+    if url.scheme() != "https" {
+        return Some("An app calls https addresses only.".to_owned());
+    }
+    if url.port().is_some() && !any_port {
+        return Some("An app calls an address on its usual port only.".to_owned());
     }
     if !matches!(url.host(), Some(UrlHost::Domain(_))) {
         return Some("An app calls a host by its name, never by its IP address.".to_owned());

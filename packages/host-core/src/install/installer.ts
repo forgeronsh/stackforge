@@ -30,6 +30,7 @@ import {
   parseRelease,
   type DeclaredResource,
   type Migration,
+  type ConnectorDeclaration,
   type SecretDeclaration,
 } from "./release.ts";
 import { staleRefusal } from "./revocations.ts";
@@ -69,6 +70,8 @@ export interface Release extends SealedRelease {
   mail?: Record<string, MailTrigger>;
   /** The secrets it declares, for the Vault's screens. Absent on versions kept from before. */
   secrets?: SecretDeclaration[];
+  /** The connectors it declares, for the Administration. Absent on versions kept from before. */
+  connectors?: ConnectorDeclaration[];
   /** The realtime channels (`resources.realtime`); absent in versions kept before M03. */
   realtime?: Record<string, RealtimeChannelRule>;
   receivedAt: string;
@@ -356,6 +359,7 @@ export class Installer {
       webhooks: p.webhooks,
       mail: p.mail,
       secrets: p.secrets,
+      ...(p.connectors.length === 0 ? {} : { connectors: p.connectors }),
       receivedAt: now,
       history: historyRules(p.manifest),
       about: aboutOf(p.manifest),

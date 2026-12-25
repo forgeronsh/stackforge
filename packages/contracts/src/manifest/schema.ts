@@ -379,12 +379,16 @@ export const PermissionRequestSchema = z
   })
   .meta({ id: "PermissionRequest" });
 
-/** An outside account reached on behalf of people (Google Workspace, Microsoft 365). */
+/**
+ * What the app reaches outside with an account it never sees. `http`: an API at an address an
+ * admin gives with its key, the same for the whole app (`application`), and no scopes. The other
+ * types name a provider (Google Workspace, Microsoft 365), with the scopes to ask for.
+ */
 export const ConnectorSchema = z
   .strictObject({
     type: z.string().regex(/^[a-z][a-z0-9-]*$/),
     mode: z.enum(["delegated", "application"]),
-    scopes: z.array(z.string().min(1)).min(1),
+    scopes: z.array(z.string().min(1)).default([]),
     why: TextSchema,
   })
   .meta({ id: "Connector" });

@@ -93,6 +93,7 @@ import {
   type QuotaLimits,
   follows,
   runOfPath,
+  connectionKey,
   stepsAtRest,
   type RunEnd,
   type RunStart,
@@ -161,6 +162,14 @@ export function domainsOf(env: HostBindings): Domains | null {
     ...(env.SF_CONSOLE_DOMAIN === undefined ? {} : { consoleDomain: env.SF_CONSOLE_DOMAIN }),
     formerDomains,
   };
+}
+
+/** Every domain of the platform: what an app never reaches from inside. */
+export function ownDomainsOf(env: HostBindings): string[] {
+  const domains = domainsOf(env);
+  return domains === null
+    ? []
+    : [domains.domain, consoleDomainOf(domains), ...(domains.formerDomains ?? [])];
 }
 
 /** What an App Host reads of its Org Host. */
@@ -268,7 +277,15 @@ export function configFromHeader(header: RecordingHeader): AppHostConfig {
     history: Object.fromEntries(databases.map((r) => [r.name, r.history ?? {}])),
     now: header.now,
     tickets: header.tickets,
-    secrets: header.secrets,
+    secrets: {
+      ...header.secrets,
+      ...Object.fromEntries(
+        Object.entries(header.connections ?? {}).map(([name, connection]) => [
+          connectionKey(name),
+          JSON.stringify(connection),
+        ]),
+      ),
+    },
     personSecrets: header.person_secrets,
     people: header.people,
     teams: header.teams,
@@ -2321,7 +2338,6 @@ export class AppHostObject extends DurableObject<HostBindings> {
     const bucket = this.env.SF_BLOB_BUCKET;
     const mailer = config.now === undefined ? this.#mailer() : null;
     const bridge = this.bridges();
-    const domains = domainsOf(this.env);
     this.#host = new Host(config.setup, {
       state: this.#state,
       quotas: this.#quotas,
@@ -2357,6 +2373,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
         return found ? { kind: found[0] as "user" | "job", id: String(found[1]) } : undefined;
       },
       secret: (name, person) => this.#secret(config, name, person),
+      connection: (name) => this.#secret(config, connectionKey(name)),
       person: () => undefined,
       directory: () =>
         this.#directory ?? { people: config.people ?? {}, teams: config.teams ?? {} },
@@ -2387,10 +2404,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
           }),
       ...(bridge === undefined ? {} : { bridge }),
       outside: this.outside(),
-      ownDomains:
-        domains === null
-          ? []
-          : [domains.domain, consoleDomainOf(domains), ...(domains.formerDomains ?? [])],
+      ownDomains: ownDomainsOf(this.env),
       // The app's message to the pages that joined the channel.
       realtime: (channel, key, event, data) => this.#hub().publish(channel, key, event, data),
       // On a platform that sends mail, it waits in the queue for the alarm; else it is kept here.
