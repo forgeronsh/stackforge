@@ -37,5 +37,5 @@ export const deskApi = publicApi("desk", ({ inboxes, labels, replies, rules, tim
 export type { getDesk } from "./queries/get-desk.query.ts";
 export type { listPeople } from "./queries/list-people.query.ts";
 export type { listReplies } from "./queries/list-replies.query.ts";
-export type { saveLabel } from "./actions/save-label.action.ts";
 export type { saveInbox } from "./actions/save-inbox.action.ts";
+export type { listRules } from "./queries/list-rules.query.ts";

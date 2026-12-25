@@ -17,6 +17,8 @@ export const getDesk = query(
       times: ServiceTimes,
       /** Whether this person may change the settings. */
       admin: z.boolean(),
+      /** The person who asks: their own tickets and name are marked. */
+      me: z.string(),
     }),
   },
   async (_input, { inboxes, labels, times, person }) => ({
@@ -24,5 +26,6 @@ export const getDesk = query(
     labels: await labels.list({ orderBy: { name: "a-z" } }),
     times: (await times.find("desk")) ?? FIRST_TIMES,
     admin: person.has("admin"),
+    me: person.id,
   }),
 );

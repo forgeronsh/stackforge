@@ -88,3 +88,5 @@ export const customersApi = publicApi("customers", ({ customers, contacts, ids }
 /** The queries pages of other modules call, as types (nothing of the server reaches them). */
 export type { getCustomer } from "./queries/get-customer.query.ts";
 export type { listCustomers } from "./queries/list-customers.query.ts";
+export type { listContacts } from "./queries/list-contacts.query.ts";
+export type { saveCustomer } from "./actions/save-customer.action.ts";
