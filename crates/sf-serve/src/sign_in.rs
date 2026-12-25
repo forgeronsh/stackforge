@@ -430,6 +430,7 @@ impl Org {
             html: None,
             attachments: Vec::new(),
             tag: Some("sign-in".to_owned()),
+            headers: Vec::new(),
             request_id: None,
             actor: Actor::None,
             path: None,

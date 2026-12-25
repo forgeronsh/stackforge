@@ -53,7 +53,8 @@ pub struct AppBundle {
     pub crons: Vec<CronJob>,
     /// What other services may post to it, by name (`webhooks`): none without the permission.
     pub webhooks: BTreeMap<String, sf_host::Webhook>,
-    /// What it does of what became of its mails (`mail`): none without the permission to send.
+    /// What it does of the mails it receives and of what became of those it sent (`mail`), as
+    /// far as it asks for the permission.
     pub mail_triggers: BTreeMap<String, sf_host::MailTrigger>,
     /// The Trust permissions the manifest asks for (`email.send`), by id.
     pub permissions: Vec<String>,
@@ -352,13 +353,21 @@ impl AppBundle {
             .transpose()
             .map_err(|e| invalid(&manifest_path, &format!("webhooks: {e}")))?
             .unwrap_or_default();
-        let mail_triggers = manifest
+        let mut mail_triggers: BTreeMap<String, sf_host::MailTrigger> = manifest
             .get("mail")
-            .filter(|_| manifest.pointer("/permissions/email.send").is_some())
             .map(|mail| serde_json::from_value(mail.clone()))
             .transpose()
             .map_err(|e| invalid(&manifest_path, &format!("mail: {e}")))?
             .unwrap_or_default();
+        let asks = |permission: &str| {
+            manifest
+                .get("permissions")
+                .is_some_and(|all| all.get(permission).is_some())
+        };
+        mail_triggers.retain(|_, trigger| match trigger.on.as_str() {
+            "received" => asks("email.receive"),
+            _ => asks("email.send"),
+        });
         // Each night, the SDK deletes what stayed long enough in a trash, a history or a removed
         // custom field.
         let nightly = manifest

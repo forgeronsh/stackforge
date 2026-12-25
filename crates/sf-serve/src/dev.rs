@@ -651,6 +651,7 @@ impl Runtime {
                 ai,
                 webhooks: bundle.webhooks.clone(),
                 mail_triggers: bundle.mail_triggers.clone(),
+                mailboxes: Some(dev_mailboxes(&bundle.id)),
                 faults: Some(self.controlled.faults()),
                 admin: None,
                 inbox: None,
@@ -734,6 +735,12 @@ impl Runtime {
         });
         Ok(())
     }
+}
+
+/// The addresses of the app here: nothing outside knows them.
+fn dev_mailboxes(app: &str) -> sf_host::Mailboxes {
+    let sender = sf_host::dev_sender(app);
+    Arc::new(move |name| format!("{name}.{sender}"))
 }
 
 /// What happens to the app's process, as the developer reads it. A start that fails before the

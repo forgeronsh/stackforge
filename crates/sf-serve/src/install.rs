@@ -568,6 +568,7 @@ impl LiveApp {
                 mailer: crate::serve::mailer(self.mail.as_ref(), &self.name),
                 webhooks: bundle.webhooks.clone(),
                 mail_triggers: bundle.mail_triggers.clone(),
+                mailboxes: None,
                 faults: None,
             },
         )

@@ -886,6 +886,7 @@ mod tests {
             html: None,
             attachments: Vec::new(),
             tag: None,
+            headers: Vec::new(),
             request_id: None,
             actor: Actor::None,
             path: None,

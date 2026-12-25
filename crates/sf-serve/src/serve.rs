@@ -1183,6 +1183,7 @@ fn boot_app(
             mailer: mailer(mail, &spec.name),
             webhooks: bundle.webhooks.clone(),
             mail_triggers: bundle.mail_triggers.clone(),
+            mailboxes: None,
             faults: None,
         },
     )?;

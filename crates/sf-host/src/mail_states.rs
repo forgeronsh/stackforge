@@ -5,18 +5,49 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 /// A trigger of mails, as the manifest has it (`mail`).
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
 pub struct MailTrigger {
-    /// `status`, what became of a mail sent; or `received`, which this host does not serve yet.
+    /// `status`, what became of a mail sent; or `received`.
     pub on: String,
     /// The ends it wants: `delivered`, `bounced`, `complained`, `blocked`, `failed`.
-    #[serde(default)]
     pub status: Vec<String>,
     /// The mails sent with this tag alone; all of them when absent.
     pub tag: Option<String>,
+    /// Where it receives: the part of the address that is its own.
+    pub address: String,
+    /// Who may write: `anyone`, the `members` of the Organization, or the `domains` listed.
+    pub from: String,
+    pub domains: Vec<String>,
+    /// A mail whose sender is not proven: `flag` or `reject`.
+    pub unverified: String,
+    /// The mails nobody wrote: `drop` or `deliver`.
+    pub auto_replies: String,
+    pub max_bytes: usize,
+}
+
+impl Default for MailTrigger {
+    /// As the manifest's schema fills what is not said.
+    fn default() -> Self {
+        Self {
+            on: String::new(),
+            status: Vec::new(),
+            tag: None,
+            address: String::new(),
+            from: "anyone".to_owned(),
+            domains: Vec::new(),
+            unverified: "flag".to_owned(),
+            auto_replies: "drop".to_owned(),
+            max_bytes: 10_000_000,
+        }
+    }
 }
 
 impl MailTrigger {
+    pub(crate) fn receives(&self) -> bool {
+        self.on == "received"
+    }
+
     pub(crate) fn wants(&self, change: &MailChange) -> bool {
         self.on == "status"
             && self.status.iter().any(|s| s == change.status)
