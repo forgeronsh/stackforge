@@ -6,7 +6,6 @@ import {
   handler,
   job,
   schedule,
-  wordOf,
   type HandlerDefinition,
   type JobDefinition,
   type ScheduleDefinition,
@@ -129,7 +128,6 @@ export function trigger(
   }: TriggerOptions<CronTrigger | EventTrigger | TimerTrigger<z.ZodType> | WebhookTrigger>,
   run: (...args: any[]) => Promise<void> | void,
 ): Branded {
-  wordOf("trigger", named.name);
   switch (from.source) {
     case "cron":
       return job({ ...named, cron: from.cron, timezone: from.timezone }, run);

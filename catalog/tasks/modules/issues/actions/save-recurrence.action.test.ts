@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 
 import { withTeam } from "../../../test-app.ts";
-import { fileRecurring } from "../triggers/file-recurring.trigger.ts";
+import { fileRecurring } from "../jobs/file-recurring.job.ts";
 import { listIssues } from "../queries/list-issues.query.ts";
 import { listTemplates } from "../queries/list-templates.query.ts";
 import { saveRecurrence } from "./save-recurrence.action.ts";

@@ -1,4 +1,4 @@
-import { on, trigger } from "@stackforge/sdk";
+import { job } from "@stackforge/sdk";
 
 import { Issue, type IssueRow } from "../domain/entities/issue.entity.ts";
 
@@ -9,10 +9,11 @@ const AHEAD_MS = 3_600_000;
  * Every quarter of an hour, tell the people on an open issue, once, that its SLA breaches
  * within the hour or has breached. Each issue is a durable step.
  */
-export const watchSlas = trigger(
+export const watchSlas = job(
   {
     name: "watch-slas",
-    on: on.cron("*/15 * * * *", { timezone: "UTC" }),
+    cron: "*/15 * * * *",
+    timezone: "UTC",
     description:
       "Warn the assignee and subscribers of the open issues whose SLA breaches within the hour.",
   },

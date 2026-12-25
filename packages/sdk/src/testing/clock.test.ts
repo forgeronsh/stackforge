@@ -143,7 +143,7 @@ describe("app.clock", () => {
 it("refuses a trigger whose name the manifest cannot hold", () => {
   const dotted = () =>
     trigger({ name: "notes.remind", on: on.timer({ input: z.object({}) }) }, () => undefined);
-  expect(dotted).toThrow("The trigger `notes.remind` needs another name");
+  expect(dotted).toThrow("The schedule `notes.remind` needs another name");
 });
 
 describe("app.crash", () => {

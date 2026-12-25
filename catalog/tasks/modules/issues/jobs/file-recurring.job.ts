@@ -1,4 +1,4 @@
-import { on, trigger } from "@stackforge/sdk";
+import { job } from "@stackforge/sdk";
 
 import type { TeamRow } from "../../teams/index.ts";
 import { Recurrence, type RecurrenceRow } from "../domain/entities/recurrence.entity.ts";
@@ -9,10 +9,11 @@ const DAY_MS = 86_400_000;
  * Every hour, file the recurring issues that are due, as the person who set them up, with their
  * sub-issues; then set the next time. A team archived pauses its recurring issues.
  */
-export const fileRecurring = trigger(
+export const fileRecurring = job(
   {
     name: "file-recurring",
-    on: on.cron("0 * * * *", { timezone: "UTC" }),
+    cron: "0 * * * *",
+    timezone: "UTC",
     description: "File the recurring issues that are due, and set when each comes back.",
   },
   async ({ step, scheduledAt }, { db, recurrences, tracker, opener, logger }) => {

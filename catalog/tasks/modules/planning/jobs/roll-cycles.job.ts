@@ -1,4 +1,4 @@
-import { on, trigger } from "@stackforge/sdk";
+import { job } from "@stackforge/sdk";
 
 import type { TeamRow } from "../../teams/index.ts";
 
@@ -6,10 +6,11 @@ import type { TeamRow } from "../../teams/index.ts";
  * Every hour, for each team: complete the cycles that ended (their open issues roll over to
  * the next one) and create the cycles the settings ask for. Each team is a durable step.
  */
-export const rollCycles = trigger(
+export const rollCycles = job(
   {
     name: "roll-cycles",
-    on: on.cron("5 * * * *", { timezone: "UTC" }),
+    cron: "5 * * * *",
+    timezone: "UTC",
     description: "Complete ended cycles and create the upcoming ones, team by team.",
   },
   async ({ step }, { modules, calendar, logger }) => {

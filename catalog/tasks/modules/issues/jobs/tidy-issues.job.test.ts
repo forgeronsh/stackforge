@@ -12,7 +12,7 @@ import { comments } from "../data/tables/comments.table.ts";
 import { identifiers } from "../data/tables/identifiers.table.ts";
 import { issues } from "../data/tables/issues.table.ts";
 import { relations } from "../data/tables/relations.table.ts";
-import { tidyIssues } from "./tidy-issues.trigger.ts";
+import { tidyIssues } from "./tidy-issues.job.ts";
 
 test("closes stale issues, archives old closed ones, empties the trash after 30 days", async () => {
   const { app, team } = await withIssues();
