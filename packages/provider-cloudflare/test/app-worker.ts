@@ -7,7 +7,7 @@ import type { InstallPlace } from "../src/grants.ts";
 import type { TrustEnvelope } from "@stackforge/contracts/trust";
 import { DurableObject } from "cloudflare:workers";
 import type { RecordingHeader } from "@stackforge/contracts/host-api";
-import type { MailNews } from "@stackforge/host-core";
+import type { MailNews, Outside } from "@stackforge/host-core";
 
 import { loadedCode, withPlatformModules, type WorkerModules } from "../src/code.ts";
 import { bridgeDispatch, dispatch } from "../src/dispatch.ts";
@@ -205,6 +205,46 @@ export class OrgHostObject extends BaseOrgHost {
   protected override backupStore(): BackupStore | null {
     const ns = (this.env as Env).SF_BACKUP_BUCKET;
     return ns === undefined ? null : ns.get(ns.idFromName("backups"));
+  }
+
+  /** Google, as far as an account goes: each code and each renewal gives the next access. */
+  #given = 0;
+  protected override outside(): Outside {
+    return async ({ url, body }) => {
+      const form = new URLSearchParams(new TextDecoder().decode(body ?? new Uint8Array()));
+      this.#given += 1;
+      const known = url === "https://oauth2.googleapis.com/token" && form.get("client_id") === "g";
+      const answer = known
+        ? {
+            access_token: `a-${this.#given}`,
+            refresh_token: `r-${this.#given}`,
+            expires_in: 3600,
+            scope: "openid https://www.googleapis.com/auth/calendar",
+          }
+        : { error: "invalid_client" };
+      const bytes = new TextEncoder().encode(JSON.stringify(answer));
+      return { status: known ? 200 : 401, headers: [], body: bytes };
+    };
+  }
+
+  /** Makes `app` live as a version that declares these connectors. */
+  declareForTest(app: string, connectors: unknown[]): void {
+    this.ctx.storage.sql.exec(
+      "INSERT OR REPLACE INTO sf_app_code (app, digest) VALUES (?, ?)",
+      app,
+      `sha256:${"0".repeat(64)}`,
+    );
+    this.ctx.storage.sql.exec(
+      "INSERT OR REPLACE INTO sf_install (app, state) VALUES (?, ?)",
+      app,
+      JSON.stringify({
+        current: { version: "1.0.0", permissions: {}, connectors },
+        kept: [],
+        pending: null,
+        applied: [],
+        lastSeq: 0,
+      }),
+    );
   }
 
   /**

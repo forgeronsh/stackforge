@@ -13,6 +13,7 @@ export const TICKET_MAX_SECONDS = {
   job: 24 * 60 * 60,
   anyone: 15 * 60,
   guest: 15 * 60,
+  machine: 15 * 60,
 } as const;
 
 export type TicketProblem = "malformed" | "bad_mac" | "expired" | "not_yet_valid" | "wrong_app";

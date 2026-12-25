@@ -383,7 +383,7 @@ fn what_no_host_serves_yet_is_refused_and_never_asked_for() {
 export default app({
   id: "a.b", name: "A", modules: ["deals"],
   permissions: { "connectors.use": { level: "sensitive", why: "Reads the CRM." } },
-  connectors: { crm: { type: "google" } },
+  connectors: { crm: { type: "salesforce" } },
   data: [{ domain: "a.customers", mode: "read", fields: ["name"], why: "Names." }],
 });
 "#,

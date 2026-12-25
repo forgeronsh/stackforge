@@ -5,11 +5,25 @@
 export { fromBase64, fromUtf8, toBase64, toBase64Url, utf8 } from "./bytes.ts";
 export { canonicalJson } from "./canonical.ts";
 export {
+  accountKey,
+  Accounts,
+  CONNECT_PATH,
+  CONNECTED_PATH,
+  isAccountsOp,
+  isOAuthProvider,
+  OAUTH_LABEL,
+  type AccountsDeps,
+  type Finished,
+  type Started,
+} from "./accounts.ts";
+export { providerService } from "./oauth.ts";
+export {
   connectionAddress,
   connectionBase,
   connectionKey,
   readConnection,
   refusedConnection,
+  type ConnectorDeclaration,
 } from "./connectors.ts";
 export {
   answerFile,
@@ -130,7 +144,16 @@ export {
   type Profile,
   type Via,
 } from "./access/app.ts";
-export { isId, ulid } from "./access/ids.ts";
+export { isId, ulid, type IdPrefix } from "./access/ids.ts";
+export {
+  KEYS_PER_MACHINE,
+  MACHINES_MAX,
+  bearerKey,
+  isMachineKey,
+  isMachineName,
+  keyHint,
+  machineKey,
+} from "./access/machine.ts";
 export {
   ALL,
   BUILT_IN_TEAMS,

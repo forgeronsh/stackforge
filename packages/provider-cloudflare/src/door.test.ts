@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { create, get } from "../test/authenticator.ts";
 import { bundle, entryOf, root } from "../test/bundle.ts";
+import { trustRoot } from "../test/sealed.ts";
 import { startWorkerd, type Workerd } from "./testing.ts";
 
 const hello = join(root, "examples/hello");
@@ -25,7 +26,11 @@ beforeAll(async () => {
       SF_DATABASE: "DatabaseObject",
       SF_ORG_HOST: "OrgHostObject",
     },
-    text: { APP: await bundle({ "sf-entry": entryOf(files) }) },
+    text: {
+      APP: await bundle({ "sf-entry": entryOf(files) }),
+      SF_DOMAIN: "forgeron.test",
+      SF_BACKUP_KEY: btoa(String.fromCharCode(...new Uint8Array(32).fill(7))),
+    },
     loaders: ["LOADER"],
   });
   const migrations = readdirSync(join(hello, "migrations"))
@@ -161,6 +166,67 @@ describe("the front door of an Organization", () => {
       cookie,
     });
     expect(read.status).toBe(200);
+  });
+
+  it("lets a person connect an account of theirs to an app, and nobody else's", async () => {
+    await org("configureOrganization", { handle: "acme", root: trustRoot("acme") });
+    await org("installApp", "local.hello", {});
+    const agenda = {
+      name: "agenda",
+      type: "google",
+      mode: "delegated",
+      scopes: ["https://www.googleapis.com/auth/calendar"],
+      why: "Books the visits.",
+    };
+    await org("declareForTest", "local.hello", [agenda]);
+    const open = async (name: string) => {
+      const id = (await org("addPerson", { name, email: `${name}@acme.test` })) as string;
+      await org("addToTeam", id, "admin");
+      const { token } = (await org("startSession", id, "passkey")) as { token: string };
+      const orgCookie = `__Host-sf_org=${token}`;
+      const coded = await at(`${SIGN_IN}/?app=hello&return=/`, { cookie: orgCookie });
+      const cookie = setCookie(await at(coded.headers.get("location") ?? ""));
+      return { id, orgCookie, cookie };
+    };
+    const [lea, max] = [await open("lea"), await open("max")];
+    const start = () => at(`${APP}/_sf/connect/agenda?return=/greetings`, { cookie: lea.cookie });
+
+    // Nothing to connect to until an admin gave the Organization's client.
+    expect((await start()).status).toBe(409);
+    const admin = (op: string, args: unknown) => org("admin", op, args, lea.id, "local.admin");
+    await admin("admin.oauth.set", { provider: "google", client_id: "g", client_secret: "s-9" });
+    const clients = await admin("admin.oauth.list", {});
+    expect(clients).toMatchObject({
+      value: {
+        callback_url: `${SIGN_IN}/_sf/connect/callback`,
+        clients: [{ provider: "google", client_id: "g" }],
+      },
+    });
+    expect(JSON.stringify(clients)).not.toContain("s-9");
+
+    const back = async (cookie: string) => {
+      const to = new URL((await start()).headers.get("location") ?? "");
+      expect(to.origin).toBe("https://accounts.google.com");
+      expect(to.searchParams.get("redirect_uri")).toBe(`${SIGN_IN}/_sf/connect/callback`);
+      const query = new URLSearchParams({ state: to.searchParams.get("state") ?? "", code: "c" });
+      return at(`${SIGN_IN}/_sf/connect/callback?${query}`, { cookie });
+    };
+    // Someone led to say yes in Lea's place connects nothing.
+    expect((await back(max.orgCookie)).status).toBe(400);
+    expect(await org("connectionOf", "local.hello", "agenda", lea.id)).toMatchObject({
+      result: null,
+    });
+    const done = await back(lea.orgCookie);
+    expect(done.status).toBe(302);
+    expect(done.headers.get("location")).toBe(`${APP}/greetings`);
+    const connection = (person: string) => org("connectionOf", "local.hello", "agenda", person);
+    expect(await connection(lea.id)).toMatchObject({
+      result: { url: "https://www.googleapis.com", auth: { kind: "bearer" } },
+    });
+    expect(await connection(max.id)).toMatchObject({ result: null });
+    expect(await org("accountsOf", lea.id)).toMatchObject([{ app: "hello", connected: true }]);
+    expect(await org("disconnectOwn", lea.id, "hello", "agenda")).toBe(true);
+    expect(await connection(lea.id)).toMatchObject({ result: null });
   });
 
   it("answers a tab icon to a signed-out browser, at the sign-in and at an app's address", async () => {

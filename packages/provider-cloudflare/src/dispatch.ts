@@ -6,11 +6,11 @@
 import type { HostError } from "@stackforge/contracts/host-api";
 import { runOfPath, type RunEnd, type RunStart } from "@stackforge/host-core";
 
-import { actorHeader, instanceHeader, outsiderHeader } from "./actor.ts";
+import { actorHeader, instanceHeader, machineHeader, outsiderHeader } from "./actor.ts";
 import { json } from "./http.ts";
 import type { AppCode, AppHostObject, BridgeTarget, CapabilityProps, Visitor } from "./hosts.ts";
 import { euStub } from "./jurisdiction.ts";
-import type { ResolvedPerson } from "./org.ts";
+import type { ResolvedMachine, ResolvedPerson } from "./org.ts";
 
 export interface Dispatch {
   request: Request;
@@ -23,10 +23,10 @@ export interface Dispatch {
   capability(props: CapabilityProps): unknown;
   /** The app's code; read while the ticket is signed, since the two are independent. */
   code: AppCode | Promise<AppCode>;
-  /** Who is asking, as the Org Host resolved their session for this app. */
-  person: ResolvedPerson | Visitor;
+  /** Who is asking, as the Org Host resolved their session, or a machine's key, for this app. */
+  person: ResolvedPerson | ResolvedMachine | Visitor;
   /** Reads the session again, for an answer that is still being sent; null once it ended. */
-  again?(): Promise<ResolvedPerson | null>;
+  again?(): Promise<ResolvedPerson | ResolvedMachine | null>;
   /** How often it is read again, in ms: before the ticket ends. */
   againEvery?: number;
   /** Keeps the platform running once the answer left (`ctx.waitUntil`). */
@@ -106,13 +106,16 @@ async function ticketFor(
       ? { ticket: issued.ticket, actor: outsiderHeader(issued.who) }
       : issued;
   }
-  const { id: person, session, levels: access, assurance } = p;
+  const { id, session, levels: access } = p;
   const issued = await host.issueRequestTicket(
-    { kind: "user", person, session, access, assurance },
+    p.kind === "machine"
+      ? { kind: "machine", machine: id, key: session, access }
+      : { kind: "user", person: id, session, access, assurance: p.assurance },
     requestId,
     run,
   );
-  return typeof issued === "string" ? { ticket: issued, actor: actorHeader(p) } : issued;
+  if (typeof issued !== "string") return issued;
+  return { ticket: issued, actor: p.kind === "machine" ? machineHeader(p) : actorHeader(p) };
 }
 
 /** Headers only the platform may set: whatever a client sends under these names is dropped. */

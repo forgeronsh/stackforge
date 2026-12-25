@@ -53,7 +53,8 @@
                 "job",
                 "none",
                 "anyone",
-                "guest"
+                "guest",
+                "machine"
               ]
             },
             "id": {

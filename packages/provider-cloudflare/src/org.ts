@@ -13,6 +13,7 @@ import { appCookie, cookieIn } from "./http.ts";
 import { DurableObject } from "cloudflare:workers";
 import type { InstallPlace } from "./grants.ts";
 import type { AuditEvent, OpResult, QuotaName, QuotaView } from "@stackforge/contracts/host-api";
+import type { MachineChange } from "@stackforge/contracts/machines";
 import {
   revokedSet,
   stolenSince,
@@ -74,7 +75,7 @@ import {
   type BlockedAddress,
   type TelemetryOp,
 } from "./admin.ts";
-import { LABEL_MAX, NAME, defaultAddress, mainPlace, type Place } from "./address.ts";
+import { LABEL_MAX, NAME, defaultAddress, mainPlace, orgOrigin, type Place } from "./address.ts";
 import {
   OAuthStore,
   type Bearer,
@@ -88,6 +89,13 @@ import {
 import { hasAssets, keepAssets } from "./assets.ts";
 import { backedUpRefs } from "./files.ts";
 import { keepCode } from "./code.ts";
+import {
+  MACHINE_SCHEMA,
+  MachineError,
+  MachineStore,
+  type MachineView,
+  type NewKey,
+} from "./machines.ts";
 import { openSecret, sealSecret, vaultKey } from "./vault.ts";
 import { dumpTables, loadTables, type TableDump } from "./dump.ts";
 import { domainsOf, ownDomainsOf } from "./hosts.ts";
@@ -106,8 +114,16 @@ import type {
   AiSettings,
   AiSettingsPatch,
   AiUsageReport,
+  Connection,
 } from "@stackforge/contracts/host-api";
-import type { ListedPerson, MarketplaceApp, OutgoingNotification } from "@stackforge/host-core";
+import type {
+  Finished,
+  ListedPerson,
+  MarketplaceApp,
+  OutgoingNotification,
+  Outside,
+  Started,
+} from "@stackforge/host-core";
 import {
   ALGORITHMS,
   fromBase64Url,
@@ -138,7 +154,10 @@ import {
   touchSession,
   ulid,
   AiBook,
+  Accounts,
+  CONNECTED_PATH,
   Failure,
+  outsideFetch,
   type AiRequest,
   type AiReservation,
   type Assurance,
@@ -225,11 +244,15 @@ const SCHEMA = [
     PRIMARY KEY (app, person))`,
   // The Organization's MCP address (oauth.ts): clients, grants, codes and tokens.
   ...OAUTH_SCHEMA,
+  ...MACHINE_SCHEMA,
   // The Vault: each value sealed under the Organization's key (vault.ts); `person` is empty for
   // the app's own secret.
   `CREATE TABLE IF NOT EXISTS sf_vault (app TEXT NOT NULL, person TEXT NOT NULL, name TEXT NOT NULL,
     sealed BLOB NOT NULL, updated INTEGER NOT NULL, updated_by TEXT NOT NULL,
     PRIMARY KEY (app, person, name))`,
+  // Who is on their way to connect an account (accounts.ts): ten minutes, never in a backup.
+  `CREATE TABLE IF NOT EXISTS sf_connect (state TEXT PRIMARY KEY, flow TEXT NOT NULL,
+    until INTEGER NOT NULL)`,
   // The addresses its apps no longer write to. Not in a backup: a restore must not forget one.
   `CREATE TABLE IF NOT EXISTS sf_mail_blocked (email TEXT PRIMARY KEY, why TEXT NOT NULL,
     reason TEXT, app TEXT NOT NULL, at INTEGER NOT NULL)`,
@@ -273,6 +296,16 @@ export interface ResolvedPerson {
   assurance: Assurance;
   /** What the directory says of them, for `ctx.person`. */
   about?: PersonAbout;
+}
+
+/** A program that came with a key, for one app: never a person. */
+export interface ResolvedMachine {
+  kind: "machine";
+  id: string;
+  /** The key it came with. */
+  session: string;
+  name: string;
+  levels: string[];
 }
 
 export type Refusal = SessionRefusal | "unknown_session" | "app_not_installed";
@@ -1275,6 +1308,65 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         cookieHeader,
       ),
     };
+  }
+
+  /** The app at an address of the Organization, and whose key this is in it. */
+  routeMachine(
+    slug: string,
+    key: string,
+  ): { installed: InstalledApp | null; machine: ResolvedMachine | null } {
+    const installed = this.appAt(slug);
+    return { installed, machine: installed && this.machineIn(key, installed.app) };
+  }
+
+  /** The machine a key names, with its levels in `app`; `null` for one that opens nothing. */
+  machineIn(key: string, app: string): ResolvedMachine | null {
+    const found = this.#app(app);
+    const held = found && this.#machines().holder(key, app, nowSeconds());
+    if (!found || !held) return null;
+    // A level the live version no longer has gives nothing.
+    const known = new Set(found.access.allLevels());
+    const levels = held.levels.filter((level) => known.has(level));
+    return { kind: "machine", id: held.id, session: held.key, name: held.name, levels };
+  }
+
+  #machines(): MachineStore {
+    return new MachineStore(this.ctx.storage.sql);
+  }
+
+  /** The machines of the Organization, their apps named by address. */
+  machines(): MachineView[] {
+    const slugs = new Map(this.apps().map((a) => [a.app, a.slug]));
+    return this.#machines()
+      .list()
+      .map((machine) => ({
+        ...machine,
+        access: Object.fromEntries(
+          Object.entries(machine.access).map(([app, levels]) => [slugs.get(app) ?? app, levels]),
+        ),
+      }));
+  }
+
+  /** Makes a change to them, all of it or nothing; `key` is told here and never again. */
+  changeMachine(change: MachineChange, by: string): { key: NewKey | null } | { refused: string } {
+    const known = (name: string, levels: string[]) => {
+      const app = this.apps().find((a) => a.slug === name || a.app === name)?.app;
+      const found = app === undefined ? null : this.#app(app);
+      if (app === undefined || found === null) throw new MachineError(`There is no app ${name}.`);
+      const all = found.access.allLevels();
+      const unknown = levels.find((level) => !all.includes(level));
+      if (unknown !== undefined)
+        throw new MachineError(`${name} has no access level ${unknown}: it has ${all.join(", ")}.`);
+      return app;
+    };
+    try {
+      return this.ctx.storage.transactionSync(() => ({
+        key: this.#machines().change(change, by, nowSeconds(), known),
+      }));
+    } catch (error) {
+      if (error instanceof MachineError) return { refused: error.message };
+      throw error;
+    }
   }
 
   #resolveCookie(
@@ -3057,9 +3149,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         secretsSet: (a) => this.secretsSet(a, ""),
         setSecret: (a, n, v, b) => this.setSecret(a, "", n, v, b),
         deleteSecret: (a, n) => this.deleteSecret(a, "", n),
-        secretValue: (a, n) => this.secretValue(a, n, null),
-        connectorDeclarations: (a) => this.installState(a)?.current?.connectors ?? [],
-        ownDomains: () => ownDomainsOf(this.env),
+        accounts: () => this.#accounts(),
         ai: (by) => this.#ai(by),
         isActive: (id) => this.person(id)?.disabled === false,
         marketplace: () => ({
@@ -3392,6 +3482,117 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     } catch {
       return undefined;
     }
+  }
+
+  // --- the accounts the apps act with (host-core, accounts.ts) ---
+
+  /** How the Organization calls a service that gives tokens. The tests answer it themselves. */
+  protected outside(): Outside {
+    return outsideFetch((url, init) => fetch(url, { ...init, cache: "no-store" }));
+  }
+
+  /** One for the life of this object: it holds the renewals under way. */
+  #accountsBook: Accounts | undefined;
+  #accounts(): Accounts {
+    const { sql } = this.ctx.storage;
+    return (this.#accountsBook ??= new Accounts({
+      open: (app, person, name) => this.secretValue(app, name, person),
+      keep: (app, person, name, value, by) => this.setSecret(app, person, name, value, by),
+      forget: (app, person, name) => this.deleteSecret(app, person, name),
+      known: (app) =>
+        new Map(
+          Array.from(this.secretsSet(app, ""), ([name, { updated, by }]) => [
+            name,
+            { at: new Date(updated * 1000).toISOString(), by },
+          ]),
+        ),
+      declared: (app) => this.installState(app)?.current?.connectors ?? [],
+      flows: {
+        put: (state, flow, until) => {
+          sql.exec("DELETE FROM sf_connect WHERE until < ?", Date.now());
+          sql.exec(
+            "INSERT INTO sf_connect (state, flow, until) VALUES (?, ?, ?)",
+            state,
+            flow,
+            until,
+          );
+        },
+        take: (state) => {
+          const row = this.#rows("DELETE FROM sf_connect WHERE state = ? RETURNING flow", state)[0];
+          return row === undefined ? null : String(row[0]);
+        },
+      },
+      outside: this.outside(),
+      now: () => Date.now(),
+      random: randomToken,
+      ownDomains: ownDomainsOf(this.env),
+      callback: () => {
+        const domains = domainsOf(this.env);
+        const origin = domains === null ? "" : orgOrigin(this.#place().address, domains.domain);
+        return `${origin}${CONNECTED_PATH}`;
+      },
+    }));
+  }
+
+  /** What an App Host calls a connector with; null, it is not connected. */
+  async connectionOf(
+    app: string,
+    name: string,
+    person: string | null,
+    stale?: string,
+  ): Promise<HostOutcome<Connection | null>> {
+    try {
+      const found = await this.#accounts().connection(app, name, person, stale);
+      return { ok: true, result: found ?? null };
+    } catch (error) {
+      if (Failure.is(error)) return { ok: false, error: error.error };
+      throw error;
+    }
+  }
+
+  /** Sends a person to connect their own account, for an app they may open. */
+  async startConnecting(app: string, name: string, by: string, back: string): Promise<Started> {
+    const own = this.#accounts();
+    const asked = (await own.ofPerson(app, by)).some((c) => c.name === name);
+    return asked
+      ? own.start(app, name, { by, person: by, back })
+      : { ok: false, why: "This app asks you for no such account." };
+  }
+
+  /** They come back from the service, with the Organization's session: they have to be the same. */
+  async finishConnecting(query: string, orgToken: string | undefined): Promise<Finished> {
+    const session =
+      orgToken === undefined ? null : this.#orgSession("token_sha256", sha256(orgToken));
+    const by = session === null || typeof session === "string" ? null : session.person;
+    const done = await this.#accounts().finish(new URLSearchParams(query), by);
+    if (done.ok) await this.#noteAccount(done.app, "account.connect", done.connector, by ?? "");
+    return done;
+  }
+
+  async #noteAccount(app: string, op: string, name: string, person: string): Promise<void> {
+    await this.#appHost(this.#place().storage, app)
+      .note(op, name, person)
+      .catch(() => {});
+  }
+
+  /** The accounts the apps `person` may open ask them for, connected or not. */
+  async accountsOf(person: string) {
+    const all = this.launcherOf(person).apps.map(async (app) =>
+      (await this.#accounts().ofPerson(app.app, person)).map((c) => ({
+        app: app.slug,
+        appName: app.name,
+        ...c,
+      })),
+    );
+    return (await Promise.all(all)).flat();
+  }
+
+  /** A person takes their account back from the app at `slug`. */
+  async disconnectOwn(person: string, slug: string, name: string): Promise<boolean> {
+    const app = this.launcherOf(person).apps.find((a) => a.slug === slug);
+    if (app === undefined || !this.#accounts().disconnect(app.app, name, person)) return false;
+    await this.#noteAccount(app.app, "account.disconnect", name, person);
+    return true;
   }
 
   /**

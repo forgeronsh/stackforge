@@ -12,6 +12,7 @@
  * - Which migrations may run is the {@link MigrationRule}'s call: sf-install runs sf-migrate on
  *   the server; in Forgeron Cloud the build already ran it, and its seal says so.
  */
+import type { ConnectorDeclaration } from "../connectors.ts";
 import type { RealtimeChannelRule } from "@stackforge/contracts/realtime";
 import { compareSemver, type TrustEnvelope } from "@stackforge/contracts/trust";
 import { migrationsDigest } from "@stackforge/contracts/deploy";
@@ -31,7 +32,6 @@ import {
   parseRelease,
   type DeclaredResource,
   type Migration,
-  type ConnectorDeclaration,
   type SecretDeclaration,
 } from "./release.ts";
 import { staleRefusal } from "./revocations.ts";

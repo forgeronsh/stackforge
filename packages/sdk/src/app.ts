@@ -55,9 +55,15 @@ export interface AppOptions {
   connectors?: Record<
     string,
     {
-      /** `http`: an API at an address an admin gives, with its key. */
-      type: string;
+      /**
+       * `http`: an API at an address an admin gives, with its key. `google`, `microsoft`:
+       * an account there. `oauth2`: an account at another service, whose addresses an admin
+       * gives.
+       */
+      type: "http" | "google" | "microsoft" | "oauth2";
+      /** `application`: one account for the app, connected by an admin. `delegated`: each person's own. */
       mode: "delegated" | "application";
+      /** What the app may do with the account, in the service's own words. */
       scopes?: string[];
       why: string;
     }

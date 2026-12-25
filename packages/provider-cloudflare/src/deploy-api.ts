@@ -48,6 +48,7 @@ import {
   deployRequestProblems,
 } from "@stackforge/contracts/deploy";
 import { MetricsFilter, RunFilter, operations } from "@stackforge/contracts/host-api";
+import { MachineChange } from "@stackforge/contracts/machines";
 import { isExceptional } from "@stackforge/contracts/manifest";
 import { preAuthEncoding } from "@stackforge/contracts/trust";
 import { fromBase64, ulid } from "@stackforge/host-core";
@@ -83,7 +84,15 @@ const JSON_BYTES = 8 * 1024 * 1024;
 
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
 /** What only the owner of an Organization reads and sets, under `/v1/orgs/{org}/`. */
-const OWNER_ONLY = ["developers", "developer-mode", "isolation", "ai", "developer", "partner"];
+const OWNER_ONLY = [
+  "developers",
+  "developer-mode",
+  "isolation",
+  "ai",
+  "machines",
+  "developer",
+  "partner",
+];
 /** What an owner says of an app's pause, or of the mails that waited; `null` when malformed. */
 function pauseRequest(
   given: unknown,
@@ -443,6 +452,20 @@ export async function deployApi(
       return refused === null
         ? ok(await host.aiOverview())
         : apiError(409, "SF7001", refused.message);
+    }
+    if (parts[2] === "machines" && parts.length === 3) {
+      const place = await placed();
+      if (place === null) return noInstance();
+      const host = door.orgHost(place.storage);
+      if (request.method === "GET") return ok({ machines: await host.machines() });
+      if (request.method !== "POST") return apiError(405, "SF7001", "GET, or POST a change.");
+      const change = MachineChange.safeParse(given);
+      if (!change.success)
+        return apiError(400, "SF7001", `The change is malformed: ${change.error.message}`);
+      const made = await host.changeMachine(change.data, signed.account);
+      return "refused" in made
+        ? apiError(409, "SF7001", made.refused)
+        : ok({ machines: await host.machines(), ...(made.key === null ? {} : { key: made.key }) });
     }
     if (parts[2] === "developer" && parts.length === 3) {
       if (request.method === "POST") {

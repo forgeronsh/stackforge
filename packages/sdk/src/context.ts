@@ -76,12 +76,13 @@ export interface Person {
 }
 
 /**
- * Who calls, a member or not. `person` is a member, or a job of the app; for anyone else it is
- * `none`, and this is who they are.
+ * Who calls, a member or not. `person` is a member, or a job of the app. For a visitor it is
+ * `none`; for a machine (a program with a key of its own) reading it is refused, so that nothing
+ * is ever written in the name of a person who did not ask.
  */
 export interface CallerInfo {
-  readonly kind: Person["kind"] | "anyone" | "guest";
-  /** For a `guest`, their id in this app. For `anyone`, a name the host gives them for the day: not who they are, but not twice counted. */
+  readonly kind: Person["kind"] | "anyone" | "guest" | "machine";
+  /** For a `guest`, their id in this app. For `anyone`, a name the host gives them for the day: not who they are, but not twice counted. For `machine`, its `mch_` id. */
   readonly id: string;
   readonly levels: readonly string[];
   has(level: string): boolean;
@@ -712,12 +713,23 @@ export interface Connector {
    * fetch, from the address the connector leads to: `fetch("/orders?status=open")`. Also takes a
    * whole address under it, as an API gives for its next page. The host adds what proves who
    * calls, in the place of anything the app would write there. `json`: a body, sent as JSON.
-   * NOT_CONNECTED until an admin said where it leads. A redirect to another place comes back as
-   * it is.
+   * For Google and Microsoft, also a whole address of theirs. NOT_CONNECTED until an admin said
+   * where it leads, or until the person connected their account (`delegated`). A redirect to
+   * another place comes back as it is.
    */
   fetch(path: string, init?: ConnectorInit): Promise<Response>;
-  /** Whether it is connected, without calling anything. */
-  status(): Promise<{ connected: boolean }>;
+  status(): Promise<ConnectorStatus>;
+}
+
+export interface ConnectorStatus {
+  connected: boolean;
+  /** The address of the account, when its service tells it. */
+  account: string | null;
+  /**
+   * For an account of each person's own: the link where they connect it, or another one. Add
+   * `?return=/deals` for the page they come back to. Null for what an admin connects.
+   */
+  connectUrl: string | null;
 }
 
 export type ConnectorInit = Omit<RequestInit, "redirect"> & { json?: unknown };

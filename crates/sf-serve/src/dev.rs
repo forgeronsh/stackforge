@@ -17,8 +17,10 @@ use std::sync::{Arc, RwLock};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use axum::extract::{Path as UrlPath, RawQuery};
+use axum::routing::get;
 use serde_json::Value;
-use sf_core::host::{ResourceKind, TicketIssuer};
+use sf_core::host::{Actor, ResourceKind, TicketIssuer};
 use sf_front::{BoxFuture, Lease, Upstream};
 use sf_host::{Clock, SignedTickets};
 use sf_supervisor::Launch;
@@ -27,10 +29,12 @@ use tokio::net::TcpListener;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle as Task;
 
+use crate::accounts::{Accounts, CONNECTED_PATH, DevPlace};
 use crate::app;
 use crate::dev_control::{self, Control};
 use crate::manifest::{self, AppBundle};
 use crate::people::DevPeople;
+use crate::sign_in::{connected_page, leave_for, not_connected_page, parse_form, safe_return};
 
 /// What `stackforge dev` gives the Local Runtime.
 #[derive(Debug, Clone)]
@@ -407,6 +411,7 @@ struct Runtime {
     realtime: Arc<sf_front::realtime::Hub>,
     /// The host of the running session, for the addresses of files and the log of its runs.
     files_host: Arc<RwLock<Option<Arc<sf_host::Host>>>>,
+    accounts: Arc<DevPlace>,
     live: Arc<Live>,
     session: Option<Session>,
     /// The versions replaced by a reload that still finish a request.
@@ -506,8 +511,15 @@ impl Runtime {
                 move || current.read().ok().and_then(|h| h.clone())
             }))),
         });
+        // Services know a developer's machine as `localhost` only.
+        let accounts = Arc::new(DevPlace::new(
+            &paths.data,
+            &bundle.id,
+            &format!("http://localhost:{port}"),
+        ));
+        let router = connecting(&accounts, &front.actor).merge(sf_front::router(front));
         let front = tokio::spawn(async move {
-            let _ended = axum::serve(listener, sf_front::router(front)).await;
+            let _ended = axum::serve(listener, router).await;
         });
         let mut runtime = Self {
             config,
@@ -522,6 +534,7 @@ impl Runtime {
             actor_header,
             realtime,
             files_host,
+            accounts,
             live,
             session: None,
             retiring: Vec::new(),
@@ -604,13 +617,15 @@ impl Runtime {
     /// The same for each connector.
     fn check_connectors(&mut self, bundle: &AppBundle) {
         for connector in &bundle.connectors {
-            let variable = format!("{}_URL", connector.variable());
-            if self.config.secrets.contains_key(&variable) {
-                self.told.remove(&variable);
-            } else if self.told.insert(variable.clone()) {
+            let told = format!("connector/{}", connector.name);
+            let Some(variable) = self.accounts.missing(connector) else {
+                self.told.remove(&told);
+                continue;
+            };
+            if self.told.insert(told) {
                 (self.sink)(DevEvent::Warning {
                     message: format!(
-                        "The connector `{}` leads nowhere here: add `{variable}=https://...` to .env.local.",
+                        "The connector `{}` leads nowhere here: add `{variable}=...` to .env.local.",
                         connector.name
                     ),
                 });
@@ -640,6 +655,8 @@ impl Runtime {
             });
             None
         });
+        self.accounts
+            .follow(&self.config.secrets, &bundle.connectors);
         let opened = app::open_host(
             bundle.setup(&self.config.secrets, people.people()),
             None,
@@ -649,6 +666,10 @@ impl Runtime {
             &self.sink,
             app::Extras {
                 mailer: None,
+                connections: Some(crate::accounts::for_app(
+                    &self.accounts,
+                    self.accounts.app(),
+                )),
                 ai,
                 webhooks: bundle.webhooks.clone(),
                 open: bundle.open.clone(),
@@ -736,6 +757,40 @@ impl Runtime {
         });
         Ok(())
     }
+}
+
+/// Where the developer connects the accounts of the connectors, theirs and the app's:
+/// `/_sf/connect/<name>`, and back from the service.
+fn connecting(accounts: &Arc<DevPlace>, actor: &Actor) -> axum::Router {
+    let by = match actor {
+        Actor::User(id) | Actor::Job(id) => id.clone(),
+        Actor::Anyone(_) | Actor::Guest(_) | Actor::Machine { .. } | Actor::None => {
+            crate::LOCAL_PERSON.to_owned()
+        }
+    };
+    let (place, person) = (Arc::clone(accounts), by.clone());
+    let start = move |UrlPath(name): UrlPath<String>, RawQuery(query): RawQuery| async move {
+        let query = parse_form(&query.unwrap_or_default());
+        let back = safe_return(query.get("return").map(String::as_str));
+        Accounts(&*place)
+            .start(place.app(), &name, &person, Some(back), false)
+            .map_or_else(|why| not_connected_page(&why), |url| leave_for(&url))
+    };
+    let place = Arc::clone(accounts);
+    let finish = move |RawQuery(query): RawQuery| async move {
+        // It calls the service.
+        let done = tokio::task::spawn_blocking(move || {
+            let query = parse_form(&query.unwrap_or_default());
+            Accounts(&*place).finish(&query, Some(&by))
+        });
+        connected_page(
+            done.await
+                .unwrap_or_else(|_| Err("Try again in a moment.".into())),
+        )
+    };
+    axum::Router::new()
+        .route(&format!("{}{{name}}", sf_host::CONNECT_PATH), get(start))
+        .route(CONNECTED_PATH, get(finish))
 }
 
 /// What happens to the app's process, as the developer reads it. A start that fails before the

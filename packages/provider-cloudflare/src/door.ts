@@ -8,7 +8,14 @@
  */
 import { RESERVED_PAGE_PATHS } from "@stackforge/contracts/manifest";
 import { REALTIME_PATH } from "@stackforge/contracts/realtime";
-import { WEBHOOK_BYTES, WEBHOOKS_PATH } from "@stackforge/host-core";
+import {
+  CONNECT_PATH,
+  CONNECTED_PATH,
+  WEBHOOK_BYTES,
+  WEBHOOKS_PATH,
+  bearerKey,
+  isMachineKey,
+} from "@stackforge/host-core";
 import { pauseText } from "@stackforge/host-core/install";
 
 import {
@@ -189,6 +196,8 @@ export async function frontDoor(request: Request, door: Door): Promise<Response>
     return signIn(request, url, door, place);
   }
   if (address.kind === "public") return publicApp(request, url, door, place, address.app);
+  const key = bearerKey(request.headers.get("authorization"));
+  if (key !== null) return machineCall(request, url, door, place, address.app, key);
   const routed = await org.routeApp(address.app, request.headers.get("cookie"));
   const installed = routed.installed;
   if (!installed) return json(404, "NOT_FOUND", "No such app in this Organization.");
@@ -234,6 +243,7 @@ const SIGN_IN_PATHS = new Set([
   "/sign-out",
   "/forgeron/start",
   "/forgeron/callback",
+  CONNECTED_PATH,
 ]);
 
 /** The body of a request, read no further than just past `most` bytes. */
@@ -361,6 +371,60 @@ async function publicApp(
   );
 }
 
+/** What a machine calls of an app: its actions and its own routes, not what is made for people. */
+const forMachines = (pathname: string) =>
+  pathname.startsWith("/api/") ||
+  !RESERVED_PAGE_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
+
+/**
+ * A request that carries the key of a machine, at an app's own address: no cookie counts, and the
+ * app gets the machine's name and levels, never its key.
+ */
+async function machineCall(
+  request: Request,
+  url: URL,
+  door: Door,
+  place: Place,
+  slug: string,
+  key: string,
+): Promise<Response> {
+  const wrong = () =>
+    json(401, "UNAUTHENTICATED", "This key opens nothing here: it is wrong, ended or expired.", {
+      ...NO_STORE,
+      "www-authenticate": "Bearer",
+    });
+  // A mistyped key is known without asking the Organization.
+  if (!isMachineKey(key)) return wrong();
+  const org = door.orgHost(place.storage);
+  const { installed, machine } = await org.routeMachine(slug, key);
+  if (installed === null)
+    return json(404, "NOT_FOUND", "No such app in this Organization.", NO_STORE);
+  if (machine === null) return wrong();
+  if (machine.levels.length === 0)
+    return json(403, "FORBIDDEN", `The machine ${machine.name} was not given this app.`, NO_STORE);
+  if (!forMachines(url.pathname))
+    return json(404, "NOT_FOUND", "A machine calls /api and the app's own routes.", NO_STORE);
+  if (installed.paused !== undefined)
+    return pausedAnswer(pauseText(installed.paused, installed.app));
+  const headers = withoutPlatformCookies(request);
+  headers.delete("authorization");
+  const hostName = `${place.storage}/${installed.app}`;
+  return ownCookies(
+    await dispatch({
+      request: new Request(request, { headers }),
+      host: door.appHost(hostName),
+      hostName,
+      address: place.address,
+      capability: door.capability,
+      code: door.code(place.storage, installed.app, installed.digest),
+      person: machine,
+      later: door.later,
+      again: async () => door.orgHost(place.storage).machineIn(key, installed.app),
+      ...(door.againEvery === undefined ? {} : { againEvery: door.againEvery }),
+    }),
+  );
+}
+
 /**
  * A request to an installed app: at its own address, or at the Organization's under `base`
  * (`""` at the root, `/admin`). The app sees its own paths, the base taken off; on the
@@ -484,6 +548,21 @@ async function app(
     return html(pausedPage(text, paused.since, place.address, nonce), nonce, {
       "retry-after": String(PAUSED_RETRY_SECONDS),
     });
+  }
+
+  // A person connects an account of their own to the app: off to the service, which sends them
+  // back to the Organization's address, then here.
+  if (url.pathname.startsWith(CONNECT_PATH)) {
+    if (request.method !== "GET") return json(405, "METHOD_NOT_ALLOWED", "Open this with a GET.");
+    const started = await org.startConnecting(
+      installed.app,
+      url.pathname.slice(CONNECT_PATH.length),
+      resolved.person.id,
+      `${full.origin}${base}${safeReturn(url.searchParams.get("return"))}`,
+    );
+    return started.ok
+      ? redirect(started.url, { "cache-control": "no-store", "referrer-policy": "no-referrer" })
+      : json(409, "NOT_CONNECTED", started.why);
   }
 
   // The app's realtime: the socket goes to its App Host, with who it is for (M03).

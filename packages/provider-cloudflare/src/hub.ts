@@ -17,6 +17,8 @@
  * - The person's own secrets (the Vault): `GET /_sf/account` lists the person secrets of the apps
  *   they may open, set or not (never a value); `POST /_sf/account/secrets/<app>/<NAME>` with
  *   `{"value": "…"}` sets one, `POST /_sf/account/secrets/<app>/<NAME>/delete` removes it.
+ * - The accounts they connected (`connectors`, `delegated`): `connections` of the same answer, and
+ *   `POST /_sf/account/connections/<app>/<name>/delete` takes one back.
  */
 import { limits } from "@stackforge/contracts/host-api";
 
@@ -160,11 +162,17 @@ export async function hubAnswer(request: Request, url: URL, c: HubContext): Prom
       person: launcher.person,
       sessions: sessions.map((s) => ({ ...s, current: s.id === c.person.session })),
       secrets: await c.host.personSecretsOf(c.person.id),
+      connections: await c.host.accountsOf(c.person.id),
     });
   }
   if (request.method !== "POST") return notFound();
   if (!request.headers.has(REQUEST_HEADER)) return notFromAPage();
   if (path.startsWith(SECRETS_PREFIX)) return ownSecret(request, path, c);
+  const own = /^\/_sf\/account\/connections\/([^/]+)\/([^/]+)\/delete$/.exec(path);
+  if (own?.[1] !== undefined && own[2] !== undefined)
+    return (await c.host.disconnectOwn(c.person.id, own[1], own[2]))
+      ? reply(200, { ok: true })
+      : notFound();
   let which: { session: string } | "others" | null = null;
   if (path === SIGN_OUT_OTHERS_PATH) which = "others";
   else if (path.startsWith(SESSIONS_PREFIX) && path.endsWith("/sign-out"))

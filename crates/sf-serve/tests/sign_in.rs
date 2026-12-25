@@ -8,14 +8,15 @@
 
 use std::collections::BTreeMap;
 use std::io::{Read as _, Write as _};
-use std::net::TcpStream;
+use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use base64::Engine as _;
-use serde_json::Value;
+use serde_json::{Value, json};
+use sf_members::MachineChange;
 use sf_serve::serve::{AppConfig, ServeConfig, quick_policy, serve};
-use sf_serve::sign_in::SignInConfig;
+use sf_serve::sign_in::{SignInConfig, members_of};
 
 struct Reply {
     status: u16,
@@ -190,9 +191,9 @@ fn open_app(url: &str, sign_in: &str, org_cookie: &str, app: &str, path: &str) -
     cookie
 }
 
-#[test]
-fn members_sign_in_once_for_every_app_and_sign_out_of_all() {
-    let root = std::env::temp_dir().join(format!("sf-sign-in-{}", std::process::id()));
+/// A server with sign-in and two apps, `notes` and `tasks`, its state in `root/state`.
+fn org_server(name: &str) -> (PathBuf, sf_serve::serve::ServeHandle) {
+    let root = std::env::temp_dir().join(format!("sf-{name}-{}", std::process::id()));
     let _fresh = std::fs::remove_dir_all(&root).is_ok();
     std::fs::create_dir_all(&root).unwrap();
     let crate_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -232,6 +233,12 @@ fn members_sign_in_once_for_every_app_and_sign_out_of_all() {
         }),
     };
     let server = serve(config, |_| {}).expect("the server starts (is Bun on the PATH?)");
+    (root, server)
+}
+
+#[test]
+fn members_sign_in_once_for_every_app_and_sign_out_of_all() {
+    let (root, server) = org_server("sign-in");
     let url = server.url().to_owned();
     let port = url.rsplit(':').next().unwrap();
     let sign_in = format!("sign-in.acme.localhost:{port}");
@@ -442,6 +449,67 @@ fn members_sign_in_once_for_every_app_and_sign_out_of_all() {
     let _cleaned = std::fs::remove_dir_all(&root).is_ok();
 }
 
+#[test]
+fn a_machine_calls_an_app_with_its_key_and_nothing_made_for_people() {
+    let (root, server) = org_server("machines");
+    let url = server.url().to_owned();
+    let port = url.rsplit(':').next().unwrap();
+    let notes = format!("notes.acme.localhost:{port}");
+    let tasks = format!("tasks.acme.localhost:{port}");
+    // As `stackforge machines` does, beside the server that runs.
+    let beside = members_of(&root.join("state")).unwrap().unwrap();
+    let change = |value: Value| {
+        let change: MachineChange = serde_json::from_value(value).unwrap();
+        beside.change_machine(&change, "cli", now()).unwrap()
+    };
+    let made = change(json!({
+        "do": "create", "name": "nightly", "access": { "notes": ["read"] },
+    }));
+    let key = made.unwrap().key;
+    let ask = |host: &str, method: &str, path: &str, key: &str| {
+        let bearer = format!("Authorization: Bearer {key}\r\n");
+        // A cookie beside the key counts for nothing.
+        let cookie = "__Host-sf_session=stolen; theme=dark";
+        request_with(&url, host, method, path, cookie, "", &bearer)
+    };
+
+    let seen = ask(&notes, "GET", "/actor", &key);
+    assert_eq!(seen.status, 200, "{}", seen.body);
+    let actor: Value = serde_json::from_str(&seen.body).unwrap();
+    assert_eq!(actor["kind"], "machine");
+    assert_eq!(actor["name"], "nightly");
+    assert_eq!(actor["levels"], json!(["read"]));
+    assert!(actor["machine"].as_str().unwrap().starts_with("mch_"));
+    // An app built before machines would take an `id` for a person's.
+    assert!(actor.get("id").is_none());
+    let sent = ask(&notes, "GET", "/headers", &key).body;
+    assert!(sent.contains("theme=dark"), "{sent}");
+    assert!(!sent.contains("sfk_") && !sent.contains("stolen"), "{sent}");
+
+    for path in [
+        "/_sf/launcher",
+        "/_sf/session?code=x",
+        "/mcp",
+        "/_sf/realtime",
+    ] {
+        assert_eq!(ask(&notes, "GET", path, &key).status, 404, "{path}");
+    }
+    let other = ask(&tasks, "GET", "/actor", &key);
+    assert_eq!(other.status, 403);
+    assert!(other.body.contains("nightly was not given this app"));
+    let wrong = ask(&notes, "GET", "/actor", "sfk_wrong");
+    assert_eq!(wrong.status, 401);
+    assert_eq!(wrong.header("www-authenticate"), Some("Bearer"));
+
+    change(json!({ "do": "stop", "name": "nightly" }));
+    assert_eq!(ask(&notes, "GET", "/actor", &key).status, 401);
+    change(json!({ "do": "start", "name": "nightly" }));
+    assert_eq!(ask(&notes, "GET", "/actor", &key).status, 200);
+
+    server.shutdown();
+    let _cleaned = std::fs::remove_dir_all(&root).is_ok();
+}
+
 /// Follows the redirects of a browser from `host` `path`, with the Organization cookie on the
 /// sign-in site and the cookies each app sets: the statuses on the way, the last reply, and the
 /// cookie the app ended with.
@@ -507,6 +575,11 @@ fn the_hub_and_the_launcher_list_the_apps_of_each_member() {
             value["app"]["name"] = Value::from(*name);
             value["app"]["summary"] = Value::from(format!("The {name} of Acme."));
             value["app"]["icon"] = Value::from("assets/icon.svg");
+            if *label == "notes" {
+                value["connectors"]["crm"] = serde_json::json!({
+                    "type": "oauth2", "mode": "delegated", "scopes": ["read"], "why": "Reads it.",
+                });
+            }
             std::fs::write(
                 bundle.join("assets/icon.svg"),
                 format!("<svg xmlns=\"http://www.w3.org/2000/svg\"><title>{name}</title></svg>"),
@@ -742,6 +815,84 @@ fn the_hub_and_the_launcher_list_the_apps_of_each_member() {
     assert_eq!(inbox("")["unread"], 0);
     let nobody = request(&url, &hub, "GET", "/_sf/notifications", "", "");
     assert_eq!(nobody.status, 401);
+
+    // Ada connects an account of hers to Notes, and nobody else can end what she started.
+    let service = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", service.local_addr().unwrap());
+    let connection = serde_json::json!({
+        "url": origin,
+        "auth": {
+            "kind": "oauth2", "authorize_url": format!("{origin}/authorize"),
+            "token_url": format!("{origin}/token"), "client_id": "c", "client_secret": "s",
+        },
+    });
+    org.vault()
+        .unwrap()
+        .set(
+            "notes",
+            None,
+            "connector/crm",
+            &connection.to_string(),
+            &ada,
+        )
+        .unwrap();
+    let served = std::thread::spawn(move || {
+        let (mut stream, _) = service.accept().unwrap();
+        let mut got = String::new();
+        let mut buffer = [0_u8; 2048];
+        while !got.contains("client_secret=s") {
+            let read = stream.read(&mut buffer).unwrap();
+            assert!(read > 0, "{got}");
+            got.push_str(std::str::from_utf8(&buffer[..read]).unwrap());
+        }
+        let body = r#"{"access_token":"a-1"}"#;
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+        got
+    });
+    let connected = || {
+        let account = request(&url, &hub, "GET", "/_sf/account", &hub_session, "");
+        let account: Value = serde_json::from_str(&account.body).unwrap();
+        assert!(!account.to_string().contains("a-1"));
+        account["connections"].clone()
+    };
+    assert_eq!(connected()[0]["app"], "notes");
+    assert_eq!(connected()[0]["connected"], false);
+    let (_, _, notes_cookie) = follow(&url, &sign_in, &org_token, &notes, "/");
+    let notes_cookie = format!("__Host-sf_session={}", notes_cookie.unwrap());
+    let start = |cookie: &str| {
+        let path = "/_sf/connect/crm?return=/crm";
+        let away = request(&url, &notes, "GET", path, cookie, "");
+        away.header("location").unwrap().to_owned()
+    };
+    assert!(start("").starts_with(&format!("http://{sign_in}/?app=notes")));
+    let away = start(&notes_cookie);
+    assert!(away.starts_with(&format!("{origin}/authorize?")), "{away}");
+    let come_back = |away: &str, cookie: &str| {
+        let state = away.split('&').find(|p| p.starts_with("state=")).unwrap();
+        let path = format!("/_sf/connect/callback?code=c&{state}");
+        request(&url, &sign_in, "GET", &path, cookie, "")
+    };
+    assert_eq!(come_back(&away, "").status, 400);
+    let cookie = format!("__Host-sf_org={org_token}");
+    let back = come_back(&start(&notes_cookie), &cookie);
+    let home = format!("http://{notes}/crm");
+    assert_eq!(
+        back.header("location"),
+        Some(home.as_str()),
+        "{}",
+        back.body
+    );
+    assert!(served.join().unwrap().contains("code_verifier="));
+    assert_eq!(connected()[0]["connected"], true);
+    let path = "/_sf/account/connections/notes/crm/delete";
+    let deleted = request_with(&url, &hub, "POST", path, &hub_session, "", from_page);
+    assert_eq!(deleted.status, 200);
+    assert_eq!(connected()[0]["connected"], false);
 
     // The account, on the hub only: Ada sees her sessions and signs the other one out.
     let (_phone, _) = org

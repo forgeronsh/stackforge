@@ -290,9 +290,15 @@ export default {
     if (url.pathname === "/actor") {
       return json(JSON.parse(request.headers.get("x-stackforge-actor") ?? "null"));
     }
+    if (url.pathname === "/headers") return json(Object.fromEntries(request.headers));
     if (url.pathname === "/notify") {
       const args = await request.json();
       return json(await call(env, "notification.send", null, args, ctx));
+    }
+    if (url.pathname.startsWith("/connector/")) {
+      const name = url.pathname.slice("/connector/".length);
+      const status = await call(env, "connector.status", name, {}, ctx);
+      return json([status, await call(env, "connector.fetch", name, { path: "/me" }, ctx)]);
     }
     if (url.pathname === "/secret") {
       const secret = await call(env, "secret.get", "NOTES_KEY", {}, ctx);

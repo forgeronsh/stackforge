@@ -456,7 +456,11 @@ pub const OPS: &[(&str, Option<ResourceKind>)] = &[
     ("admin.secrets.delete", None),
     ("admin.connectors.list", None),
     ("admin.connectors.set", None),
+    ("admin.connectors.connect", None),
     ("admin.connectors.delete", None),
+    ("admin.oauth.list", None),
+    ("admin.oauth.set", None),
+    ("admin.oauth.delete", None),
     ("admin.audit.search", None),
     ("admin.logs.search", None),
     ("admin.logs.run", None),
@@ -508,7 +512,11 @@ pub const PERMISSION_OPS: &[(&str, &str)] = &[
     ("admin.secrets.delete", "system.apps.manage"),
     ("admin.connectors.list", "system.apps.manage"),
     ("admin.connectors.set", "system.apps.manage"),
+    ("admin.connectors.connect", "system.apps.manage"),
     ("admin.connectors.delete", "system.apps.manage"),
+    ("admin.oauth.list", "system.apps.manage"),
+    ("admin.oauth.set", "system.apps.manage"),
+    ("admin.oauth.delete", "system.apps.manage"),
     ("admin.audit.search", "system.audit.read"),
     ("admin.logs.search", "system.logs.read"),
     ("admin.logs.run", "system.logs.read"),
@@ -599,6 +607,11 @@ pub enum Actor {
     Anyone(String),
     /// A guest of the app, who is no member (`gst_<ULID>`).
     Guest(String),
+    /// A program with an account of its own, and the key it came with.
+    Machine {
+        id: String,
+        key: String,
+    },
     None,
 }
 
@@ -610,6 +623,7 @@ impl Actor {
             Self::Job(id) => json!({ "kind": "job", "id": id }),
             Self::Anyone(id) => json!({ "kind": "anyone", "id": id }),
             Self::Guest(id) => json!({ "kind": "guest", "id": id }),
+            Self::Machine { id, .. } => json!({ "kind": "machine", "id": id }),
             Self::None => json!({ "kind": "none", "id": null }),
         }
     }
@@ -617,8 +631,21 @@ impl Actor {
     #[must_use]
     pub fn id(&self) -> Option<&str> {
         match self {
-            Self::User(id) | Self::Job(id) | Self::Anyone(id) | Self::Guest(id) => Some(id),
+            Self::User(id)
+            | Self::Job(id)
+            | Self::Anyone(id)
+            | Self::Guest(id)
+            | Self::Machine { id, .. } => Some(id),
             Self::None => None,
+        }
+    }
+
+    /// Whose requests are counted, and named in the log: a person's or a machine's.
+    #[must_use]
+    pub fn member(&self) -> Option<&str> {
+        match self {
+            Self::User(id) | Self::Machine { id, .. } => Some(id),
+            _ => None,
         }
     }
 }

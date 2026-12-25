@@ -426,8 +426,9 @@ export const GuestsSchema = z
 
 /**
  * What the app reaches outside with an account it never sees. `http`: an API at an address an
- * admin gives with its key, the same for the whole app (`application`), and no scopes. The other
- * types name a provider (Google Workspace, Microsoft 365), with the scopes to ask for.
+ * admin gives with its key, the same for the whole app (`application`), and no scopes. `google`,
+ * `microsoft` and `oauth2` (a service of the admin's choice): an account connected there, one for
+ * the app or each person's own (`delegated`), with the scopes to ask for.
  */
 export const ConnectorSchema = z
   .strictObject({

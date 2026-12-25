@@ -24,13 +24,15 @@ use axum::http::{HeaderValue, Method, Response, StatusCode, header};
 use axum::response::IntoResponse;
 use http_body_util::BodyExt;
 use serde_json::json;
+use sf_core::access::machine;
 use sf_core::access::{ADMIN_TEAM, AppAccess, Method as ProofMethod, SessionPolicy};
 use sf_core::host::Actor;
 use sf_front::{Admission, BoxFuture, Gate, SESSION_COOKIE, Site, cookie, from_own_pages};
 use sf_host::{CapturedMail, Directory, Mailbox, Person, PersonKind};
 use sf_members::{MemberError, Members};
 
-use crate::people::ascii_json;
+use crate::accounts::{Accounts, CONNECTED_PATH, Connected, Place, Running};
+use crate::people::{ascii_json, machine_header};
 
 /// The label of the sign-in site: `sign-in.<domain>`.
 pub const SIGN_IN_LABEL: &str = "sign-in";
@@ -141,11 +143,25 @@ pub struct Org {
     mail: OnceLock<Arc<crate::smtp::MailQueue>>,
     /// The server's state folder: where its Vault is.
     state_dir: PathBuf,
+    /// The accounts being connected or renewed.
+    accounts: Running,
     on_mail: Box<dyn Fn(SentMail) + Send + Sync>,
 }
 
 /// The members' database, in the state folder.
 pub(crate) const MEMBERS_FILE: &str = "members.sqlite";
+
+/// The members of the server whose state folder this is, while it runs too (`stackforge
+/// machines`); `None` when it signs nobody in.
+///
+/// # Errors
+/// When the store fails.
+pub fn members_of(state_dir: &Path) -> Result<Option<Members>, MemberError> {
+    let file = state_dir.join(MEMBERS_FILE);
+    file.is_file()
+        .then(|| Members::file(&file, SessionPolicy::default()))
+        .transpose()
+}
 
 /// Seconds since the epoch.
 pub(crate) fn now() -> i64 {
@@ -180,6 +196,7 @@ impl Org {
             outbox: state_dir.join("outbox"),
             mail: OnceLock::new(),
             state_dir: state_dir.to_path_buf(),
+            accounts: Running::default(),
             on_mail: Box::new(on_mail),
         })
     }
@@ -210,6 +227,7 @@ impl Org {
 
     /// The app of an address was removed: it leaves the launcher.
     pub(crate) fn forget_app(&self, name: &str) {
+        let _forgotten = self.members().forget_app_of_machines(name);
         self.apps
             .write()
             .unwrap_or_else(PoisonError::into_inner)
@@ -504,16 +522,113 @@ impl Org {
     }
 }
 
+impl Place for Org {
+    fn running(&self) -> &Running {
+        &self.accounts
+    }
+
+    fn vault(&self) -> Result<Arc<crate::vault::Vault>, crate::vault::VaultError> {
+        Self::vault(self)
+    }
+
+    fn declared(&self, app: &str) -> Vec<crate::manifest::ConnectorDecl> {
+        self.apps()
+            .remove(app)
+            .map(|info| info.connectors)
+            .unwrap_or_default()
+    }
+
+    fn callback(&self) -> String {
+        format!("{}{CONNECTED_PATH}", self.origin(SIGN_IN_LABEL))
+    }
+}
+
 /// The gate of one app.
 pub struct AppGate {
     pub app: String,
     pub org: Arc<Org>,
 }
 
+/// The key of a machine a request carries: no cookie counts then.
+fn key_of(request: &Request) -> Option<&str> {
+    let header = request.headers().get(header::AUTHORIZATION)?;
+    machine::bearer_key(header.to_str().ok()?)
+}
+
+/// A refusal a program reads.
+fn refusal(status: StatusCode, code: &str, message: &str) -> Admission {
+    let body = json!({ "ok": false, "error": { "code": code, "message": message } });
+    let mut response = (
+        status,
+        [(header::CACHE_CONTROL, "no-store")],
+        axum::Json(body),
+    )
+        .into_response();
+    if status == StatusCode::UNAUTHORIZED {
+        response
+            .headers_mut()
+            .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+    }
+    Admission::Answer(response)
+}
+
+impl AppGate {
+    /// A machine calls the actions of the app and its own routes, not what is made for people.
+    fn machine(&self, key: &str, path: &str) -> Admission {
+        // A mistyped key is known without asking the store.
+        let holder = machine::is_machine_key(key)
+            .then(|| self.org.members().holder(key, &self.app, now()))
+            .transpose();
+        let holder = match holder {
+            Ok(Some(Some(holder))) => holder,
+            Ok(_) => {
+                return refusal(
+                    StatusCode::UNAUTHORIZED,
+                    "UNAUTHENTICATED",
+                    "This key opens nothing here: it is wrong, ended or expired.",
+                );
+            }
+            Err(_) => {
+                return refusal(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "UNAVAILABLE",
+                    "The server cannot read its keys now.",
+                );
+            }
+        };
+        if holder.levels.is_empty() {
+            return refusal(
+                StatusCode::FORBIDDEN,
+                "FORBIDDEN",
+                &format!("The machine {} was not given this app.", holder.name),
+            );
+        }
+        if !path.starts_with("/api/")
+            && (sf_front::assets::is_app_path(path) || path == "/_sf" || path.starts_with("/_sf/"))
+        {
+            return refusal(
+                StatusCode::NOT_FOUND,
+                "NOT_FOUND",
+                "A machine calls /api and the app's own routes.",
+            );
+        }
+        Admission::Pass {
+            header: Some(machine_header(&holder.id, &holder.name, &holder.levels)),
+            actor: Actor::Machine {
+                id: holder.id,
+                key: holder.key,
+            },
+        }
+    }
+}
+
 impl Gate for AppGate {
     fn admit(&self, request: &Request) -> Admission {
         let org = &self.org;
         let path = request.uri().path();
+        if let Some(key) = key_of(request) {
+            return self.machine(key, path);
+        }
         let query = parse_form(request.uri().query().unwrap_or(""));
         if path == SESSION_PATH {
             let code = query.get("code").map_or("", String::as_str);
@@ -571,6 +686,22 @@ impl Gate for AppGate {
                     && !org.opens(&info.person, &self.app) =>
             {
                 Admission::Answer(org.no_access_page(&self.app))
+            }
+            Some(info)
+                if request.method() == Method::GET && path.starts_with(sf_host::CONNECT_PATH) =>
+            {
+                if !org.opens(&info.person, &self.app) {
+                    return Admission::Answer(org.no_access_page(&self.app));
+                }
+                // Off to the service, which sends the person back to the sign-in site, then here.
+                let name = path.strip_prefix(sf_host::CONNECT_PATH).unwrap_or_default();
+                let back = safe_return(query.get("return").map(String::as_str));
+                let back = format!("{}{back}", org.origin(&self.app));
+                let started =
+                    Accounts(&**org).start(&self.app, name, &info.person, Some(back), true);
+                Admission::Answer(
+                    started.map_or_else(|why| not_connected_page(&why), |url| leave_for(&url)),
+                )
             }
             Some(info) => {
                 let assurance = json!({
@@ -752,6 +883,17 @@ impl SignInSite {
                     key_link("/", "Sign in again")
                 ),
             ),
+            (Method::GET, CONNECTED_PATH) => {
+                let by = signed_in
+                    .and_then(|t| org.members().session(t, now()).ok())
+                    .map(|info| info.person);
+                let org = Arc::clone(org);
+                // It calls the service.
+                let done = tokio::task::spawn_blocking(move || {
+                    connected_page(Accounts(&*org).finish(&query, by.as_deref()))
+                });
+                done.await.unwrap_or_else(|_| error_page())
+            }
             _ => page(StatusCode::NOT_FOUND, "Not found", ""),
         }
     }
@@ -873,6 +1015,37 @@ pub(crate) fn key_link(href: &str, label: &str) -> String {
         "<a class=\"fg-btn fg-btn-secondary fg-btn-lg\" href=\"{}\">{}</a>",
         escape(href),
         escape(label)
+    )
+}
+
+/// Sends a person to a service, which does not hear from where.
+pub(crate) fn leave_for(url: &str) -> Response<Body> {
+    let mut response = redirect(url, None);
+    let policy = HeaderValue::from_static("no-referrer");
+    response
+        .headers_mut()
+        .insert(header::REFERRER_POLICY, policy);
+    response
+}
+
+/// How connecting an account ended: back where the person was, or why it did not work.
+pub(crate) fn connected_page(done: Result<Connected, String>) -> Response<Body> {
+    match done {
+        Ok(Connected { back: Some(back) }) => redirect(&back, None),
+        Ok(Connected { back: None }) => page(
+            StatusCode::OK,
+            "The account is connected",
+            "<p class=\"fg-muted\">You can close this page.</p>",
+        ),
+        Err(why) => not_connected_page(&why),
+    }
+}
+
+pub(crate) fn not_connected_page(why: &str) -> Response<Body> {
+    page(
+        StatusCode::BAD_REQUEST,
+        "Nothing was connected",
+        &format!("<p>{}</p>", escape(why)),
     )
 }
 

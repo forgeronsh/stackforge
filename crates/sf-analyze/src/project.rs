@@ -1326,12 +1326,12 @@ fn check_not_ready(app: Option<&Decl<'_>>, decls: &[Decl<'_>], findings: &mut Ve
             .unwrap_or_default()
         {
             let kind = node.get("type").and_then(Node::as_str).unwrap_or("?");
-            if kind != "http" {
+            if !matches!(kind, "http" | "google" | "microsoft" | "oauth2") {
                 findings.push(not_ready(
                     app.path,
                     node.range,
                     &format!("a connector of type `{kind}` (`{name}`)"),
-                    "reach the API with a connector of type `http`",
+                    "use the type `http`, `google`, `microsoft` or `oauth2`",
                 ));
             }
         }

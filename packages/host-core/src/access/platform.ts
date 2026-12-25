@@ -218,7 +218,11 @@ const ADMIN_OPS: Record<string, string> = {
   "admin.secrets.delete": "apps.secrets",
   "admin.connectors.list": "apps.read",
   "admin.connectors.set": "apps.secrets",
+  "admin.connectors.connect": "apps.secrets",
   "admin.connectors.delete": "apps.secrets",
+  "admin.oauth.list": "apps.read",
+  "admin.oauth.set": "apps.secrets",
+  "admin.oauth.delete": "apps.secrets",
 };
 
 /**

@@ -214,10 +214,8 @@ impl SignedTickets {
         seconds: i64,
     ) -> Result<String, IssueError> {
         let max = match actor {
-            TicketClaimsActor::User { .. }
-            | TicketClaimsActor::Anyone { .. }
-            | TicketClaimsActor::Guest { .. } => USER_TICKET_SECONDS,
             TicketClaimsActor::Job { .. } => JOB_TICKET_SECONDS,
+            _ => USER_TICKET_SECONDS,
         };
         let iat = self.now();
         let claims = serde_json::json!({
@@ -337,6 +335,9 @@ impl SignedTickets {
             Actor::Job(name) => serde_json::json!({ "kind": "job", "name": name, "run": rid }),
             Actor::Anyone(id) => serde_json::json!({ "kind": "anyone", "id": id }),
             Actor::Guest(id) => serde_json::json!({ "kind": "guest", "id": id }),
+            Actor::Machine { id, key } => {
+                serde_json::json!({ "kind": "machine", "machine": id, "key": key, "access": [] })
+            }
             Actor::None => return None,
         };
         let seconds = match actor {
@@ -367,6 +368,10 @@ impl Tickets for SignedTickets {
             TicketClaimsActor::Job { name, .. } => Actor::Job(name.to_string()),
             TicketClaimsActor::Anyone { id } => Actor::Anyone(id.to_string()),
             TicketClaimsActor::Guest { id } => Actor::Guest(id.to_string()),
+            TicketClaimsActor::Machine { machine, key, .. } => Actor::Machine {
+                id: machine.to_string(),
+                key: key.to_string(),
+            },
         })
     }
 }
@@ -515,6 +520,13 @@ mod tests {
         assert_eq!(claims.exp - claims.iat, USER_TICKET_SECONDS);
         assert_eq!(tickets.issue(Actor::User("local-developer".into())), None);
         assert_eq!(tickets.issue(Actor::None), None);
+        let ulid = PERSON.trim_start_matches("per_");
+        let machine = Actor::Machine {
+            id: format!("mch_{ulid}"),
+            key: format!("key_{ulid}"),
+        };
+        let ticket = tickets.issue(machine.clone()).unwrap();
+        assert_eq!(tickets.resolve(&ticket), Some(machine));
         let id = tickets.visitor("203.0.113.7").unwrap();
         assert_eq!(tickets.visitor("203.0.113.7").as_ref(), Some(&id));
         assert_ne!(tickets.visitor("203.0.113.8").as_ref(), Some(&id));

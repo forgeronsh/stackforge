@@ -136,13 +136,45 @@
                   "const": "guest"
                 },
                 "id": {
-                  "type": "string",
-                  "pattern": "^gst_[0-9A-HJKMNP-TV-Z]{26}$"
+                  "$ref": "#/$defs/GuestId"
                 }
               },
               "required": [
                 "kind",
                 "id"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "machine"
+                },
+                "machine": {
+                  "type": "string",
+                  "pattern": "^mch_[0-9A-HJKMNP-TV-Z]{26}$"
+                },
+                "key": {
+                  "type": "string",
+                  "pattern": "^key_[0-9A-HJKMNP-TV-Z]{26}$"
+                },
+                "access": {
+                  "maxItems": 64,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  }
+                }
+              },
+              "required": [
+                "kind",
+                "machine",
+                "key",
+                "access"
               ],
               "additionalProperties": false
             }
@@ -177,6 +209,10 @@
       "maxLength": 80,
       "pattern": "^[a-z][a-z0-9-]{0,38}(\\.[a-z][a-z0-9-]{0,38}){1,2}$",
       "description": "<owner>.<name>, like moreau.crm"
+    },
+    "GuestId": {
+      "type": "string",
+      "pattern": "^gst_[0-9A-HJKMNP-TV-Z]{26}$"
     }
   }
 }
