@@ -622,7 +622,7 @@ export default app({ id: "a.b", name: "A", modules: ["deals"] });
 }
 
 #[test]
-fn what_is_open_to_anyone_is_in_the_manifest_and_not_served_yet() {
+fn what_is_open_to_anyone_is_in_the_manifest() {
     let files = [
         (
             "app.ts",
@@ -648,7 +648,8 @@ export const posts = table("posts", { row: z.object({ id: z.string(), title: z.s
         text: text.to_owned(),
     }))
     .unwrap();
-    assert!(codes(&analysis).iter().any(|c| c == "SF1039"));
+    // Only that it has no test.
+    assert_eq!(codes(&analysis), ["SF1001"]);
     let send = &analysis.manifest["actions"]["site.send"];
     assert_eq!(send["audience"], "public");
     assert_eq!(send["asApp"], "Count.");
@@ -665,6 +666,33 @@ export const posts = table("posts", { row: z.object({ id: z.string(), title: z.s
             "site.send"
         ])
     );
+}
+
+#[test]
+fn a_page_open_to_anyone_has_its_own_file() {
+    let found = |more: &str| {
+        let page = format!(
+            "import {{ page }} from \"@stackforge/sdk\";\nexport const home = page({{ name: \"home\", title: \"Home\", path: \"/\", access: \"read\", audience: \"public\" }}, () => null);\n{more}"
+        );
+        let files = [
+            (
+                "app.ts",
+                r#"import { app } from "@stackforge/sdk";
+export default app({ id: "a.b", name: "A", modules: ["site"], permissions: { "public.expose": { level: "sensitive", why: "Anyone reads it." } } });
+"#,
+            ),
+            ("modules/site/ui/pages/home.page.tsx", page.as_str()),
+        ];
+        let analysis = analyze_sources(&files.map(|(path, text)| SourceFile {
+            path: path.to_owned(),
+            text: text.to_owned(),
+        }))
+        .unwrap();
+        codes(&analysis)
+    };
+    assert_eq!(found(""), Vec::<String>::new());
+    let shut = r#"export const team = page({ name: "team", title: "Team", path: "/team", access: "read" }, () => null);"#;
+    assert_eq!(found(shut), ["SF1039"]);
 }
 
 #[test]

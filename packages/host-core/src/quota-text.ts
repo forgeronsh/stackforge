@@ -4,6 +4,7 @@ import { hostError, type HostError, type QuotaName } from "@stackforge/contracts
 const WHAT: Record<QuotaName, string> = {
   requests_per_person: "requests per minute for one person",
   requests: "requests per minute",
+  visits: "requests of visitors in 24 hours",
   http_calls: "calls outside in 24 hours",
   mail_recipients: "mail recipients in 24 hours",
   jobs: "jobs in 24 hours",

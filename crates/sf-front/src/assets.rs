@@ -24,6 +24,10 @@ use sha2::{Digest, Sha256};
 pub const APP_PATHS: [&str; 4] = ["/api", "/mcp", "/cli", "/__stackforge"];
 /// Where the build puts the pages' module and stylesheet, hashed.
 pub const IMMUTABLE_PREFIX: &str = "/_sf/pages/";
+/// Where the build puts what the public address serves of the pages open to anyone.
+pub const PUBLIC_PREFIX: &str = "/_sf/public/";
+/// Of it, their module and stylesheet, hashed.
+const PUBLIC_IMMUTABLE_PREFIX: &str = "/_sf/public/pages/";
 
 const IMMUTABLE: &str = "public, max-age=31536000, immutable";
 const REVALIDATE: &str = "no-cache";
@@ -91,7 +95,7 @@ pub fn is_navigation(method: &Method, headers: &HeaderMap) -> bool {
     }
 }
 
-fn file_for(root: &Path, path: &str) -> Option<PathBuf> {
+pub(crate) fn file_for(root: &Path, path: &str) -> Option<PathBuf> {
     let mut relative = path.trim_start_matches('/').to_owned();
     if relative.is_empty() || relative.ends_with('/') {
         relative.push_str("index.html");
@@ -126,7 +130,9 @@ pub async fn serve(
         bytes = inject_before_body_end(&bytes, script);
     }
     let etag = etag(&bytes);
-    let immutable = request_path.starts_with(IMMUTABLE_PREFIX);
+    let immutable = [IMMUTABLE_PREFIX, PUBLIC_IMMUTABLE_PREFIX]
+        .iter()
+        .any(|prefix| request_path.starts_with(prefix));
     let fresh = headers
         .get(header::IF_NONE_MATCH)
         .and_then(|v| v.to_str().ok())

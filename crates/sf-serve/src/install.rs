@@ -567,6 +567,7 @@ impl LiveApp {
                 )),
                 mailer: crate::serve::mailer(self.mail.as_ref(), &self.name),
                 webhooks: bundle.webhooks.clone(),
+                open: bundle.open.clone(),
                 mail_triggers: bundle.mail_triggers.clone(),
                 mailboxes: None,
                 faults: None,
@@ -1098,12 +1099,10 @@ async fn install(
         result.map(|o| outcome_json(&o))
     })
     .await;
-    if made {
-        if app.has_version() {
-            admin.floor.settled();
-        } else {
-            admin.floor.discard(&name).await;
-        }
+    if app.has_version() {
+        admin.floor.settled();
+    } else if made {
+        admin.floor.discard(&name).await;
     }
     received
 }

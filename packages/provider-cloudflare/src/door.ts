@@ -20,11 +20,11 @@ import {
   type Place,
 } from "./address.ts";
 import { REALTIME_PERSON_HEADER } from "./realtime.ts";
-import { serveAsset, type AssetReader } from "./assets.ts";
+import { serveAsset, servePublicPage, type AssetReader } from "./assets.ts";
 import { ORG_ICON_PATH, iconResponse } from "./icon.ts";
 import { hubAnswer, isHubPath } from "./hub.ts";
 import { isMcpPath, mcpService } from "./mcp.ts";
-import { PAUSED_RETRY_SECONDS, dispatch, pausedAnswer } from "./dispatch.ts";
+import { PAUSED_RETRY_SECONDS, dispatch, nothingOpen, pausedAnswer } from "./dispatch.ts";
 import type { AppCode, AppHostObject, CapabilityProps } from "./hosts.ts";
 import {
   appCookie,
@@ -263,6 +263,9 @@ function signInPath(url: URL): boolean {
   return url.pathname === "/" && url.searchParams.has("app");
 }
 
+/** Where a visitor's browser gives the proof of work of an action. */
+const PROOF_HEADER = "x-stackforge-proof";
+
 /** What a visitor may send at most. */
 const VISITOR_BYTES = 1 << 20;
 
@@ -276,9 +279,13 @@ async function openedApp(door: Door, place: Place, slug: string): Promise<Instal
   if (known !== undefined && known.until > now) return known.installed;
   const found = await door.orgHost(place.storage).appAt(slug);
   const live = found !== null && (found.digest !== null || found.paused !== undefined);
-  const installed = live && found.open.length > 0 ? found : null;
+  const open = live && found.open.length > 0;
+  // An admin may have closed it. Its pages are served from here, so the host is asked now.
+  const closed = open && (await door.appHost(`${place.storage}/${found.app}`).visitsClosed());
+  const installed = open && !closed ? found : null;
   if (opened.size > 1000) opened.clear();
-  opened.set(key, { installed, until: now + LISTED_FOR_MS });
+  // Opened again, it answers at once.
+  if (!closed) opened.set(key, { installed, until: now + LISTED_FOR_MS });
   return installed;
 }
 
@@ -294,13 +301,15 @@ async function publicApp(
   place: Place,
   slug: string,
 ): Promise<Response> {
-  const nothing = () => json(404, "NOT_FOUND", "Nothing is open at this address.", NO_STORE);
   const installed = await openedApp(door, place, slug);
-  if (installed === null) return nothing();
-  const { pathname } = url;
-  const reserved = RESERVED_PAGE_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
-  if (reserved && !installed.open.some((name) => pathname === `/api/${name}`)) return nothing();
+  if (installed === null) return nothingOpen();
   if (installed.paused !== undefined) return pausedAnswer("This app is paused: try again later.");
+  const { pathname } = url;
+  const { digest, open } = installed;
+  const page = await servePublicPage(request, pathname, digest, open, door.assets);
+  if (page !== null) return page;
+  const reserved = RESERVED_PAGE_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
+  if (reserved && !open.some((name) => pathname === `/api/${name}`)) return nothingOpen();
   let body: Uint8Array | null = null;
   if (request.body !== null) {
     body = await bodyUpTo(request, VISITOR_BYTES);
@@ -308,11 +317,16 @@ async function publicApp(
       return json(413, "TOO_LARGE", "A visitor sends 1 MiB at most.", NO_STORE);
   }
   const hostName = `${place.storage}/${installed.app}`;
+  const headers = withoutPlatformCookies(request);
+  const given = headers.get(PROOF_HEADER);
+  headers.delete(PROOF_HEADER);
+  const proof = reserved &&
+    request.method === "POST" && { action: pathname.slice("/api/".length), given };
   return ownCookies(
     await dispatch({
       request: new Request(url, {
         method: request.method,
-        headers: withoutPlatformCookies(request),
+        headers,
         body: body as Uint8Array<ArrayBuffer> | null,
         redirect: "manual",
       }),
@@ -322,7 +336,7 @@ async function publicApp(
       capability: door.capability,
       code: door.code(place.storage, installed.app, installed.digest),
       // Cloudflare writes it, whatever the client sent; without it, all are one visitor.
-      person: { visitor: request.headers.get("cf-connecting-ip") ?? "" },
+      person: { visitor: request.headers.get("cf-connecting-ip") ?? "", ...(proof && { proof }) },
       later: door.later,
     }),
   );

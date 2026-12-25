@@ -25,6 +25,7 @@ mod mail_in;
 mod mail_states;
 mod mail_text;
 mod people;
+mod proof;
 mod quotas;
 mod search;
 mod store;
@@ -314,6 +315,8 @@ pub struct Host {
     /// Who sends the mails; `None`: they are kept, never sent.
     mailer: Option<Arc<dyn Mailer>>,
     webhooks: BTreeMap<String, Webhook>,
+    /// What the app opens to anyone (the targets of `public.expose`).
+    open: Vec<String>,
     /// What the app does of the mails it receives and of what became of those it sent, by name.
     mail_triggers: BTreeMap<String, MailTrigger>,
     /// The whole address of each mailbox; `None`: this host receives no mail.
@@ -574,6 +577,7 @@ impl Host {
             mail_dir,
             mailer: None,
             webhooks: BTreeMap::new(),
+            open: Vec::new(),
             mail_triggers: BTreeMap::new(),
             mailboxes: None,
             listener: None,
@@ -621,18 +625,36 @@ impl Host {
     /// `rate_limited`, with the wait, when the person or the app is over what it may do in a
     /// minute.
     pub fn take_request(&self, person: Option<&str>) -> Result<(), HostError> {
-        let limits = [
-            (
-                "requests_per_person",
-                person.map_or(Ok(None), |_| self.quota("requests_per_person"))?,
-            ),
-            ("requests", self.quota("requests")?),
-        ];
+        let per_person = person.map_or(Ok(None), |_| self.quota("requests_per_person"))?;
+        let limits = quotas::Limits {
+            per_person,
+            all: self.quota("requests")?,
+        };
         let now = self.telemetry.now() / 1000;
         for (name, used) in self.minute.take(person.unwrap_or_default(), now, limits)? {
             self.near(name, used);
         }
         Ok(())
+    }
+
+    /// Counts one request of a visitor nobody signed in, at the public address of the app.
+    ///
+    /// # Errors
+    /// `rate_limited`, with the wait, when the visitor, all of them or the app is over what it
+    /// may do in a minute.
+    pub fn take_visit(&self, visitor: &str) -> Result<(), HostError> {
+        let limits = quotas::Limits {
+            per_person: self.quota("requests_per_person")?,
+            all: self.quota("requests")?,
+        };
+        let now = self.telemetry.now() / 1000;
+        // What one visitor used says nothing of the quota of a member.
+        for (name, used) in self.minute.take_visit(visitor, now, limits)? {
+            if name == "requests" {
+                self.near(name, used);
+            }
+        }
+        self.take("visits", 1)
     }
 
     /// Counts `n` more of a quota by day, or refuses them all with `rate_limited`.
@@ -771,6 +793,22 @@ impl Host {
     /// What other services may post to the app, by name (`webhooks` of the manifest).
     pub fn serve_webhooks(&mut self, webhooks: BTreeMap<String, Webhook>) {
         self.webhooks = webhooks;
+    }
+
+    /// What the app opens to anyone, as its manifest lists it (the targets of `public.expose`).
+    pub fn expose(&mut self, open: Vec<String>) {
+        self.open = open;
+    }
+
+    /// What the app opens to anyone; empty when nothing is, or when an admin closed its public
+    /// address (`visits=0`).
+    #[must_use]
+    pub fn open_to_anyone(&self) -> Vec<String> {
+        let closed = || matches!(self.quota("visits"), Ok(Some(0)));
+        if self.open.is_empty() || closed() {
+            return Vec::new();
+        }
+        self.open.clone()
     }
 
     /// What the app does of mails, by name (`mail` of the manifest).

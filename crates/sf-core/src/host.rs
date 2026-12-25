@@ -634,6 +634,15 @@ pub trait TicketIssuer: Send + Sync {
     fn revoke(&self, ticket: &str);
     /// Gives a ticket as long again, for a request whose answer is still being sent.
     fn extend(&self, _ticket: &str) {}
+    /// The id of a visitor nobody signed in, from the network they come from: the same for a day,
+    /// and it tells no address. `None` when these tickets are for no visitor.
+    fn visitor(&self, _network: &str) -> Option<String> {
+        None
+    }
+    /// The proof of work to ask a visitor for before `action` runs, or `None` when `given` is one.
+    fn challenge(&self, _action: &str, _given: Option<&str>) -> Option<String> {
+        None
+    }
 }
 
 /// JSON with sorted keys and no spaces: enough of JCS (RFC 8785) for audit hashes of plain data,
