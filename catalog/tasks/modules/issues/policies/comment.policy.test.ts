@@ -1,7 +1,7 @@
 import { testPerson } from "@stackforge/sdk/testing";
 import { expect, test } from "vitest";
 
-import { Comment, type CommentRow } from "../domain/entities/comment.entity.ts";
+import { Comment } from "../domain/entities/comment.entity.ts";
 import { commentPolicy } from "./comment.policy.ts";
 
 const who = (id: string, levels: string[] = ["read", "write"]) => {

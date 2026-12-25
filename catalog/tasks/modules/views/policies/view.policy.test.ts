@@ -1,7 +1,7 @@
 import { testPerson } from "@stackforge/sdk/testing";
 import { expect, test } from "vitest";
 
-import { View, type ViewRow } from "../domain/entities/view.entity.ts";
+import { View } from "../domain/entities/view.entity.ts";
 import { viewPolicy } from "./view.policy.ts";
 
 const who = (id: string, levels: string[] = ["read", "write"]) => {
