@@ -3,18 +3,7 @@
 //! `bun run contracts:schemas && bun run contracts:rust`.
 
 #[doc = "`HostCallbackReply`"]
-#[derive(
-    :: serde :: Deserialize,
-    :: serde :: Serialize,
-    Clone,
-    Debug,
-    Default,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd,
-)]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, Default, PartialEq)]
 pub struct HostCallbackReply {
     #[serde(flatten)]
     pub subtype_0: ::std::option::Option<HostCallbackReplySubtype0>,
@@ -24,6 +13,8 @@ pub struct HostCallbackReply {
     pub subtype_2: ::std::option::Option<HostCallbackReplySubtype2>,
     #[serde(flatten)]
     pub subtype_3: ::std::option::Option<HostCallbackReplySubtype3>,
+    #[serde(flatten)]
+    pub subtype_4: ::std::option::Option<HostCallbackReplySubtype4>,
 }
 #[doc = "`HostCallbackReplySubtype0`"]
 #[derive(
@@ -196,6 +187,64 @@ impl ::std::str::FromStr for HostCallbackReplySubtype3NextItemKind {
             "approval" => Ok(Self::Approval),
             _ => Err("invalid value".into()),
         }
+    }
+}
+#[doc = "`HostCallbackReplySubtype4`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(tag = "state", deny_unknown_fields)]
+pub enum HostCallbackReplySubtype4 {
+    #[serde(rename = "report")]
+    Report {
+        deleted: ::std::collections::HashMap<::std::string::String, ::std::num::NonZeroU64>,
+        kept: ::std::collections::HashMap<
+            ::std::string::String,
+            ::std::vec::Vec<::std::string::String>,
+        >,
+        replaced: ::std::collections::HashMap<::std::string::String, ::std::num::NonZeroU64>,
+    },
+    #[serde(rename = "copy")]
+    Copy {
+        about: ::std::collections::HashMap<
+            ::std::string::String,
+            ::std::vec::Vec<::std::collections::HashMap<::std::string::String, Schema0>>,
+        >,
+        mentions: ::std::collections::HashMap<
+            ::std::string::String,
+            ::std::vec::Vec<::std::string::String>,
+        >,
+    },
+    #[serde(rename = "failed")]
+    Failed { error: ::std::string::String },
+}
+#[doc = "`Schema0`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(untagged)]
+pub enum Schema0 {
+    String(::std::string::String),
+    Number(f64),
+    Boolean(bool),
+    Null,
+    Array(::std::vec::Vec<Schema0>),
+    Object(::std::collections::HashMap<::std::string::String, Schema0>),
+}
+impl ::std::convert::From<f64> for Schema0 {
+    fn from(value: f64) -> Self {
+        Self::Number(value)
+    }
+}
+impl ::std::convert::From<bool> for Schema0 {
+    fn from(value: bool) -> Self {
+        Self::Boolean(value)
+    }
+}
+impl ::std::convert::From<::std::vec::Vec<Schema0>> for Schema0 {
+    fn from(value: ::std::vec::Vec<Schema0>) -> Self {
+        Self::Array(value)
+    }
+}
+impl ::std::convert::From<::std::collections::HashMap<::std::string::String, Schema0>> for Schema0 {
+    fn from(value: ::std::collections::HashMap<::std::string::String, Schema0>) -> Self {
+        Self::Object(value)
     }
 }
 #[doc = " Error types."]

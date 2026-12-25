@@ -196,6 +196,14 @@ export interface TableOptions<
     guests?: { own: keyof z.output<S> & string };
   };
   /**
+   * The fields that hold the id of a person, or some in a list or an object: `about` when the row
+   * is theirs (their favorites, their file), `mention` when it only names them (the assignee of
+   * an issue). Who erases a person then erases the rows about them, and puts a former member where
+   * others name them; the copy a person asks for is made of the same. Who created a row is a
+   * mention without a word.
+   */
+  people?: { [K in keyof z.output<S> & string]?: PersonMark };
+  /**
    * Keeps what each write changes, before and after, with who made it and in which action:
    * `true`, or `{ except: ["draft"], days: 730 }`. It is kept a year without `days`. The database
    * writes it down itself, so raw SQL (`db`) and cascades are in it too. Read it with `history`,
@@ -203,6 +211,9 @@ export interface TableOptions<
    */
   history?: true | { except?: (keyof z.output<S> & string)[]; days?: number };
 }
+
+/** What a field that holds a person says of its row. */
+export type PersonMark = "about" | "mention";
 
 /** `outside` of a table, as the runtime reads it. */
 interface Outside {
@@ -229,6 +240,7 @@ export type TableDefinition<
   readonly search: Readonly<Record<string, number>>;
   readonly customFields: boolean;
   readonly outside: Outside | undefined;
+  readonly people: Readonly<Record<string, PersonMark>>;
   readonly history: { readonly except: readonly string[]; readonly days: number } | undefined;
   readonly rights: G;
   /**
@@ -305,6 +317,16 @@ export function table(
   for (const column of opened)
     if (!Object.hasOwn(shapeOf(row) ?? {}, column))
       throw new TypeError(`\`${name}\` opens \`${column}\` outside, which it does not have.`);
+  const people = (options.people ?? {}) as Record<string, PersonMark>;
+  for (const [field, mark] of Object.entries(people)) {
+    if (field === "id" || !Object.hasOwn(shapeOf(row) ?? {}, field))
+      throw new TypeError(`The people of \`${name}\` are in \`${field}\`, which it does not have.`);
+    // Two people erased would become the same former member.
+    if (mark === "mention" && unique.some((fields) => (fields as string[]).includes(field)))
+      throw new TypeError(
+        `\`${field}\` of \`${name}\` is unique, so its row is \`about\` that person, not a \`mention\`.`,
+      );
+  }
   if (rights !== undefined) checkRights(name, row, search, rights);
   const schemas = {
     filter: (fields: readonly string[]) => filterSchema(name, row, fields, customFields) as never,
@@ -325,6 +347,7 @@ export function table(
       search,
       customFields,
       outside,
+      people,
       history,
       rights,
       ...schemas,

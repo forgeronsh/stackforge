@@ -16,13 +16,13 @@ export interface Start {
   ids: string[];
 }
 
-/** Erases rows with those that go with them (`onDelete: "cascade"`), in the trash or not. */
+/** Erases rows with those that go with them (`onDelete: "cascade"`), in the trash or not; how many by table. */
 export async function eraseFamily(
   tables: Tables,
   writes: Writes,
   starts: readonly Start[],
   at: string,
-): Promise<void> {
+): Promise<Record<string, number>> {
   const family = new Map<string, Set<string>>();
   const queue: Start[] = [];
   const reach = (table: string, ids: string[]) => {
@@ -71,4 +71,5 @@ export async function eraseFamily(
       params: [name, at, params[1]!],
     });
   }
+  return Object.fromEntries([...family].map(([name, ids]) => [name, ids.size]));
 }

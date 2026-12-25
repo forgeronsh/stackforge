@@ -51,6 +51,20 @@ pub fn run(term: &Term, args: &HostArgs) -> Result<Exit, Failure> {
         HostCommand::HeldMails(args) => held_mails(term, &Socket::of(path)?, args),
         HostCommand::Remove(args) => remove(term, &Socket::of(path)?, args),
         HostCommand::Removed => removed(term, &Socket::of(path)?),
+        HostCommand::ExportPerson(of) => {
+            let copy = format!("{}?copy=1", person_path(&of.person));
+            let found = Socket::of(path)?.json("GET", &copy, &Value::Null)?;
+            crate::person::save(term, of, &found)
+        }
+        HostCommand::ErasePerson(of) => {
+            let (socket, path) = (Socket::of(path)?, person_path(&of.person));
+            if !of.confirmed() {
+                let plan = socket.json("GET", &path, &Value::Null)?;
+                return Err(crate::person::plan(of, &plan));
+            }
+            let done = socket.json("POST", &path, &json!({ "force": of.force }))?;
+            crate::person::erased(term, of, &done)
+        }
         HostCommand::PutBack(app) => put_back(term, &Socket::of(path)?, app),
         HostCommand::Invite(invite) => self::invite(term, &Socket::of(path)?, invite),
         HostCommand::Backup => back_up(term, path),
@@ -843,6 +857,10 @@ fn remove(term: &Term, socket: &Socket, args: &HostRemoveArgs) -> Result<Exit, F
         );
     }
     Ok(term.end(Exit::Done, answer))
+}
+
+fn person_path(person: &str) -> String {
+    format!("/v1/people/{}", crate::observe::encoded(person))
 }
 
 /// `stackforge host removed`.

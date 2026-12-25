@@ -32,12 +32,14 @@ import { Writes } from "./runtime/database.ts";
 import { tableRepo } from "./runtime/table-repo.ts";
 import {
   Engine,
+  PERSON_JOB,
   tagOf,
   type BusinessRecord,
   type Caller,
   type Delivery,
   type TrustRecord,
 } from "./runtime/engine.ts";
+import type { PersonCopy, PersonReport } from "./runtime/people.ts";
 import type { LogEntry } from "./runtime/telemetry.ts";
 import {
   isDatabase,
@@ -318,6 +320,15 @@ export interface TestApp {
    * erases the guests who no longer come. `clock.advance` does it too.
    */
   nightly(): Promise<void>;
+  /** What the host does when a person asks for what is held of them, or leaves for good. */
+  people: {
+    /** What `erase` would do. Nothing changes. */
+    plan(person: string): Promise<PersonReport>;
+    /** Erases the rows about them, and puts a former member where others name them. */
+    erase(person: string): Promise<PersonReport>;
+    /** The copy of what the app holds of them. */
+    export(person: string): Promise<PersonCopy>;
+  };
   runJob(job: JobDefinition, run?: { runId?: string }): Promise<void>;
   /** Hands a webhook what its service would send, as if its signature had been checked. */
   runWebhook(
@@ -948,6 +959,11 @@ export function testApp(options: TestAppOptions): TestApp {
       await clock.settle();
     }
   };
+  const forPerson = (): Caller => ({
+    person: { kind: "job", id: PERSON_JOB, levels: [] },
+    requestId: requestOf("job"),
+    ...where,
+  });
   /** A job or a schedule the test runs itself: its failure is the test's to see. */
   const direct = (
     name: string,
@@ -1068,6 +1084,11 @@ export function testApp(options: TestAppOptions): TestApp {
             },
           ),
         ),
+      people: {
+        plan: (person) => engine.erasePerson(person, forPerson(), { plan: true }),
+        erase: (person) => settled(engine.erasePerson(person, forPerson())),
+        export: (person) => engine.copyPerson(person, forPerson()),
+      },
       runJob: (job, run) => direct(job.name, run, (at, by) => engine.runJob(job.name, at, by)),
       runSchedule: (schedule, input, run) =>
         direct(schedule.name, run, (at, by) => engine.runSchedule(schedule.name, input, at, by)),

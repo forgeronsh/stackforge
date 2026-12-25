@@ -23,6 +23,8 @@ import {
   type HostError,
   type HostReply,
   type RecordingHeader,
+  type PersonAsk,
+  PersonAskReply,
   RunReplayReply,
   type OpArgs,
   type OpResult,
@@ -939,6 +941,7 @@ const PAUSED = `CREATE TABLE IF NOT EXISTS sf_paused (one INTEGER PRIMARY KEY CH
 const SCHEDULE_CALLBACK = "https://app.internal/__stackforge/host/schedule";
 const QUEUE_CALLBACK = "https://app.internal/__stackforge/host/queue";
 const RUN_CALLBACK = "https://app.internal/__stackforge/host/run";
+const PERSON_CALLBACK = "https://app.internal/__stackforge/host/person";
 const REPLAY_CALLBACK = "https://app.internal/__stackforge/host/replay";
 /** Messages handed to the app in one wake: the alarm rings again at once for the rest. */
 const MESSAGES = 20;
@@ -2088,6 +2091,26 @@ export class AppHostObject extends DurableObject<HostBindings> {
       // Not kept: the next attempt looks again.
       .catch(() => {});
     return live;
+  }
+
+  /**
+   * What the app holds of a person of the Organization, or their erasure, by its live version. It
+   * fails with why, for the owner, when that version cannot answer.
+   */
+  async askPerson(person: string, ask: PersonAsk["ask"]): Promise<PersonAskReply> {
+    const failed = (error: string): PersonAskReply => ({ state: "failed", error });
+    const name = this.#open() ? this.#config?.name : undefined;
+    if (this.#paused() !== null) return failed("it is paused");
+    const code = this.#liveCode();
+    if (name === undefined || code === null) return failed("it has no version in service");
+    const { status, reply, error } = await this.#callBack(name, code, PERSON_CALLBACK, {
+      requestId: crypto.randomUUID(),
+      actor: { kind: "job", name: "_sf.person", run: `person@${this.#now()}` },
+      body: { type: "person.ask", person, ask },
+    });
+    if (status === 404) return failed("it was built before it could: deploy it again");
+    const answer = PersonAskReply.safeParse(reply);
+    return answer.success ? answer.data : failed(error?.message ?? "it gave no answer");
   }
 
   async #goneVersion(digest: string): Promise<string | null> {

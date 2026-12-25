@@ -6,6 +6,8 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use serde_json::{Value, json};
+use sf_core::access::ADMIN_TEAM;
 use sf_front::{ByLabel, Front};
 use tokio::sync::{Mutex, Notify};
 
@@ -213,6 +215,104 @@ impl Floor {
         }
         self.settled();
         Ok(Some(one))
+    }
+
+    /// What each app answers about a person, by label, and those that could not, with why. A
+    /// removed one is not asked.
+    async fn ask_apps(&self, person: &str, ask: &str) -> std::io::Result<(Value, Vec<Value>)> {
+        let mut unable: Vec<Value> = Vec::new();
+        for one in self.removed()? {
+            let why = "it is removed, and its data waits: put it back or erase it";
+            unable.push(json!({ "app": one.app, "why": why }));
+        }
+        let mut apps = serde_json::Map::new();
+        for label in self.found() {
+            let answer = match self.installed.get(&label) {
+                Some(app) => app.ask_person(person, ask).await,
+                None => Err("it does not run".to_owned()),
+            };
+            match answer {
+                Ok(answer) => {
+                    apps.insert(label, answer);
+                }
+                Err(why) => unable.push(json!({ "app": label, "why": why })),
+            }
+        }
+        Ok((Value::Object(apps), unable))
+    }
+
+    /// The copy of all that is held of a person, by id or address; `None` when unknown.
+    pub(crate) async fn export_person(&self, who: &str) -> std::io::Result<Option<Value>> {
+        let Some((org, person)) = self.who(who)? else {
+            return Ok(None);
+        };
+        let (apps, unable) = self.ask_apps(&person.id, "export").await?;
+        let copy = org.members().person_copy(&person.id);
+        let copy = copy.map_err(std::io::Error::other)?;
+        Ok(Some(
+            json!({ "person": copy, "apps": apps, "unable": unable }),
+        ))
+    }
+
+    /// Erases a person for good, by id or address: in each app, then in the Organization. They are
+    /// shut out first. While an app was unable to, the Organization keeps who they are, so that it
+    /// can be asked again; `force` goes on without it. `plan`: says what that would do, and does
+    /// nothing. `Err` inside: why it is refused.
+    pub(crate) async fn erase_person(
+        &self,
+        who: &str,
+        plan: bool,
+        force: bool,
+    ) -> std::io::Result<Option<Result<Value, String>>> {
+        let _turn = self.turn.lock().await;
+        let Some((org, person)) = self.who(who)? else {
+            return Ok(None);
+        };
+        let id = person.id.as_str();
+        let failed = std::io::Error::other::<sf_members::MemberError>;
+        let admins: Vec<String> = org
+            .members()
+            .people()
+            .map_err(failed)?
+            .into_iter()
+            .filter(|p| !p.disabled && p.teams.iter().any(|t| t == ADMIN_TEAM))
+            .map(|p| p.id)
+            .collect();
+        if admins == [id] {
+            return Ok(Some(Err(format!(
+                "{} is the only admin: name another one first.",
+                person.email
+            ))));
+        }
+        if !plan {
+            org.members().set_disabled(id, true).map_err(failed)?;
+        }
+        let ask = if plan { "plan" } else { "erase" };
+        let (apps, unable) = self.ask_apps(id, ask).await?;
+        let erased = !plan && (unable.is_empty() || force);
+        if erased {
+            let state = &self.ground.state_dir;
+            removed::person_erased(state, id)?;
+            org.vault()
+                .and_then(|vault| vault.forget_person(id))
+                .map_err(std::io::Error::other)?;
+            crate::smtp::unblock(state, &person.email).map_err(std::io::Error::other)?;
+            org.members().forget_person(id).map_err(failed)?;
+        }
+        Ok(Some(Ok(json!({
+            "person": { "id": person.id, "email": person.email, "name": person.name },
+            "apps": apps, "unable": unable, "erased": erased,
+        }))))
+    }
+
+    /// The person of an id or an address; `None` when unknown, or when the server has no members.
+    fn who(&self, who: &str) -> std::io::Result<Option<(Arc<Org>, sf_members::PersonRow)>> {
+        let Some(org) = self.org() else {
+            return Ok(None);
+        };
+        let found = org.members().find_person(who);
+        let found = found.map_err(std::io::Error::other)?;
+        Ok(found.map(|person| (org, person)))
     }
 
     /// Erases a removed app for good, with who had access to it and its secrets, unless its
