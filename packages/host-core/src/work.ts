@@ -18,6 +18,7 @@ import {
   type OpArgs,
   type OpResult,
   type RunAdvance,
+  type RunReplayReply,
 } from "@stackforge/contracts/host-api";
 import type { z } from "zod";
 
@@ -34,6 +35,10 @@ export type DueRun = RunAdvance["run"];
 export interface LeasedRun {
   run: DueRun;
   steps: RunAdvance["steps"];
+  /** The version of the app that had it last, as {@link WorkStore.ranBy} kept it. */
+  code: string | null;
+  /** What it waited for when it rested; `null` when it did not. The last of `steps` may be of them. */
+  rested: Extract<RunReplayReply, { state: "replayed" }>["next"] | null;
 }
 /** A person, with the teams they are in now. */
 export interface Member {
@@ -41,6 +46,22 @@ export interface Member {
   teams: readonly string[];
 }
 type Answers = OpResult<"approval.list">["approvals"][number]["answers"];
+
+/** Whether a version of the app follows the path a run took with another one. */
+export function follows({ rested }: LeasedRun, reply: RunReplayReply): boolean {
+  if (reply.state !== "replayed" || reply.unknown.length > 0) return false;
+  // Not at rest: it failed, and the new code may be what repairs it.
+  if (rested === null) return true;
+  const names = (waits: { name: string; kind: string }[]) =>
+    waits
+      .map(({ name, kind }) => `${kind} ${name}`)
+      .toSorted()
+      .join("\n");
+  return names(reply.next) === names(rested);
+}
+/** The steps a run had when it rested: without what came since. */
+export const stepsAtRest = ({ steps, rested }: LeasedRun) =>
+  steps.filter(({ name }) => rested?.some((wait) => wait.name === name) !== true);
 
 /** One attempt of a run. */
 export type Attempt = Pick<DueRun, "id" | "attempt">;
@@ -89,6 +110,8 @@ const ADDED = [
   ["_sf_run", "sequence", "TEXT"],
   // Who started it, as their ticket says: what they started, a run it starts is theirs too.
   ["_sf_run", "starter", "TEXT"],
+  // The version of the app that had it last: a new one takes it only when its code follows.
+  ["_sf_run", "code", "TEXT"],
   ["_sf_step", "kind", "TEXT NOT NULL DEFAULT 'run'"],
   ["_sf_step", "failed", "INTEGER NOT NULL DEFAULT 0"],
 ] as const;
@@ -100,6 +123,9 @@ const ADDED_INDEXES = [
 ];
 /** The runs that go on, and the workflows among them: what those two indexes hold. */
 const LIVE = "ended_at IS NULL";
+/** What a wait `w` is, as its step says it. */
+const WAIT_KIND = `CASE WHEN event IS NOT NULL THEN 'event' WHEN EXISTS (SELECT 1
+  FROM _sf_approval a WHERE a.run = w.run AND a.step = w.step) THEN 'approval' ELSE 'sleep' END`;
 
 const SECOND = 1000;
 const DAY = 86_400 * SECOND;
@@ -474,9 +500,7 @@ export class WorkStore {
     );
     this.#sql.exec(
       `INSERT INTO _sf_step (run, name, value, kind)
-       SELECT run, step, value, CASE WHEN event IS NOT NULL THEN 'event' WHEN EXISTS (SELECT 1
-           FROM _sf_approval a WHERE a.run = w.run AND a.step = w.step) THEN 'approval'
-         ELSE 'sleep' END
+       SELECT run, step, value, ${WAIT_KIND}
        FROM _sf_wait w WHERE run = ? AND given = 0 AND due IS NOT NULL ORDER BY due, rowid`,
       [run],
     );
@@ -558,19 +582,22 @@ export class WorkStore {
   lease(now: number): LeasedRun[] {
     const room = Math.max(0, PARALLEL_RUNS - this.running());
     const due = this.#sql.exec(
-      `SELECT id, kind, name, input, person, attempt, tries, due_at FROM _sf_run
+      `SELECT id, kind, name, input, person, attempt, tries, due_at, code, state FROM _sf_run
        WHERE wake <= ? ORDER BY wake, seq LIMIT ?`,
       [now, room],
     ).rows;
-    return due.map(([id, kind, name, input, person, last, tries, dueAt]) => {
+    return due.map(([id, kind, name, input, person, last, tries, dueAt, code, state]) => {
       // Grows even when the database goes back to an older copy: no number serves twice.
       const attempt = Math.max(Number(last) + 1, now);
       this.#sql.exec(
         "UPDATE _sf_run SET state = 'running', attempt = ?, tries = tries + 1, wake = NULL WHERE id = ?",
         [attempt, id ?? null],
       );
+      const rested = state === "waiting" ? this.#waitsOf(String(id)) : null;
       if (kind === "workflow") this.#give(String(id), now);
       return {
+        code: code === null ? null : String(code),
+        rested,
         run: {
           id: String(id),
           kind: String(kind) as DueRun["kind"],
@@ -593,6 +620,18 @@ export class WorkStore {
           })),
       };
     });
+  }
+
+  /** What a run at rest waits for. */
+  #waitsOf(run: string): NonNullable<LeasedRun["rested"]> {
+    return this.#sql
+      .exec(`SELECT w.step, ${WAIT_KIND} FROM _sf_wait w WHERE run = ? AND given = 0`, [run])
+      .rows.map(([name, kind]) => ({ name: String(name), kind: String(kind) as "sleep" }));
+  }
+
+  /** Keeps which version of the app has a run in hand. */
+  ranBy({ id, attempt }: Attempt, code: string): void {
+    this.#sql.exec("UPDATE _sf_run SET code = ? WHERE id = ? AND attempt = ?", [code, id, attempt]);
   }
 
   /** How many runs the app has in hand. */

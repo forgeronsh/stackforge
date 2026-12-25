@@ -34,6 +34,11 @@ pub enum HostCallback {
         )]
         ticket: ::std::option::Option<::std::string::String>,
     },
+    #[serde(rename = "run.replay")]
+    RunReplay {
+        run: HostCallbackRun,
+        steps: ::std::vec::Vec<HostCallbackStepsItem>,
+    },
 }
 #[doc = "`HostCallbackMessagesItem`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]

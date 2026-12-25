@@ -57,6 +57,7 @@ use crate::bridges::{BridgeApp, ServerBridges};
 use crate::dev::{DevError, DevEvent, Sink};
 use crate::floor::Floor;
 use crate::manifest::AppBundle;
+use crate::older::{Older, StillGood};
 use crate::revoke::Revoker;
 use crate::serve::{AppConfig, IntegrityWatch, ServeEvent};
 use crate::server::Gauges;
@@ -115,6 +116,8 @@ pub(crate) struct LiveApp {
     sink: Sink,
     stopped: Arc<dyn Fn(ServeEvent) + Send + Sync>,
     slot: RwLock<Option<Arc<Slot>>>,
+    /// The versions before it, for the workflows they started.
+    older: Mutex<Option<Arc<Older>>>,
     /// The host of the version that serves.
     host: RwLock<Option<Arc<sf_host::Host>>>,
     tasks: Mutex<Vec<Task<()>>>,
@@ -172,6 +175,10 @@ impl LiveApp {
         let slot = self.slot.write().ok().and_then(|mut s| s.take());
         if let Some(slot) = slot {
             slot.retire(within).await;
+        }
+        let older = self.older.lock().ok().and_then(|mut o| o.take());
+        if let Some(older) = older {
+            older.stop(within).await;
         }
         let tasks: Vec<Task<()>> = self
             .tasks
@@ -402,6 +409,23 @@ impl LiveApp {
         done
     }
 
+    /// What keeps a workflow from going on with a version taken down since. It reads the versions
+    /// from the disk: the installer is held while a version is switched.
+    fn still_good(&self) -> StillGood {
+        let state = self.home.join("install").join("state.json");
+        let trust = Arc::clone(&self.trust);
+        Box::new(move |digest| {
+            let bytes = std::fs::read(&state).map_err(|e| e.to_string())?;
+            let known: sf_install::State =
+                serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+            let release = known.kept.iter().find(|r| r.digest == digest);
+            release.map_or(Ok(()), |release| {
+                sf_install::revocations::still_good(release, &trust.policy(), now())
+                    .map_err(|refusal| refusal.to_string())
+            })
+        })
+    }
+
     /// Whether a version serves or waits for an admin: an app without either was never installed.
     pub(crate) fn has_version(&self) -> bool {
         let (state, _) = self.versions();
@@ -411,7 +435,8 @@ impl LiveApp {
     /// Runs the version whose data `opened` holds, for its requests and its jobs.
     fn run_version(
         &self,
-        live: &Path,
+        folder: &Path,
+        digest: &str,
         bundle: &AppBundle,
         opened: app::OpenHost,
     ) -> Result<(), String> {
@@ -423,11 +448,30 @@ impl LiveApp {
             &self.fence,
             &self.js_runtime,
             &self.launcher,
-            (live, &bundle.entry),
+            (&self.live_dir(), &bundle.entry),
             (&self.host_socket, &self.app_socket),
-            opened.token,
+            opened.token.clone(),
         )
         .map_err(|e| e.to_string())?;
+        // The other versions are unpacked beside this one, each in the folder of its digest.
+        let older = folder.parent().map(|releases| {
+            Arc::new(Older {
+                live: digest.to_owned(),
+                releases: releases.to_path_buf(),
+                fence: self.fence.clone(),
+                js_runtime: self.js_runtime.clone(),
+                launcher: self.launcher.clone(),
+                host_socket: self.host_socket.clone(),
+                token: opened.token,
+                policy: self.slot_policy.clone(),
+                on_event: Arc::new(slot_events(&self.name, &self.sink, &self.stopped)),
+                still_good: self.still_good(),
+                slots: Mutex::new(Some(BTreeMap::new())),
+            })
+        });
+        if let Ok(mut kept) = self.older.lock() {
+            kept.clone_from(&older);
+        }
         let mut policy = self.slot_policy.clone();
         if self.always_on {
             policy.idle_stop = None;
@@ -449,6 +493,7 @@ impl LiveApp {
             upstream,
             Arc::clone(&self.tickets),
             Arc::clone(&self.sink),
+            older,
         ));
         let monitor = slot.spawn_monitor();
         if let Ok(mut tasks) = self.tasks.lock() {
@@ -536,7 +581,7 @@ impl LiveApp {
             opened.server.abort();
             *self.host.write().unwrap_or_else(PoisonError::into_inner) = None;
         } else {
-            self.run_version(&live, &bundle, opened)?;
+            self.run_version(folder, &version.digest, &bundle, opened)?;
         }
         self.set_paused(pause);
         // The other apps reach its published operations under its id, known from here on.
@@ -639,6 +684,12 @@ impl Runtime for Switch<'_> {
         let _guard = self.handle.enter();
         self.app.start_version(release, version)
     }
+
+    fn in_use(&self) -> Vec<String> {
+        let host = self.app.current_host();
+        host.and_then(|host| host.versions_in_use().ok())
+            .unwrap_or_default()
+    }
 }
 
 /// What the server gives every installed app.
@@ -716,6 +767,7 @@ pub(crate) fn boot(b: &Ground, spec: &AppConfig) -> Result<(Arc<LiveApp>, Arc<Fr
         sink: Arc::clone(&sink),
         stopped: Arc::clone(&b.sink),
         slot: RwLock::new(None),
+        older: Mutex::new(None),
         host: RwLock::new(None),
         tasks: Mutex::new(Vec::new()),
         installer: Mutex::new(installer),
