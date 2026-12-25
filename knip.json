@@ -12,7 +12,8 @@
       "entry": ["scripts/*.ts"]
     },
     "examples/*": {
-      "entry": ["app.ts", "modules/**/*.{ts,tsx}"]
+      "entry": ["app.ts", "modules/**/*.{ts,tsx}", "bridges/**/*.ts"],
+      "ignoreDependencies": ["@stackforge/build"]
     },
     "catalog/*": {
       "entry": ["app.ts", "modules/**/*.{ts,tsx}", "bridges/**/*.ts"],

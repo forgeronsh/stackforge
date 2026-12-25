@@ -2411,8 +2411,8 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         ? (value as Record<string, Record<string, unknown>>)
         : {};
     const bridges = (live?.bridges ?? null) as {
-      provides?: Record<string, unknown>;
-      consumes?: Record<string, { app?: string }>;
+      provides?: ProvidedBridges;
+      consumes?: Record<string, ConsumedBridge>;
     } | null;
     const profiles = Object.values(
       objectOf((live?.access as { profiles?: unknown } | null)?.profiles),
@@ -2437,9 +2437,13 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
                   : shownLevel(live, this.#policy().revoked, rfc3339(Date.now())).level,
               permissions: live.permissions as PermissionFacts,
               bridges: {
-                provides: Object.keys(bridges?.provides ?? {}),
+                provides: Object.entries(bridges?.provides ?? {}).map(
+                  ([name, p]) =>
+                    `${name}${p.event !== undefined ? " (event)" : p.unattended ? " (also to apps by themselves)" : ""}`,
+                ),
                 consumes: Object.entries(bridges?.consumes ?? {}).map(
-                  ([name, c]) => `${name} (${c.app ?? "?"})`,
+                  ([name, c]) =>
+                    `${name} (${c.app}${c.event ? ", event" : c.unattended ? ", also by itself" : ""})`,
                 ),
               },
               resources: live.resources,
