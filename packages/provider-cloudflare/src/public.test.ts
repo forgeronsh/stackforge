@@ -1,0 +1,158 @@
+/**
+ * The public address of an app, on the cloud's hosts in workerd: what the live version opens
+ * answers to anyone, and nothing else does.
+ */
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { bundle, root } from "../test/bundle.ts";
+import { networkOf } from "./address.ts";
+import { startWorkerd, type Workerd } from "./testing.ts";
+
+const APP = `
+import { action, app, query, route, table, z } from ${JSON.stringify(join(root, "packages/sdk/src/index.ts"))};
+import { createWorker } from ${JSON.stringify(join(root, "packages/sdk/src/worker.ts"))};
+
+const site = app({ id: "local.site", name: "Site", modules: ["site"] });
+const messages = table("messages", {
+  row: z.object({ id: z.string(), text: z.string() }),
+  outside: { public: { insert: true } },
+});
+const open = { description: "Open.", access: "read", audience: "public" };
+const send = action(
+  { name: "site.send", input: z.object({ text: z.string() }), ...open, rateLimit: { per: "caller", max: 2, window: "1h" } },
+  async ({ text }, { messages, ids, caller, person }) => {
+    await messages.insert({ id: ids.next("m"), text });
+    return [caller.kind, caller.id, person.kind];
+  },
+);
+const peek = query(
+  { name: "site.peek", input: z.object({}), ...open },
+  (_, { messages }) => messages.list(),
+);
+const all = query(
+  { name: "site.all", description: "All.", access: "read", input: z.object({}) },
+  (_, { messages }) => messages.list(),
+);
+const feed = route(
+  { name: "site.feed", method: "GET", path: "/feed", ...open },
+  ({ request }) => new Response(request.headers.get("cookie") ?? "no cookie"),
+);
+const back = route(
+  { name: "site.back", description: "Back.", method: "GET", path: "/back", access: "read" },
+  () => new Response("in"),
+);
+export default createWorker({ definitions: [site, messages, send, peek, all, feed, back] });
+`;
+
+let worker: Workerd;
+
+beforeAll(async () => {
+  worker = await startWorkerd({
+    entry: fileURLToPath(new URL("../test/app-worker.ts", import.meta.url).href),
+    durableObjects: {
+      SF_APP_HOST: "AppHostObject",
+      SF_DATABASE: "DatabaseObject",
+      SF_ORG_HOST: "OrgHostObject",
+    },
+    text: { APP: await bundle({ "sf-entry": APP }) },
+    loaders: ["LOADER"],
+  });
+  await worker.fetch("/__test/open?host=acme/local.site", {
+    method: "POST",
+    body: JSON.stringify({
+      recording: "host-api/1",
+      name: "site",
+      description: "an app open to anyone",
+      app: { id: "local.site", version: "0.1.0" },
+      resources: [
+        {
+          kind: "database",
+          name: "main",
+          migrations: [
+            "CREATE TABLE messages (id TEXT PRIMARY KEY, text TEXT, createdAt TEXT, updatedAt TEXT, createdBy TEXT);",
+          ],
+        },
+      ],
+    }),
+  });
+  const org = (method: string, ...args: unknown[]) =>
+    worker.fetch("/__test/org?org=acme", {
+      method: "POST",
+      body: JSON.stringify({ method, args }),
+    });
+  for (const id of ["local.site", "local.shut"]) await org("installApp", id, {});
+  await org("openToAnyoneForTest", "local.site", ["site.feed", "site.peek", "site.send"]);
+}, 60_000);
+
+afterAll(async () => {
+  await worker?.dispose();
+});
+
+const SITE = "https://site-public-acme.forgeron.test";
+
+const at = (url: string, init: RequestInit = {}, ip = "203.0.113.7") =>
+  worker.fetch("/", {
+    ...init,
+    redirect: "manual",
+    headers: {
+      ...(init.headers as Record<string, string>),
+      "x-test-url": url,
+      "cf-connecting-ip": ip,
+    },
+  });
+const send = (text: string, ip?: string) =>
+  at(`${SITE}/api/site.send`, { method: "POST", body: JSON.stringify({ text }) }, ip);
+
+describe("the public address of an app", () => {
+  it("answers what is open, to a visitor the app can count but not name", async () => {
+    const first = (await (await send("Hello")).json()) as { result: string[] };
+    expect(first.result).toEqual(["anyone", expect.stringMatching(/^v_[0-9a-f]{16}$/), "none"]);
+    const other = (await (await send("Hello", "203.0.113.8")).json()) as { result: string[] };
+    expect(other.result[1]).not.toBe(first.result[1]);
+    expect((await send("Again")).status).toBe(200);
+    const over = await send("Too many");
+    expect(over.status).toBe(429);
+    expect(Number(over.headers.get("retry-after"))).toBeGreaterThan(0);
+  });
+
+  it("answers 404 for the rest, and keeps tables shut", async () => {
+    for (const path of [
+      "/back",
+      "/api/site.all",
+      "/api/site.none",
+      "/mcp",
+      "/cli",
+      "/_sf/launcher",
+      "/_sf/session?code=x",
+      "/_sf/hooks/x",
+      "/__stackforge/health",
+      "/",
+    ])
+      expect([path, (await at(`${SITE}${path}`)).status]).toEqual([path, 404]);
+    expect((await at(`${SITE}/api/site.peek`)).status).toBe(403);
+    expect((await at("https://shut-public-acme.forgeron.test/feed")).status).toBe(404);
+    // The members' address asks to sign in, as before.
+    expect((await at("https://site-acme.forgeron.test/feed")).status).toBe(401);
+  });
+
+  it("gives the app no session, whatever the browser sends, and takes 1 MiB at most", async () => {
+    const forged = await at(`${SITE}/feed`, {
+      headers: {
+        cookie: "__Host-sf_app=x; theme=dark",
+        "x-stackforge-actor": '{"kind":"user","id":"eve","levels":["read"]}',
+      },
+    });
+    expect(await forged.text()).toBe("theme=dark");
+    expect((await send("x".repeat((1 << 20) + 1), "203.0.113.9")).status).toBe(413);
+  });
+});
+
+it("takes a /64 of IPv6 for one network", () => {
+  expect(networkOf("203.0.113.7")).toBe("203.0.113.7");
+  expect(networkOf("2001:DB8:0:12::1")).toBe("2001:db8:0:12");
+  expect(networkOf("2001:db8:0:0012:aaaa:1:2:3")).toBe("2001:db8:0:12");
+  expect(networkOf("2001:db8::1")).toBe("2001:db8:0:0");
+});

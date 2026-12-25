@@ -42,6 +42,7 @@ describe("manifest", () => {
     "mcp-without-permission": '"mcp.expose"',
     "network-without-targets": "needs targets",
     "outside-read-without-columns": '"read" and "columns" go together',
+    "public-target-missing": "lists what the app opens, no more and no less",
     "public-without-permission": 'needs the permission "public.expose"',
     "public-without-rate-limit": 'give it a "rateLimit"',
     "reserved-page-path": "reserved path",

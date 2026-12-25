@@ -158,7 +158,14 @@
     },
     "public.expose": {
       "level": "sensitive",
-      "why": "Let customers read and write to us."
+      "why": "Let customers read and write to us.",
+      "targets": [
+        "/",
+        "note.create",
+        "note.export",
+        "notes:add",
+        "notes?{\"shared\":true}"
+      ]
     }
   },
   "connectors": {},

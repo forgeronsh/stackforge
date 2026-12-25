@@ -1126,7 +1126,9 @@ fn check_permissions(app: Option<&Decl<'_>>, decls: &[Decl<'_>], findings: &mut 
             );
         }
         let targets = request.get("targets").and_then(Node::as_array);
-        if catalog::needs_targets(id) && targets.is_none_or(<[Node]>::is_empty) {
+        // What `public.expose` reaches is what the app opens: the manifest lists it.
+        let takes_targets = catalog::needs_targets(id) && id != "public.expose";
+        if takes_targets && targets.is_none_or(<[Node]>::is_empty) {
             findings.push(Finding::new(
                 "SF1026",
                 app.path,
@@ -1134,7 +1136,7 @@ fn check_permissions(app: Option<&Decl<'_>>, decls: &[Decl<'_>], findings: &mut 
                 format!("\"{id}\" needs targets: the hosts or paths it reaches"),
             ));
         }
-        if !catalog::needs_targets(id) && request.get("targets").is_some() {
+        if !takes_targets && request.get("targets").is_some() {
             findings.push(Finding::new(
                 "SF1026",
                 app.path,
@@ -1321,6 +1323,50 @@ fn check_not_ready(app: Option<&Decl<'_>>, decls: &[Decl<'_>], findings: &mut Ve
             _ => {}
         }
     }
+}
+
+/// What the app opens to anyone: `openTargets` of the contracts, which the build compares with.
+fn open_targets(
+    actions: &Map<String, Json>,
+    routes: &Map<String, Json>,
+    pages: &Map<String, Json>,
+    tables: &Map<String, Json>,
+) -> BTreeSet<String> {
+    let open = |(_, it): &(&String, &Json)| it.get("audience").is_some();
+    let mut targets: BTreeSet<String> = actions
+        .iter()
+        .chain(routes)
+        .filter(open)
+        .map(|(name, _)| name.clone())
+        .collect();
+    targets.extend(
+        pages
+            .iter()
+            .filter(open)
+            .filter_map(|(_, page)| page.get("path").and_then(Json::as_str).map(str::to_owned)),
+    );
+    for (name, table) in tables {
+        let Some(public) = table.pointer("/outside/public") else {
+            continue;
+        };
+        if public.get("insert").is_some() {
+            targets.insert(format!("{name}:add"));
+        }
+        if let Some(filter) = public.get("read") {
+            targets.insert(format!("{name}?{filter}"));
+        }
+        for column in public
+            .get("columns")
+            .and_then(Json::as_array)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(column) = column.as_str() {
+                targets.insert(format!("{name}.{column}"));
+            }
+        }
+    }
+    targets
 }
 
 /// Who may come in besides the members, said only when it is somebody.
@@ -1972,6 +2018,18 @@ fn build_manifest(
     // provider's hash, which only the deployment knows (agreed with the build worker).
     let consumes = Map::new();
 
+    let mut permissions = field("permissions")
+        .and_then(Node::to_json)
+        .unwrap_or(json!({}));
+    // The app says why, the build lists what: the admin reads both.
+    if let Some(exposed) = permissions
+        .get_mut("public.expose")
+        .and_then(Json::as_object_mut)
+    {
+        let targets = open_targets(&actions, &routes, &pages, &tables);
+        exposed.insert("targets".to_owned(), json!(targets));
+    }
+
     let mut manifest = json!({
         "format": MANIFEST_FORMAT,
         "app": info,
@@ -1987,7 +2045,7 @@ fn build_manifest(
         "events": { "emits": emits, "handlers": handlers },
         "messages": messages,
         "resources": resources,
-        "permissions": field("permissions").and_then(Node::to_json).unwrap_or(json!({})),
+        "permissions": permissions,
         "connectors": field("connectors").and_then(Node::to_json).unwrap_or(json!({})),
         "data": field("data").and_then(Node::to_json).unwrap_or(json!([])),
         "bridges": { "provides": provides, "consumes": consumes },

@@ -628,7 +628,7 @@ fn what_is_open_to_anyone_is_in_the_manifest_and_not_served_yet() {
         (
             "app.ts",
             r#"import { app } from "@stackforge/sdk";
-export default app({ id: "a.b", name: "A", modules: ["site"] });
+export default app({ id: "a.b", name: "A", modules: ["site"], permissions: { "public.expose": { level: "sensitive", why: "Visitors write." } } });
 "#,
         ),
         (
@@ -640,7 +640,7 @@ export const send = action({ name: "site.send", description: "Sends.", access: "
         (
             "modules/site/data/tables/posts.table.ts",
             r#"import { table, z } from "@stackforge/sdk";
-export const posts = table("posts", { row: z.object({ id: z.string(), title: z.string() }), outside: { public: { read: {}, columns: ["title"] } } });
+export const posts = table("posts", { row: z.object({ id: z.string(), title: z.string() }), outside: { public: { insert: true, read: { title: "x", id: "y" }, columns: ["title"] } } });
 "#,
         ),
     ];
@@ -655,7 +655,16 @@ export const posts = table("posts", { row: z.object({ id: z.string(), title: z.s
     assert_eq!(send["asApp"], "Count.");
     assert_eq!(
         analysis.manifest["tables"]["posts"]["outside"],
-        json!({ "public": { "read": {}, "columns": ["title"] } })
+        json!({ "public": { "insert": true, "read": { "id": "y", "title": "x" }, "columns": ["title"] } })
+    );
+    assert_eq!(
+        analysis.manifest["permissions"]["public.expose"]["targets"],
+        json!([
+            "posts.title",
+            "posts:add",
+            r#"posts?{"id":"y","title":"x"}"#,
+            "site.send"
+        ])
     );
 }
 

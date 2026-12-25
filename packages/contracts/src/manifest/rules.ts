@@ -1,5 +1,6 @@
 import type { z } from "zod";
 
+import { canonicalJson } from "../canonical.ts";
 import { permissionLevel, permissionNeedsTargets } from "./permissions.ts";
 import { compareRoutePaths, routePathsMeet } from "./route-path.ts";
 import {
@@ -12,6 +13,33 @@ import {
 // Rules across fields of a manifest, which JSON Schema cannot say. The TypeScript side applies
 // them (build, runtime, Forgeron Cloud); a manifest that passes the JSON Schema but breaks one of
 // these is still refused.
+
+/**
+ * What a manifest opens to anyone, as the targets of `public.expose`: the names of its actions
+ * and routes, the paths of its pages, and what a visitor's code reaches in a table (`posts:add`,
+ * `posts.title`, `posts?<filter>`). The admin approves this list, and a version that opens
+ * something else asks again, as any permission that changes.
+ */
+export function openTargets(
+  manifest: Pick<Manifest, "actions" | "routes" | "pages" | "tables">,
+): string[] {
+  const open = (all: Record<string, { audience?: string | undefined }>) =>
+    Object.entries(all).flatMap(([name, it]) => (it.audience === undefined ? [] : [name]));
+  const { actions, routes = {}, pages, tables } = manifest;
+  const targets = [
+    ...open(actions),
+    ...open(routes),
+    ...open(pages).map((name) => pages[name]!.path),
+    ...Object.entries(tables).flatMap(([name, { outside }]) => [
+      ...(outside?.public.insert === true ? [`${name}:add`] : []),
+      ...(outside?.public.read === undefined
+        ? []
+        : [`${name}?${canonicalJson(outside.public.read)}`]),
+      ...(outside?.public.columns ?? []).map((column) => `${name}.${column}`),
+    ]),
+  ];
+  return [...new Set(targets)].sort();
+}
 
 type Issue = { path: (string | number)[]; message: string };
 
@@ -146,6 +174,15 @@ export function manifestIssues(manifest: Manifest): Issue[] {
     ...routes.map(([name, r]) => ["routes", name, r] as const),
     ...Object.entries(manifest.pages).map(([name, p]) => ["pages", name, p] as const),
   ];
+  const exposed = manifest.permissions["public.expose"];
+  if (exposed !== undefined) {
+    const targets = openTargets(manifest);
+    if (canonicalJson(exposed.targets ?? []) !== canonicalJson(targets))
+      add(
+        ["permissions", "public.expose", "targets"],
+        `"public.expose" lists what the app opens, no more and no less: ${targets.join(", ")}.`,
+      );
+  }
   for (const [kind, name, it] of open) {
     const path = [kind, name];
     if (it.audience === undefined) {

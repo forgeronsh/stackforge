@@ -63,7 +63,8 @@ export const PERMISSIONS = {
   },
   "public.expose": {
     level: "sensitive",
-    summary: "Open some of its pages and actions to anyone, without an account",
+    summary: "Open the listed pages, actions and data to anyone, without an account",
+    targets: true,
   },
   "mcp.expose": { level: "sensitive", summary: "Offer its actions as tools to AI assistants" },
   "bridges.consume": {
