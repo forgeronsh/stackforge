@@ -27,6 +27,15 @@ export const directoryApi = publicApi("directory", ({ people, teams, org, person
 }));
 export type DirectoryApi = ReturnType<(typeof directoryApi)["create"]>;
 
-/** The queries and actions pages of other modules call, as types. */
+// The queries and actions that the pages of the other modules call, as types.
+export type { addMembers } from "./actions/add-members.action.ts";
+export type { addPerson } from "./actions/add-person.action.ts";
 export type { changePerson } from "./actions/change-person.action.ts";
+export type { editProfile } from "./actions/edit-profile.action.ts";
+export type { linkAccount } from "./actions/link-account.action.ts";
+export type { removeTeam } from "./actions/remove-team.action.ts";
+export type { saveTeam } from "./actions/save-team.action.ts";
+export type { ChangeFieldValue } from "./domain/entities/change.entity.ts";
+export type { freeAccounts } from "./queries/free-accounts.query.ts";
+export type { listChanges } from "./queries/list-changes.query.ts";
 export type { overview } from "./queries/overview.query.ts";

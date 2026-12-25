@@ -7,6 +7,6 @@ export const documentToRead = message(
     payload: z.object({ name: z.string(), id: z.string() }),
   },
   {
-    "in-app": ({ name, id }) => ({ title: `To read: ${name}`, link: `/documents/${id}` }),
+    "in-app": ({ name, id }) => ({ title: `To read: ${name}`, link: `/documents?see=${id}` }),
   },
 );

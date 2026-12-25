@@ -9,7 +9,7 @@ export const timeOffAsked = message(
   {
     "in-app": ({ name, days, id }) => ({
       title: `${name} asks for ${days} ${days > 1 ? "days" : "day"} off`,
-      link: `/time-off/calendar?see=${id}`,
+      link: `/time-off?view=calendar&see=${id}`,
     }),
   },
 );

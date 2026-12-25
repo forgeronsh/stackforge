@@ -1,6 +1,6 @@
 import { action, domainError, z } from "@stackforge/sdk";
 
-import { DAY_PATTERN } from "../../../shared/days.ts";
+import { DAY_PATTERN, dayOf } from "../../../shared/days.ts";
 import type { DirectoryApi, PersonRow } from "../../directory/index.ts";
 import type { ChecklistRow } from "../domain/entities/checklist.entity.ts";
 import { Journey, planStep } from "../domain/entities/journey.entity.ts";
@@ -32,7 +32,7 @@ export const startJourney = action(
     }),
     output: Journey,
   },
-  async (input, { journeys, steps, checklistBook, modules, ids, notify, person }) => {
+  async (input, { journeys, steps, checklistBook, modules, ids, notify, person, clock }) => {
     const directory = modules.directory as DirectoryApi;
     const { on, personId, newcomer } = input;
     if ((personId === undefined) === (newcomer === undefined))
@@ -74,6 +74,7 @@ export const startJourney = action(
     });
     const everyone = new Map((await directory.all()).map((p) => [p.id, p]));
     const given = new Map<string, number>();
+    const today = dayOf(clock.now());
     for (const [position, step] of checklist.steps.entries()) {
       const plan = planStep(step, on, { person: who.id, manager: who.managerId });
       // Someone named in the checklist may have left since: HR takes the step.
@@ -87,7 +88,8 @@ export const startJourney = action(
         phase,
         title,
         ownerId,
-        due: plan.due,
+        // Prepared late, a step is to do now: it does not start its life overdue.
+        due: plan.due < today ? today : plan.due,
         done: false,
         position,
       });

@@ -51,7 +51,7 @@ export const desk = service("desk", ({ leaves, ledger, ids, modules, person }: C
       if (counting && (kind === "paid" || kind === "rtt")) {
         const left: Left = await ledger.left(personId);
         if (left[kind] < days)
-          throw domainError("CONFLICT", `${days} days asked, and ${left[kind]} left.`);
+          throw domainError("CONFLICT", `Days asked: ${days}. Days left: ${left[kind]}.`);
       }
       return leaves.insert(
         Leave.create({

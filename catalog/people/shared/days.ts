@@ -15,7 +15,7 @@ export const dayOf = (now: Date, zone: string = ZONE): string =>
 
 export const addDays = (day: string, n: number): string => iso(at(day) + n * DAY);
 export const gap = (from: string, to: string): number => Math.round((at(to) - at(from)) / DAY);
-const isWeekend = (day: string): boolean => [0, 6].includes(new Date(at(day)).getUTCDay());
+export const isWeekend = (day: string): boolean => [0, 6].includes(new Date(at(day)).getUTCDay());
 
 /** Every day from the first to the last, both in. */
 export const daysBetween = (from: string, to: string): string[] =>

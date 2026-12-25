@@ -7,6 +7,9 @@ export const paperAdded = message(
     payload: z.object({ name: z.string() }),
   },
   {
-    "in-app": ({ name }) => ({ title: `New in your documents: ${name}`, link: "/documents/mine" }),
+    "in-app": ({ name }) => ({
+      title: `New in your documents: ${name}`,
+      link: "/documents?view=mine",
+    }),
   },
 );

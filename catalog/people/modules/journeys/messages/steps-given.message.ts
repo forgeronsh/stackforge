@@ -14,7 +14,7 @@ export const stepsGiven = message(
   {
     "in-app": ({ name, kind, steps, id }) => ({
       title: `${name} ${kind === "arrival" ? "arrives" : "leaves"}: ${steps} ${steps > 1 ? "steps" : "step"} for you`,
-      link: `/arrivals/${id}`,
+      link: `/arrivals?see=${id}`,
     }),
   },
 );

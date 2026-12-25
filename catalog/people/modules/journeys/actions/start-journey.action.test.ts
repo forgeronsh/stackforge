@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 
+import { addDays, dayOf } from "../../../shared/days.ts";
 import { company } from "../../../test-app.ts";
 import { startJourney } from "./start-journey.action.ts";
 import { listJourneys } from "../queries/list-journeys.query.ts";
@@ -46,4 +47,12 @@ test("it is one or the other, and HR's", async () => {
   });
   const tom = { on: "2027-02-01", personId: ids.tom };
   await expect(as.lea.run(startJourney, tom)).rejects.toMatchObject({ code: "FORBIDDEN" });
+});
+
+test("steps prepared late are to do now, not overdue", async () => {
+  const { app, as, ids } = await company();
+  const today = dayOf(app.clock.now());
+  await as.julie.run(startJourney, { on: addDays(today, 2), personId: ids.tom });
+  const [journey] = await as.julie.run(listJourneys, {});
+  expect(journey!.steps.map((s) => s.due).filter((due) => due < today)).toEqual([]);
 });
