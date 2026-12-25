@@ -98,7 +98,8 @@ import {
   type NewKey,
 } from "./machines.ts";
 import { openSecret, sealSecret, vaultKey } from "./vault.ts";
-import { dumpTables, loadTables, type TableDump } from "./dump.ts";
+import { dumpRows, dumpTables, insertRows, loadTables, type TableDump } from "./dump.ts";
+import { ErasureRegister, registerPrefix } from "./erasures.ts";
 import { domainsOf, ownDomainsOf } from "./hosts.ts";
 import type {
   AiSpent,
@@ -224,6 +225,10 @@ const SCHEMA = [
   // What an owner said of an app's pause, and what its host was last told. Not in a backup: a
   // restore neither pauses an app nor lets one run again.
   `CREATE TABLE IF NOT EXISTS sf_app_pause (app TEXT PRIMARY KEY, own TEXT NOT NULL, told TEXT)`,
+  // The apps an owner removed, and all this host held of them (their rows, by table), until they
+  // are put back or their time is over. Not in a backup: a restore leaves them as they are.
+  `CREATE TABLE IF NOT EXISTS sf_removed (app TEXT PRIMARY KEY, slug TEXT NOT NULL UNIQUE,
+    at INTEGER NOT NULL, until INTEGER NOT NULL, rows TEXT NOT NULL)`,
   // The admins still to be told of a revocation. Gone once the mail left.
   `CREATE TABLE IF NOT EXISTS sf_revoked_notice (app TEXT NOT NULL, version TEXT NOT NULL,
     reason TEXT NOT NULL, PRIMARY KEY (app, version, reason))`,
@@ -264,6 +269,14 @@ const SCHEMA = [
     at INTEGER NOT NULL, person TEXT NOT NULL, session TEXT NOT NULL, op TEXT NOT NULL,
     detail TEXT NOT NULL)`,
 ];
+
+/** What this host holds of one app, by its id: what leaves with it when it is removed. */
+const APP_TABLES = ["sf_app", "sf_install", "sf_app_code", "app_access", "sf_vault"] as const;
+/** What is of no use once the app is gone for good. */
+const APP_LEFTOVERS = ["notification", "sf_app_request", "sf_app_pause", "machine_access"] as const;
+/** How long a removed app can be put back, unless its owner says otherwise, and at most. */
+export const REMOVED_DAYS = { default: 30, max: 365 } as const;
+const DAY_MS = 86_400_000;
 
 /** How soon a host that did not hear of its pause is told again. */
 const PAUSE_RETRY_MS = 60_000;
@@ -406,6 +419,26 @@ interface ToldPause {
   message: string;
   by: AppPause["by"];
   digest: string | null;
+}
+
+/** An app its owner removed: until when it can be put back. */
+export interface RemovedApp {
+  app: string;
+  slug: string;
+  at: string;
+  until: string;
+}
+
+/** What removing an app takes away, as its owner reads it before. */
+export interface RemovalPlan {
+  app: string;
+  /** Bytes; `null` when its host did not say. */
+  database: number | null;
+  files: number | null;
+  /** The apps that call it through a bridge. */
+  usedBy: string[];
+  /** Set once it is removed. */
+  removed: RemovedApp | null;
 }
 
 /** An app's pause, as its owner reads it. */
@@ -1203,7 +1236,12 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
   #freeAddress(app: string, address?: string | null): string {
     const slug = address ?? defaultAddress(app);
     if (!NAME.test(slug)) throw new Error(`\`${slug}\` is not an address.`);
-    const held = this.#rows("SELECT app FROM sf_app WHERE slug = ? AND app <> ?", slug, app)[0];
+    const held = this.#rows(
+      `SELECT app FROM (SELECT app, slug FROM sf_app UNION ALL SELECT app, slug FROM sf_removed)
+       WHERE slug = ? AND app <> ?`,
+      slug,
+      app,
+    )[0];
     if (held !== undefined)
       throw new InstallError(
         "SF7009",
@@ -1443,15 +1481,23 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       if (!this.configured()) return;
       let failed = false;
       for (const row of this.#rows(
-        `SELECT i.app, i.state, p.told FROM sf_install i LEFT JOIN sf_app_pause p ON p.app = i.app`,
+        `SELECT i.app, i.state, p.told
+         FROM (SELECT app, state FROM sf_install UNION ALL SELECT app, NULL FROM sf_removed) i
+         LEFT JOIN sf_app_pause p ON p.app = i.app`,
       )) {
         const app = String(row[0]);
-        const live = (JSON.parse(String(row[1])) as InstallState).current;
+        const removed = row[1] === null ? this.#removed(app) : null;
+        const live = row[1] === null ? null : (JSON.parse(String(row[1])) as InstallState).current;
         const now = this.#pauseNow(app, live);
         const told = row[2] == null ? null : (JSON.parse(String(row[2])) as ToldPause);
         const next: ToldPause | null =
           now === null
-            ? null
+            ? removed && {
+                since: removed.at,
+                message: `${app} was removed.`,
+                by: "organization",
+                digest: null,
+              }
             : {
                 since: now.pause.since,
                 message: pauseText(now.pause, live?.about?.name ?? app),
@@ -1567,6 +1613,157 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     if (this.installState(app) === null) return null;
     await this.#appHost(this.#place().storage, app).settleHeldMails(how);
     return this.appPause(app);
+  }
+
+  // --- removing an app ---
+
+  #removed(app: string): RemovedApp | null {
+    return this.removedApps().find((r) => r.app === app) ?? null;
+  }
+
+  /** The apps that were removed and can still be put back, the first to go first. */
+  removedApps(): RemovedApp[] {
+    return this.#rows("SELECT app, slug, at, until FROM sf_removed ORDER BY until, app").map(
+      ([app, slug, at, until]) => ({
+        app: String(app),
+        slug: String(slug),
+        at: rfc3339(Number(at)),
+        until: rfc3339(Number(until)),
+      }),
+    );
+  }
+
+  /** What removing an app takes away; `null` when there is no such app. */
+  async removalPlan(app: string): Promise<RemovalPlan | null> {
+    const removed = this.#removed(app);
+    if (removed === null && this.#addressOf(app) === undefined) return null;
+    const sizes = await this.#appHost(this.#place().storage, app)
+      .sizes()
+      .catch(() => null);
+    return {
+      app,
+      database: sizes === null ? null : sizes.database + sizes.host,
+      files: sizes?.files ?? null,
+      usedBy: this.#consumers(app)
+        .filter((c) => Object.values(c.consumes).some((bridge) => bridge.app === app))
+        .map((c) => c.app),
+      removed,
+    };
+  }
+
+  /**
+   * Takes an app off the Organization: its address closes, nothing of it runs, and no list of
+   * apps, launcher or new backup has it. Its data waits `days` for {@link putBackApp}, then goes
+   * for good; `0` erases it now. Said again, it changes how long the data waits. An app that others call through a bridge needs `force`.
+   */
+  removeApp(
+    app: string,
+    given: { days: number; force: boolean },
+    by: string,
+  ): Promise<RemovalPlan | null | { refused: string }> {
+    return this.#alone(async () => {
+      const plan = await this.removalPlan(app);
+      if (plan === null) return null;
+      if (neverPaused(app)) return { refused: `${app} is part of every Organization: it stays.` };
+      if (plan.removed === null) {
+        if (plan.usedBy.length > 0 && !given.force)
+          return { refused: `${plan.usedBy.join(", ")} would stop working without ${app}.` };
+        await this.#takeOff(app, given.days, by);
+      } else
+        this.ctx.storage.sql.exec(
+          "UPDATE sf_removed SET until = at + ? WHERE app = ?",
+          given.days * DAY_MS,
+          app,
+        );
+      if (given.days === 0) await this.#eraseApp(app, by);
+      return { ...plan, removed: this.#removed(app) };
+    });
+  }
+
+  async #takeOff(app: string, days: number, by: string): Promise<void> {
+    const now = Date.now();
+    const at = rfc3339(now);
+    const live = this.installState(app)?.current ?? null;
+    this.ctx.storage.transactionSync(() => {
+      this.ctx.storage.sql.exec(
+        "INSERT INTO sf_removed (app, slug, at, until, rows) VALUES (?, ?, ?, ?, ?)",
+        app,
+        this.#addressOf(app),
+        now,
+        now + days * DAY_MS,
+        JSON.stringify(dumpRows(this.ctx.storage, APP_TABLES, "app", app)),
+      );
+      for (const table of APP_TABLES)
+        this.ctx.storage.sql.exec(`DELETE FROM ${table} WHERE app = ?`, app);
+      for (const table of ["app_session", "handshake_code"])
+        this.ctx.storage.sql.exec(`DELETE FROM ${table} WHERE app = ?`, app);
+      this.#history(app, [
+        { at, action: "removed", version: live?.version ?? "", digest: live?.digest ?? null, by },
+      ]);
+    });
+    // Its host stops now, or in a minute should it not answer.
+    await this.#syncPauses();
+  }
+
+  /** Puts a removed app back as it was, with its data; `null` when it is not one. */
+  putBackApp(app: string, by: string): Promise<RemovalPlan | null | { refused: string }> {
+    return this.#alone(async () => {
+      const row = this.#rows("SELECT rows FROM sf_removed WHERE app = ?", app)[0];
+      if (row === undefined) return null;
+      // A restore may have brought back an app that had this address before.
+      const holder = this.#rows(
+        "SELECT a.app FROM sf_app a JOIN sf_removed r ON r.slug = a.slug WHERE r.app = ?",
+        app,
+      )[0];
+      if (holder !== undefined)
+        return { refused: `${String(holder[0])} has its address: remove that one first.` };
+      this.ctx.storage.transactionSync(() => {
+        insertRows(this.ctx.storage, JSON.parse(String(row[0])) as TableDump["rows"]);
+        this.ctx.storage.sql.exec("DELETE FROM sf_removed WHERE app = ?", app);
+        const live = this.installState(app)?.current ?? null;
+        this.#history(app, [
+          {
+            at: rfc3339(Date.now()),
+            action: "put-back",
+            version: live?.version ?? "",
+            digest: live?.digest ?? null,
+            by,
+          },
+        ]);
+      });
+      await this.#syncPauses();
+      return this.removalPlan(app);
+    });
+  }
+
+  /** Erases a removed app for good. What a backup still holds of it never comes back. */
+  async #eraseApp(app: string, by: string | null): Promise<void> {
+    const at = Date.now();
+    await this.#erasures()?.add({ kind: "app", app, at });
+    await this.#appHost(this.#place().storage, app).destroy();
+    this.ctx.storage.transactionSync(() => {
+      for (const table of ["sf_removed", ...APP_LEFTOVERS])
+        this.ctx.storage.sql.exec(`DELETE FROM ${table} WHERE app = ?`, app);
+      this.#history(app, [{ at: rfc3339(at), action: "erased", version: "", by }]);
+    });
+  }
+
+  /** Each night: the removed apps whose time is over go. One that fails waits for the next. */
+  #eraseRemoved(): Promise<void> {
+    return this.#alone(async () => {
+      for (const { app, until } of this.removedApps())
+        if (Date.parse(until) <= Date.now())
+          await this.#eraseApp(app, null).catch((error: unknown) =>
+            console.error(JSON.stringify({ erase: app, error: String(error) })),
+          );
+    });
+  }
+
+  /** What was erased while a backup may hold it; `null` where nothing is backed up. */
+  #erasures(): ErasureRegister | null {
+    if (this.backupStore() === null || this.env.SF_BACKUP_KEY === undefined) return null;
+    const { store, secret, org } = this.#backups();
+    return new ErasureRegister(store, secret, org);
   }
 
   /**
@@ -2434,6 +2631,8 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     }
     await this.#dropUnusedFiles(store, org);
     await this.#dropUnusedParts(store, org);
+    const oldest = (await store.list(`${org}/`))[0] ?? key;
+    await new ErasureRegister(store, secret, org).prune(takenAt(oldest));
     return { key, apps: Object.keys(apps).length };
   }
 
@@ -2614,7 +2813,8 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
   /**
    * Puts the Organization back as a backup holds it: its people, teams, grants, apps and each
    * app's data and version. Every session ends (people sign in again); the audit and the
-   * install history are kept as they are. An app installed since the backup is erased.
+   * install history are kept as they are. An app installed since the backup is erased. One that
+   * was removed since stays removed, with its data, and one that was erased does not come back.
    *
    * The Organization as it is now is backed up first (`before`, to come back from a restore of
    * the wrong day). When that fails nothing is touched: `withoutBackup` goes on without it, for
@@ -2642,7 +2842,19 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         return { ok: false, reason: "backup_failed" };
       }
     const parts = backupPartsPrefix(org, key);
-    const apps = Object.entries(backup.apps);
+    let gone: Set<string>;
+    try {
+      const erased = await new ErasureRegister(store, secret, org).read();
+      gone = new Set([
+        ...erased.filter((e) => e.at >= Date.parse(backup.at)).map((e) => e.app),
+        ...this.removedApps().map((r) => r.app),
+      ]);
+    } catch (error) {
+      console.error("restore failed", error instanceof Error ? error.message : error);
+      return { ok: false, reason: "damaged_backup" };
+    }
+    const apps = Object.entries(backup.apps).filter(([app]) => !gone.has(app));
+    const back = new Set(apps.map(([app]) => app));
     try {
       for (const [app, data] of apps)
         await this.#appHost(org, app).prepareImport(data, { org, app, parts });
@@ -2652,7 +2864,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     }
     await this.ctx.blockConcurrencyWhile(async () => {
       for (const app of this.#hostedApps())
-        if (!(app in backup.apps)) await this.#appHost(org, app).destroy();
+        if (!back.has(app)) await this.#appHost(org, app).destroy();
       for (const [app, data] of apps)
         await this.#appHost(org, app).finishImport(data, { org, app, parts });
       const settings = this.#organization();
@@ -2661,6 +2873,9 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       loadTables(this.ctx.storage, { schema, slices: [rows] }, restored);
       // A backup from before a table existed took it away.
       this.#init();
+      for (const app of gone)
+        for (const table of APP_TABLES)
+          this.ctx.storage.sql.exec(`DELETE FROM ${table} WHERE app = ?`, app);
       // Its id, what it trusts and its safeguards (isolation mode, ...) stay as they are now: an
       // older backup neither lowers them nor makes it another instance.
       this.ctx.storage.sql.exec(
@@ -2674,8 +2889,10 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     for (const [app, data] of apps)
       await this.#appHost(org, app).importFiles(data, { org, app, parts });
     // The hosts of the apps erased just now hold no pause any more.
-    for (const [app] of this.#rows("SELECT app FROM sf_app_pause"))
-      if (!(String(app) in backup.apps))
+    for (const [app] of this.#rows(
+      "SELECT app FROM sf_app_pause WHERE app NOT IN (SELECT app FROM sf_removed)",
+    ))
+      if (!back.has(String(app)))
         this.ctx.storage.sql.exec("UPDATE sf_app_pause SET told = NULL WHERE app = ?", app);
     await this.#syncPauses();
     await this.#tellRevoked();
@@ -2737,7 +2954,8 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     const org = this.configured() ? this.#place().storage : null;
     await this.ctx.blockConcurrencyWhile(async () => {
       if (org !== null) {
-        for (const app of this.#hostedApps()) await this.#appHost(org, app).destroy();
+        for (const app of [...this.#hostedApps(), ...this.removedApps().map((r) => r.app)])
+          await this.#appHost(org, app).destroy();
         const store = this.backupStore();
         if (store !== null) {
           const keys = [
@@ -2746,6 +2964,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
             ...(await store.list(`${org}.meta/`)),
             ...(await store.list(`${org}.parts/`)),
             ...(await store.list(`${org}.files/`)),
+            ...(await store.list(registerPrefix(org))),
           ];
           if (keys.length > 0) await store.delete(keys);
         }
@@ -2771,6 +2990,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     let next: number;
     try {
       const { org } = this.#backups();
+      await this.#eraseRemoved();
       await this.backup();
       next = nextBackupAt(org, Date.now());
     } catch (error) {
@@ -2819,6 +3039,14 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
           };
         throw error;
       }
+      const removed = this.#removed(app);
+      if (removed !== null)
+        return {
+          ok: false,
+          code: "SF7009",
+          message: `${app} was removed from this Organization, which keeps its data until ${removed.until.slice(0, 10)}: put it back, or delete it for good, first.`,
+          details: [],
+        };
       const row = this.#rows("SELECT state FROM sf_install WHERE app = ?", app)[0];
       const state = row ? (JSON.parse(String(row[0])) as InstallState) : emptyInstallState();
       // The build seals that vouch for migrations: Forgeron's release key, and its official key,

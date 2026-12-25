@@ -581,6 +581,12 @@ pub enum OrgCommand {
     Resume(OrgPauseArgs),
     /// The mails an app wrote before Forgeron stopped it: how many wait, send them or drop them
     HeldMails(OrgHeldMailsArgs),
+    /// Remove an app: its address closes and its data waits 30 days, then is erased for good
+    Remove(OrgRemoveArgs),
+    /// The apps removed from an Organization that can still be put back
+    Removed(OrgPlaceArgs),
+    /// Put a removed app back, with its data
+    PutBack(OrgAppArgs),
     /// The backups Forgeron Cloud keeps of an Organization: one a night, for 30 days
     Backups(OrgHandleArgs),
     /// Back up an Organization now
@@ -732,6 +738,30 @@ pub struct OrgPauseArgs {
     /// Why, for the people of the app and its history; needed to run a version Forgeron stopped
     #[arg(long, short, value_name = "TEXT")]
     pub message: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct OrgRemoveArgs {
+    #[command(flatten)]
+    pub app: OrgAppArgs,
+    /// How many days its data waits before it is erased; 0 erases it now
+    #[arg(long, value_name = "DAYS", default_value_t = 30, value_parser = clap::value_parser!(u16).range(0..=365))]
+    pub keep_days: u16,
+    /// Remove it although other apps call it
+    #[arg(long)]
+    pub force: bool,
+    /// The app's id again; without it, only say what would go
+    #[arg(long, value_name = "APP")]
+    pub confirm: Option<String>,
+}
+
+/// An Organization, and which instance of it.
+#[derive(Debug, Args)]
+pub struct OrgPlaceArgs {
+    #[command(flatten)]
+    pub org: OrgArgs,
+    #[command(flatten)]
+    pub instance: InstanceArg,
 }
 
 #[derive(Debug, Args)]
