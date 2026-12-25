@@ -11,7 +11,7 @@
 const ROUNDS = 5000;
 const SECONDS = 5 * 60;
 /** The number is under it: half as many tries, on average. A power of two, drawn evenly. */
-const MAX = 2048;
+export const PROOF_MAX = 2048;
 
 const text = (value: string) => new TextEncoder().encode(value);
 const hexOf = (bytes: ArrayBuffer | Uint8Array): string =>
@@ -35,13 +35,17 @@ export class Proofs {
   readonly #used = new Map<string, number>();
 
   /** The challenge to answer before `action` runs, or null when `given` answers one. */
-  async challenge(key: CryptoKey, action: string, given: string | null): Promise<string | null> {
+  async challenge(
+    key: CryptoKey,
+    { action, given }: ProofGiven,
+    max: number,
+  ): Promise<string | null> {
     const now = Math.floor(Date.now() / 1000);
     if (given !== null && (await this.#answers(key, action, given, now))) return null;
     const salt = hexOf(crypto.getRandomValues(new Uint8Array(16)));
     const [drawn = 0] = crypto.getRandomValues(new Uint32Array(1));
-    const answer = drawn & (MAX - 1);
-    const told = `${now + SECONDS}.${MAX}.${salt}.${await derive(salt, String(answer))}`;
+    const answer = drawn & (max - 1);
+    const told = `${now + SECONDS}.${max}.${salt}.${await derive(salt, String(answer))}`;
     const mac = await crypto.subtle.sign("HMAC", key, text(`proof|${action}|${told}`));
     return `${told}.${hexOf(mac)}`;
   }

@@ -128,7 +128,7 @@ import { BackupParts, type BackupStore, type SavedTables } from "./backup.ts";
 import { appOrigin, consoleDomainOf, defaultAddress, networkOf, type Domains } from "./address.ts";
 import { FILE_URL_PATH, signFileUrl, type UploadAnswer } from "./file-url.ts";
 import { backUpFiles, restoreFiles, r2FileStore, type BackedUpFile } from "./files.ts";
-import { Proofs, type ProofGiven } from "./proof.ts";
+import { PROOF_MAX, Proofs, type ProofGiven } from "./proof.ts";
 import { CLOUD_QUOTAS, UNLIMITED_APPS } from "./quotas.ts";
 import { MailQueue, isMailTable, type AppMailer } from "./mail-queue.ts";
 import { durableSql } from "./sql.ts";
@@ -1910,7 +1910,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
     if (refused) return { refused };
     if (proof !== undefined) {
       const key = await this.#ticketKey();
-      const challenge = await this.#proofs.challenge(key, proof.action, proof.given);
+      const challenge = await this.#proofs.challenge(key, proof, this.proofMax());
       if (challenge !== null) return { challenge };
     }
     this.#telemetry.open(run);
@@ -1925,6 +1925,11 @@ export class AppHostObject extends DurableObject<HostBindings> {
   /** Whether an admin closed the public address of the app (`visits` at 0). */
   visitsClosed(): boolean {
     return this.#open() !== null && this.#quotas?.limit("visits") === 0;
+  }
+
+  /** The tests make it easy. */
+  protected proofMax(): number {
+    return PROOF_MAX;
   }
 
   /** The tests make it short. */
