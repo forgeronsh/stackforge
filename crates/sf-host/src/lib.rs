@@ -5,6 +5,7 @@
 //! clock) and the Local Runtime (`stackforge dev`, on disk, system clock).
 
 mod agents;
+pub mod approval;
 mod approvals;
 mod audit;
 mod check;
@@ -43,6 +44,7 @@ mod sms;
 mod store;
 mod telemetry;
 mod tickets;
+pub mod trust;
 mod uploads;
 mod webhooks;
 mod webhooks_out;

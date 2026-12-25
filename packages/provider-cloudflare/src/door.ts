@@ -12,6 +12,9 @@ import {
   AGENT_PATH,
   CONNECT_PATH,
   COMPANY_PATH,
+  MACHINE_TOKEN_PATH,
+  PASS_BODY_MAX,
+  PASS_SECONDS,
   SCIM_BODY_MAX,
   SCIM_PATH,
   ScimRefusal,
@@ -179,6 +182,8 @@ export async function frontDoor(request: Request, door: Door): Promise<Response>
     // The company's directory keeps the members; it gives a token, no cookie.
     if (url.pathname === SCIM_PATH || url.pathname.startsWith(`${SCIM_PATH}/`))
       return directoryService(request, url, org);
+    // A program shows what the service it runs on says of it; no cookie counts.
+    if (url.pathname === MACHINE_TOKEN_PATH) return machinePass(request, url, org);
     // The MCP address of the Organization: its tools, and the OAuth that opens them.
     if (isMcpPath(url.pathname))
       return mcpService(
@@ -318,6 +323,34 @@ async function bodyUpTo(request: Request, most: number): Promise<Uint8Array> {
     at += piece.length;
   }
   return body;
+}
+
+/** Gives a machine a key of one hour for a token it trusts (RFC 6749 section 4.4, RFC 7523). */
+async function machinePass(
+  request: Request,
+  url: URL,
+  org: ReturnType<Door["orgHost"]>,
+): Promise<Response> {
+  const answer = (status: number, body: object) =>
+    Response.json(body, { status, headers: NO_STORE });
+  const refused = (status: number, error: string, description: string) =>
+    answer(status, { error, error_description: description });
+  if (request.method !== "POST") return refused(405, "invalid_request", "POST a form.");
+  const body = await bodyUpTo(request, PASS_BODY_MAX);
+  if (body.length > PASS_BODY_MAX)
+    return refused(413, "invalid_request", "The request is too big.");
+  const form = new URLSearchParams(new TextDecoder().decode(body));
+  if ((form.get("grant_type") ?? "client_credentials") !== "client_credentials")
+    return refused(400, "unsupported_grant_type", "Only client_credentials.");
+  const [machine, token] = [form.get("client_id"), form.get("client_assertion")];
+  if (!machine || !token)
+    return refused(400, "invalid_request", "Give client_id, the machine, and client_assertion.");
+  const given = await org.machinePass(machine, token, url.origin);
+  if ("key" in given)
+    return answer(200, { access_token: given.key, token_type: "Bearer", expires_in: PASS_SECONDS });
+  return given.later
+    ? refused(503, "temporarily_unavailable", given.refused)
+    : refused(401, "invalid_client", given.refused);
 }
 
 /** Answers the company's directory (SCIM 2.0). */

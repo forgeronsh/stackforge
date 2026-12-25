@@ -329,6 +329,24 @@ export {
   type CompanyService,
 } from "./oidc.ts";
 export {
+  MACHINE_TOKEN_PATH,
+  PASS_BODY_MAX,
+  PASS_SECONDS,
+  TRUSTS_PER_MACHINE,
+  issuerKeys,
+  issuerOf,
+  machineKeys,
+  trustedBy,
+  type MachineTrust,
+} from "./trust.ts";
+export {
+  APPROVAL_GRANT,
+  APPROVAL_PROFILE,
+  companyApproval,
+  type Approval,
+  type Asks,
+} from "./approval.ts";
+export {
   OLD_SECRET_SECONDS,
   newWebhookSecret,
   webhookRequest,

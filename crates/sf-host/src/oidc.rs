@@ -23,7 +23,7 @@ pub const COMPANY_PATH: &str = "/company/callback";
 
 const GOOGLE: &str = "https://accounts.google.com";
 /// How far the clocks of the service and of this host may be apart, in seconds.
-const SKEW: i64 = 60;
+pub(crate) const SKEW: i64 = 60;
 
 /// What a service says of itself (OpenID Connect Discovery 1.0).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,15 +78,15 @@ pub struct CameBack<'a> {
     pub redirect: &'a str,
 }
 
-type Claims = Map<String, Value>;
+pub(crate) type Claims = Map<String, Value>;
 
-fn read_object(reply: &OutsideReply) -> Option<Claims> {
+pub(crate) fn read_object(reply: &OutsideReply) -> Option<Claims> {
     (reply.status == 200)
         .then(|| serde_json::from_slice(&reply.body).ok())
         .flatten()
 }
 
-fn read(url: &str) -> OutsideRequest {
+pub(crate) fn read(url: &str) -> OutsideRequest {
     OutsideRequest {
         url: url.to_owned(),
         method: "GET".to_owned(),
@@ -142,13 +142,18 @@ pub fn refused_issuer(issuer: &str, domain: Option<&str>) -> Option<&'static str
     )
 }
 
+/// Where an issuer says what it is.
+pub(crate) fn described(issuer: &str) -> String {
+    let base = issuer.strip_suffix('/').unwrap_or(issuer);
+    format!("{base}/.well-known/openid-configuration")
+}
+
 /// Reads what the service says of itself.
 ///
 /// # Errors
 /// Why it signs nobody in, in a sentence for the admin.
 pub fn discover(outside: &dyn Outside, issuer: &str) -> Result<CompanyService, String> {
-    let base = issuer.strip_suffix('/').unwrap_or(issuer);
-    let path = format!("{base}/.well-known/openid-configuration");
+    let path = described(issuer);
     let found = outside.call(&read(&path)).ok();
     let found = found
         .as_ref()
@@ -245,7 +250,8 @@ impl CompanyClient {
     }
 }
 
-fn part(text: &str) -> Option<Claims> {
+/// One of the first two parts of a token, as it reads; it proves nothing.
+pub(crate) fn part(text: &str) -> Option<Claims> {
     serde_json::from_slice(&URL_SAFE_NO_PAD.decode(text).ok()?).ok()
 }
 
@@ -323,21 +329,22 @@ fn key_for<'a>(keys: &'a [Value], header: &Claims, kty: &str) -> Option<&'a Clai
     clippy::cast_possible_truncation,
     reason = "a time out of range is refused like any other wrong one"
 )]
-fn seconds(claims: &Claims, name: &str) -> Option<i64> {
+pub(crate) fn seconds(claims: &Claims, name: &str) -> Option<i64> {
     claims
         .get(name)
         .and_then(Value::as_f64)
         .map(|time| time.floor() as i64)
 }
 
-/// Who an identity token names, or why it is not taken.
-fn check_identity(
+/// What a token says, once its signature, its issuer and its times are checked; and when it was
+/// made.
+pub(crate) fn check_token(
     token: &str,
-    client: &CompanyClient,
-    nonce: &str,
+    issuer: &str,
     keys: &[Value],
     now: i64,
-) -> Result<CompanyPerson, &'static str> {
+    audience: impl Fn(&Claims) -> bool,
+) -> Result<(Claims, i64), &'static str> {
     let mut parts = token.split('.');
     let (head, body, sealed) = match (parts.next(), parts.next(), parts.next(), parts.next()) {
         (Some(head), Some(body), Some(sealed), None) if !sealed.is_empty() => (head, body, sealed),
@@ -361,20 +368,10 @@ fn check_identity(
     {
         return Err("signature");
     }
-    let text = |name: &str| {
-        let value = claims.get(name).and_then(Value::as_str);
-        value.filter(|value| !value.is_empty())
-    };
-    let issuer = client.service.issuer.as_str();
-    if text("iss") != Some(issuer) {
+    if claims.get("iss").and_then(Value::as_str) != Some(issuer) {
         return Err("issuer");
     }
-    let (ours, several) = match claims.get("aud") {
-        Some(Value::Array(all)) => (all.iter().any(|one| *one == client.id), all.len() > 1),
-        one => (one.is_some_and(|one| *one == client.id), false),
-    };
-    let party = claims.get("azp");
-    if !ours || ((several || party.is_some()) && party.is_none_or(|azp| *azp != client.id)) {
+    if !audience(&claims) {
         return Err("audience");
     }
     let latest = now.saturating_add(SKEW);
@@ -387,9 +384,49 @@ fn check_identity(
     if claims.contains_key("nbf") && seconds(&claims, "nbf").is_none_or(|nbf| nbf > latest) {
         return Err("time");
     }
-    if text("nonce") != Some(nonce) {
+    Ok((claims, made))
+}
+
+/// Whether a token is for `wanted`, and whether it is for others too.
+pub(crate) fn is_for(claims: &Claims, wanted: &str) -> (bool, bool) {
+    match claims.get("aud") {
+        Some(Value::Array(all)) => (all.iter().any(|one| one == wanted), all.len() > 1),
+        one => (one.is_some_and(|one| one == wanted), false),
+    }
+}
+
+/// Who an identity token names, or why it is not taken.
+fn check_identity(
+    token: &str,
+    client: &CompanyClient,
+    nonce: &str,
+    keys: &[Value],
+    now: i64,
+) -> Result<CompanyPerson, &'static str> {
+    let issuer = client.service.issuer.as_str();
+    let (claims, made) = check_token(token, issuer, keys, now, |claims| {
+        let (ours, several) = is_for(claims, &client.id);
+        let party = claims.get("azp");
+        ours && (!(several || party.is_some()) || party.is_some_and(|azp| *azp == client.id))
+    })?;
+    if claims.get("nonce").and_then(Value::as_str) != Some(nonce) {
         return Err("nonce");
     }
+    person_in(&claims, made, client, now)
+}
+
+/// The person whom a checked token of the company, made at `made`, names.
+pub(crate) fn person_in(
+    claims: &Claims,
+    made: i64,
+    client: &CompanyClient,
+    now: i64,
+) -> Result<CompanyPerson, &'static str> {
+    let issuer = client.service.issuer.as_str();
+    let text = |name: &str| {
+        let value = claims.get(name).and_then(Value::as_str);
+        value.filter(|value| !value.is_empty())
+    };
     let microsoft = microsoft(issuer);
     // `sub` changes with the application at Microsoft; `oid` is the person's in the tenant.
     let subject = text(if microsoft { "oid" } else { "sub" })
@@ -419,7 +456,7 @@ fn check_identity(
         subject: subject.to_owned(),
         email: proven.filter(|address| reads(address)).map(str::to_owned),
         name: (!name.is_empty()).then_some(name),
-        at: seconds(&claims, "auth_time").unwrap_or(made).min(now),
+        at: seconds(claims, "auth_time").unwrap_or(made).min(now),
     })
 }
 

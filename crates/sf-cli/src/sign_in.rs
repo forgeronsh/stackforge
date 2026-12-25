@@ -41,6 +41,7 @@ fn read(place: &Place) -> Result<Value, Failure> {
         "domain": company.domain,
         "by_address": company.by_address,
         "required": company.required,
+        "assistants": company.assistants,
         "people": people,
         "refusal": company.refusal,
     }, "directory": directory }))
@@ -70,6 +71,7 @@ pub fn run(term: &Term, args: &SignInArgs) -> Result<Exit, Failure> {
         Some(SignInCommand::Company(args)) => &args.at,
         Some(SignInCommand::Require(args)) => &args.at,
         Some(SignInCommand::Remove(args)) => &args.at,
+        Some(SignInCommand::Assistants(args)) => &args.at,
         Some(SignInCommand::Directory(args)) => &args.at,
     };
     let asked = match &args.change {
@@ -85,6 +87,9 @@ pub fn run(term: &Term, args: &SignInArgs) -> Result<Exit, Failure> {
             by_address: !args.not_by_address,
         }),
         Some(SignInCommand::Require(args)) => Some(CompanyChange::Require {
+            on: matches!(args.set, OnOff::On),
+        }),
+        Some(SignInCommand::Assistants(args)) => Some(CompanyChange::Assistants {
             on: matches!(args.set, OnOff::On),
         }),
         Some(SignInCommand::Remove(_)) => Some(CompanyChange::Remove {}),
@@ -164,6 +169,14 @@ fn show_company(term: &Term, found: &Value) {
     } else {
         "    only an invitation brings an account in"
     });
+    if is("assistants") {
+        let origin = found.get("assistant_address").and_then(Value::as_str);
+        let origin = origin.unwrap_or("https://mcp.<your domain>");
+        term.line("    the assistants it approves connect without asking each member:");
+        term.line(&format!("      issuer {origin}, resource {origin}/mcp"));
+    } else {
+        term.line("    each member agrees for their own assistant");
+    }
     let people = company.get("people").and_then(Value::as_i64).unwrap_or(0);
     term.line(&format!("    {people} of the members signed in with it"));
     let refusal = company

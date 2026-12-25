@@ -31,6 +31,7 @@ mod hooks;
 pub mod host_http;
 pub mod hub;
 pub mod install;
+pub mod machines;
 mod mail_auth;
 pub mod mail_server;
 pub mod manifest;

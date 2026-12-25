@@ -29,6 +29,8 @@ interface Declared {
   name: string;
   byAddress: boolean;
   required: boolean;
+  /** Whether an assistant the company approves connects without a consent screen. */
+  assistants?: boolean;
   refusal: CompanyTrouble | null;
 }
 
@@ -48,6 +50,8 @@ export interface CompanyView {
   by_address: boolean;
   /** Only admins keep another way in. */
   required: boolean;
+  /** An assistant the company approves connects without asking each member. */
+  assistants: boolean;
   /** How many members signed in with it. */
   people: number;
   refusal: CompanyTrouble | null;
@@ -71,7 +75,7 @@ export class CompanyStore {
   view(): CompanyView | null {
     const found = this.declared();
     if (found === null) return null;
-    const { client, name, byAddress, required, refusal } = found;
+    const { client, name, byAddress, required, assistants = false, refusal } = found;
     const { issuer } = client.service;
     const [people] =
       this.#rows("SELECT count(*) FROM sf_company_link WHERE issuer = ?", issuer)[0] ?? [];
@@ -82,6 +86,7 @@ export class CompanyStore {
       domain: client.domain,
       by_address: byAddress,
       required,
+      assistants,
       people: Number(people),
       refusal,
     };
@@ -114,6 +119,12 @@ export class CompanyStore {
       this.#keep({ ...before, required: change.on });
       return;
     }
+    if (change.do === "assistants") {
+      if (before === null)
+        throw new CompanyError("Set your company's sign-in first: it says who approves.");
+      this.#keep({ ...before, assistants: change.on });
+      return;
+    }
     const { issuer, client_id: id, domain = null } = change;
     const url = URL.canParse(issuer) ? new URL(issuer) : null;
     if (url === null || url.username !== "" || url.search !== "" || url.hash !== "")
@@ -134,6 +145,8 @@ export class CompanyStore {
       name: change.name ?? companyName(issuer) ?? "your company account",
       byAddress: change.by_address,
       required: before?.required ?? false,
+      // Said of the service that was declared then.
+      assistants: before?.client.service.issuer === issuer && (before.assistants ?? false),
       refusal: null,
     });
   }

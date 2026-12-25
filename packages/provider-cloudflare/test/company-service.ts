@@ -15,6 +15,8 @@ export interface CompanyCode {
   claims: Record<string, unknown>;
 }
 
+type Claims = CompanyCode["claims"];
+
 const utf8 = (text: string) => new TextEncoder().encode(text);
 const part = (value: unknown) => toBase64Url(utf8(JSON.stringify(value)));
 
@@ -25,10 +27,12 @@ export function companyService(): Outside {
     "verify",
   ]) as Promise<CryptoKeyPair>;
 
-  const identity = async ({ nonce, claims }: CompanyCode) => {
+  const identity = async ({ nonce, claims }: Pick<CompanyCode, "claims"> & { nonce?: string }) => {
     const now = Math.floor(Date.now() / 1000);
     const said = { iss: COMPANY_ISSUER, aud: COMPANY_CLIENT.id, iat: now, exp: now + 60, nonce };
-    const signed = `${part({ alg: "ES256", kid: "k" })}.${part({ ...said, ...claims })}`;
+    // What approves an application says that it is one.
+    const typ = claims.client_id === undefined ? "JWT" : "oauth-id-jag+jwt";
+    const signed = `${part({ alg: "ES256", kid: "k", typ })}.${part({ ...said, ...claims })}`;
     const by = { name: "ECDSA", hash: "SHA-256" };
     const seal = await crypto.subtle.sign(by, (await key).privateKey, utf8(signed));
     return `${signed}.${toBase64Url(new Uint8Array(seal))}`;
@@ -63,6 +67,13 @@ export function companyService(): Outside {
         const header = request.headers.find(({ name }) => name === "authorization");
         return token(form, header?.value);
       }
+      // As a service that runs programs: a token that says what the test wants. An approval comes from here too.
+      case `${COMPANY_ISSUER}/run`:
+        return {
+          token: await identity({
+            claims: JSON.parse(new TextDecoder().decode(request.body ?? undefined)) as Claims,
+          }),
+        };
       case `${COMPANY_ISSUER}/keys`: {
         const jwk = await crypto.subtle.exportKey("jwk", (await key).publicKey);
         return { keys: [{ ...jwk, kid: "k", use: "sig" }] };

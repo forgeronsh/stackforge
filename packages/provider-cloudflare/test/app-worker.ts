@@ -296,6 +296,14 @@ export class OrgHostObject extends BaseOrgHost {
     };
   }
 
+  /** The token a program gets from the service it runs on. */
+  async runForTest(claims: unknown): Promise<string> {
+    const body = new TextEncoder().encode(JSON.stringify(claims));
+    const url = `${COMPANY_ISSUER}/run`;
+    const reply = await this.#companyService({ url, method: "POST", headers: [], body });
+    return (JSON.parse(new TextDecoder().decode(reply.body)) as { token: string }).token;
+  }
+
   /** Makes `app` live as a version that declares these connectors. */
   declareForTest(app: string, connectors: unknown[]): void {
     this.ctx.storage.sql.exec(

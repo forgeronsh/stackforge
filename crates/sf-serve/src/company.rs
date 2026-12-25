@@ -8,13 +8,17 @@ use std::collections::BTreeMap;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::{Deserialize, Serialize};
-use sf_core::access::Method;
+use sf_core::access::{Assurance, Method};
 use sf_host::Outside;
+use sf_host::approval::{Asks, company_approval};
 use sf_host::oidc::{
-    COMPANY_PATH, CameBack, CompanyClient, CompanyRefusal, company_name, discover, refused_issuer,
+    COMPANY_PATH, CameBack, CompanyClient, CompanyPerson, CompanyRefusal, company_name, discover,
+    refused_issuer,
 };
 use sf_host::refused_webhook;
-use sf_members::{Company, CompanyAccount, CompanyChange, CompanyTrouble, MemberError, Members};
+use sf_members::{
+    Company, CompanyAccount, CompanyChange, CompanyTrouble, MemberError, Members, Tokens,
+};
 use sha2::{Digest as _, Sha256};
 
 use crate::accounts::random;
@@ -84,6 +88,15 @@ fn changed(
                 ..company
             }))?;
         }
+        CompanyChange::Assistants { on } => {
+            let Some(company) = before else {
+                return refused("Set your company's sign-in first: it says who approves.");
+            };
+            members.declare_company(Some(&Company {
+                assistants: *on,
+                ..company
+            }))?;
+        }
         CompanyChange::Set {
             issuer,
             client_id,
@@ -125,7 +138,10 @@ fn changed(
                 name: name.to_owned(),
                 domain: domain.clone(),
                 by_address: *by_address,
-                required: before.is_some_and(|company| company.required),
+                required: before.as_ref().is_some_and(|company| company.required),
+                // Said of the service that was declared then.
+                assistants: before
+                    .is_some_and(|company| company.assistants && company.issuer == *issuer),
                 service: serde_json::json!(service),
                 refusal: None,
             }))?;
@@ -251,12 +267,7 @@ pub(crate) fn finish(
             ..company.clone()
         }));
     }
-    let account = CompanyAccount {
-        issuer: &company.issuer,
-        subject: &person.subject,
-        email: person.email.as_deref().filter(|_| company.by_address),
-        name: person.name.as_deref(),
-    };
+    let account = account_of(&company, &person);
     let invitation = (!flow.invitation.is_empty()).then_some(flow.invitation.as_str());
     let member = members
         .company_person(account, invitation, now())
@@ -276,8 +287,83 @@ pub(crate) fn finish(
         })
 }
 
+/// Why an approval of the company opens nothing.
+pub(crate) enum NotApproved {
+    /// This server does not take approvals.
+    Off,
+    /// Later may be better.
+    Later,
+    /// In words for who set it up.
+    Refused(String),
+    Failed,
+}
+
+impl From<MemberError> for NotApproved {
+    fn from(error: MemberError) -> Self {
+        Self::Refused(
+            match error {
+                MemberError::CompanyUnknown => {
+                    "nobody here is this account: its person signs in here once, or is invited"
+                }
+                MemberError::CompanyTaken => {
+                    "the member with this address signs in with another account"
+                }
+                MemberError::UnknownPerson(_) => "this member is turned off",
+                _ => return Self::Failed,
+            }
+            .to_owned(),
+        )
+    }
+}
+
+/// An assistant presents what the company approved: a token of the MCP address. It calls the
+/// service.
+pub(crate) fn approved(
+    org: &Org,
+    assertion: &str,
+    asks: &Asks,
+    scope: &str,
+) -> Result<Tokens, NotApproved> {
+    let declared = || {
+        let company = org.members().company()?;
+        Ok::<_, NotApproved>(company.filter(|company| company.assistants))
+    };
+    let company = declared()?.ok_or(NotApproved::Off)?;
+    let client = client_of(&company).ok_or(NotApproved::Off)?;
+    let approval = company_approval(org.outside(), assertion, &client, asks, now())
+        .map_err(|why| NotApproved::Refused(format!("this approval is not taken: {why}")))?
+        .ok_or(NotApproved::Later)?;
+    // Read again: the admin may have changed it while the service answered.
+    if declared()?.is_none_or(|now| now.issuer != company.issuer) {
+        return Err(NotApproved::Off);
+    }
+    let members = org.members();
+    if !members.take_approval(&approval.id, approval.until, now())? {
+        let why = "this approval was used already";
+        return Err(NotApproved::Refused(why.to_owned()));
+    }
+    let person = &approval.person;
+    let account = account_of(&company, person);
+    let member = members.company_person(account, None, now())?;
+    let assurance = Assurance {
+        method: Method::Company,
+        at: person.at,
+    };
+    let (client, resource) = (&asks.client, &asks.resource);
+    Ok(members.approved(client, &member, resource, scope, assurance, now())?)
+}
+
+fn account_of<'a>(company: &'a Company, person: &'a CompanyPerson) -> CompanyAccount<'a> {
+    CompanyAccount {
+        issuer: &company.issuer,
+        subject: &person.subject,
+        email: person.email.as_deref().filter(|_| company.by_address),
+        name: person.name.as_deref(),
+    }
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::{Arc, Mutex};
 
     use axum::body::Body;
@@ -289,28 +375,30 @@ mod tests {
     use serde_json::{Value, json};
     use sf_core::access::ADMIN_TEAM;
     use sf_core::host::HostError;
-    use sf_front::Site as _;
+    use sf_front::{ByLabel, Site as _};
     use sf_host::{OutsideReply, OutsideRequest};
 
     use super::*;
+    use crate::mcp::McpSite;
     use crate::sign_in::{SignInConfig, SignInSite, encode, parse_form};
 
-    const ISSUER: &str = "https://id.acme.example";
+    pub(crate) const ISSUER: &str = "https://id.acme.example";
 
     /// The company's service: a code is what a test wants to be said, given once.
-    struct Service {
-        key: EcdsaKeyPair,
-        used: Mutex<Vec<String>>,
+    #[derive(Clone)]
+    pub(crate) struct Service {
+        key: Arc<EcdsaKeyPair>,
+        used: Arc<Mutex<Vec<String>>>,
     }
 
     impl Service {
-        fn new() -> Self {
+        pub(crate) fn new() -> Self {
             let random = SystemRandom::new();
             let of = &ECDSA_P256_SHA256_FIXED_SIGNING;
             let made = EcdsaKeyPair::generate_pkcs8(of, &random).unwrap();
             Self {
-                key: EcdsaKeyPair::from_pkcs8(of, made.as_ref(), &random).unwrap(),
-                used: Mutex::default(),
+                key: Arc::new(EcdsaKeyPair::from_pkcs8(of, made.as_ref(), &random).unwrap()),
+                used: Arc::default(),
             }
         }
 
@@ -328,11 +416,18 @@ mod tests {
             let mut claims = json!({ "iss": ISSUER, "aud": "stackforge", "iat": now(), "exp": now() + 60, "nonce": given["nonce"] });
             let said = given["claims"].as_object().unwrap().clone();
             claims.as_object_mut().unwrap().extend(said);
+            json!({ "access_token": "a", "id_token": self.sign(&claims) })
+        }
+
+        pub(crate) fn sign(&self, claims: &Value) -> String {
             let part = |value: &Value| URL_SAFE_NO_PAD.encode(value.to_string());
-            let signed = format!("{}.{}", part(&json!({ "alg": "ES256" })), part(&claims));
+            // What approves an application says that it is one.
+            let typ = claims.get("client_id").map(|_| "oauth-id-jag+jwt");
+            let header = json!({ "alg": "ES256", "typ": typ.unwrap_or("JWT") });
+            let signed = format!("{}.{}", part(&header), part(claims));
             let seal = self.key.sign(&SystemRandom::new(), signed.as_bytes());
             let seal = URL_SAFE_NO_PAD.encode(seal.unwrap());
-            json!({ "access_token": "a", "id_token": format!("{signed}.{seal}") })
+            format!("{signed}.{seal}")
         }
     }
 
@@ -371,11 +466,15 @@ mod tests {
 
     impl Acme {
         fn new() -> Self {
+            Self::with(Service::new())
+        }
+
+        fn with(service: Service) -> Self {
             let dir = tempfile::tempdir().unwrap();
             let config = SignInConfig::default();
             let org = Org::open(dir.path(), "acme.example", config, BTreeMap::new(), |_| {});
             let org = org.unwrap();
-            org.call_outside(Box::new(Service::new()));
+            org.call_outside(Box::new(service));
             let acme = Self {
                 org: Arc::new(org),
                 _dir: dir,
@@ -600,6 +699,134 @@ mod tests {
         assert_eq!(kept.client_id, "stackforge");
         acme.change(&CompanyChange::Remove {}).unwrap();
         assert!(acme.change(&CompanyChange::Require { on: true }).is_err());
+    }
+
+    #[test]
+    fn an_assistant_the_company_approved_connects_until_it_does_not() {
+        let service = Service::new();
+        let acme = Acme::with(service.clone());
+        let ana = acme.member("ana@acme.example");
+        let asks = Asks {
+            client: "claude-of-acme".into(),
+            issuer: "https://mcp.acme.example".into(),
+            resource: "https://mcp.acme.example/mcp".into(),
+        };
+        let ask = |id: &str, more: Value| {
+            let mut claims = json!({ "iss": ISSUER, "aud": asks.issuer, "client_id": asks.client, "jti": id, "iat": now(), "exp": now() + 60 });
+            let said = [proven("1", "ana@acme.example"), more];
+            for said in said {
+                claims
+                    .as_object_mut()
+                    .unwrap()
+                    .extend(said.as_object().unwrap().clone());
+            }
+            approved(&acme.org, &service.sign(&claims), &asks, "mcp").map_err(|why| match why {
+                NotApproved::Refused(why) => why,
+                NotApproved::Off => "off".into(),
+                NotApproved::Later | NotApproved::Failed => "failed".into(),
+            })
+        };
+        let opens = |token: &str| {
+            let members = acme.org.members();
+            members.bearer(token, &asks.resource, now()).ok()
+        };
+        let switch = |on| acme.change(&CompanyChange::Assistants { on });
+        assert_eq!(ask("1", json!({})), Err("off".into()));
+        switch(true).unwrap();
+        let first = ask("1", json!({})).unwrap();
+        assert_eq!(first.refresh_token, None);
+        let bearer = opens(&first.access_token).unwrap();
+        assert_eq!(
+            (bearer.person, bearer.assurance.method),
+            (ana.clone(), Method::Company)
+        );
+
+        assert!(ask("1", json!({})).unwrap_err().contains("used already"));
+        for (more, why) in [
+            (json!({ "client_id": "another" }), "client"),
+            (json!({ "aud": "https://mcp.other.example" }), "audience"),
+            (
+                json!({ "sub": "2", "email": "eve@acme.example" }),
+                "nobody here",
+            ),
+            (json!({ "sub": "2" }), "another account"),
+        ] {
+            let refused = ask(why, more).unwrap_err();
+            assert!(refused.contains(why), "{refused}");
+        }
+
+        // Approved again: the same connection. A new secret changes nothing.
+        acme.set(true).unwrap();
+        let second = ask("2", json!({})).unwrap();
+        let connections = acme.org.members().mcp_connections(Some(&ana)).unwrap();
+        assert_eq!(connections.len(), 1);
+        switch(false).unwrap();
+        for ended in [&first, &second] {
+            assert_eq!(opens(&ended.access_token), None);
+        }
+        switch(true).unwrap();
+        acme.org.members().set_disabled(&ana, true).unwrap();
+        assert!(ask("3", json!({})).unwrap_err().contains("turned off"));
+        acme.change(&CompanyChange::Remove {}).unwrap();
+        assert!(switch(true).is_err());
+    }
+
+    #[tokio::test]
+    async fn the_mcp_address_takes_an_approval() {
+        let service = Service::new();
+        let acme = Acme::with(service.clone());
+        acme.member("ana@acme.example");
+        let site = McpSite {
+            org: Arc::clone(&acme.org),
+            apps: ByLabel::default(),
+            code_mode: None,
+        };
+        let ask = async |path: &str, body: Option<String>| {
+            let request = Request::builder()
+                .method(if body.is_some() { "POST" } else { "GET" })
+                .uri(path)
+                .body(Body::from(body.unwrap_or_default()));
+            let reply = site.answer(request.unwrap()).await;
+            let status = reply.status().as_u16();
+            let body: Value = serde_json::from_str(&text(reply).await).unwrap();
+            (status, body)
+        };
+        let origin = acme.org.origin("mcp");
+        let mut claims = proven("1", "ana@acme.example");
+        let more = json!({ "iss": ISSUER, "aud": origin, "client_id": "claude", "jti": "1", "iat": now(), "exp": now() + 60 });
+        let more = more.as_object().unwrap().clone();
+        claims.as_object_mut().unwrap().extend(more);
+        let form = |resource: &str| {
+            let grant = encode(sf_host::approval::APPROVAL_GRANT);
+            let assertion = service.sign(&claims);
+            Some(format!(
+                "grant_type={grant}&client_id=claude&assertion={assertion}&resource={}",
+                encode(resource)
+            ))
+        };
+        let metadata = "/.well-known/oauth-authorization-server";
+        let grants = |found: &Value| found["grant_types_supported"].as_array().unwrap().len();
+        assert_eq!(grants(&ask(metadata, None).await.1), 2);
+        let (status, refused) = ask("/token", form(&origin)).await;
+        assert_eq!(
+            (status, &refused["error"]),
+            (400, &json!("unsupported_grant_type"))
+        );
+
+        acme.change(&CompanyChange::Assistants { on: true })
+            .unwrap();
+        assert_eq!(grants(&ask(metadata, None).await.1), 3);
+        let other = ask("/token", form("https://mcp.other.example/mcp")).await.1;
+        assert_eq!(other["error"], "invalid_target");
+        let (status, given) = ask("/token", form(&format!("{origin}/mcp"))).await;
+        assert_eq!(
+            (status, &given["expires_in"]),
+            (200, &json!(3600)),
+            "{given}"
+        );
+        assert_eq!(given.get("refresh_token"), None);
+        let (status, again) = ask("/token", form(&origin)).await;
+        assert_eq!((status, &again["error"]), (400, &json!("invalid_grant")));
     }
 
     #[tokio::test]

@@ -30,6 +30,7 @@ use sf_core::access::{ADMIN_TEAM, AppAccess, Method as ProofMethod, SessionPolic
 use sf_core::host::Actor;
 use sf_front::{Admission, BoxFuture, Gate, SESSION_COOKIE, Site, cookie, from_own_pages};
 use sf_host::oidc::COMPANY_PATH;
+use sf_host::trust::MACHINE_TOKEN_PATH;
 use sf_host::{CapturedMail, Directory, Mailbox, Person, PersonKind};
 use sf_members::{
     MemberError, Members, SCIM_BODY_MAX, SCIM_PATH, ScimReply, ScimRequest, scim_error,
@@ -903,6 +904,9 @@ impl SignInSite {
         {
             let path = path.to_owned();
             return self.directory(request, &path).await;
+        }
+        if request.uri().path() == MACHINE_TOKEN_PATH {
+            return crate::machines::token(org, request).await;
         }
         // The forms of this site are its own pages': no other page signs a browser in or out.
         if !from_own_pages(&request) {

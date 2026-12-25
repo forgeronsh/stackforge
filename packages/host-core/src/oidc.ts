@@ -15,7 +15,7 @@ export const COMPANY_PATH = "/company/callback";
 const GOOGLE = "https://accounts.google.com";
 const MICROSOFT = /^https:\/\/login\.microsoftonline\.(?:com|us)\/[^/]+\/v2\.0$/;
 /** How far the clocks of the service and of this host may be apart, in seconds. */
-const SKEW = 60;
+export const SKEW = 60;
 
 /** What a service says of itself (OpenID Connect Discovery 1.0). */
 export interface CompanyService {
@@ -58,19 +58,24 @@ export type IdentityRefusal =
   | "time"
   | "nonce"
   | "subject"
-  | "directory";
+  | "directory"
+  | "type"
+  | "client"
+  | "resource"
+  | "id";
 
 export type CompanyAnswer =
   | { ok: true; person: CompanyPerson }
   /** `unreachable`: later may be better. `refused`: the service gave nothing for this code. */
   | { ok: false; reason: "unreachable" | "refused" | "identity"; why: string };
 
-type Claims = Record<string, unknown>;
+/** What a token says. */
+export type Claims = Record<string, unknown>;
 
 const object = (value: unknown): Claims | null =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Claims) : null;
 
-function readObject(reply: OutsideReply): Claims | null {
+export function readObject(reply: OutsideReply): Claims | null {
   if (reply.status !== 200) return null;
   try {
     return object(JSON.parse(new TextDecoder().decode(reply.body)));
@@ -79,7 +84,8 @@ function readObject(reply: OutsideReply): Claims | null {
   }
 }
 
-const read = (url: string) => ({
+/** A plain read of a JSON address. */
+export const read = (url: string) => ({
   url,
   method: "GET",
   headers: [{ name: "accept", value: "application/json" }],
@@ -109,12 +115,16 @@ export function refusedIssuer(issuer: string, domain: string | null): string | n
   return null;
 }
 
+/** Where an issuer says what it is. */
+export const described = (issuer: string) =>
+  `${issuer.replace(/\/$/, "")}/.well-known/openid-configuration`;
+
 /** Reads what the service says of itself. */
 export async function discover(
   outside: Outside,
   issuer: string,
 ): Promise<CompanyService | { refused: string }> {
-  const path = `${issuer.replace(/\/$/, "")}/.well-known/openid-configuration`;
+  const path = described(issuer);
   const found = await outside(read(path)).then(readObject, () => null);
   if (found === null) return { refused: `Nothing that signs people in answers at ${path}.` };
   if (found.issuer !== issuer)
@@ -224,7 +234,8 @@ function bytesOf(part: string): Uint8Array<ArrayBuffer> | null {
   }
 }
 
-function part(text: string): Claims | null {
+/** One of the first two parts of a token, as it reads; it proves nothing. */
+export function part(text: string): Claims | null {
   const bytes = bytesOf(text);
   try {
     return bytes && object(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)));
@@ -253,14 +264,14 @@ function keyFor(keys: unknown, header: Claims, kty: string): Jwk | null {
   return fit.length === 1 ? (fit[0] as Jwk) : null;
 }
 
-/** Who an identity token names, or why it is not taken. */
-export async function checkIdentity(
+/** What a token says, once its signature, its issuer and its times are checked. */
+export async function checkToken(
   token: string,
-  client: CompanyClient,
-  nonce: string,
+  issuer: string,
   keys: unknown,
   now: number,
-): Promise<CompanyPerson | IdentityRefusal> {
+  audience: (claims: Claims) => boolean,
+): Promise<{ claims: Claims; iat: number } | IdentityRefusal> {
   const [head = "", body = "", sealed = "", ...more] = token.split(".");
   const header = part(head);
   const claims = part(body);
@@ -290,22 +301,47 @@ export async function checkIdentity(
     return "key";
   }
   if (!genuine) return "signature";
-  const { issuer } = client.service;
   if (claims.iss !== issuer) return "issuer";
-  const audience = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
-  if (!audience.includes(client.id)) return "audience";
-  if ((audience.length > 1 || claims.azp !== undefined) && claims.azp !== client.id)
-    return "audience";
-  const { exp, iat, nbf, auth_time: signedIn } = claims;
+  if (!audience(claims)) return "audience";
+  const { exp, iat, nbf } = claims;
   if (typeof exp !== "number" || exp <= now - SKEW) return "time";
   if (typeof iat !== "number" || iat > now + SKEW) return "time";
   if (nbf !== undefined && !(typeof nbf === "number" && nbf <= now + SKEW)) return "time";
-  if (claims.nonce !== nonce) return "nonce";
+  return { claims, iat };
+}
+
+export const audiences = ({ aud }: Claims): unknown[] => (Array.isArray(aud) ? aud : [aud]);
+
+/** Who an identity token names, or why it is not taken. */
+export async function checkIdentity(
+  token: string,
+  client: CompanyClient,
+  nonce: string,
+  keys: unknown,
+  now: number,
+): Promise<CompanyPerson | IdentityRefusal> {
+  const checked = await checkToken(token, client.service.issuer, keys, now, (claims) => {
+    const all = audiences(claims);
+    const party = all.length > 1 || claims.azp !== undefined;
+    return all.includes(client.id) && (!party || claims.azp === client.id);
+  });
+  if (typeof checked === "string") return checked;
+  if (checked.claims.nonce !== nonce) return "nonce";
+  return personIn(checked, client, now);
+}
+
+/** The person whom a checked token of the company names. */
+export function personIn(
+  { claims, iat }: { claims: Claims; iat: number },
+  { service: { issuer }, domain }: CompanyClient,
+  now: number,
+): CompanyPerson | IdentityRefusal {
+  const signedIn = claims.auth_time;
   const microsoft = MICROSOFT.test(issuer);
   // `sub` changes with the application at Microsoft; `oid` is the person's in the tenant.
   const subject = microsoft ? claims.oid : claims.sub;
   if (typeof subject !== "string" || subject === "" || subject.length > 255) return "subject";
-  if (issuer === GOOGLE && claims.hd !== client.domain) return "directory";
+  if (issuer === GOOGLE && claims.hd !== domain) return "directory";
   const text = (value: unknown) => (typeof value === "string" && value !== "" ? value : null);
   // Microsoft's `email` is what anyone wrote there. The sign-in name is on a domain the tenant
   // proved, but for a guest, whom another directory names.

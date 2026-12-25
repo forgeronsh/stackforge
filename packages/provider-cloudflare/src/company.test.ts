@@ -128,12 +128,14 @@ it("tells its owner the address to declare, and never the secret", async () => {
       domain: null,
       by_address: true,
       required: false,
+      assistants: false,
       people: 0,
       refusal: null,
     },
     redirect: `${SIGN_IN}/company/callback`,
     directory: null,
     directory_address: `${SIGN_IN}/scim/v2`,
+    assistant_address: SIGN_IN,
   });
 });
 
@@ -292,4 +294,115 @@ it("brings in who was invited, by the link or by the address", async () => {
   await invite("max@acme.test");
   const max = await signIn({ sub: "max", email: "Max@acme.test", email_verified: true });
   expect(await whoIs(max)).toMatchObject({ email: "max@acme.test" });
+});
+
+/** An application of the company, known by its description, or by an id nobody told us of. */
+const CLIENT = "claude-of-acme";
+let approvals = 0;
+const approve = async (claims: Record<string, unknown>, fields: Record<string, string> = {}) => {
+  approvals += 1;
+  const said = { aud: SIGN_IN, client_id: CLIENT, jti: `a-${approvals}`, ...claims };
+  return exchange((await org("runForTest", said)) as string, fields);
+};
+const exchange = async (
+  assertion: string,
+  fields: Record<string, string> = {},
+): Promise<Record<string, any>> => {
+  const reply = await at("/token", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
+      client_id: CLIENT,
+      assertion,
+      ...fields,
+    }).toString(),
+  });
+  return { status: reply.status, ...((await reply.json()) as object) };
+};
+const listTools = async (bearer: string) =>
+  (
+    await at("/mcp", {
+      method: "POST",
+      headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    })
+  ).status;
+
+it("lets in an assistant the company approved, without a consent screen", async () => {
+  const metadata = async (): Promise<any> =>
+    (await at("/.well-known/oauth-authorization-server")).json();
+  const grant = "urn:ietf:params:oauth:grant-type:jwt-bearer";
+  const ana = await member();
+  expect((await metadata()).grant_types_supported).not.toContain(grant);
+  expect(await approve(proven(ana))).toMatchObject({
+    status: 400,
+    error: "unsupported_grant_type",
+  });
+
+  await change({ do: "assistants", on: true });
+  expect(await metadata()).toMatchObject({
+    grant_types_supported: ["authorization_code", "refresh_token", grant],
+    authorization_grant_profiles_supported: ["urn:ietf:params:oauth:grant-profile:id-jag"],
+  });
+  const first = await approve(proven(ana), { resource: `${SIGN_IN}/mcp` });
+  expect(first).toMatchObject({ status: 200, token_type: "Bearer", expires_in: 3600 });
+  expect(first).not.toHaveProperty("refresh_token");
+  expect(await listTools(first.access_token)).toBe(200);
+
+  // Approved again an hour later: the same connection.
+  const second = await approve(proven(ana));
+  expect(await listTools(second.access_token)).toBe(200);
+  const connections = await org("mcpConnections", ana.id);
+  expect(connections).toMatchObject([{ client: CLIENT, person: ana.id }]);
+
+  // Ended by the member: its tokens stop.
+  await org("revokeMcpConnection", connections[0].id);
+  expect(await listTools(second.access_token)).toBe(401);
+  const third = await approve(proven(ana));
+  expect(await listTools(third.access_token)).toBe(200);
+
+  await org("setActive", ana.id, false);
+  expect(await listTools(third.access_token)).toBe(401);
+  expect(await approve(proven(ana))).toMatchObject({ error: "invalid_grant" });
+});
+
+it("takes an approval once, for this address, this application and a member", async () => {
+  await change({ do: "assistants", on: true });
+  const ana = await member();
+  const said = { aud: SIGN_IN, client_id: CLIENT, jti: "once", ...proven(ana) };
+  const assertion = (await org("runForTest", said)) as string;
+  expect(await exchange(assertion)).toMatchObject({ status: 200 });
+  expect(await exchange(assertion)).toMatchObject({
+    error: "invalid_grant",
+    error_description: "this approval was used already",
+  });
+  for (const [claims, fields, error] of [
+    [{ aud: "https://other.forgeron.test" }, {}, "invalid_grant"],
+    [{ client_id: "another" }, {}, "invalid_grant"],
+    // The identity token of a sign-in.
+    [{ client_id: undefined }, {}, "invalid_grant"],
+    [{}, { resource: "https://other.forgeron.test/mcp" }, "invalid_target"],
+    [{ sub: "x", email: "stranger@acme.test" }, {}, "invalid_grant"],
+    [{ sub: "x", email_verified: false }, {}, "invalid_grant"],
+  ] as const)
+    expect(await approve({ ...proven(ana), ...claims }, fields)).toMatchObject({
+      status: 400,
+      error,
+    });
+});
+
+it("ends what the company approved with its approval, or with its service", async () => {
+  const ana = await member();
+  for (const end of [{ do: "assistants", on: false }, { do: "remove" }]) {
+    await change(SET);
+    await change({ do: "assistants", on: true });
+    // A new secret for the same service changes nothing.
+    await change(SET);
+    const { access_token: token } = await approve(proven(ana));
+    expect(await listTools(token)).toBe(200);
+    await change(end);
+    expect(await listTools(token)).toBe(401);
+  }
+  expect((await change({ do: "assistants", on: true })).refused).toContain("first");
 });

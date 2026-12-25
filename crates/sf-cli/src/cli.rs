@@ -1604,7 +1604,7 @@ pub struct MachinesArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum MachinesCommand {
-    /// Make a machine and its first key, shown once
+    /// Make a machine and its first key, shown once; or without a key, with `--github`
     Create(MachineCreateArgs),
     /// Change what it may do in the apps named; the others stay as they are
     Access(MachineAccessArgs),
@@ -1618,6 +1618,62 @@ pub enum MachinesCommand {
     AddKey(MachineKeyArgs),
     /// End one of its keys at once
     EndKey(MachineEndKeyArgs),
+    /// Let a service it runs on (GitHub Actions, GitLab, Microsoft Entra) speak for it: no key
+    Trust(MachineTrustArgs),
+    /// Stop trusting a service at once, and end the keys given for it
+    EndTrust(MachineEndTrustArgs),
+}
+
+/// What a machine trusts in place of a key.
+#[derive(Debug, Args)]
+pub struct TrustWords {
+    /// The GitHub repository whose workflows are the machine: `acme/site`
+    #[arg(long, value_name = "OWNER/REPO", conflicts_with = "issuer")]
+    pub github: Option<String>,
+
+    /// Only the workflows of this branch
+    #[arg(long, requires = "github")]
+    pub branch: Option<String>,
+
+    /// Only the jobs of this GitHub environment
+    #[arg(long, requires = "github")]
+    pub environment: Option<String>,
+
+    /// The address of another service that signs tokens (OpenID Connect): `https://gitlab.com`
+    #[arg(long, value_name = "URL", requires = "claim")]
+    pub issuer: Option<String>,
+
+    /// What the token has to say, word for word, several times: `project_path=acme/site`
+    #[arg(long, value_name = "NAME=VALUE")]
+    pub claim: Vec<String>,
+
+    /// Whom the token is made for, unless it is the address of the Organization
+    #[arg(long)]
+    pub audience: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct MachineTrustArgs {
+    /// Its name
+    pub name: String,
+
+    #[command(flatten)]
+    pub trust: TrustWords,
+
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Args)]
+pub struct MachineEndTrustArgs {
+    /// Its name
+    pub name: String,
+
+    /// The id of what it trusts, as the list shows it (`trs_…`)
+    pub id: String,
+
+    #[command(flatten)]
+    pub at: AiWhere,
 }
 
 #[derive(Debug, Args)]
@@ -1641,6 +1697,9 @@ pub struct MachineCreateArgs {
     /// How long its key works (1095 at most)
     #[arg(long, default_value_t = sf_core::access::machine::KEY_DAYS)]
     pub days: u32,
+
+    #[command(flatten)]
+    pub trust: TrustWords,
 
     #[command(flatten)]
     pub at: AiWhere,
@@ -1769,6 +1828,8 @@ pub enum SignInCommand {
     Company(SignInCompanyArgs),
     /// Leave only the company's accounts, admins aside (`off`: the other ways come back)
     Require(SignInRequireArgs),
+    /// Let an assistant the company approves, such as Claude, connect without asking each member
+    Assistants(SignInAssistantsArgs),
     /// Let the company's directory add and remove members (SCIM): gives its token, once
     Directory(SignInDirectoryArgs),
     /// Stop signing in with the company's accounts; the members stay
@@ -1796,6 +1857,16 @@ pub struct SignInCompanyArgs {
     /// Never recognize a member by their address: only invitations bring people in
     #[arg(long)]
     pub not_by_address: bool,
+
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Args)]
+pub struct SignInAssistantsArgs {
+    /// `off` ends the connections made this way
+    #[arg(value_enum)]
+    pub set: OnOff,
 
     #[command(flatten)]
     pub at: AiWhere,
