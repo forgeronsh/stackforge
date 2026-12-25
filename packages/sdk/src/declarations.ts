@@ -14,7 +14,7 @@ import type { Audience } from "./operations.ts";
 
 /** `person` is a person: a rule that reads it refuses a machine. `caller` is whoever calls. */
 export type PolicyRule<T = any> = (
-  who: { readonly person: Person; readonly caller: CallerInfo },
+  who: { readonly person: Person; readonly caller: Omit<CallerInfo, "link"> },
   subject: T,
 ) => boolean;
 

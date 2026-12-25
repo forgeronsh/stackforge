@@ -86,6 +86,11 @@ export interface CallerInfo {
   readonly id: string;
   readonly levels: readonly string[];
   has(level: string): boolean;
+  /**
+   * What the link they came with opens (`ctx.guests.link`): the parameters of `page`. Refused with
+   * `UNAUTHENTICATED` to whoever holds no link to this page, or one that ended.
+   */
+  link(page: string): Readonly<Record<string, string>>;
 }
 
 /** A person of the Organization as an app sees them: never an address (mail them with `{ person }`). */
@@ -1177,6 +1182,19 @@ export interface GuestBook {
    * of `guests` says, each night.
    */
   remove(id: string): Promise<boolean>;
+  /**
+   * An address that opens one page for whoever holds it, without an account: a quote to read, a
+   * form to fill in. `to` is a page with `audience: "public"`, as declared (`/quotes/:id`), and
+   * `for` is in `days`, 366 at most. The page and its actions ask `ctx.caller.link(to)` what it
+   * opens. Give it as it is, and keep the id to end it: the address is not shown again.
+   */
+  link(link: {
+    to: string;
+    params?: Record<string, string>;
+    for: `${number} days`;
+  }): Promise<{ id: string; url: string }>;
+  /** Ends a link at once. Says whether there was one. */
+  unlink(id: string): Promise<boolean>;
 }
 
 /** Where the app runs: one of its Organization's instances. */

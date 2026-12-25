@@ -280,6 +280,9 @@ function signInPath(url: URL): boolean {
 /** Where a visitor's browser gives the proof of work of an action. */
 const PROOF_HEADER = "x-stackforge-proof";
 
+/** Where a page gives the secret of the link that led to it. */
+const LINK_HEADER = "x-stackforge-link";
+
 /** What a visitor may send at most. */
 const VISITOR_BYTES = 1 << 20;
 
@@ -346,6 +349,8 @@ async function publicApp(
   const headers = withoutPlatformCookies(request);
   const given = headers.get(PROOF_HEADER);
   headers.delete(PROOF_HEADER);
+  const link = headers.get(LINK_HEADER);
+  headers.delete(LINK_HEADER);
   const called = reserved ? pathname.slice("/api/".length) : null;
   const proof = called !== null &&
     open.includes(called) &&
@@ -367,6 +372,7 @@ async function publicApp(
       person: {
         visitor: request.headers.get("cf-connecting-ip") ?? "",
         ...(guest === undefined ? {} : { guest }),
+        ...(link === null ? {} : { link }),
         ...(proof && { proof }),
       },
       later: door.later,

@@ -61,6 +61,44 @@ guest stays while another row, such as an invoice, still points at one of theirs
 What the app keeps elsewhere, such as files, is its own to export and delete. A backup made before still
 holds what was erased, and restoring it brings that back.
 
+## A link instead of an account
+
+For one thing, such as a quote to read or a form to fill in, give a link: whoever holds it opens that page,
+without signing in.
+
+```ts
+const { id, url } = await ctx.guests.link({
+  to: "/quotes/:id",
+  params: { id: quote.id },
+  for: "30 days",
+});
+```
+
+The page and its actions have `audience: "public"`, and the actions ask what the link opens:
+
+```ts
+export const readQuote = query(
+  {
+    name: "quotes.read",
+    description: "Read the quote of a link.",
+    access: "read",
+    audience: "public",
+    rateLimit: { per: "caller", max: 60, window: "1h" },
+    asApp: "Whoever holds the link reads its quote.",
+    input: z.object({}),
+  },
+  (_, ctx) => ctx.asApp.quotes.find(ctx.caller.link("/quotes/:id").id),
+);
+```
+
+- **`ctx.caller.link(to)`** gives the parameters of the link, or refuses with `UNAUTHENTICATED` whoever
+  holds none to this page. Never take the id from the input instead: anyone can write one there.
+- Opening a link changes nothing, since mail filters open links too. Let a button run the action.
+- **`ctx.guests.unlink(id)`** ends it at once. The address is told once: keep the id. Restoring a backup
+  ends every link.
+- Whoever gets the address forwarded can use it. For more than that, invite a guest.
+- A link works in the actions and queries of its page, not in a `route()`.
+
 ## Try it
 
 In `stackforge dev`, the mails are files whose subject shows in the terminal, with the code. In a test,
@@ -68,4 +106,5 @@ In `stackforge dev`, the mails are files whose subject shows in the terminal, wi
 
 ```ts
 await app.guest(id).run(myOrders, {});
+await app.anyone({ link: url }).run(readQuote, {});
 ```

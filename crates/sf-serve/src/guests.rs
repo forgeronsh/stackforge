@@ -100,6 +100,13 @@ impl GuestDoor for HostGuests {
             .flatten()
     }
 
+    fn link(&self, token: &str) -> Option<serde_json::Value> {
+        let host = (self.host)()?;
+        tokio::task::block_in_place(|| host.opened_link(token))
+            .ok()
+            .flatten()
+    }
+
     fn answer(&self, visitor: String, request: Request) -> BoxFuture<'_, Response<Body>> {
         Box::pin(async move {
             match (self.host)() {

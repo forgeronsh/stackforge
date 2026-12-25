@@ -231,6 +231,11 @@ const Mailbox = z.strictObject({
 const Recipient = z.union([Mailbox, z.strictObject({ person: z.string().min(1).max(128) })]);
 
 const GuestId = z.string().regex(/^gst_[0-9A-Z]{26}$/);
+const LinkId = z.string().regex(/^lnk_[0-9A-Z]{26}$/);
+const LinkPath = z
+  .string()
+  .max(2048)
+  .regex(/^\/(?![/\\])[!"$-[\]-~]*$/);
 const GuestView = z.strictObject({
   id: GuestId,
   email: z.string(),
@@ -1234,6 +1239,29 @@ export const operations = {
     result: z.strictObject({ removed: z.boolean() }),
   },
   /**
+   * Makes an address that opens one page of the public address for whoever holds it, without an
+   * account, until it expires or is ended. The secret is in its fragment, which no server gets by
+   * opening it: the page gives it with its calls, and the app is told of `page` and `params`.
+   */
+  "guests.link": {
+    kind: "guests",
+    args: z.strictObject({
+      /** The page as the app declares it (`/quotes/:id`), and its address with `params` in it. */
+      page: LinkPath,
+      path: LinkPath,
+      params: z.record(z.string().min(1).max(64), z.string().min(1).max(256)),
+      /** A year at most. */
+      seconds: z.int().min(60).max(31_622_400),
+    }),
+    result: z.strictObject({ id: LinkId, url: z.string() }),
+  },
+  /** Ends a link: it opens nothing any more. */
+  "guests.unlink": {
+    kind: "guests",
+    args: z.strictObject({ id: LinkId }),
+    result: z.strictObject({ removed: z.boolean() }),
+  },
+  /**
    * Calls an operation another app publishes (Bridges v1). The resource is the name under which
    * the manifest consumes it (`bridges.consumes`); the op is guarded by the Trust permission
    * `bridges.consume` and needs the ticket of a person, since the provider runs the operation
@@ -1831,6 +1859,8 @@ export const permissionOps = {
   "guests.get": "guests.sign-in",
   "guests.list": "guests.sign-in",
   "guests.remove": "guests.sign-in",
+  "guests.link": "guests.sign-in",
+  "guests.unlink": "guests.sign-in",
   "ai.generate": "ai.tokens",
   "ai.models": "ai.tokens",
   "admin.members.list": "system.members.manage",

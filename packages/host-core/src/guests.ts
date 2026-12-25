@@ -18,11 +18,14 @@ const SCHEMA = [
     sent INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS sf_guest_session (token TEXT PRIMARY KEY, guest TEXT NOT NULL
     REFERENCES sf_guest(id) ON DELETE CASCADE, expires INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS sf_guest_link (token TEXT PRIMARY KEY, id TEXT NOT NULL UNIQUE,
+    page TEXT NOT NULL, params TEXT NOT NULL, expires INTEGER NOT NULL)`,
 ];
 
-/** The tables a backup leaves out: a restore signs everyone out. */
+/** The tables a backup leaves out: a restore signs everyone out, and brings back no ended link. */
 export const GUEST_SIGN_IN_TABLES: readonly string[] = [
   "sf_guest_code",
+  "sf_guest_link",
   "sf_guest_rate",
   "sf_guest_session",
 ];
@@ -73,6 +76,13 @@ export interface Guest {
 interface KnownGuest extends Guest {
   created: number;
   seen: number;
+}
+
+/** What a link opens: one page, as the app declares it, with these parameters. */
+export interface GuestLink {
+  id: string;
+  page: string;
+  params: Record<string, string>;
 }
 
 export class Guests {
@@ -197,6 +207,41 @@ export class Guests {
       this.#sql.exec("DELETE FROM sf_guest_code WHERE email = ?", [email]);
       this.#sql.exec("DELETE FROM sf_guest WHERE id = ?", [id]);
       return true;
+    });
+  }
+
+  /** A link to one page, and the secret that opens it: only its hash is kept. */
+  link(page: string, params: Record<string, string>, seconds: number) {
+    const now = this.#now();
+    const id = `lnk_${ulid(now * 1000, crypto.getRandomValues(new Uint8Array(10)))}`;
+    const token = toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
+    this.#sql.transaction(() => {
+      this.#sql.exec("DELETE FROM sf_guest_link WHERE expires <= ?", [now]);
+      this.#sql.exec(
+        "INSERT INTO sf_guest_link (token, id, page, params, expires) VALUES (?, ?, ?, ?, ?)",
+        [sha256(token), id, page, JSON.stringify(params), now + seconds],
+      );
+    });
+    return { id, token };
+  }
+
+  /** What the link of this secret opens, while it holds. */
+  opened(token: string): GuestLink | null {
+    const { rows } = this.#sql.exec(
+      "SELECT id, page, params FROM sf_guest_link WHERE token = ? AND expires > ?",
+      [sha256(token), this.#now()],
+    );
+    const [found] = rows;
+    if (found === undefined) return null;
+    const params = JSON.parse(String(found[2])) as Record<string, string>;
+    return { id: String(found[0]), page: String(found[1]), params };
+  }
+
+  unlink(id: string): boolean {
+    return this.#sql.transaction(() => {
+      const known = scalar(this.#sql.exec("SELECT id FROM sf_guest_link WHERE id = ?", [id]));
+      this.#sql.exec("DELETE FROM sf_guest_link WHERE id = ?", [id]);
+      return known !== null;
     });
   }
 

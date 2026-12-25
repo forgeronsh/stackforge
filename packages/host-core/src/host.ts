@@ -283,6 +283,8 @@ export interface HostDeps {
     known: Guests;
     /** Mails `to` the way to the page `path` of the public address. */
     mail(to: string, path: string): void | Promise<void>;
+    /** The public address of the app, with no `/` at its end. */
+    origin(): string;
   };
   /** Serves the models of the Organization (`ai.*`). Absent: it has not set up AI. */
   ai?: AiService | undefined;
@@ -746,6 +748,16 @@ export class Host {
         );
       await guests.mail(guest.email, path);
       return { id: guest.id };
+    }
+    if (op === "guests.link") {
+      const { page, path, params, seconds } = operations["guests.link"].args.parse(args);
+      const origin = guests.origin();
+      const { id, token } = guests.known.link(page, params, seconds);
+      return { id, url: `${origin}${path}#link=${token}` };
+    }
+    if (op === "guests.unlink") {
+      const { id } = operations["guests.unlink"].args.parse(args);
+      return { removed: guests.known.unlink(id) };
     }
     if (op === "guests.remove") {
       const { id } = operations["guests.remove"].args.parse(args);

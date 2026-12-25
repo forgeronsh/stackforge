@@ -255,6 +255,10 @@ pub enum HostCallOp {
     GuestsList,
     #[serde(rename = "guests.remove")]
     GuestsRemove,
+    #[serde(rename = "guests.link")]
+    GuestsLink,
+    #[serde(rename = "guests.unlink")]
+    GuestsUnlink,
     #[serde(rename = "bridge.call")]
     BridgeCall,
     #[serde(rename = "teams.list")]
@@ -423,6 +427,8 @@ impl ::std::fmt::Display for HostCallOp {
             Self::GuestsGet => f.write_str("guests.get"),
             Self::GuestsList => f.write_str("guests.list"),
             Self::GuestsRemove => f.write_str("guests.remove"),
+            Self::GuestsLink => f.write_str("guests.link"),
+            Self::GuestsUnlink => f.write_str("guests.unlink"),
             Self::BridgeCall => f.write_str("bridge.call"),
             Self::TeamsList => f.write_str("teams.list"),
             Self::PersonPreferencesGet => f.write_str("person.preferences.get"),
@@ -527,6 +533,8 @@ impl ::std::str::FromStr for HostCallOp {
             "guests.get" => Ok(Self::GuestsGet),
             "guests.list" => Ok(Self::GuestsList),
             "guests.remove" => Ok(Self::GuestsRemove),
+            "guests.link" => Ok(Self::GuestsLink),
+            "guests.unlink" => Ok(Self::GuestsUnlink),
             "bridge.call" => Ok(Self::BridgeCall),
             "teams.list" => Ok(Self::TeamsList),
             "person.preferences.get" => Ok(Self::PersonPreferencesGet),

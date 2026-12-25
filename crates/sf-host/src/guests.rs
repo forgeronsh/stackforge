@@ -19,6 +19,7 @@ pub(crate) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS guest (id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, created INTEGER NOT NULL, seen INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS guest_code (email TEXT PRIMARY KEY, code TEXT NOT NULL, expires INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS guest_session (token TEXT PRIMARY KEY, guest TEXT NOT NULL, expires INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS guest_link (token TEXT PRIMARY KEY, id TEXT NOT NULL UNIQUE, page TEXT NOT NULL, params TEXT NOT NULL, expires INTEGER NOT NULL);
 ";
 
 /// How long the code sent by mail works.
@@ -359,6 +360,56 @@ impl Store {
         Ok(Some(id))
     }
 
+    /// `guests.link`: a link to one page, whose secret is told once. Only its hash is kept.
+    pub(crate) fn make_link(&self, origin: &str, args: &Value, now: &str) -> OpResult {
+        let at = millis(now)? / 1000;
+        let id = format!("lnk_{}", ulid(at.unsigned_abs() * 1000, random()?));
+        let token = URL_SAFE_NO_PAD.encode(random::<32>()?);
+        let params = args.get("params").cloned().unwrap_or_else(|| json!({}));
+        let seconds = args.get("seconds").and_then(Value::as_i64).unwrap_or(0);
+        sql(self
+            .conn()
+            .execute("DELETE FROM guest_link WHERE expires <= ?1", params![at]))?;
+        sql(self.conn().execute(
+            "INSERT INTO guest_link (token, id, page, params, expires) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                hash(&token),
+                id,
+                text(args, "page"),
+                params.to_string(),
+                at + seconds
+            ],
+        ))?;
+        let path = text(args, "path").unwrap_or("/");
+        Ok(json!({ "id": id, "url": format!("{origin}{path}#link={token}") }))
+    }
+
+    /// `guests.unlink`.
+    pub(crate) fn remove_link(&self, args: &Value) -> OpResult {
+        let removed = sql(self.conn().execute(
+            "DELETE FROM guest_link WHERE id = ?1",
+            params![text(args, "id")],
+        ))?;
+        Ok(json!({ "removed": removed > 0 }))
+    }
+
+    /// What the link of this secret opens, while it holds.
+    pub(crate) fn opened_link(&self, token: &str, now: &str) -> Result<Option<Value>, HostError> {
+        let found = self.conn().query_row(
+            "SELECT id, page, params FROM guest_link WHERE token = ?1 AND expires > ?2",
+            params![hash(token), millis(now)? / 1000],
+            |row| {
+                let params: String = row.get(2)?;
+                Ok(json!({
+                    "id": row.get::<_, String>(0)?,
+                    "page": row.get::<_, String>(1)?,
+                    "params": serde_json::from_str::<Value>(&params).unwrap_or_else(|_| json!({})),
+                }))
+            },
+        );
+        sql(found.optional())
+    }
+
     pub(crate) fn sign_out_guest(&self, token: &str) -> Result<(), HostError> {
         sql(self.conn().execute(
             "DELETE FROM guest_session WHERE token = ?1",
@@ -368,7 +419,7 @@ impl Store {
     }
 }
 
-/// Signs every guest out of the app whose store is at `path`, as a restore does.
+/// Signs every guest out of the app whose store is at `path` and ends its links, as a restore does.
 ///
 /// # Errors
 /// When the store cannot be written.
@@ -376,5 +427,5 @@ pub fn sign_guests_out(path: &std::path::Path) -> Result<(), rusqlite::Error> {
     let conn = Connection::open(path)?;
     // A store of before the guests has no such tables.
     conn.execute_batch(SCHEMA)?;
-    conn.execute_batch("DELETE FROM guest_session; DELETE FROM guest_code;")
+    conn.execute_batch("DELETE FROM guest_session; DELETE FROM guest_code; DELETE FROM guest_link;")
 }

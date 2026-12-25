@@ -3,7 +3,7 @@
  * host-core on its own SQLite, and a Database object per database resource, so that the SQL of
  * an app never reaches the host's tables. The platform worker exports these classes.
  */
-import { instanceHeader, actorHeader, type PersonAbout } from "./actor.ts";
+import { instanceHeader, actorHeader, type Outsider, type PersonAbout } from "./actor.ts";
 import { euStub, euStubOf } from "./jurisdiction.ts";
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import type { AgentCall } from "@stackforge/host-core";
@@ -300,6 +300,8 @@ export interface Visitor {
   visitor: string;
   /** The session of a guest of the app, when the browser gave one. */
   guest?: string;
+  /** The secret of a link to one page (`ctx.guests.link`), when the page gave one. */
+  link?: string;
   /** For an action, which one, and the proof of work that came with the call. */
   proof?: ProofGiven;
 }
@@ -2007,11 +2009,11 @@ export class AppHostObject extends DurableObject<HostBindings> {
    * their own, and has no proof of work to give.
    */
   async issueVisitorTicket(
-    { visitor, guest, proof }: Visitor,
+    { visitor, guest, link: secret, proof }: Visitor,
     requestId: string,
     run: RunStart,
   ): Promise<
-    | { ticket: string; who: { kind: "anyone" | "guest"; id: string } }
+    | { ticket: string; who: Outsider }
     | { refused: HostError }
     | { closed: true }
     | { challenge: string }
@@ -2019,6 +2021,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
     const paused = this.#paused();
     if (paused !== null) return { refused: paused };
     const known = guest === undefined ? null : (this.#guests()?.whoIs(guest) ?? null);
+    const link = secret === undefined ? null : (this.#guests()?.opened(secret) ?? null);
     const who =
       known === null
         ? { kind: "anyone" as const, id: await this.#visitorId(visitor) }
@@ -2032,7 +2035,8 @@ export class AppHostObject extends DurableObject<HostBindings> {
       if (challenge !== null) return { challenge };
     }
     this.#telemetry.open(run);
-    return { ticket: await this.#issue(who, requestId, this.requestTicketSeconds()), who };
+    const ticket = await this.#issue(who, requestId, this.requestTicketSeconds());
+    return { ticket, who: link === null ? who : { ...who, link } };
   }
 
   /** What stands for a network address, for a day: nobody finds the address again from it. */
@@ -2055,15 +2059,20 @@ export class AppHostObject extends DurableObject<HostBindings> {
     return new Guests(durableSql(this.ctx.storage), now);
   }
 
+  /** Where the app opens to its guests and to anyone. */
+  #publicPlace({ slug, address }: AppHostConfig) {
+    const domain = domainsOf(this.env)?.domain;
+    if (domain === undefined || address === undefined || slug === undefined)
+      throw new Failure(hostError("unavailable", "This app has no public address."));
+    return { slug, address, origin: publicOrigin(slug, address, domain) };
+  }
+
   /** Mails a guest the way to a page of the app's public address. */
   async #mailInvitation(config: AppHostConfig, to: string, path: string): Promise<void> {
     // A fixed clock: a test, and nothing leaves.
     if (config.now !== undefined) return;
-    const domain = domainsOf(this.env)?.domain;
-    if (domain === undefined || config.address === undefined || config.slug === undefined)
-      throw new Failure(hostError("unavailable", "This app has no public address."));
-    const url = `${publicOrigin(config.slug, config.address, domain)}${path}`;
-    await this.platformMail(config.address, { to, ...invitationMail(config.slug, url) });
+    const { slug, address, origin } = this.#publicPlace(config);
+    await this.platformMail(address, { to, ...invitationMail(slug, `${origin}${path}`) });
   }
 
   /** Sends a mail of the platform, not of the app; the platform says how. */
@@ -2646,6 +2655,11 @@ export class AppHostObject extends DurableObject<HostBindings> {
             guests: {
               known: this.#guestBook(),
               mail: (to: string, path: string) => this.#mailInvitation(config, to, path),
+              // A fixed clock: a test, which has no address.
+              origin: () =>
+                config.now === undefined
+                  ? this.#publicPlace(config).origin
+                  : "https://app-public.test",
             },
           }),
       outside: this.outside(),

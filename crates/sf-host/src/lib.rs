@@ -1469,7 +1469,8 @@ impl Host {
                 None => Ok(json!({ "models": [] })),
             },
             "teams.list" => Ok(people::teams(&self.setup.people)),
-            "guests.invite" | "guests.get" | "guests.list" | "guests.remove" => self.guests(call),
+            "guests.invite" | "guests.get" | "guests.list" | "guests.remove" | "guests.link"
+            | "guests.unlink" => self.guests(call),
             "notification.send" => self.notify(&call.args),
             "email.get" => lock(&self.store).mail_state(
                 call.args
@@ -1494,6 +1495,11 @@ impl Host {
             "guests.get" => lock(&self.store).guest(&call.args),
             "guests.list" => lock(&self.store).guest_list(&call.args),
             "guests.remove" => lock(&self.store).remove_guest(&call.args),
+            "guests.unlink" => lock(&self.store).remove_link(&call.args),
+            "guests.link" => {
+                let origin = entry.mail.origin();
+                lock(&self.store).make_link(&origin, &call.args, &self.setup.clock.now())
+            }
             _ => {
                 let email = store::text(&call.args, "email").unwrap_or_default();
                 let invited = lock(&self.store).invite_guest(email, &self.setup.clock.now())?;
@@ -1550,6 +1556,17 @@ impl Host {
             return Ok(None);
         }
         lock(&self.store).known_guest(token, &self.setup.clock.now())
+    }
+
+    /// What the link whose secret is `token` opens, as an app reads it; `None`: nothing any more.
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub fn opened_link(&self, token: &str) -> Result<Option<Value>, HostError> {
+        if self.guests.is_none() {
+            return Ok(None);
+        }
+        lock(&self.store).opened_link(token, &self.setup.clock.now())
     }
 
     /// Ends a guest's session.
