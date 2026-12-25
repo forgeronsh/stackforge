@@ -1,0 +1,383 @@
+[
+  {
+    "name": "anthropic, thinking, text and a tool call",
+    "api": "anthropic",
+    "stream": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":10,\"cache_read_input_tokens\":90,\"cache_creation_input_tokens\":5,\"output_tokens\":1}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"Let me see\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"c2ln\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: ping\ndata: {\"type\":\"ping\"}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"Clôture \"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"faite\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":1}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":2,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_1\",\"name\":\"close\",\"input\":{}}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"id\\\":\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\"T-1\\\"}\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":2}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"},\"usage\":{\"output_tokens\":42}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+    "events": [
+      {
+        "type": "reasoning",
+        "text": "Let me see"
+      },
+      {
+        "type": "text",
+        "text": "Clôture "
+      },
+      {
+        "type": "text",
+        "text": "faite"
+      },
+      {
+        "type": "tool_call",
+        "id": "toolu_1",
+        "name": "close",
+        "input": {
+          "id": "T-1"
+        }
+      }
+    ],
+    "answer": {
+      "content": [
+        {
+          "type": "reasoning",
+          "text": "Let me see",
+          "opaque": {
+            "api": "anthropic",
+            "block": {
+              "type": "thinking",
+              "thinking": "Let me see",
+              "signature": "c2ln"
+            }
+          }
+        },
+        {
+          "type": "text",
+          "text": "Clôture faite"
+        },
+        {
+          "type": "tool_call",
+          "id": "toolu_1",
+          "name": "close",
+          "input": {
+            "id": "T-1"
+          }
+        }
+      ],
+      "reason": "tool_calls",
+      "failure": null,
+      "tokens": {
+        "input": 105,
+        "output": 42,
+        "cached": 90,
+        "written": 5
+      },
+      "characters": 35
+    }
+  },
+  {
+    "name": "anthropic, cut at its length in a tool call",
+    "api": "anthropic",
+    "stream": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":3}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"close\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"id\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"},\"usage\":{\"output_tokens\":9}}\n\n",
+    "events": [],
+    "answer": {
+      "content": [],
+      "reason": "length",
+      "failure": null,
+      "tokens": {
+        "input": 3,
+        "output": 9,
+        "cached": 0,
+        "written": 0
+      },
+      "characters": 4
+    }
+  },
+  {
+    "name": "anthropic, a tool call that is not JSON",
+    "api": "anthropic",
+    "stream": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":3}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"close\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"id\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"},\"usage\":{\"output_tokens\":9}}\n\n",
+    "events": [],
+    "answer": {
+      "content": [],
+      "reason": "tool_calls",
+      "failure": "The model wrote a tool call that is not JSON.",
+      "tokens": {
+        "input": 3,
+        "output": 9,
+        "cached": 0,
+        "written": 0
+      },
+      "characters": 4
+    }
+  },
+  {
+    "name": "anthropic, the schema was not followed",
+    "api": "anthropic",
+    "stream": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":3}}}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"schema_enforcement_failed\"},\"usage\":{\"output_tokens\":50}}\n\n",
+    "events": [],
+    "answer": {
+      "content": [],
+      "reason": null,
+      "failure": "The model could not follow the schema of the answer.",
+      "tokens": {
+        "input": 3,
+        "output": 50,
+        "cached": 0,
+        "written": 0
+      },
+      "characters": 0
+    }
+  },
+  {
+    "name": "anthropic, refused",
+    "api": "anthropic",
+    "stream": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":3}}}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"refusal\"},\"usage\":{\"output_tokens\":0}}\n\n",
+    "events": [],
+    "answer": {
+      "content": [],
+      "reason": "refused",
+      "failure": null,
+      "tokens": {
+        "input": 3,
+        "output": 0,
+        "cached": 0,
+        "written": 0
+      },
+      "characters": 0
+    }
+  },
+  {
+    "name": "anthropic, failed on its way",
+    "api": "anthropic",
+    "stream": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":3}}}\n\nevent: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}\n\n",
+    "events": [],
+    "answer": {
+      "content": [],
+      "reason": null,
+      "failure": "Overloaded",
+      "tokens": {
+        "input": 3,
+        "output": 0,
+        "cached": 0,
+        "written": 0
+      },
+      "characters": 0
+    }
+  },
+  {
+    "name": "anthropic, cut",
+    "api": "anthropic",
+    "stream": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":3,\"output_tokens\":1}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Hey\"}}\n\n",
+    "events": [
+      {
+        "type": "text",
+        "text": "Hey"
+      }
+    ],
+    "answer": {
+      "content": [
+        {
+          "type": "text",
+          "text": "Hey"
+        }
+      ],
+      "reason": null,
+      "failure": null,
+      "tokens": {
+        "input": 3,
+        "output": 1,
+        "cached": 0,
+        "written": 0
+      },
+      "characters": 3
+    }
+  },
+  {
+    "name": "openai, text, usage in a last piece",
+    "api": "openai",
+    "stream": "data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\ndata: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hey\"},\"finish_reason\":null}]}\n\ndata: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"lo\"},\"finish_reason\":null}]}\n\ndata: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":7,\"prompt_tokens_details\":{\"cached_tokens\":60,\"cache_write_tokens\":10}}}\n\ndata: [DONE]\n\n",
+    "events": [
+      {
+        "type": "text",
+        "text": "Hey"
+      },
+      {
+        "type": "text",
+        "text": "lo"
+      }
+    ],
+    "answer": {
+      "content": [
+        {
+          "type": "text",
+          "text": "Heylo"
+        }
+      ],
+      "reason": "stop",
+      "failure": null,
+      "tokens": {
+        "input": 100,
+        "output": 7,
+        "cached": 60,
+        "written": 10
+      },
+      "characters": 5
+    }
+  },
+  {
+    "name": "openai, two tool calls at once",
+    "api": "openai",
+    "stream": "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":null,\"tool_calls\":[{\"index\":0,\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"close\",\"arguments\":\"\"}}]},\"finish_reason\":null}]}\n\ndata: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"{\\\"id\\\":1}\"}}]},\"finish_reason\":null}]}\n\ndata: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":1,\"id\":\"c2\",\"function\":{\"name\":\"list\",\"arguments\":\"\"}}]},\"finish_reason\":null}]}\n\ndata: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n",
+    "events": [
+      {
+        "type": "tool_call",
+        "id": "c1",
+        "name": "close",
+        "input": {
+          "id": 1
+        }
+      },
+      {
+        "type": "tool_call",
+        "id": "c2",
+        "name": "list",
+        "input": {}
+      }
+    ],
+    "answer": {
+      "content": [
+        {
+          "type": "tool_call",
+          "id": "c1",
+          "name": "close",
+          "input": {
+            "id": 1
+          }
+        },
+        {
+          "type": "tool_call",
+          "id": "c2",
+          "name": "list",
+          "input": {}
+        }
+      ],
+      "reason": "tool_calls",
+      "failure": null,
+      "tokens": null,
+      "characters": 8
+    }
+  },
+  {
+    "name": "openai, declined",
+    "api": "openai",
+    "stream": "data: {\"choices\":[{\"index\":0,\"delta\":{\"refusal\":\"I cannot.\"},\"finish_reason\":null}]}\n\ndata: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+    "events": [
+      {
+        "type": "text",
+        "text": "I cannot."
+      }
+    ],
+    "answer": {
+      "content": [
+        {
+          "type": "text",
+          "text": "I cannot."
+        }
+      ],
+      "reason": "refused",
+      "failure": null,
+      "tokens": null,
+      "characters": 9
+    }
+  },
+  {
+    "name": "compatible, thinking first, stop after a call",
+    "api": "compatible",
+    "stream": "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":\"Hm\"},\"finish_reason\":null}]}\r\n\r\ndata: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Ok\"},\"finish_reason\":null}]}\r\n\r\ndata: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"id\":\"c1\",\"function\":{\"name\":\"close\",\"arguments\":{\"id\":1}}}]},\"finish_reason\":null}]}\r\n\r\ndata: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\r\n\r\n",
+    "events": [
+      {
+        "type": "reasoning",
+        "text": "Hm"
+      },
+      {
+        "type": "text",
+        "text": "Ok"
+      },
+      {
+        "type": "tool_call",
+        "id": "c1",
+        "name": "close",
+        "input": {
+          "id": 1
+        }
+      }
+    ],
+    "answer": {
+      "content": [
+        {
+          "type": "reasoning",
+          "text": "Hm"
+        },
+        {
+          "type": "text",
+          "text": "Ok"
+        },
+        {
+          "type": "tool_call",
+          "id": "c1",
+          "name": "close",
+          "input": {
+            "id": 1
+          }
+        }
+      ],
+      "reason": "tool_calls",
+      "failure": null,
+      "tokens": null,
+      "characters": 12
+    }
+  },
+  {
+    "name": "mistral, thinking in pieces",
+    "api": "mistral",
+    "stream": "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":[{\"type\":\"thinking\",\"thinking\":[{\"type\":\"text\",\"text\":\"Hm\"}]}]},\"finish_reason\":null}]}\n\ndata: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Oui\"},\"finish_reason\":null}]}\n\ndata: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\"},\"finish_reason\":\"model_length\"}],\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":6}}\n\ndata: [DONE]\n\n",
+    "events": [
+      {
+        "type": "reasoning",
+        "text": "Hm"
+      },
+      {
+        "type": "text",
+        "text": "Oui"
+      }
+    ],
+    "answer": {
+      "content": [
+        {
+          "type": "reasoning",
+          "text": "Hm"
+        },
+        {
+          "type": "text",
+          "text": "Oui"
+        }
+      ],
+      "reason": "length",
+      "failure": null,
+      "tokens": {
+        "input": 5,
+        "output": 6,
+        "cached": 0,
+        "written": 0
+      },
+      "characters": 5
+    }
+  },
+  {
+    "name": "mistral, failed",
+    "api": "mistral",
+    "stream": "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Ou\"},\"finish_reason\":null}]}\n\ndata: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"error\"}]}\n\n",
+    "events": [
+      {
+        "type": "text",
+        "text": "Ou"
+      }
+    ],
+    "answer": {
+      "content": [],
+      "reason": null,
+      "failure": "The provider failed.",
+      "tokens": null,
+      "characters": 2
+    }
+  }
+]

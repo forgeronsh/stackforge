@@ -61,6 +61,8 @@ pub(crate) struct Extras {
     pub file_origin: Option<String>,
     /// The other apps it reaches through bridges (Bridges v1); `None`: none.
     pub bridges: Option<HostBridges>,
+    /// The models of the Organization; `None`: it has none.
+    pub ai: Option<Arc<dyn sf_core::host::Ai>>,
     /// Who sends the app's mails; `None`: they are kept as files.
     pub mailer: Option<Arc<dyn sf_host::Mailer>>,
     /// What other services may post to it (`webhooks` of the manifest).
@@ -133,6 +135,9 @@ pub(crate) fn open_host(
     host.follow_mails(extras.mail_triggers);
     if let Some(mailer) = extras.mailer {
         host.serve_mail(mailer);
+    }
+    if let Some(ai) = extras.ai {
+        host.serve_ai(ai);
     }
     if let Some((consumes, bridges)) = extras.bridges {
         host.serve_bridges(consumes, bridges);
