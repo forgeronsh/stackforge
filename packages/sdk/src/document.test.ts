@@ -5,8 +5,9 @@ import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
 
 import { action, app, document, one, table, z, type RichText } from "./index.ts";
+import { fromBase64, toBase64 } from "./runtime/base64.ts";
 import { FIELD, richTextOf, wordsOf, writeRichText } from "./runtime/document-text.ts";
-import { fromBase64, toBase64 } from "./runtime/host.ts";
+
 import { testApp } from "./testing.ts";
 
 const wiki = app({

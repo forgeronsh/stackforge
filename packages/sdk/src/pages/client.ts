@@ -73,12 +73,18 @@ export async function query<D = unknown>(
 }
 
 /** Runs an action. `action<typeof sayHello>("greetings.sayHello", { name: "Ada" })`. */
-export async function action<D = unknown>(name: string, input?: InputOf<D>): Promise<ResultOf<D>> {
+export async function action<D = unknown>(
+  name: string,
+  input?: InputOf<D>,
+  /** `keepalive`: the browser sends it even when the page closes (60 KB at most). */
+  init: { keepalive?: boolean } = {},
+): Promise<ResultOf<D>> {
   const response = await fetch(withBase(`/api/${encodeURIComponent(name)}`), {
     method: "POST",
     headers: { accept: "application/json", "content-type": "application/json" },
     credentials: "same-origin",
     body: JSON.stringify(input ?? {}),
+    ...init,
   });
   return (await reply(response)) as ResultOf<D>;
 }

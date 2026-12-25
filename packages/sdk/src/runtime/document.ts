@@ -8,10 +8,11 @@ import { DEFINITION, brand } from "../definition.ts";
 import type { DocumentCode, DocumentOptions, DocumentRight } from "../document-options.ts";
 import { StackforgeError } from "../errors.ts";
 import { action, type OperationDefinition } from "../operations.ts";
+import { fromBase64, toBase64 } from "./base64.ts";
 import { select } from "./database.ts";
+import { DOCUMENT_EVENTS, channelOf, topicKey } from "./document-channel.ts";
 import { richTextOf, wordsOf, writeRichText, type RichText } from "./document-text.ts";
-import { DOCUMENT_CARRIED, DOCUMENT_EVENTS, channelOf, topicKey } from "./documents.ts";
-import { fromBase64, toBase64 } from "./host.ts";
+import { DOCUMENT_CARRIED } from "./documents.ts";
 import { insideOf } from "./inside.ts";
 
 /*
@@ -139,16 +140,22 @@ async function epochOf(ctx: Context, name: string, id: string): Promise<number> 
   return Number(row?.["epoch"] ?? 0);
 }
 
-/** Keeps a change, and puts all of them together when they are many. */
-async function keep(ctx: Context, options: Options, id: string, update: Uint8Array) {
+/** Keeps a change of `writer`, and puts all of them together when they are many. */
+async function keep(
+  ctx: Context,
+  options: Options,
+  id: string,
+  update: Uint8Array,
+  writer: string | null,
+) {
   const { name } = options;
   const at = ctx.clock.now().toISOString();
   add(
     ctx,
-    `INSERT INTO _sf_doc (document, key, edited_at, people) VALUES (?, ?, ?, json_object(?, 1))
+    `INSERT INTO _sf_doc (document, key, edited_at, people) VALUES (?, ?, ?, ?)
      ON CONFLICT (document, key) DO UPDATE SET edited_at = excluded.edited_at,
        people = json_patch(people, excluded.people)`,
-    [name, id, at, ctx.person.id],
+    [name, id, at, JSON.stringify(writer === null ? {} : { [writer]: 1 })],
   );
   const [kept] = await select(
     insideOf(ctx).writes,
@@ -221,7 +228,8 @@ export function documentOperation(options: Options, code: DocumentCode): Documen
     const doc = new Y.Doc();
     writeRichText(doc, content);
     const update = Y.encodeStateAsUpdate(doc);
-    await keep(ctx, options, id, update);
+    // Who opens it first did not write it.
+    await keep(ctx, options, id, update, null);
     return [update];
   };
 
@@ -241,7 +249,7 @@ export function documentOperation(options: Options, code: DocumentCode): Documen
   };
 
   const change = async (ctx: Context, id: string, update: Uint8Array) => {
-    await keep(ctx, options, id, update);
+    await keep(ctx, options, id, update, ctx.person.id);
     later(ctx, id);
     await tell(ctx, name, id, update);
   };

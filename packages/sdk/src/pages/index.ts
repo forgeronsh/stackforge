@@ -28,6 +28,7 @@ import type { PageDefinition } from "../declarations.ts";
 import { createHooks } from "../hooks.ts";
 import { membersOf, realtime, type PresenceMember, type RealtimeFrame } from "./realtime.ts";
 import { action, query } from "./client.ts";
+import { connectDocument, type DocumentConnection, type DocumentState } from "./document.ts";
 import { withBase, withoutBase } from "./base.ts";
 import { compile, match } from "./router.ts";
 import { Shell } from "./shell.ts";
@@ -218,6 +219,49 @@ export function usePresence(
     realtime().setPresence(key === undefined ? { channel } : { channel, key }, JSON.parse(json));
   }, [channel, key, json]);
   return members;
+}
+
+// Documents.
+
+export type { DocumentState, DocumentStatus } from "./document.ts";
+
+export interface OpenDocument extends DocumentState {
+  /** The document (Yjs), for the editor; `null` until it was read once. */
+  doc: DocumentConnection["doc"] | null;
+  /** What Tiptap's CollaborationCaret takes, to show everyone's cursor. */
+  provider: Pick<DocumentConnection, "awareness"> | null;
+}
+
+const NOT_OPEN: OpenDocument = {
+  status: "loading",
+  write: false,
+  people: [],
+  error: undefined,
+  doc: null,
+  provider: null,
+};
+
+/**
+ * Opens a `document()` of the app while the component is shown, with those who have it open:
+ * `const body = useDocument("pages.body", page.id)`. Give `body.doc` to an editor for Yjs once it
+ * is there, and let the person type when `body.write`. What is written is saved by itself.
+ */
+export function useDocument(name: string, id: string): OpenDocument {
+  const [open, setOpen] = useState<{ of: string; state: OpenDocument }>();
+  const of = `${name}/${id}`;
+  useEffect(() => {
+    let connection: DocumentConnection | undefined;
+    const show = (state: DocumentState) => {
+      if (connection === undefined) return;
+      const shown =
+        state.status === "loading" ? NOT_OPEN : { doc: connection.doc, provider: connection };
+      setOpen({ of, state: { ...shown, ...state } as OpenDocument });
+    };
+    connection = connectDocument(name, id, show);
+    return () => connection.close();
+  }, [name, id, of]);
+  // Another document was asked for since: what is open is not this one.
+  return open?.of === of ? open.state : NOT_OPEN;
 }
 
 // The app.

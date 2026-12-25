@@ -248,6 +248,7 @@
         "kysely": "0.29.9",
         "react": "19.3.1",
         "react-dom": "19.3.1",
+        "y-protocols": "1.0.7",
         "yjs": "13.6.33",
         "zod": "4.6.7",
       },
@@ -258,7 +259,6 @@
         "prosemirror-model": "1.26.0",
         "prosemirror-state": "1.4.4",
         "prosemirror-view": "1.45.0",
-        "y-protocols": "1.0.7",
       },
     },
     "packages/socle": {
