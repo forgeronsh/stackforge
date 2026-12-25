@@ -1,4 +1,12 @@
-import type { TrustEnvelope, TrustRoot } from "./schema.ts";
+import {
+  StopLiftSchema,
+  StopOrderSchema,
+  TRUST_PAYLOAD_TYPES,
+  type StopLift,
+  type StopOrder,
+  type TrustEnvelope,
+  type TrustRoot,
+} from "./schema.ts";
 
 // Checks a TrustEnvelope against the authorities of a TrustRoot, with Web Crypto (Ed25519). A
 // signature by a certified key (`certificate`) or a passkey (`webauthn`) is kept for audit and
@@ -62,4 +70,54 @@ export async function verifyTrustEnvelope(
     };
   }
   return { ok: false, problem: outOfWindow ? "authority_not_valid_now" : "no_trusted_signature" };
+}
+
+const STOPS = { "stop-order": StopOrderSchema, "stop-lift": StopLiftSchema } as const;
+
+/**
+ * A stop order or its lift, when two different keys of the root signed it, one with the
+ * `revocation` role and one with `review`, both valid when it was issued and neither in
+ * `revoked` (`authority:<id>`); `null` otherwise. One stolen key alone stops nothing.
+ */
+export async function verifyStop(
+  kind: "stop-order",
+  envelope: TrustEnvelope,
+  root: TrustRoot,
+  revoked: ReadonlySet<string>,
+): Promise<StopOrder | null>;
+export async function verifyStop(
+  kind: "stop-lift",
+  envelope: TrustEnvelope,
+  root: TrustRoot,
+  revoked: ReadonlySet<string>,
+): Promise<StopLift | null>;
+export async function verifyStop(
+  kind: keyof typeof STOPS,
+  envelope: TrustEnvelope,
+  root: TrustRoot,
+  revoked: ReadonlySet<string>,
+): Promise<StopOrder | StopLift | null> {
+  if (envelope.payloadType !== TRUST_PAYLOAD_TYPES[kind]) return null;
+  const good = {
+    ...root,
+    authorities: root.authorities.filter((a) => !revoked.has(`authority:${a.id}`)),
+  };
+  try {
+    const parsed = STOPS[kind].safeParse(
+      JSON.parse(new TextDecoder().decode(fromBase64(envelope.payload))),
+    );
+    if (!parsed.success) return null;
+    const keys: string[] = [];
+    for (const role of ["revocation", "review"] as const) {
+      const signed = await verifyTrustEnvelope(envelope, good, {
+        roles: [role],
+        now: parsed.data.issuedAt,
+      });
+      if (!signed.ok) return null;
+      keys.push(good.authorities.find((a) => a.id === signed.by)?.key.spki ?? "");
+    }
+    return keys[0] === keys[1] ? null : parsed.data;
+  } catch {
+    return null;
+  }
 }
