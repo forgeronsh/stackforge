@@ -171,7 +171,6 @@ import type {
   MailLogLine,
   Retention,
 } from "@stackforge/host-core";
-import type { AgreementProof } from "./accounts.ts";
 import {
   ALGORITHMS,
   fromBase64Url,
@@ -181,6 +180,7 @@ import {
   type PasskeyRefusal,
   type RegistrationResponse,
   type StoredPasskey,
+  type AgreementProof,
 } from "./passkey.ts";
 import {
   ADMIN_TEAM,

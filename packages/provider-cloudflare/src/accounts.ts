@@ -24,6 +24,7 @@ import {
   fromBase64Url,
   verifyAssertion,
   verifyRegistration,
+  type AgreementProof,
   type AssertionResponse,
   type PasskeyRefusal,
   type RegistrationResponse,
@@ -71,15 +72,6 @@ export interface AskedAgreement {
   why: string;
   days: number | null;
   perDay: number | null;
-}
-
-/** What a passkey signed: the hash of `statement` is the challenge in `clientDataJSON`. */
-export interface AgreementProof {
-  statement: string;
-  passkey: string;
-  clientDataJSON: string;
-  authenticatorData: string;
-  signature: string;
 }
 
 /** How long an agreement asked for by the CLI waits for its signature. */
