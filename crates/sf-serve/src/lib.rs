@@ -6,6 +6,7 @@
 mod accounts;
 pub mod acme;
 mod admin;
+pub mod agent;
 pub mod ai;
 mod app;
 mod archive;

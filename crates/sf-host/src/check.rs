@@ -368,6 +368,9 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
         "admin.oauth.list" => typed::<ops::HostOpsAdminOauthListArgs>(args),
         "admin.oauth.set" => typed::<ops::HostOpsAdminOauthSetArgs>(args),
         "admin.oauth.delete" => typed::<ops::HostOpsAdminOauthDeleteArgs>(args),
+        "admin.agents.list" => typed::<ops::HostOpsAdminAgentsListArgs>(args),
+        "admin.agents.create" => typed::<ops::HostOpsAdminAgentsCreateArgs>(args),
+        "admin.agents.delete" => typed::<ops::HostOpsAdminAgentsDeleteArgs>(args),
         "admin.audit.search" => typed::<ops::HostOpsAdminAuditSearchArgs>(args),
         "admin.logs.search" => {
             typed::<ops::HostOpsAdminLogsSearchArgs>(args)?;

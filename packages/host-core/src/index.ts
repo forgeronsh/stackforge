@@ -16,6 +16,7 @@ export {
   type Finished,
   type Started,
 } from "./accounts.ts";
+export { AGENT_PATH, AGENT_PING, AGENT_PONG, readAgentAnswer, type AgentCall } from "./agents.ts";
 export { providerService } from "./oauth.ts";
 export {
   connectionAddress,

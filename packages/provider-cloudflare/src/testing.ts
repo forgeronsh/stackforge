@@ -146,8 +146,12 @@ const worker :Workerd.Worker = (
     url,
     fetch: (path, init) => fetch(`${url}${path}`, init),
     async dispose() {
+      const gone = new Promise((resolve) => child.once("exit", resolve));
       child.kill("SIGTERM");
-      await new Promise((resolve) => child.once("exit", resolve));
+      // It waits 10 seconds for a WebSocket that is still open.
+      const late = setTimeout(() => child.kill("SIGKILL"), 1000);
+      await gone;
+      clearTimeout(late);
       rmSync(dir, { recursive: true, force: true });
     },
   };

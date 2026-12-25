@@ -323,6 +323,12 @@ pub enum HostCallOp {
     AdminOauthSet,
     #[serde(rename = "admin.oauth.delete")]
     AdminOauthDelete,
+    #[serde(rename = "admin.agents.list")]
+    AdminAgentsList,
+    #[serde(rename = "admin.agents.create")]
+    AdminAgentsCreate,
+    #[serde(rename = "admin.agents.delete")]
+    AdminAgentsDelete,
     #[serde(rename = "admin.audit.search")]
     AdminAuditSearch,
     #[serde(rename = "admin.logs.search")]
@@ -443,6 +449,9 @@ impl ::std::fmt::Display for HostCallOp {
             Self::AdminOauthList => f.write_str("admin.oauth.list"),
             Self::AdminOauthSet => f.write_str("admin.oauth.set"),
             Self::AdminOauthDelete => f.write_str("admin.oauth.delete"),
+            Self::AdminAgentsList => f.write_str("admin.agents.list"),
+            Self::AdminAgentsCreate => f.write_str("admin.agents.create"),
+            Self::AdminAgentsDelete => f.write_str("admin.agents.delete"),
             Self::AdminAuditSearch => f.write_str("admin.audit.search"),
             Self::AdminLogsSearch => f.write_str("admin.logs.search"),
             Self::AdminLogsRun => f.write_str("admin.logs.run"),
@@ -540,6 +549,9 @@ impl ::std::str::FromStr for HostCallOp {
             "admin.oauth.list" => Ok(Self::AdminOauthList),
             "admin.oauth.set" => Ok(Self::AdminOauthSet),
             "admin.oauth.delete" => Ok(Self::AdminOauthDelete),
+            "admin.agents.list" => Ok(Self::AdminAgentsList),
+            "admin.agents.create" => Ok(Self::AdminAgentsCreate),
+            "admin.agents.delete" => Ok(Self::AdminAgentsDelete),
             "admin.audit.search" => Ok(Self::AdminAuditSearch),
             "admin.logs.search" => Ok(Self::AdminLogsSearch),
             "admin.logs.run" => Ok(Self::AdminLogsRun),

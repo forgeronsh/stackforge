@@ -205,6 +205,7 @@ export class OrgFake {
       random: () => crypto.randomUUID(),
       ownDomains: [],
       callback: () => `https://acme.test${CONNECTED_PATH}`,
+      agents: { connected: () => 0, close: () => {} },
     });
   }
 
