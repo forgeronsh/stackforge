@@ -12,6 +12,8 @@ nodejs_als = "nodejs_als"
 [default.extend-words]
 # COSE: CBOR Object Signing and Encryption (RFC 9052), the key format of WebAuthn.
 cose = "cose"
+# French for a company: a column name the import of the CRM recognises.
+entreprise = "entreprise"
 
 [files]
 extend-exclude = ["LICENSE", "bun.lock", "Cargo.lock", "packages/provider-cloudflare/src/kit-css.ts", "packages/ui/src/components/forgeron", "crates/sf-serve/src/codemode-runner.mjs", "fixtures/install/*.json"]
