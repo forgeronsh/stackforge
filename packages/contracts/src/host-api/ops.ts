@@ -537,6 +537,23 @@ const Work = z.strictObject({
     .max(limits.batch_runs)
     .optional(),
   start: z.array(RunStart).max(limits.batch_runs).optional(),
+  /**
+   * An action that must happen once, however many times it is asked (`Idempotency-Key`). `take`
+   * says whether it was done, or goes on elsewhere, and else gives it to `attempt`. `keep` saves
+   * its answer with the writes of the batch, and refuses them (`unavailable`) once another
+   * attempt took it. `drop` gives it back, when it failed.
+   */
+  once: z
+    .strictObject({
+      do: z.enum(["take", "keep", "drop"]),
+      key: z.string().min(1).max(1024),
+      attempt: z.string().min(1).max(64),
+      /** What was asked, for `take`: the same key for something else is a mistake. */
+      digest: z.string().max(128).optional(),
+      /** The answer, for `keep`; absent when there is none. */
+      result: z.json().optional(),
+    })
+    .optional(),
 });
 
 /** The methods an app may use: CONNECT and TRACE open or show a connection, never a call. */
@@ -621,7 +638,17 @@ export const operations = {
         message: "give a statement, or work",
         path: ["statements"],
       }),
-    result: z.strictObject({ results: z.array(QueryResult) }),
+    result: z.strictObject({
+      results: z.array(QueryResult),
+      /** For `take`: `digest` is what the first one asked, `result` what it answered. */
+      once: z
+        .strictObject({
+          state: z.enum(["new", "running", "done"]),
+          digest: z.string(),
+          result: z.json().optional(),
+        })
+        .optional(),
+    }),
   },
   "database.search": {
     kind: "database",

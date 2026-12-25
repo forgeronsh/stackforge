@@ -60,6 +60,7 @@ import { finished, inputOf, readRequest, routeFor } from "./routes.ts";
 import { Registry, type Source } from "./registry.ts";
 import { Rights } from "./rights.ts";
 import { sequencesOf } from "./sequences.ts";
+import { takeOnce } from "./once.ts";
 import { CLOSED_OUTSIDE, outsideRepo } from "./outside.ts";
 import { tableRepo } from "./table-repo.ts";
 import { dropFields } from "./fields.ts";
@@ -265,14 +266,57 @@ export class Engine {
     input: unknown,
     caller: Caller,
   ): Promise<unknown> {
+    const { definition, given } = this.#asked(target, input, caller);
+    return this.#operate(definition, given, caller);
+  }
+
+  /**
+   * Runs an action once for `key`, chosen by the caller (`Idempotency-Key`): asked again within a
+   * day, it gives the first answer and does nothing. The answer is saved with the writes, or
+   * neither is; one that failed was not done, and runs again.
+   */
+  async runOnce(
+    target: OperationDefinition | string,
+    input: unknown,
+    caller: Caller,
+    key: string,
+  ): Promise<{ value: unknown; again: boolean }> {
+    const { definition, given } = this.#asked(target, input, caller);
+    if (definition.effect !== "write")
+      return { value: await this.#operate(definition, given, caller), again: false };
+    const once = await takeOnce(this.#session(caller), definition.name, caller.person, key, input);
+    if (once.state === "done") return { value: once.value, again: true };
+    try {
+      const value = await this.#operate(definition, given, caller, once.keep);
+      return { value, again: false };
+    } catch (error) {
+      await once.drop();
+      throw error;
+    }
+  }
+
+  /** What is called, once `caller` may call it and the input is right. */
+  #asked(target: OperationDefinition | string, input: unknown, caller: Caller) {
     const name = typeof target === "string" ? target : target.name;
     const definition = this.registry.operations.get(name);
     if (definition === undefined) {
       throw new StackforgeError("NOT_FOUND", `No action or query named \`${name}\`.`);
     }
-    const options = definition.options;
     this.#allow(definition, caller, `No action or query named \`${name}\`.`);
-    const given = this.#input(name, options.input, input);
+    return { definition, given: this.#input(name, definition.options.input, input) };
+  }
+
+  async #operate(
+    definition: OperationDefinition,
+    given: unknown,
+    caller: Caller,
+    /** What is saved with the writes, from the answer. */
+    keep?: (value: unknown) => Omit<Progress, "run">,
+  ): Promise<unknown> {
+    const { name, options } = definition;
+    const { output } = options;
+    const answer = (result: unknown) =>
+      output === undefined ? result : output.parse(decode(result, output));
     if (options.rateLimit !== undefined) await this.#limit(name, options.rateLimit, caller);
     const { result, scope } = await this.#transact(
       name,
@@ -286,9 +330,9 @@ export class Engine {
           options.asApp,
         ),
       async (own) => definition.run(given as never, this.context(own)),
+      keep && ((own, done) => this.#commit(own, keep(answer(done)))),
     );
-    const output = options.output;
-    const value = output === undefined ? result : output.parse(decode(result, output));
+    const value = answer(result);
     await this.#after(scope);
     return value;
   }
@@ -380,12 +424,7 @@ export class Engine {
    */
   async #limit(name: string, limit: RateLimit, caller: Caller): Promise<void> {
     const { kind, id } = caller.person;
-    const session = new HostSession(
-      caller.transport ?? this.#options.transport,
-      caller.requestId,
-      caller.ticket,
-    );
-    const reply = await session.reply("rate.take", null, {
+    const reply = await this.#session(caller).reply("rate.take", null, {
       key: limit.per === "app" ? name : `${name}:${kind}:${id}`,
       max: limit.max,
       window_seconds: windowSeconds(limit.window),
@@ -681,6 +720,14 @@ export class Engine {
     await this.#after(scope);
   }
 
+  #session(caller: Caller): HostSession {
+    return new HostSession(
+      caller.transport ?? this.#options.transport,
+      caller.requestId,
+      caller.ticket,
+    );
+  }
+
   #scope(
     name: string,
     caller: Caller,
@@ -689,11 +736,7 @@ export class Engine {
     run?: OwnRun,
     asApp?: string,
   ): Scope {
-    const session = new HostSession(
-      caller.transport ?? this.#options.transport,
-      caller.requestId,
-      caller.ticket,
-    );
+    const session = this.#session(caller);
     const scope: Scope = {
       caller,
       run,
@@ -791,7 +834,7 @@ export class Engine {
     await this.#settle(scope);
     const { run } = scope;
     await scope.writes.flush(
-      run === undefined ? {} : { run: { id: run.id, attempt: run.attempt }, ...progress },
+      run === undefined ? progress : { run: { id: run.id, attempt: run.attempt }, ...progress },
     );
     for (const tell of scope.onCommit.splice(0)) tell();
     for (const record of scope.records.splice(0)) await this.#keep(scope, record);

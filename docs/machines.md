@@ -40,6 +40,33 @@ bunx openapi-typescript notes.json -o notes.d.ts --default-non-nullable=false
 - An action with `interfaces: ["web"]` is left out.
 - While you write the app, `stackforge dev` serves the same document, with no key.
 
+## Send a call again without doing it twice
+
+A program that got no answer does not know whether its action was done. It gives the call a key of its
+own, and sends the same one again:
+
+```bash
+curl https://notes-acme.forgeron.run/api/notes.add \
+  -H "authorization: Bearer $NOTES_KEY" \
+  -H "idempotency-key: export-2027-01-01-line-42" \
+  -H "content-type: application/json" \
+  -d '{"title": "Roof"}'
+```
+
+The action runs once. For a day, the same key gives the first answer, with the header
+`idempotent-replayed: true`.
+
+- There is nothing to write in the app: every action takes a key, 1 to 255 characters, a UUID for
+  example. A key belongs to one caller and one action.
+- The answer is saved together with the rows of the action, or neither is. An action that fails was
+  not done: the same key runs it again.
+- While the first call goes on, the second gets a 409 with `retryAfter`. The same key with another
+  input is a 409 too.
+- Mails, events and jobs leave with the rows, so once too. A call to another service leaves at once:
+  if the action fails after it, the next try calls again, unless you give that service a key of its
+  own.
+- An answer kept this way holds 1 MiB at most, and an app without a database keeps none.
+
 ## Give, stop, replace
 
 | Command | What it does |
