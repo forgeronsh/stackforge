@@ -1592,7 +1592,7 @@ impl Host {
                 "key": id,
                 "input": { "id": id, "event": event, "data": data },
             });
-            if let Err(error) = self.work(|work, now| work.start(&run, now)) {
+            if let Err(error) = self.work(|work, now| work.start(&run, now, None)) {
                 let status = match error.kind {
                     ErrorKind::TooLarge => 413,
                     _ => 503,
