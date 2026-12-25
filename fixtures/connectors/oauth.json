@@ -68,7 +68,7 @@
   ],
   "labels": [
     { "identity": "h.eyJlbWFpbCI6Im1hcmllQG1vcmVhdS5mciJ9.s", "label": "marie@moreau.fr" },
-    { "identity": "h.eyJwcmVmZXJyZWRfdXNlcm5hbWUiOiJtQG0uZnIifQ.s", "label": "m@m.fr" },
+    { "identity": "h.eyJwcmVmZXJyZWRfdXNlcm5hbWUiOiJwYXVsQG1vcmVhdS5mciJ9.s", "label": "paul@moreau.fr" },
     { "identity": "nothing", "label": null }
   ]
 }
