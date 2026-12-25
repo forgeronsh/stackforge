@@ -422,12 +422,15 @@ export interface TestApp {
    * the email of `notify`, which waits 5 minutes for the notification to be read): `to` is the first address, `message` the tag, `content` the mail.
    * `t.outbox.email[0].bounce({ reason })` plays what comes back, as `deliver` and `complain` do.
    * `in-app` holds the notifications it delivered: `content` is `{ title, body, link }`.
+   * `push` holds what the devices of the people show, as if each person had one: `at` once
+   * `clock.advance("1m")` let the notification stay unread, or at once for an urgent message.
    * `sms` holds the text messages: `to` is the number, or the id of the person; that of an urgent
    * message is there once `clock.advance("15m")` let its notification stay unread.
    * `chat` holds what it posted: `channel` is the app's name of the channel, as `to`.
    */
   readonly outbox: {
     readonly "in-app": Delivery[];
+    readonly push: Delivery[];
     readonly email: MailDelivery[];
     readonly sms: SmsDelivery[];
     readonly chat: ChatDelivery[];
@@ -441,6 +444,8 @@ export interface TestApp {
      * unread after 5 minutes, `now`, or `never`; for one `message` of the app, or for all.
      */
     mail(person: string, choice: MailChoice, message?: { name: string }): void;
+    /** Whether their devices show the pushes of one `message` of the app, or of all. */
+    push(person: string, choice: "on" | "off", message?: { name: string }): void;
   };
   /** The mails the app receives (`on.mail`): `app.inbox.receive({ to: "support", text })`. */
   readonly inbox: TestInbox;
@@ -883,6 +888,17 @@ export function testApp(options: TestAppOptions): TestApp {
         at,
       })),
   });
+  Object.defineProperty(outbox, "push", {
+    enumerable: true,
+    get: (): Delivery[] =>
+      host.pushes.map(({ person, message, title, body, tag, urgent, link, at }) => ({
+        channel: "push",
+        to: person,
+        message: message ?? "",
+        content: { title, body, tag, urgent, link },
+        at,
+      })),
+  });
   Object.defineProperty(outbox, "sms", {
     enumerable: true,
     get: (): SmsDelivery[] =>
@@ -1230,6 +1246,10 @@ export function testApp(options: TestAppOptions): TestApp {
         mail: (person, choice, message) => {
           const key = message === undefined ? person : `${person} ${tagOf(message.name)}`;
           host.mailChoices.set(key, choice);
+        },
+        push: (person, choice, message) => {
+          const key = message === undefined ? person : `${person} ${tagOf(message.name)}`;
+          host.pushChoices.set(key, choice);
         },
       },
       outbox: outbox as TestApp["outbox"],
