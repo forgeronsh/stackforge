@@ -508,6 +508,10 @@
         "audience": {
           "$ref": "#/$defs/Audience"
         },
+        "embed": {
+          "type": "boolean",
+          "const": true
+        },
         "params": {
           "$ref": "#/$defs/SchemaRef"
         }

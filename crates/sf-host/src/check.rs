@@ -419,6 +419,11 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
             typed::<ops::HostOpsAdminQuotasSetArgs>(args)?;
             ok(within(int(args, "limit"), 0, i64::MAX))
         }
+        "admin.embeds.get" => typed::<ops::HostOpsAdminEmbedsGetArgs>(args),
+        "admin.embeds.set" => {
+            typed::<ops::HostOpsAdminEmbedsSetArgs>(args)?;
+            ok(len(args, "sites") <= 50)
+        }
         "admin.mail.blocked" => {
             typed::<ops::HostOpsAdminMailBlockedArgs>(args)?;
             ok(within(int(args, "limit"), 1, 500))

@@ -73,6 +73,7 @@ import {
   telemetryOp,
   type AdminReply,
   type AppTelemetry,
+  type AppEmbeds,
   type AppQuotas,
   type BlockedAddress,
   type TelemetryOp,
@@ -3571,6 +3572,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         auditOfApps: () => this.#auditOfApps(),
         telemetryOf: (a) => this.#telemetryOf(a),
         quotasOf: (a) => this.#quotasOf(a),
+        embedsOf: (a) => this.#embedsOf(a),
         blockedAddresses: (search, limit) => this.blockedAddresses(search, limit),
         unblockMail: (email) => this.unblockMail(email),
         secretDeclarations: (a) => this.secretDeclarations(a),
@@ -3764,6 +3766,22 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
 
   #quotasOf(app: string): AppQuotas {
     return this.#appHost(this.#place().storage, app) as unknown as AppQuotas;
+  }
+
+  #embedsOf(app: string): AppEmbeds {
+    return this.#appHost(this.#place().storage, app) as unknown as AppEmbeds;
+  }
+
+  /**
+   * The sites that may show the app in a frame, after replacing them if asked, for the owner of
+   * the Organization at their terminal; null when the app is not here.
+   */
+  async appEmbeds(app: string, set?: string[]): Promise<{ sites: string[] } | null> {
+    const row = this.apps().find((a) => a.app === app || a.slug === app);
+    if (row === undefined) return null;
+    const host = this.#embedsOf(row.app);
+    const sites = set === undefined ? await host.embeds() : await host.setEmbeds(set);
+    return sites === null ? null : { sites };
   }
 
   /**

@@ -328,9 +328,12 @@ const LINK_HEADER = "x-stackforge-link";
 const VISITOR_BYTES = 1 << 20;
 
 /** The apps read a moment ago for a public address: no visitor makes the Org Host work. */
-const opened = new Map<string, { installed: InstalledApp | null; until: number }>();
+const opened = new Map<string, { installed: PublicApp | null; until: number }>();
 
-async function openedApp(door: Door, place: Place, slug: string): Promise<InstalledApp | null> {
+/** An app that has a public address, and the sites that may show its `embed` pages in a frame. */
+type PublicApp = InstalledApp & { sites: string[] };
+
+async function openedApp(door: Door, place: Place, slug: string): Promise<PublicApp | null> {
   const key = `${place.storage}/${slug}`;
   const now = Date.now();
   const known = opened.get(key);
@@ -339,8 +342,10 @@ async function openedApp(door: Door, place: Place, slug: string): Promise<Instal
   const live = found !== null && (found.digest !== null || found.paused !== undefined);
   const open = live && found.open.length + found.guests.length > 0;
   // An admin may have closed it. Its pages are served from here, so the host is asked now.
-  const closed = open && (await door.appHost(`${place.storage}/${found.app}`).visitsClosed());
-  const installed = open && !closed ? found : null;
+  const own = open && (await door.appHost(`${place.storage}/${found.app}`).publicAddress());
+  const closed = own !== false && own.closed;
+  const embeds = open && [...found.open, ...found.guests].some((t) => t.startsWith("embed:/"));
+  const installed = own && !closed ? { ...found, sites: embeds ? own.sites : [] } : null;
   if (opened.size > 1000) opened.clear();
   // Opened again, it answers at once.
   if (!closed) opened.set(key, { installed, until: now + LISTED_FOR_MS });
@@ -363,18 +368,19 @@ async function publicApp(
   if (installed === null) return nothingOpen();
   if (installed.paused !== undefined) return pausedAnswer("This app is paused: try again later.");
   const { pathname } = url;
-  const { digest, open, guests } = installed;
+  const { digest, open, guests, sites } = installed;
   const hostName = `${place.storage}/${installed.app}`;
   const signing = await guestDoor(request, url, {
     app: slug,
     host: door.appHost(hostName),
     targets: guests,
+    sites,
     mail: (message) => door.mail(place.address, message),
     later: door.later,
   });
   if (signing !== null) return signing;
   const opens = [...open, ...guests];
-  const page = await servePublicPage(request, pathname, digest, opens, door.assets);
+  const page = await servePublicPage(request, pathname, digest, opens, door.assets, sites);
   if (page !== null) return page;
   const reserved = RESERVED_PAGE_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
   if (reserved && !opens.some((name) => pathname === `/api/${name}`)) return nothingOpen();

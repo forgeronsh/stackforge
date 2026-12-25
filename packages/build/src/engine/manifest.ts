@@ -200,6 +200,7 @@ async function fromDefinitions(
       path: text(d.options["path"]) ?? "/",
       access: text(d.options["access"]) ?? "read",
       ...openness(d.options),
+      embed: d.options["embed"] === true ? true : undefined,
       params: refsOf(d)["params"],
     }),
   );

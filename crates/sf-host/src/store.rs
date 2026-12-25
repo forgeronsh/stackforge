@@ -39,6 +39,7 @@ CREATE TABLE IF NOT EXISTS ai_answer (key TEXT PRIMARY KEY, digest TEXT NOT NULL
 CREATE TABLE IF NOT EXISTS rate (key TEXT NOT NULL, until INTEGER NOT NULL, calls INTEGER NOT NULL, PRIMARY KEY (key, until));
 CREATE INDEX IF NOT EXISTS rate_until ON rate (until);
 CREATE TABLE IF NOT EXISTS quota (name TEXT PRIMARY KEY, max INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS embed (site TEXT PRIMARY KEY);
 ";
 
 pub struct Store {
@@ -648,6 +649,30 @@ impl Store {
                 .collect::<Result<Vec<_>, rusqlite::Error>>()
         };
         read().map_err(|e| store_error(&e))
+    }
+
+    /// The sites that may show the app in a frame, in order.
+    pub fn embeds(&self) -> Result<Vec<String>, HostError> {
+        let read = || {
+            self.conn
+                .prepare_cached("SELECT site FROM embed ORDER BY site")?
+                .query_map([], |row| row.get(0))?
+                .collect::<Result<Vec<_>, rusqlite::Error>>()
+        };
+        read().map_err(|e| store_error(&e))
+    }
+
+    /// Replaces them, in one go.
+    pub fn set_embeds(&self, sites: &[String]) -> Result<(), HostError> {
+        let write = || {
+            let all = self.conn.unchecked_transaction()?;
+            all.execute("DELETE FROM embed", [])?;
+            for site in sites {
+                all.execute("INSERT OR IGNORE INTO embed (site) VALUES (?1)", [site])?;
+            }
+            all.commit()
+        };
+        write().map_err(|e| store_error(&e))
     }
 
     /// The limit set for a quota of the app; `None` without one.

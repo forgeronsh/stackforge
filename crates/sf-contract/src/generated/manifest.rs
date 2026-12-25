@@ -4472,6 +4472,12 @@ pub struct Page {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub audience: ::std::option::Option<Audience>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub embed: ::std::option::Option<bool>,
     pub module: PageModule,
     #[serde(
         default,

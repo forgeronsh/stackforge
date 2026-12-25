@@ -1,5 +1,5 @@
 //! `stackforge logs`, `metrics` and `errors`: what an app did, as its host keeps it; `quotas`:
-//! what it may use. The same
+//! what it may use; `embeds`: the sites that may show it. The same
 //! commands read the project's own `stackforge dev`, an app of a server on this computer
 //! (`--state`) and an app of an Organization on Forgeron Cloud (`--org`, `--cloud`).
 
@@ -13,7 +13,9 @@ use sf_diagnostics::Finding;
 use sf_host::Telemetry;
 use sf_term::{Paint, Term, pad};
 
-use crate::cli::{ErrorsArgs, InstanceArg, LogsArgs, MetricsArgs, QuotasArgs, WhereArgs};
+use crate::cli::{
+    EmbedsArgs, ErrorsArgs, InstanceArg, LogsArgs, MetricsArgs, QuotasArgs, WhereArgs,
+};
 use crate::codes;
 use crate::deploy::Cloud;
 use crate::failure::Failure;
@@ -142,6 +144,27 @@ impl Source {
             Self::Folder(data) => sf_host::read_quotas(data).map_err(|e| host_failed(&e)),
             Self::Cloud { cloud, base } => {
                 Ok(list(&cloud.get(&format!("{base}/quotas"))?, "quotas").to_vec())
+            }
+        }
+    }
+
+    /// The sites that may show the app in a frame, once replaced by `set` when there is one.
+    fn embeds(&self, set: Option<&[String]>) -> Result<Vec<String>, Failure> {
+        match self {
+            Self::Folder(data) => set
+                .map_or_else(
+                    || sf_host::read_embeds(data),
+                    |sites| sf_host::set_embeds(data, sites),
+                )
+                .map_err(|e| host_failed(&e)),
+            Self::Cloud { cloud, base } => {
+                let path = format!("{base}/embeds");
+                let found = match set {
+                    Some(sites) => cloud.post_ok(&path, &json!({ "sites": sites }))?,
+                    None => cloud.get(&path)?,
+                };
+                let sites = list(&found, "sites").iter().filter_map(Value::as_str);
+                Ok(sites.map(str::to_owned).collect())
             }
         }
     }
@@ -792,6 +815,29 @@ pub fn quotas(term: &Term, args: &QuotasArgs) -> Result<Exit, Failure> {
         "to limit the app further",
     );
     Ok(term.end(Exit::Done, json!({ "quotas": found.len() })))
+}
+
+pub fn embeds(term: &Term, args: &EmbedsArgs) -> Result<Exit, Failure> {
+    let source = Source::find(term, "embeds", &args.at)?;
+    let mut sites = source.embeds(None)?;
+    if !args.add.is_empty() || !args.remove.is_empty() {
+        sites.retain(|site| !args.remove.contains(site));
+        sites.extend(args.add.iter().cloned());
+        sites = source.embeds(Some(&sites))?;
+    }
+    for site in &sites {
+        term.event(&json!({ "event": "site", "site": site }));
+        term.line(&format!("  {}", shown(site)));
+    }
+    if sites.is_empty() {
+        term.line("  No other site shows this app.");
+    }
+    term.line("");
+    term.next(
+        "stackforge embeds --add https://www.example.com",
+        "to let a site show its `embed` pages in a frame",
+    );
+    Ok(term.end(Exit::Done, json!({ "sites": sites.len() })))
 }
 
 #[cfg(test)]

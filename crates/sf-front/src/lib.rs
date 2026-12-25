@@ -20,6 +20,7 @@ pub mod realtime;
 pub mod routes;
 
 pub use labels::ByLabel;
+pub use public::frame_ancestors;
 
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -214,6 +215,11 @@ pub trait Runs: Send + Sync {
     /// What the live version opens to anyone, at its public address (the targets of
     /// `public.expose`). Empty: it has no public address.
     fn open(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// The sites that may show the `embed` pages of the app in a frame.
+    fn embeds(&self) -> Vec<String> {
         Vec::new()
     }
 

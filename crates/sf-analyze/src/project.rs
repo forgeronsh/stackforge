@@ -148,7 +148,7 @@ fn literal_fields(function: &str) -> &'static [&'static str] {
         ],
         "trigger" => &["name", "description"],
         "message" => &["name", "description"],
-        "page" => &["name", "path", "title", "access", "audience"],
+        "page" => &["name", "path", "title", "access", "audience", "embed"],
         "route" => &[
             "name",
             "description",
@@ -1408,12 +1408,15 @@ fn open_targets(
         .filter(open)
         .map(|(name, _)| name.clone())
         .collect();
-    targets.extend(
-        pages
-            .iter()
-            .filter(open)
-            .filter_map(|(_, page)| page.get("path").and_then(Json::as_str).map(str::to_owned)),
-    );
+    for (_, page) in pages.iter().filter(open) {
+        let Some(path) = page.get("path").and_then(Json::as_str) else {
+            continue;
+        };
+        targets.insert(path.to_owned());
+        if page.get("embed") == Some(&Json::Bool(true)) {
+            targets.insert(format!("embed:{path}"));
+        }
+    }
     for (name, table) in tables {
         let Some(public) = table.pointer(&format!("/outside/{audience}")) else {
             continue;
@@ -1881,6 +1884,9 @@ fn build_manifest(
                     insert_opt(&mut p, k, d.field(k));
                 }
                 insert_openness(&mut p, d);
+                if d.field("embed").and_then(Node::as_bool) == Some(true) {
+                    p.insert("embed".to_owned(), json!(true));
+                }
                 if let Some(params) = d.field("params") {
                     p.insert("params".to_owned(), json!(sref(params, &name, "params", d)));
                 }

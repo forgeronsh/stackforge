@@ -11057,6 +11057,100 @@
           ],
           "additionalProperties": false
         },
+        "admin.embeds.get": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "object",
+              "properties": {
+                "app": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 63
+                }
+              },
+              "required": [
+                "app"
+              ],
+              "additionalProperties": false
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "sites": {
+                  "maxItems": 50,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "maxLength": 264,
+                    "pattern": "^(?:https:\\/\\/[a-z0-9-]+(?:\\.[a-z0-9-]+)*|http:\\/\\/(?:[a-z0-9-]+\\.)?localhost)(?::[0-9]{1,5})?$"
+                  }
+                }
+              },
+              "required": [
+                "sites"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "admin.embeds.set": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "object",
+              "properties": {
+                "app": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 63
+                },
+                "sites": {
+                  "maxItems": 50,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "maxLength": 264,
+                    "pattern": "^(?:https:\\/\\/[a-z0-9-]+(?:\\.[a-z0-9-]+)*|http:\\/\\/(?:[a-z0-9-]+\\.)?localhost)(?::[0-9]{1,5})?$"
+                  }
+                }
+              },
+              "required": [
+                "app",
+                "sites"
+              ],
+              "additionalProperties": false
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "sites": {
+                  "maxItems": 50,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "maxLength": 264,
+                    "pattern": "^(?:https:\\/\\/[a-z0-9-]+(?:\\.[a-z0-9-]+)*|http:\\/\\/(?:[a-z0-9-]+\\.)?localhost)(?::[0-9]{1,5})?$"
+                  }
+                }
+              },
+              "required": [
+                "sites"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
         "admin.mail.blocked": {
           "type": "object",
           "properties": {
@@ -11277,6 +11371,8 @@
         "admin.ai.usage",
         "admin.quotas.get",
         "admin.quotas.set",
+        "admin.embeds.get",
+        "admin.embeds.set",
         "admin.mail.blocked",
         "admin.mail.unblock"
       ],

@@ -1068,6 +1068,25 @@ fn kit_css_source() -> &'static str {
     &SOURCE
 }
 
+/// The policy of a page of the runtime, which `ancestors` alone may show in a frame.
+fn page_policy(ancestors: &str) -> String {
+    format!(
+        "default-src 'none'; style-src {}; font-src data:; img-src data:; form-action 'self'; {ancestors}",
+        kit_css_source()
+    )
+}
+
+/// Lets `sites` show a [`page`] in a frame.
+pub(crate) fn framed_by(mut page: Response<Body>, sites: &[String]) -> Response<Body> {
+    let policy = page_policy(&sf_front::frame_ancestors(sites));
+    if let Ok(policy) = HeaderValue::from_str(&policy) {
+        let headers = page.headers_mut();
+        headers.insert(header::CONTENT_SECURITY_POLICY, policy);
+        headers.remove(header::X_FRAME_OPTIONS);
+    }
+    page
+}
+
 /// A page of the runtime itself (sign in, a refusal, a consent), as a card of the kit's sign-in
 /// block in the middle of the page. `body` is HTML: paragraphs, a form of `fg-field`s and
 /// `fg-btn`s, links.
@@ -1077,10 +1096,7 @@ pub(crate) fn page(status: StatusCode, title: &str, body: &str) -> Response<Body
         escape(title),
         escape(title)
     );
-    let policy = format!(
-        "default-src 'none'; style-src {}; font-src data:; img-src data:; form-action 'self'; frame-ancestors 'none'",
-        kit_css_source()
-    );
+    let policy = page_policy("frame-ancestors 'none'");
     let mut response = (
         status,
         [
