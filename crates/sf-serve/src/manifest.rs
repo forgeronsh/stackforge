@@ -4,7 +4,7 @@
 //! keep their names; every cron, schedule and queue is also a `job`, whose runs hold durable
 //! steps.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
@@ -81,6 +81,8 @@ pub struct AppBundle {
     /// The connectors it declares (`connectors`): the APIs it reaches with an account it never
     /// sees.
     pub connectors: Vec<ConnectorDecl>,
+    /// The names of its settings and flags, those they had before included.
+    pub settings: BTreeSet<String>,
 }
 
 /// The guests of an app, as its manifest says.
@@ -117,6 +119,18 @@ impl ConnectorDecl {
     pub(crate) fn is_provider(&self) -> bool {
         sf_host::oauth::OAUTH_PROVIDERS.contains(&self.kind.as_str())
     }
+}
+
+fn setting_names(manifest: &Value) -> BTreeSet<String> {
+    ["settings", "flags"]
+        .iter()
+        .filter_map(|section| manifest.get(section).and_then(Value::as_object))
+        .flatten()
+        .flat_map(|(name, declared)| {
+            let was = declared.get("was").and_then(Value::as_str);
+            std::iter::once(name.clone()).chain(was.map(str::to_owned))
+        })
+        .collect()
 }
 
 fn connector_decls(manifest: &Value) -> Vec<ConnectorDecl> {
@@ -456,6 +470,7 @@ impl AppBundle {
             access,
             secrets: secret_decls(resources_of),
             connectors,
+            settings: setting_names(&manifest),
             consumes,
             provides,
             realtime,

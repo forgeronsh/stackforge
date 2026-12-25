@@ -166,6 +166,8 @@ export class HostFake {
       /** The events that may leave, and who listens to them; absent, what the header says. */
       leaving?: readonly string[];
       webhooks?: NonNullable<HostDeps["webhooks"]>;
+      /** What was given to its settings and flags; absent, the header's `settings`. */
+      settings?: NonNullable<HostDeps["settings"]>;
       /** The request ids of the test itself, whose calls no simulated failure touches. */
       own?: readonly string[];
     } = {},
@@ -268,6 +270,7 @@ export class HostFake {
           options.connection ??
           ((name, person) =>
             person === null ? h.connections[name] : h.person_connections[person]?.[name]),
+        settings: () => options.settings?.() ?? h.settings,
         person,
         directory: () => ({ people: h.people, teams: h.teams }),
         sender: (appId, fromName) => ({ email: devSender(appId), name: fromName ?? appId }),

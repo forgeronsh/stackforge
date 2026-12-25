@@ -61,6 +61,7 @@
             "audit.record",
             "webhook.send",
             "rate.take",
+            "settings.read",
             "telemetry.write",
             "ai.generate",
             "ai.models",

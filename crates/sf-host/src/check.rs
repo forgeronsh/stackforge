@@ -429,6 +429,7 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
                 && spans.is_none_or(|spans| spans.iter().all(timed)))
         }
         "person.preferences.get" => typed::<ops::HostOpsPersonPreferencesGetArgs>(args),
+        "settings.read" => typed::<ops::HostOpsSettingsReadArgs>(args),
         "audit.record" => typed::<ops::HostOpsAuditRecordArgs>(args),
         "rate.take" => {
             typed::<ops::HostOpsRateTakeArgs>(args)?;

@@ -83,6 +83,19 @@ async function fromDefinitions(
   const named = <T>(kind: string, make: (def: FoundDefinition) => T, key = shortName) =>
     Object.fromEntries(defs.filter((d) => d.kind === kind).map((d) => [key(d), make(d)]));
 
+  /** A section that is only in the manifest of an app that has some: `settings`, `flags`. */
+  const declared = (
+    section: string,
+    make: (def: FoundDefinition) => Record<string, unknown>,
+  ): Record<string, unknown> => {
+    const all = named(
+      section.slice(0, -1),
+      (d) => optional(make(d)),
+      (d) => d.name,
+    );
+    return Object.keys(all).length > 0 ? { [section]: all } : {};
+  };
+
   const modules: Record<string, unknown> = {};
   for (const name of strings(o["modules"], [])) modules[name] = {};
   for (const def of defs.filter((d) => d.kind === "module")) {
@@ -328,6 +341,22 @@ async function fromDefinitions(
     },
     permissions,
     connectors: isRecord(o["connectors"]) ? o["connectors"] : {},
+    ...declared("settings", (d) => ({
+      module: d.module,
+      label: d.options["label"],
+      description: text(d.options["description"]),
+      scope: text(d.options["scope"]) ?? "instance",
+      schema: refsOf(d)["schema"],
+      required: d.options["required"] === true,
+      was: text(d.options["was"]),
+    })),
+    ...declared("flags", (d) => ({
+      module: d.module,
+      description: d.options["description"],
+      default: d.options["default"] === true,
+      until: text(d.options["until"]),
+      was: text(d.options["was"]),
+    })),
     ...(isRecord(o["guests"]) ? { guests: o["guests"] } : {}),
     data: Array.isArray(o["data"]) ? o["data"] : [],
     bridges,

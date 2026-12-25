@@ -3,6 +3,7 @@ import { z } from "zod";
 import { MAIL_ADDRESS } from "../common.ts";
 import { Connection, connectionAuthKinds, OAuthClient, oauthProviders } from "./connection.ts";
 import { QuotaName, QuotaView } from "./quotas.ts";
+import { GivenSetting } from "./settings.ts";
 import {
   AiGenerateArgs,
   AiGenerateResult,
@@ -1364,6 +1365,17 @@ export const operations = {
     }),
   },
   /**
+   * What was given to the app's settings and flags for whoever the ticket stands for: their own
+   * values, those of their teams, the first in the order an admin chose first, and those of
+   * everyone. Which one counts, and whether its schema takes it, is the SDK's to say. A job or a
+   * call without a person reads those of everyone. No resource, no permission, not audited.
+   */
+  "settings.read": {
+    kind: "settings",
+    args: z.strictObject({}),
+    result: z.strictObject({ values: z.array(GivenSetting) }),
+  },
+  /**
    * What the app says of the run it is in: its log lines, spans, counters, and the error it did
    * not expect. The host adds them to the run of `ctx.request_id`, takes out the secrets it gave,
    * and drops what is past the limits rather than refuse: a log never breaks an app. No resource,
@@ -1942,6 +1954,7 @@ export const resourceSchemaFor = (op: OpName) =>
   op === "audit.record" ||
   op === "rate.take" ||
   op === "webhook.send" ||
+  op === "settings.read" ||
   op === "telemetry.write" ||
   op in permissionOps ||
   (personOps as readonly string[]).includes(op)
