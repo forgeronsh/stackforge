@@ -8,6 +8,7 @@ import {
   permissionOps,
   type OpResult,
   type RunAdvance,
+  type RunReplay,
 } from "@stackforge/contracts/host-api";
 import type { Json } from "@stackforge/contracts/realtime";
 
@@ -63,7 +64,7 @@ import { forget, opening } from "./history.ts";
 import { giveInside } from "./inside.ts";
 import { NIGHTLY_JOB, purge } from "./trash.ts";
 import type { LogEntry, RunRecorder, RunSink } from "./telemetry.ts";
-import { Course, answerOf, isFinal } from "./workflow.ts";
+import { Course, answerOf, isFinal, type Replayed } from "./workflow.ts";
 
 /*
  * The one place where definitions run: the app's server (createWorker) and testApp both go
@@ -433,6 +434,26 @@ export class Engine {
     if (run.name === SEND_RUN) return this.#sendKept(run.input, theirs, own);
     if (run.kind === "workflow") return this.#workflow(run, steps, theirs, own);
     await this.#queued(run.name, run.input, theirs, own);
+  }
+
+  /** How far a workflow goes with these steps (`run.replay`). It does nothing. */
+  async replay({ run, steps }: Pick<RunReplay, "run" | "steps">): Promise<Replayed> {
+    const definition = this.registry.workflows.get(run.name);
+    if (definition === undefined)
+      throw new StackforgeError("NOT_FOUND", `No workflow named \`${run.name}\`.`);
+    const { options } = definition;
+    const value = options.input.parse(decode(run.input, options.input));
+    const never = () => Promise.reject(new Error("Nothing runs in a replay."));
+    const course = new Course(
+      { now: () => this.now(), isLastTry: () => true, run: never, giveUp: never, wait: never },
+      run.id,
+      options.waitsFor ?? [],
+      steps,
+      true,
+    );
+    const info = Object.freeze({ id: run.id, startedAt: new Date(run.scheduled_at) });
+    await course.go((step) => definition.run(value, { step, run: info }));
+    return course.replayed;
   }
 
   async #workflow(

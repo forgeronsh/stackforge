@@ -21,6 +21,7 @@ use tokio::task::{JoinHandle as Task, JoinSet};
 
 use crate::dev::{DevError, DevEvent, Sink};
 use crate::host_http::{self, HostHttp};
+use crate::older::{Older, follows, steps_at_rest};
 use crate::runs::{OpenRun, stopped};
 
 /// The folder of the sockets under `state`. A Unix socket path holds about 100 bytes: a deep
@@ -339,11 +340,13 @@ pub(crate) async fn jobs_loop(
     upstream: Arc<dyn Upstream>,
     tickets: Arc<SignedTickets>,
     sink: Sink,
+    older: Option<Arc<Older>>,
 ) {
     let app = App {
         host,
         tickets,
         sink,
+        older,
     };
     tokio::join!(
         runs_loop(&app, &jobs, &crons, &upstream),
@@ -362,6 +365,8 @@ pub(crate) struct App {
     pub host: Arc<Host>,
     pub tickets: Arc<SignedTickets>,
     pub sink: Sink,
+    /// The versions before the live one, where the app is installed.
+    pub older: Option<Arc<Older>>,
 }
 
 /// Hands the runs that are due to the app (sf-host's `work.rs`), and starts those of its crons.
@@ -439,6 +444,66 @@ fn start_crons(host: &Host, jobs: &Jobs, crons: &[CronJob], now: &str) -> Result
 /// # Errors
 /// Why the app did not run it to its end, in words.
 pub(crate) async fn advance(app: &App, socket: &Path, run: &LeasedRun) -> Result<(), String> {
+    match version_for(app, socket, run).await {
+        Ok(Some(lease)) => advance_on(app, &lease.socket, run).await,
+        Ok(None) => advance_on(app, socket, run).await,
+        Err(why) => {
+            let why: String = why.chars().take(2000).collect();
+            tokio::task::block_in_place(|| app.host.finish_run(&run.attempt(), Some(&why)))
+                .map_err(|e| e.to_string())?;
+            (app.sink)(DevEvent::Warning {
+                message: format!("`{}` ({}): {why}", run.name, run.id),
+            });
+            Err(why)
+        }
+    }
+}
+
+/// The older version a workflow goes on with, or `None` for the live one: when its code takes the
+/// same path to where the run stands.
+async fn version_for(
+    app: &App,
+    socket: &Path,
+    run: &LeasedRun,
+) -> Result<Option<sf_front::Lease>, String> {
+    let Some(older) = app.older.as_ref().filter(|_| run.kind == "workflow") else {
+        return Ok(None);
+    };
+    if run.code.as_ref() == Some(&older.live) {
+        return Ok(None);
+    }
+    if let Some(last) = &run.code {
+        let body = json!({
+            "type": "run.replay",
+            "run": run_json(run),
+            "steps": steps_at_rest(run),
+        });
+        let id = sf_front::request_id();
+        let reply = call_back(socket, "/__stackforge/host/replay", &body, &id).await;
+        if !matches!(&reply, Ok((200, reply)) if follows(run, reply)) {
+            return older.acquire(last).await.map(Some);
+        }
+    }
+    tokio::task::block_in_place(|| app.host.ran_by(&run.attempt(), &older.live))
+        .map_err(|e| e.to_string())?;
+    Ok(None)
+}
+
+/// A run as the callbacks carry it.
+fn run_json(run: &LeasedRun) -> Value {
+    json!({
+        "id": run.id,
+        "kind": run.kind,
+        "name": run.name,
+        "input": run.input,
+        "person": run.person,
+        "attempt": run.attempt,
+        "tries": run.tries,
+        "scheduled_at": run.scheduled_at,
+    })
+}
+
+async fn advance_on(app: &App, socket: &Path, run: &LeasedRun) -> Result<(), String> {
     let (kind, source) = match run.kind.as_str() {
         "cron" => ("cron", "cron"),
         "timer" => ("timer", "timer"),
@@ -449,16 +514,7 @@ pub(crate) async fn advance(app: &App, socket: &Path, run: &LeasedRun) -> Result
     };
     let mut body = json!({
         "type": "run.advance",
-        "run": {
-            "id": run.id,
-            "kind": run.kind,
-            "name": run.name,
-            "input": run.input,
-            "person": run.person,
-            "attempt": run.attempt,
-            "tries": run.tries,
-            "scheduled_at": run.scheduled_at,
-        },
+        "run": run_json(run),
         "steps": run.steps,
     });
     let ticket = TicketIssuer::issue(&*app.tickets, Actor::Job(run.name.clone()));
@@ -524,6 +580,7 @@ async fn older_jobs_loop(app: &App, jobs: &Jobs, upstream: &Arc<dyn Upstream>) {
         host,
         tickets,
         sink,
+        older: _,
     } = app;
     let telemetry = host.telemetry();
     let clock = Clock::System;

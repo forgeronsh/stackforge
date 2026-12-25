@@ -39,6 +39,7 @@ import {
   revocationOf,
   sealedBuildRule,
   shownLevel,
+  staleRefusal,
   stopsOf,
   type AppPause,
   type HeldRevocations,
@@ -1292,6 +1293,16 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
   /** Whether one of these bundles is what serves `app` here. */
   runsOneOf(app: string, digests: string[]): boolean {
     return digests.includes(this.installState(app)?.current?.digest ?? "");
+  }
+
+  /** Why a workflow may not go on with a version it started on; `null` when it may. */
+  goneVersion(app: string, digest: string): string | null {
+    const kept = this.installState(app)?.kept.find((release) => release.digest === digest);
+    if (kept !== undefined)
+      return staleRefusal(kept, this.#policy(), rfc3339(Date.now()))?.message ?? null;
+    // Too old to be listed: only its own revocation is known.
+    const entry = revocationOf({ digest, sealedBy: [] }, this.revocations()?.entries ?? []);
+    return entry === null ? null : `This version was revoked: ${entry.reason}.`;
   }
 
   #pausing: Promise<unknown> = Promise.resolve();

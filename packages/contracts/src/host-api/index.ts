@@ -23,6 +23,8 @@ export {
   QueueDeliveryReply,
   RunAdvance,
   RunAdvanceReply,
+  RunReplay,
+  RunReplayReply,
   ScheduleFire,
   ScheduleFireReply,
   callbackPaths,
