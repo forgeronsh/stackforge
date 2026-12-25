@@ -42,7 +42,7 @@
  *   GET  /v1/orgs/{org}/holds                 the people and rows nothing erases meanwhile
  *   POST /v1/orgs/{org}/holds {person | app, table, row, why}   its owner holds one; why null ends it
  *   GET  /v1/orgs/{org}/agreements            the Enclave fields its apps ask for, and what it agreed to
- *   POST /v1/orgs/{org}/agreements {app, domain, days, perDay}   its owner agrees; {ended: true} ends it
+ *   POST /v1/orgs/{org}/agreements {app, domain, days, perDay}   where its owner signs it; {ended: true} ends it
  *   GET  /v1/orgs/{org}/audit                 how many days the audit log is kept; null: without end
  *   POST /v1/orgs/{org}/audit {days, sure}    its owner sets it; not done when events would go unsure
  *   GET  /v1/orgs/{org}/apps/{app}/retention   how long its tables keep their rows
@@ -608,10 +608,18 @@ export async function deployApi(
           "SF7001",
           "GET, or POST {app, domain, days, perDay}, or {app, domain, ended: true}.",
         );
-      const agreements = await host.setAgreement(...asked, signed.account);
-      return agreements === null
-        ? apiError(404, "SF7001", `${asked[0]} asks for nothing in ${asked[1]}.`)
-        : ok({ agreements });
+      const [name, inDomain, terms] = asked;
+      const one = await host.agreementAsked(name, inDomain);
+      if (one === null) return apiError(404, "SF7001", `${name} asks for nothing in ${inDomain}.`);
+      // Closing needs no signature. Opening does: the page of the console asks for the passkey.
+      if (terms === null)
+        return ok({ agreements: await host.setAgreement(one.app, inDomain, null, signed.account) });
+      const { app, mode, fields, why, agreement } = one;
+      const { id, expiresIn } = await accounts.askAgreement(signed.account, {
+        ...{ org: label, app, domain: inDomain, mode, fields: [...fields], why, ...terms },
+      });
+      const sign = `${url.origin}/agree?request=${id}`;
+      return ok({ sign, expiresIn, app, domain: inDomain, agreement }, 202);
     }
     if (parts[2] === "audit" && parts.length === 3) {
       const place = await placed();

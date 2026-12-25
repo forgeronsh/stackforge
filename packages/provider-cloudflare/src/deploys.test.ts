@@ -8,8 +8,9 @@ import { createHash } from "node:crypto";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { create } from "../test/authenticator.ts";
+import { create, get, type SoftPasskey } from "../test/authenticator.ts";
 import { deployCloud, notesBundle, publisherSeal } from "../test/deploy.ts";
+import { sealedBundle } from "../test/sealed.ts";
 import type { Workerd } from "./testing.ts";
 import { readZip } from "./zip.ts";
 
@@ -39,6 +40,8 @@ interface Dev {
   ): Promise<{ status: number; body: Record<string, unknown> & unknown[] }>;
   device: string;
   signBytes(message: Uint8Array<ArrayBuffer>): Promise<Uint8Array>;
+  cookie: string;
+  passkey: SoftPasskey;
 }
 /** The developers of these tests, by handle. */
 const devs = new Map<string, Dev>();
@@ -144,7 +147,7 @@ async function developer(handle: string) {
     }
     return { status: reply.status, body: parsed as Record<string, unknown> & unknown[], bytes };
   };
-  const dev = { call, device, signBytes };
+  const dev = { call, device, signBytes, cookie, passkey: made.passkey };
   devs.set(handle, dev);
   return dev;
 }
@@ -958,6 +961,94 @@ describe("stackforge deploy against Forgeron Cloud", () => {
       adminEmail: "eve@evecorp.test",
     });
     expect((await eve.call("GET", "/v1/orgs/evecorp/instances")).body.instances).toHaveLength(1);
+  });
+
+  it("opens the protected fields of an app once the passkey of its owner signs the terms", async () => {
+    const [lea, sam] = [devs.get("lea")!, devs.get("sam")!];
+    const asks = {
+      ...{ domain: "lea.payroll", mode: "write", fields: ["staff.iban"], why: "Pays <June>." },
+    };
+    const { files } = await sealedBundle({
+      ...{ org: "moreau", app: "lea.pay", version: "1.0.0", data: [asks] },
+      migrations: [["20261225000000_staff.sql", 'CREATE TABLE "staff" ("id" TEXT PRIMARY KEY);']],
+    });
+    const installed = await worker.fetch("/__test/install?org=moreau", {
+      method: "POST",
+      body: JSON.stringify({ files, update: { seq: 1 } }),
+    });
+    expect(await installed.json()).toMatchObject({ ok: true });
+
+    const agreements = "/v1/orgs/moreau/agreements";
+    const given = async () => (await lea.call("GET", agreements)).body.agreements;
+    const terms = { app: "lea.pay", domain: asks.domain, days: 30, perDay: 5 };
+    const ask = async () => {
+      const asked = await lea.call("POST", agreements, terms);
+      expect(asked).toMatchObject({ status: 202, body: { app: "lea.pay", agreement: null } });
+      return new URL(String(asked.body.sign));
+    };
+    const signPage = async (path: string, body: unknown, who: Dev) => {
+      const reply = await at(`${ACCOUNT}${path}`, {
+        method: "POST",
+        cookie: who.cookie,
+        headers: { origin: ACCOUNT, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      return (await reply.json()) as { ok?: boolean; challenge: string; rpId: string };
+    };
+    const signed = async (who: Dev, passkey: SoftPasskey, challenge: string) =>
+      signPage(
+        "/agree/sign",
+        {
+          credential: await get(passkey, {
+            challenge,
+            origin: ACCOUNT,
+            rpId: "console.forgeron.test",
+          }),
+        },
+        who,
+      );
+
+    const url = await ask();
+    const request = url.searchParams.get("request");
+    // The command alone opens nothing.
+    expect(await given()).toEqual([{ ...asks, app: "lea.pay", agreement: null }]);
+    const shown = await (await at(url.href, { cookie: lea.cookie })).text();
+    for (const text of ["staff.iban", "For 30 days, 5 rows a day at most.", "Pays &lt;June&gt;."])
+      expect(shown.replaceAll("<!-- -->", "")).toContain(text);
+    // Another account neither reads nor signs it, and another's passkey does not either.
+    expect((await at(url.href, { cookie: sam.cookie })).status).toBe(404);
+    expect(await signPage("/agree/options", { request }, sam)).toMatchObject({ ok: false });
+    const options = async () => (await signPage("/agree/options", { request }, lea)).challenge;
+    expect(await signed(lea, sam.passkey, await options())).toMatchObject({ ok: false });
+    expect(await signed(sam, lea.passkey, await options())).toMatchObject({ ok: false });
+    // A challenge of the sign-in agrees to nothing.
+    const signIn = (await (await page("/passkey/sign-in/options", {})).json()) as {
+      challenge: string;
+    };
+    expect(await signed(lea, lea.passkey, signIn.challenge)).toMatchObject({ ok: false });
+    expect(await given()).toMatchObject([{ agreement: null }]);
+
+    const [once, twice] = [await options(), await options()];
+    expect(await signed(lea, lea.passkey, once)).toEqual({ ok: true });
+    expect(await given()).toMatchObject([
+      { agreement: { mode: "write", fields: asks.fields, per_day: 5, until: expect.any(String) } },
+    ]);
+    // One request, one signature.
+    expect(await signed(lea, lea.passkey, twice)).toMatchObject({ ok: false });
+    // The history keeps what was signed: the challenge is the hash of the terms.
+    const history = (await org("installHistory", "lea.pay")).result as {
+      action: string;
+      proof?: { statement: string; clientDataJSON: string };
+    }[];
+    const proof = history.find((e) => e.action === "agreement")!.proof!;
+    expect(JSON.parse(proof.statement)).toMatchObject({ ...asks, ...terms, org: "moreau" });
+    const client = JSON.parse(Buffer.from(proof.clientDataJSON, "base64url").toString());
+    expect(client.challenge).toBe(createHash("sha256").update(proof.statement).digest("base64url"));
+    // Closing them again needs no passkey.
+    const end = { app: "lea.pay", domain: asks.domain, ended: true };
+    expect((await lea.call("POST", agreements, end)).body.agreements).toMatchObject([
+      { agreement: null },
+    ]);
   });
 
   it("moves the date of a theft earlier, never later", async () => {

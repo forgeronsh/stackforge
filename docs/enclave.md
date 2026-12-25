@@ -45,7 +45,7 @@ const { iban } = await ctx.enclave.open(employees, id, ["iban"], { why: "Pays th
 ## An owner agrees first
 
 An app is installed with its fields closed. The owner of the Organization reads what it asks for, and
-agrees:
+agrees, with the passkey of their Forgeron account on the page that the command opens:
 
 ```bash
 stackforge org agreements
@@ -53,7 +53,8 @@ stackforge org agree acme.people --domain acme.payroll --days 365 --per-day 50
 stackforge org end-agreement acme.people --domain acme.payroll
 ```
 
-On your own server, use `stackforge host agreements`, `agree` and `end-agreement`. Without `--days` it lasts
+The history of the app keeps the terms and their signature. Ending an agreement needs no passkey. On your own
+server, use `stackforge host agreements`, `agree` and `end-agreement`, with no passkey. Without `--days` it lasts
 until you end it; `--per-day` says how many times a day fields may be opened, by everybody together. An
 end counts at once: what is stored stays, closed. When a new version asks for more fields, those wait
 for another `agree`. A backup put back does not bring back an agreement that ended.
