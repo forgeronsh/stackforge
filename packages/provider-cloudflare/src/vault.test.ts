@@ -74,6 +74,7 @@ describe("the Vault of an Organization", () => {
       app: "local.hello",
       version: "1.0.0",
       migrations: [],
+      connectors: { erp: { type: "http", mode: "application", why: "Reads the orders." } },
       resources: {
         secrets: { NOTES_KEY: { why: "Reads the notes service." } },
         personSecrets: { ODOO_KEY: { label: "Odoo API key", why: "Your own leads." } },
@@ -128,5 +129,35 @@ describe("the Vault of an Organization", () => {
       value: { deleted: true },
     });
     expect(await call("secretValue", "local.hello", "NOTES_KEY", null)).toBeNull();
+
+    // A connector: an admin reads where it leads, never what proves who calls.
+    const erp = { app: "hello", name: "erp" };
+    const auth = { kind: "bearer", token: "t-123" };
+    const url = "https://erp.example.com:8443/api";
+    expect(await admin("admin.connectors.set", { ...erp, url, auth })).toMatchObject({ ok: true });
+    const connectors = await admin("admin.connectors.list", { app: "hello" });
+    expect(connectors.value.connectors).toEqual([
+      {
+        name: "erp",
+        type: "http",
+        why: "Reads the orders.",
+        connected: true,
+        url,
+        auth: "bearer",
+        updated_at: expect.any(String),
+        updated_by: eve,
+      },
+    ]);
+    expect(JSON.parse(await call("secretValue", "local.hello", "connector/erp", null))).toEqual({
+      url,
+      auth,
+    });
+    for (const [given, by, kind] of [
+      [{ ...erp, url: "https://10.0.0.8", auth }, eve, "precondition_failed"],
+      [{ ...erp, name: "crm", url, auth }, eve, "precondition_failed"],
+      [{ ...erp, url, auth }, ana, "permission_denied"],
+    ] as const)
+      expect(await admin("admin.connectors.set", given, by)).toMatchObject({ ok: false, kind });
+    expect(await admin("admin.connectors.delete", erp)).toMatchObject({ value: { deleted: true } });
   });
 });

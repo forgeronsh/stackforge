@@ -8,6 +8,7 @@ mod approvals;
 mod audit;
 mod check;
 mod clock;
+mod connectors;
 mod database;
 mod disk;
 mod faults;
@@ -46,6 +47,7 @@ pub use audit::{
     verify_chain, verify_export,
 };
 pub use clock::Clock;
+pub use connectors::{Connection, ConnectionAuth, connection_key, refused_connection};
 pub use database::{Migration, MigrationError};
 pub use disk::{Incoming, IncomingPart, StoredFile};
 pub use faults::{Fault, Faults, UnknownCall};
@@ -1114,6 +1116,9 @@ impl Host {
         if call.op == "approval.list" || call.op == "approval.answer" {
             return self.approval(&call, &actor, resource);
         }
+        if resource.kind == ResourceKind::Connector {
+            return self.connector(&call, &actor, resource);
+        }
         let sensitive = resource.data_domain.is_some() || call.op == "secret.get";
         if sensitive && self.integrity() == Integrity::Modified {
             let error = HostError::new(
@@ -1486,17 +1491,93 @@ impl Host {
             return self.deny(&audited, actor, None, error);
         }
         let request = http::request(url, &call.args)?;
+        self.leave(&audited, actor, permission, &request)
+    }
+
+    /// The call itself, counted and audited, once its address passed the checks.
+    fn leave(
+        &self,
+        audited: &check::Call,
+        actor: &Actor,
+        permission: &str,
+        request: &OutsideRequest,
+    ) -> OpResult {
         self.take("http_calls", 1)?;
-        self.record(&audited, "allow", None, actor, None, Some(permission));
-        self.simulated(&audited, || {
+        self.record(audited, "allow", None, actor, None, Some(permission));
+        self.simulated(audited, || {
             let outside = self.outside.as_ref().ok_or_else(|| {
                 HostError::new(
                     ErrorKind::Unavailable,
                     "This host does not call outside addresses.",
                 )
             })?;
-            outside.call(&request).map(http::reply)
+            outside.call(request).map(http::reply)
         })
+    }
+
+    /// Where a connector leads, once an admin said it.
+    fn connection(&self, name: &str) -> Option<Connection> {
+        let key = connection_key(name);
+        let vault = self.setup.vault.as_ref();
+        let kept = vault
+            .and_then(|v| v.0.app_secret(&self.setup.app_id, &key))
+            .or_else(|| self.setup.secrets.get(&key).cloned())?;
+        serde_json::from_str(&kept).ok()
+    }
+
+    /// A call through a connector: what the admin gave says where it goes and with what proof,
+    /// and the app learns neither.
+    fn connector(&self, call: &check::Call, actor: &Actor, resource: &Resource) -> OpResult {
+        let permission = "connectors.use";
+        if !self.setup.grants.iter().any(|g| g == permission) {
+            let error = HostError::new(
+                ErrorKind::PermissionDenied,
+                format!("The permission `{permission}` is not granted to this app."),
+            )
+            .with_permission(permission);
+            return self.deny(call, actor, None, error);
+        }
+        let connection = self.connection(&resource.name);
+        if call.op == "connector.status" {
+            return Ok(json!({ "connected": connection.is_some() }));
+        }
+        let integrity = self.integrity();
+        if integrity == Integrity::Modified {
+            let error = HostError::new(
+                ErrorKind::IntegrityDegraded,
+                "This installation was modified: calling outside is paused.",
+            );
+            return self.deny(call, actor, None, error);
+        }
+        let Some((base, auth)) =
+            connection.and_then(|c| connectors::base(&c.url).map(|base| (base, c.auth)))
+        else {
+            return Err(HostError::new(
+                ErrorKind::NotConnected,
+                format!(
+                    "The connector `{}` is not connected yet: an admin does it in Administration.",
+                    resource.name
+                ),
+            ));
+        };
+        let path = call.args.get("path").and_then(Value::as_str);
+        let refuse = |why: String| {
+            HostError::new(ErrorKind::PermissionDenied, why).with_permission(permission)
+        };
+        let Some(url) = connectors::address(&base, path.unwrap_or_default()) else {
+            let why = format!("This path leads outside the connector `{}`.", resource.name);
+            return self.deny(call, actor, None, refuse(why));
+        };
+        let opens = |host: &str| self.outside.as_ref().is_some_and(|o| o.opens(host));
+        if let Some(why) = connectors::refused(&url, integrity == Integrity::Development, opens) {
+            return self.deny(call, actor, None, refuse(why));
+        }
+        for value in auth.hidden() {
+            self.telemetry.hide(&value);
+        }
+        let mut request = http::request(url, &call.args)?;
+        auth.prove(&mut request.headers);
+        self.leave(call, actor, permission, &request)
     }
 
     /// A call to a model. Audited once it is over, with the model, the tokens and the cost: a
@@ -2011,6 +2092,7 @@ impl Host {
                 lock(&self.store).blob(&call.op, &resource.name, args, &now, max)
             }
             ResourceKind::Secret => self.secret(resource, None),
+            ResourceKind::Connector => Err(internal("a connector call is not a resource op")),
             ResourceKind::Bridge => Err(internal("a bridge call is not a resource op")),
             ResourceKind::Realtime => {
                 let data = args.get("data").cloned().unwrap_or(Value::Null);

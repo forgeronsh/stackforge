@@ -10,6 +10,8 @@ export const ERROR_CODES = {
   NOT_FOUND: 404,
   METHOD_NOT_ALLOWED: 405,
   CONFLICT: 409,
+  /** A connector nobody connected yet: say so, and where to do it. */
+  NOT_CONNECTED: 409,
   PRECONDITION_FAILED: 412,
   TOO_LARGE: 413,
   RATE_LIMITED: 429,

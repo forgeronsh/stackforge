@@ -115,6 +115,7 @@ export interface Version {
   assets?: Record<string, string>;
   /** The manifest's `resources`; a database only otherwise. */
   resources?: Record<string, unknown>;
+  connectors?: Record<string, unknown>;
   /** The manifest's `bridges` (provides and consumes). */
   bridges?: unknown;
 }
@@ -130,6 +131,7 @@ export async function sealedBundle(
       JSON.stringify({
         app: { id: v.app, version: v.version },
         resources: v.resources ?? { database: {} },
+        connectors: v.connectors ?? {},
         permissions: v.permissions ?? {},
         ...(v.bridges === undefined ? {} : { bridges: v.bridges }),
       }),

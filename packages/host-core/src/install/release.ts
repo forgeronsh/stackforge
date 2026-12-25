@@ -34,7 +34,16 @@ export interface Migration {
 
 /** A resource the host gives the app, as host-api/1's setup lists it. */
 export interface DeclaredResource {
-  kind: "database" | "kv" | "blob" | "queue" | "job" | "schedule" | "secret" | "realtime";
+  kind:
+    | "database"
+    | "kv"
+    | "blob"
+    | "queue"
+    | "job"
+    | "schedule"
+    | "secret"
+    | "realtime"
+    | "connector";
   name: string;
   /** A secret each person gives their own value of (`resources.personSecrets`). */
   scope?: "person";
@@ -52,6 +61,13 @@ export interface SecretDeclaration {
   kind?: string;
 }
 
+/** A connector the manifest declares, with what the Administration shows of it. */
+export interface ConnectorDeclaration {
+  name: string;
+  type: string;
+  why: string;
+}
+
 export interface Parsed {
   /** `sha256:` of bundle.json in canonical form: what its seals sign. */
   digest: string;
@@ -67,6 +83,7 @@ export interface Parsed {
   webhooks: Record<string, Webhook>;
   mail: Record<string, MailTrigger>;
   secrets: SecretDeclaration[];
+  connectors: ConnectorDeclaration[];
   /** The realtime channels the manifest declares, by name (`resources.realtime`). */
   realtime: Record<string, RealtimeChannelRule>;
 }
@@ -140,6 +157,7 @@ function resourcesOf(manifest: Record<string, unknown>): {
   resources: DeclaredResource[];
   crons: CronJob[];
   secrets: SecretDeclaration[];
+  connectors: ConnectorDeclaration[];
   realtime: Record<string, RealtimeChannelRule>;
 } {
   const declared = objectOr(manifest.resources);
@@ -179,6 +197,12 @@ function resourcesOf(manifest: Record<string, unknown>): {
   }
   for (const name of Object.keys(objectOr(declared.realtime)))
     resources.push({ kind: "realtime", name });
+  const connectors: ConnectorDeclaration[] = [];
+  for (const [name, value] of Object.entries(objectOr(manifest.connectors))) {
+    resources.push({ kind: "connector", name });
+    const { type, why } = objectOr(value);
+    connectors.push({ name, type: String(type), why: typeof why === "string" ? why : "" });
+  }
   const crons: CronJob[] = [];
   for (const [name, job] of Object.entries(objectOr(manifest.jobs))) {
     const j = objectOr(job);
@@ -194,7 +218,7 @@ function resourcesOf(manifest: Record<string, unknown>): {
     resources.push({ kind: "job", name: NIGHTLY_CRON.name });
     crons.push(NIGHTLY_CRON);
   }
-  return { resources, crons, secrets, realtime: realtimeOf(declared.realtime) };
+  return { resources, crons, secrets, connectors, realtime: realtimeOf(declared.realtime) };
 }
 
 /** The webhooks of the manifest: none without the permission, which an admin approves. */

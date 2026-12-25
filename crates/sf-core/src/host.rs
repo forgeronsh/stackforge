@@ -28,6 +28,7 @@ pub enum ErrorKind {
     Unavailable,
     IntegrityDegraded,
     PersonUnknown,
+    NotConnected,
     BudgetExhausted,
     ModelRefused,
     AiNotConfigured,
@@ -54,6 +55,7 @@ impl ErrorKind {
         Self::Unavailable,
         Self::IntegrityDegraded,
         Self::PersonUnknown,
+        Self::NotConnected,
         Self::Internal,
     ];
 
@@ -84,6 +86,7 @@ impl ErrorKind {
             Self::Unavailable => "unavailable",
             Self::IntegrityDegraded => "integrity_degraded",
             Self::PersonUnknown => "person_unknown",
+            Self::NotConnected => "not_connected",
             Self::BudgetExhausted => "budget_exhausted",
             Self::ModelRefused => "model_refused",
             Self::AiNotConfigured => "ai_not_configured",
@@ -115,6 +118,7 @@ impl ErrorKind {
             Self::BudgetExhausted => "SF4019",
             Self::ModelRefused => "SF4020",
             Self::AiNotConfigured => "SF4021",
+            Self::NotConnected => "SF4022",
             Self::Internal => "SF4099",
         }
     }
@@ -131,7 +135,7 @@ impl ErrorKind {
             | Self::ForbiddenStatement
             | Self::ModelRefused => 403,
             Self::UnknownOp | Self::PersonUnknown => 404,
-            Self::ConstraintFailed => 409,
+            Self::ConstraintFailed | Self::NotConnected => 409,
             Self::PreconditionFailed => 412,
             Self::TooLarge => 413,
             Self::RateLimited | Self::BudgetExhausted => 429,
@@ -339,6 +343,8 @@ pub enum ResourceKind {
     Bridge,
     /// A realtime channel the pages of the app join (M03).
     Realtime,
+    /// An API reached with an account the app never sees (`connectors`).
+    Connector,
 }
 
 impl ResourceKind {
@@ -354,6 +360,7 @@ impl ResourceKind {
             Self::Job => "job",
             Self::Bridge => "bridge",
             Self::Realtime => "realtime",
+            Self::Connector => "connector",
         }
     }
 
@@ -369,6 +376,7 @@ impl ResourceKind {
             "job" => Self::Job,
             "bridge" => Self::Bridge,
             "realtime" => Self::Realtime,
+            "connector" => Self::Connector,
             _ => return None,
         })
     }
@@ -404,6 +412,8 @@ pub const OPS: &[(&str, Option<ResourceKind>)] = &[
     ("schedule.at", Some(ResourceKind::Schedule)),
     ("schedule.cancel", Some(ResourceKind::Schedule)),
     ("secret.get", Some(ResourceKind::Secret)),
+    ("connector.fetch", Some(ResourceKind::Connector)),
+    ("connector.status", Some(ResourceKind::Connector)),
     ("step.get", Some(ResourceKind::Job)),
     ("step.put", Some(ResourceKind::Job)),
     ("realtime.publish", Some(ResourceKind::Realtime)),
@@ -444,6 +454,9 @@ pub const OPS: &[(&str, Option<ResourceKind>)] = &[
     ("admin.secrets.list", None),
     ("admin.secrets.set", None),
     ("admin.secrets.delete", None),
+    ("admin.connectors.list", None),
+    ("admin.connectors.set", None),
+    ("admin.connectors.delete", None),
     ("admin.audit.search", None),
     ("admin.logs.search", None),
     ("admin.logs.run", None),
@@ -493,6 +506,9 @@ pub const PERMISSION_OPS: &[(&str, &str)] = &[
     ("admin.secrets.list", "system.apps.manage"),
     ("admin.secrets.set", "system.apps.manage"),
     ("admin.secrets.delete", "system.apps.manage"),
+    ("admin.connectors.list", "system.apps.manage"),
+    ("admin.connectors.set", "system.apps.manage"),
+    ("admin.connectors.delete", "system.apps.manage"),
     ("admin.audit.search", "system.audit.read"),
     ("admin.logs.search", "system.logs.read"),
     ("admin.logs.run", "system.logs.read"),

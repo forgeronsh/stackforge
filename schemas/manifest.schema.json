@@ -1253,7 +1253,7 @@
           ]
         },
         "scopes": {
-          "minItems": 1,
+          "default": [],
           "type": "array",
           "items": {
             "type": "string",
@@ -1269,7 +1269,6 @@
       "required": [
         "type",
         "mode",
-        "scopes",
         "why"
       ],
       "additionalProperties": false

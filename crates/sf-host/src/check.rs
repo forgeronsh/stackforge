@@ -311,6 +311,13 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
             ok(len(args, "headers") <= 100)?;
             ok(text("body").is_none() || !matches!(text("method"), None | Some("GET" | "HEAD")))
         }
+        "connector.fetch" => {
+            typed::<ops::HostOpsConnectorFetchArgs>(args)?;
+            let text = |key: &str| args.get(key).and_then(Value::as_str);
+            ok(len(args, "headers") <= 100)?;
+            ok(text("body").is_none() || !matches!(text("method"), None | Some("GET" | "HEAD")))
+        }
+        "connector.status" => typed::<ops::HostOpsConnectorStatusArgs>(args),
         "people.get" => {
             typed::<ops::HostOpsPeopleGetArgs>(args)?;
             ok((1..=limits::PEOPLE_IDS).contains(&len(args, "ids")))
@@ -350,6 +357,9 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
         "admin.secrets.list" => typed::<ops::HostOpsAdminSecretsListArgs>(args),
         "admin.secrets.set" => typed::<ops::HostOpsAdminSecretsSetArgs>(args),
         "admin.secrets.delete" => typed::<ops::HostOpsAdminSecretsDeleteArgs>(args),
+        "admin.connectors.list" => typed::<ops::HostOpsAdminConnectorsListArgs>(args),
+        "admin.connectors.set" => typed::<ops::HostOpsAdminConnectorsSetArgs>(args),
+        "admin.connectors.delete" => typed::<ops::HostOpsAdminConnectorsDeleteArgs>(args),
         "admin.audit.search" => typed::<ops::HostOpsAdminAuditSearchArgs>(args),
         "admin.logs.search" => {
             typed::<ops::HostOpsAdminLogsSearchArgs>(args)?;

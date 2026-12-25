@@ -15,6 +15,9 @@ import {
   BUILT_IN_TEAMS,
   Failure,
   adminOpPermission,
+  connectionKey,
+  readConnection,
+  refusedConnection,
   isMarketplaceOp,
   isOpenMarketplaceOp,
   marketplaceOp,
@@ -57,6 +60,8 @@ export interface OrgApp {
   waiting?: OrgVersion & { added?: string[] };
   /** The secrets it declares (`resources.secrets`), by name with why. */
   secrets?: Record<string, string>;
+  /** The connectors it declares, by name. */
+  connectors?: Record<string, { type: string; why: string }>;
 }
 
 export interface OrgFakeOptions {
@@ -357,6 +362,42 @@ export class OrgFake {
         if (op === "admin.secrets.delete") return { deleted: this.vault.delete(key) };
         const at = this.#now();
         this.vault.set(key, { value: String(args.value), at, by });
+        return { updated_at: at };
+      }
+      case "admin.connectors.list": {
+        const app = this.#app(args.app);
+        return {
+          connectors: Object.entries(app.connectors ?? {}).map(([name, { type, why }]) => {
+            const set = this.vault.get(`${args.app}/${connectionKey(name)}`);
+            const connection = set === undefined ? null : readConnection(set.value);
+            return {
+              name,
+              type,
+              why,
+              connected: connection !== null,
+              url: connection?.url ?? null,
+              auth: connection?.auth.kind ?? null,
+              updated_at: set?.at ?? null,
+              updated_by: set?.by ?? null,
+            };
+          }),
+        };
+      }
+      case "admin.connectors.set":
+      case "admin.connectors.delete": {
+        const app = this.#app(args.app);
+        if (app.connectors?.[args.name] === undefined)
+          return refuse("precondition_failed", `${args.app} declares no connector ${args.name}.`);
+        const key = `${args.app}/${connectionKey(args.name)}`;
+        if (op === "admin.connectors.delete") return { deleted: this.vault.delete(key) };
+        const refused = refusedConnection(args.url, { development: false });
+        if (refused !== null) return refuse("precondition_failed", refused);
+        const at = this.#now();
+        this.vault.set(key, {
+          value: JSON.stringify({ url: args.url, auth: args.auth }),
+          at,
+          by,
+        });
         return { updated_at: at };
       }
       case "admin.audit.search": {
