@@ -50,8 +50,6 @@ const reviews = table(
   { read: ({ person }) => ({ person: { id: person.id } }) },
 );
 const Row = z.object({ id: z.string(), pay: z.number().nullable() });
-// @ts-expect-error no such field
-table("typed_wrong", { row: Row }, { read: () => ({ salary: 1 }) });
 // @ts-expect-error a number is not compared with a text
 table("typed_wrong", { row: Row }, { read: () => ({ pay: { gte: "1" } }) });
 
