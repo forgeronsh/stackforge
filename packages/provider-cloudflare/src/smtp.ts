@@ -195,7 +195,7 @@ async function signIn(talk: Conversation, methods: string, user: string, passwor
 }
 
 /** An address as a command takes it: nothing in it ends the command. */
-const path = (email: string) => (/^[^\s<>\p{Cc}]+@[^\s<>\p{Cc}]+$/u.test(email) ? email : null);
+const path = (email: string) => (/^[^\s<>@\p{Cc}]+@[^\s<>@\p{Cc}]+$/u.test(email) ? email : null);
 
 /**
  * Hands a mail to the server of `sender`, for `recipients`. Throws an `SmtpError` when nobody
