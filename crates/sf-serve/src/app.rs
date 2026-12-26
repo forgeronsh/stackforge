@@ -105,11 +105,8 @@ pub(crate) struct OpenHost {
     pub token: String,
 }
 
-/// The other apps a host reaches: the operations its manifest consumes, and who reaches them.
-pub(crate) type HostBridges = (
-    std::collections::BTreeMap<String, sf_host::Consumed>,
-    Arc<dyn sf_host::Bridges>,
-);
+/// The other apps a host reaches: the bridges of its manifest, and who reaches them.
+pub(crate) type HostBridges = (sf_host::AppBridges, Arc<dyn sf_host::Bridges>);
 
 /// Opens the app's data (migrations applied) and serves host-api/1 on `host_socket`.
 pub(crate) fn open_host(
@@ -181,8 +178,8 @@ pub(crate) fn open_host(
     if let Some(ai) = extras.ai {
         host.serve_ai(ai);
     }
-    if let Some((consumes, bridges)) = extras.bridges {
-        host.serve_bridges(consumes, bridges);
+    if let Some((own, bridges)) = extras.bridges {
+        host.serve_bridges(own, bridges);
     }
     if let Some(faults) = extras.faults {
         host.serve_faults(faults);
@@ -585,6 +582,7 @@ async fn advance_on(app: &App, socket: &Path, run: &LeasedRun) -> Result<(), Str
         "timer" => ("timer", "timer"),
         "webhook" => ("webhook", "webhook"),
         "mail" => ("mail", "mail"),
+        "bridge" => ("bridge", "bridge"),
         "workflow" => ("workflow", "workflow"),
         _ => ("queue", "queue"),
     };
@@ -593,7 +591,7 @@ async fn advance_on(app: &App, socket: &Path, run: &LeasedRun) -> Result<(), Str
         "run": run_json(run),
         "steps": run.steps,
     });
-    let ticket = TicketIssuer::issue(&*app.tickets, Actor::Job(run.name.clone()));
+    let ticket = TicketIssuer::issue_after(&*app.tickets, Actor::Job(run.name.clone()), run.hops);
     let (Some(ticket), Some(map)) = (ticket, body.as_object_mut()) else {
         return Err("no ticket could be issued".into());
     };

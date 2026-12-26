@@ -11,6 +11,7 @@ const PREFIX = "sft1";
 export const TICKET_MAX_SECONDS = {
   user: 15 * 60,
   job: 24 * 60 * 60,
+  app: 15 * 60,
   anyone: 15 * 60,
   guest: 15 * 60,
   machine: 15 * 60,

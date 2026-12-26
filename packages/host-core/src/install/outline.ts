@@ -21,7 +21,7 @@ export interface ManifestOutline {
     interfaces: string[];
   }[];
   views: { name: string; kind: string; title: string }[];
-  /** The handlers of events: what each waits for, and from which app when it is another's. */
+  /** What reacts to an event: which one, and of which app when it is another's. */
   handlers: { name: string; event: string; mode: string; from?: string }[];
   /** The events the app publishes. */
   emits: string[];
@@ -46,6 +46,8 @@ export function outlineOf(manifest: Record<string, unknown>): ManifestOutline {
   const interfaces = record({ i: manifest.interfaces }).i ?? {};
   const events = record({ e: manifest.events }).e ?? {};
   const resources = record({ r: manifest.resources }).r ?? {};
+  const bridges = record({ b: manifest.bridges }).b ?? {};
+  const consumes = record(bridges.consumes);
   return {
     interfaces: {
       web: interfaces.web === true,
@@ -75,14 +77,17 @@ export function outlineOf(manifest: Record<string, unknown>): ManifestOutline {
     views: Object.entries(record(manifest.views))
       .slice(0, LIMIT)
       .map(([name, v]) => ({ name, kind: str(v.kind), title: str(v.title, name) })),
-    handlers: Object.entries(record(events.handlers))
-      .slice(0, LIMIT)
-      .map(([name, h]) => ({
+    handlers: [
+      ...Object.entries(record(events.handlers)).map(([name, h]) => ({
         name,
         event: str(h.event),
         mode: str(h.mode),
-        ...(typeof h.from === "string" ? { from: h.from } : {}),
       })),
+      ...Object.entries(record(bridges.handlers)).map(([name, h]) => {
+        const { operation, app } = consumes[str(h.on)] ?? {};
+        return { name, event: str(operation, str(h.on)), mode: "queue", from: str(app) };
+      }),
+    ].slice(0, LIMIT),
     emits: Object.keys(record(events.emits)).slice(0, LIMIT),
     schedules: Object.keys(record(resources.schedules)).slice(0, LIMIT),
     secrets: Object.keys(record(resources.secrets)).slice(0, LIMIT),

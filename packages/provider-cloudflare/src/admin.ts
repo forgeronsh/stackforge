@@ -91,6 +91,24 @@ export interface AdminOrg {
   person(id: string): PersonRow | null;
   teams(): { id: string; name: string; builtIn: boolean }[];
   putTeam(id: string, name: string): void;
+  deleteTeam(id: string): void;
+  endSessionsOf(person: string): void;
+  revokeInvitation(id: string): void;
+  /** When each person last used a session, in seconds. */
+  lastSeen(): Map<string, number>;
+  passkeyCounts(): Map<string, number>;
+  /** The Forgeron account linked to each person who has one. */
+  accountLinks(): Record<string, string>;
+  signInMethods(): { forgeron: boolean; company: { name: string; only: boolean } | null };
+  setSignInMethod(method: "forgeron", on: boolean): void;
+  mcpConnections(): {
+    id: string;
+    person: string;
+    clientName: string;
+    created: number;
+    used: number;
+  }[];
+  revokeMcpConnection(id: string, by: string): void;
   addToTeam(person: string, team: string): void;
   removeFromTeam(person: string, team: string): void;
   setActive(person: string, active: boolean): void;
@@ -108,8 +126,11 @@ export interface AdminOrg {
   }[];
   memberByEmail(email: string): { id: string } | null;
   apps(): { app: string; slug: string; version: string | null; pending: boolean }[];
-  appAccess(app: string): { access: unknown; grants: Grants } | null;
-  setGrant(app: string, subject: string, grant: Grant | null): void;
+  /** `until`: when a grant ends by itself (seconds), for those that do. */
+  appAccess(
+    app: string,
+  ): { access: unknown; grants: Grants; until: Partial<Record<string, number>> } | null;
+  setGrant(app: string, subject: string, grant: Grant | null, until?: number): void;
   onlyTrusted(): boolean;
   setOnlyTrusted(value: boolean): void;
   officialBuildsOnly(): boolean;
@@ -373,12 +394,39 @@ const escalation = (org: AdminOrg, by: string, teams: string[]): string | null =
     : null;
 };
 
-const LAST_ADMIN = "The Organization needs at least one admin.";
+const signInOf = (org: AdminOrg): OpResult<"admin.sign_in.get"> => {
+  const { forgeron, company } = org.signInMethods();
+  return { forgeron, company: company && { name: company.name, required: company.only } };
+};
 
-/** Whether `person` is the only active admin of the Organization. */
-function lastAdmin(org: AdminOrg, person: string): boolean {
+/** Whether `person` is the only active person of the admin team. */
+const lastAdmin = (org: AdminOrg, person: string): boolean => {
   const admins = org.people().filter((p) => !p.disabled && p.teams.includes(ADMIN_TEAM));
   return admins.length === 1 && admins[0]?.id === person;
+};
+
+const LAST_ADMIN = "The Organization needs at least one admin.";
+
+/** Invites `email` into `teams` as `by`, and mails the link. */
+async function invite(
+  org: AdminOrg,
+  email: string,
+  teams: string[],
+  by: string,
+): Promise<AdminReply> {
+  const blocked = escalation(org, by, teams);
+  if (blocked !== null) return { ok: false, kind: "permission_denied", message: blocked };
+  const invited = org.invite(email, teams, by);
+  await org.sendInvitation({ email: invited.email, token: invited.token, by, teams });
+  return ok({
+    invitation: {
+      id: invited.id,
+      email: invited.email,
+      teams,
+      invited_by: by,
+      expires_at: iso(invited.expires),
+    },
+  });
 }
 
 /** The installed app at an address, as the row the Org Host keeps. */
@@ -401,7 +449,8 @@ async function run(
     return done.ok ? ok(done.value) : refuse(done.why);
   }
   switch (op) {
-    case "admin.members.list":
+    case "admin.members.list": {
+      const [seen, passkeys, links] = [org.lastSeen(), org.passkeyCounts(), org.accountLinks()];
       return ok({
         people: org.people().map((p) => ({
           id: p.id,
@@ -410,6 +459,9 @@ async function run(
           kind: p.kind,
           teams: p.teams,
           disabled: p.disabled,
+          last_seen_at: seen.has(p.id) ? iso(seen.get(p.id) ?? 0) : null,
+          linked: p.id in links,
+          passkeys: passkeys.get(p.id) ?? 0,
         })),
         invitations: org.waitingInvitations().map((i) => ({
           id: i.id,
@@ -419,26 +471,55 @@ async function run(
           expires_at: iso(i.expires),
         })),
       });
+    }
     case "admin.members.invite": {
       const email = String(args.email).trim().toLowerCase();
       if (!/^[^\s@]{1,64}@[^\s@]{1,255}$/.test(email))
         return refuse(`\`${email}\` is not a mail address.`);
       if (org.memberByEmail(email) !== null) return refuse(`${email} is already a person here.`);
-      const teams = args.teams as string[];
-      const blocked = escalation(org, by, teams);
-      if (blocked !== null) return { ok: false, kind: "permission_denied", message: blocked };
-      const invited = org.invite(email, teams, by);
-      await org.sendInvitation({ email: invited.email, token: invited.token, by, teams });
-      return ok({
-        invitation: {
-          id: invited.id,
-          email: invited.email,
-          teams,
-          invited_by: by,
-          expires_at: iso(invited.expires),
-        },
-      });
+      return invite(org, email, args.teams as string[], by);
     }
+    case "admin.members.cancel_invitation":
+    case "admin.members.renew_invitation": {
+      const waiting = org.waitingInvitations().find((i) => i.id === args.invitation);
+      if (waiting === undefined) return refuse("This invitation no longer waits for an answer.");
+      if (op === "admin.members.cancel_invitation") {
+        org.revokeInvitation(waiting.id);
+        return ok({});
+      }
+      // A team deleted since the first invitation is left out.
+      const known = new Set(org.teams().map((t) => t.id));
+      return invite(
+        org,
+        waiting.email,
+        waiting.teams.filter((t) => known.has(t)),
+        by,
+      );
+    }
+    case "admin.members.sign_out":
+      if (org.person(args.person) === null) return refuse(`No person ${args.person}.`);
+      org.endSessionsOf(args.person);
+      return ok({});
+    case "admin.sign_in.get":
+      return ok(signInOf(org));
+    case "admin.sign_in.set":
+      org.setSignInMethod("forgeron", args.forgeron === true);
+      return ok(signInOf(org));
+    case "admin.assistants.list":
+      return ok({
+        connections: org.mcpConnections().map((c) => ({
+          id: c.id,
+          person: c.person,
+          client: c.clientName,
+          created_at: iso(c.created),
+          last_used_at: iso(c.used),
+        })),
+      });
+    case "admin.assistants.disconnect":
+      if (!org.mcpConnections().some((c) => c.id === args.connection))
+        return refuse("This assistant is no longer connected.");
+      org.revokeMcpConnection(args.connection, by);
+      return ok({});
     case "admin.members.set_disabled": {
       if (org.person(args.person) === null) return refuse(`No person ${args.person}.`);
       if (args.person === by && args.disabled === true)
@@ -461,6 +542,16 @@ async function run(
       if (org.teams().find((t) => t.id === args.id)?.builtIn === true)
         return refuse(`The team \`${args.id}\` is built in: it cannot be renamed.`);
       org.putTeam(args.id, args.name);
+      return ok({});
+    }
+    case "admin.teams.delete": {
+      const team = org.teams().find((t) => t.id === args.id);
+      if (team === undefined) return refuse(`No team ${args.id}.`);
+      if (team.builtIn) return refuse(`The team \`${args.id}\` is built in: it stays.`);
+      // Its rights go with it: only who holds them may take them away.
+      const blocked = escalation(org, by, [args.id]);
+      if (blocked !== null) return { ok: false, kind: "permission_denied", message: blocked };
+      org.deleteTeam(args.id);
       return ok({});
     }
     case "admin.teams.set_member": {
@@ -497,7 +588,10 @@ async function run(
               levels: p.grants,
               default: p.default,
             })),
-            access: Object.entries(grants).map(([subject, grant]) => ({ subject, grant })),
+            access: Object.entries(grants).map(([subject, grant]) => {
+              const until = found?.until[subject];
+              return { subject, grant, ...(until === undefined ? {} : { until: iso(until) }) };
+            }),
             installed: true,
             waiting: row.pending,
           };
@@ -506,8 +600,14 @@ async function run(
     case "admin.apps.set_access": {
       const row = find(org, args.app);
       if (row === null) return refuse(`No app ${args.app} here.`);
-      if (parseSubject(args.subject) === null)
-        return refuse(`\`${args.subject}\` is not a subject.`);
+      const subject = parseSubject(args.subject);
+      if (subject === null) return refuse(`\`${args.subject}\` is not a subject.`);
+      if (subject.startsWith("person:") && org.person(subject.slice(7)) === null)
+        return refuse(`No person ${subject.slice(7)}.`);
+      const until =
+        args.until === undefined ? undefined : Math.floor(Date.parse(args.until) / 1000);
+      if (until !== undefined && until * 1000 <= Date.now())
+        return refuse("The access would end in the past.");
       const grant = args.grant as Grant;
       const found = org.appAccess(row.app);
       if (
@@ -515,7 +615,7 @@ async function run(
         !AppAccess.fromManifest(found?.access).profiles.some(([name]) => name === grant.profile)
       )
         return refuse(`${args.app} has no role \`${grant.profile}\`.`);
-      org.setGrant(row.app, args.subject, grant.kind === "none" ? null : grant);
+      org.setGrant(row.app, subject, grant.kind === "none" ? null : grant, until);
       return ok({});
     }
     case "admin.apps.versions": {
