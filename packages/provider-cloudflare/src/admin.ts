@@ -18,7 +18,9 @@ import {
   type RunPage,
   type QuotaName,
   type QuotaView,
+  type OpResult,
 } from "@stackforge/contracts/host-api";
+import type { SettingChange } from "@stackforge/contracts/settings";
 import {
   type AiBook,
   AppAccess,
@@ -152,6 +154,13 @@ export interface AdminOrg {
   secretsSet(app: string): Map<string, { updated: number; by: string }>;
   setSecret(app: string, name: string, value: string, by: string): Promise<number>;
   deleteSecret(app: string, name: string): boolean;
+  /** The settings and flags of an app; null: there is no such app. */
+  settings(app: string): OpResult<"admin.settings.list"> | null;
+  changeSetting(
+    app: string,
+    change: SettingChange,
+    by: string,
+  ): Promise<{ changed: boolean } | { refused: string }>;
   /** The accounts and the clients the apps act with. */
   accounts(): Accounts;
   /** The Organization's AI; `by` is noted on the keys it writes. */
@@ -585,6 +594,19 @@ async function run(
         return ok({ deleted: org.deleteSecret(row.app, args.name) });
       const at = await org.setSecret(row.app, args.name, args.value, by);
       return ok({ updated_at: iso(at) });
+    }
+    case "admin.settings.list": {
+      const view = org.settings(args.app);
+      return view === null ? refuse(`There is no app ${args.app}.`) : ok(view);
+    }
+    case "admin.settings.set":
+    case "admin.settings.delete":
+    case "admin.settings.order": {
+      const { app, ...change } = args;
+      const kind = { set: "set", delete: "unset", order: "order" }[op.slice(15)];
+      const made = await org.changeSetting(app, { do: kind, ...change } as SettingChange, by);
+      if ("refused" in made) return refuse(made.refused);
+      return ok(op === "admin.settings.delete" ? { deleted: made.changed } : {});
     }
     case "admin.audit.search": {
       const row = args.app === undefined ? null : find(org, args.app);

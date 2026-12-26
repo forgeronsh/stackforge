@@ -317,6 +317,19 @@ describe("stackforge deploy against Forgeron Cloud", () => {
     const listed = await lea.call("GET", machines);
     expect(listed.body).toMatchObject({ machines: [{ name: "nightly", keys: [{ used: null }] }] });
     expect(JSON.stringify(listed.body)).not.toContain((made.body.key as { key: string }).key);
+    // Its settings and flags: this app declares none.
+    const settings = "/v1/orgs/moreau/settings";
+    expect(await lea.call("GET", `${settings}?app=notes`)).toMatchObject({
+      status: 200,
+      body: { settings: [], flags: [] },
+    });
+    expect((await lea.call("GET", `${settings}?app=gone`)).status).toBe(404);
+    const change = { do: "set", name: "a.b", to: "everyone", value: 1 };
+    expect(await lea.call("POST", settings, { app: "notes", change })).toMatchObject({
+      status: 409,
+      body: { error: { message: "notes declares no setting or flag a.b." } },
+    });
+    expect((await lea.call("POST", settings, { app: "notes", change: {} })).status).toBe(400);
     // What it may use: the owner sets less than the platform gives, never more.
     const quotas = "/v1/orgs/moreau/apps/notes/quotas";
     const limitOf = async (reply: Promise<{ body: unknown }>) =>
@@ -486,6 +499,7 @@ describe("stackforge deploy against Forgeron Cloud", () => {
     expect((await eve.call("GET", "/v1/orgs/moreau/apps/lea.notes/embeds")).status).toBe(403);
     expect((await eve.call("GET", "/v1/orgs/moreau/ai")).status).toBe(403);
     expect((await eve.call("GET", "/v1/orgs/moreau/machines")).status).toBe(403);
+    expect((await eve.call("GET", "/v1/orgs/moreau/settings?app=notes")).status).toBe(403);
 
     const bytes = new TextEncoder().encode("hello");
     const lie = await eve.call("PUT", `/v1/blobs/${sha256("other")}`, bytes);

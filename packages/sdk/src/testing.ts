@@ -634,8 +634,7 @@ export function testApp(options: TestAppOptions): TestApp {
   };
   const pages = new TestPages(registry.app.realtime ?? {}, async (person, action, where) => {
     const caller: Caller = {
-      // As on a real host: the action is asked with the teams of the person too.
-      person: { kind: "user", ...person, teams: options.people?.[person.id]?.teams ?? [] },
+      person: { kind: "user", ...person },
       requestId: requestOf("req"),
       ticket: host.ticket({ kind: "user", id: person.id }),
       ...where,
