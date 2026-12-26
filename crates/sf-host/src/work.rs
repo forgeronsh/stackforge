@@ -56,7 +56,7 @@ CREATE INDEX IF NOT EXISTS _sf_once_until ON _sf_once (until);
 ";
 
 /// Columns that came after the tables: an app installed before gets them here.
-const ADDED: [(&str, &str, &str); 8] = [
+const ADDED: [(&str, &str, &str); 9] = [
     ("_sf_run", "since", "INTEGER NOT NULL DEFAULT 0"),
     ("_sf_run", "output", "TEXT"),
     ("_sf_run", "sequence", "TEXT"),
@@ -66,6 +66,7 @@ const ADDED: [(&str, &str, &str); 8] = [
     ("_sf_run", "code", "TEXT"),
     // A yes is signed with a passkey, on the hosts that have them.
     ("_sf_approval", "sign", "INTEGER NOT NULL DEFAULT 0"),
+    ("_sf_approval", "link", "TEXT"),
     ("_sf_step", "kind", "TEXT NOT NULL DEFAULT 'run'"),
     ("_sf_step", "failed", "INTEGER NOT NULL DEFAULT 0"),
 ];
