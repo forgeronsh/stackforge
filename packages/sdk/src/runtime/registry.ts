@@ -1,4 +1,5 @@
 import type { RealtimeChannelRule } from "@stackforge/contracts/realtime";
+import { bridgeName } from "@stackforge/contracts/manifest";
 
 import {
   declaredSecrets,
@@ -9,16 +10,19 @@ import {
 } from "../app.ts";
 import type { TableDefinition } from "../data.ts";
 import type {
+  BridgeDefinition,
   EventDefinition,
   HandlerDefinition,
   JobDefinition,
   MessageDefinition,
   PolicyDefinition,
+  ProvidedAction,
+  ProvidedEvent,
   ScheduleDefinition,
   ScreenDefinition,
   ServiceDefinition,
 } from "../declarations.ts";
-import type { MailDefinition, WebhookDefinition } from "../trigger.ts";
+import type { BridgeHandlerDefinition, MailDefinition, WebhookDefinition } from "../trigger.ts";
 import { definitionOf, definitionsIn, type Branded, type DefinitionKind } from "../definition.ts";
 import type { ComputeDefinition } from "../compute.ts";
 import type { OperationDefinition } from "../operations.ts";
@@ -58,10 +62,13 @@ export class Registry {
   readonly publicApis = new Map<string, ServiceDefinition>();
   readonly settings = new Map<string, SettingDefinition>();
   readonly flags = new Map<string, FlagDefinition>();
-  /** The operations of other apps this one consumes (Bridges v1), by name. */
+  /** The operations and the events of other apps this one consumes, by name. */
   readonly consumes = new Map<string, Branded>();
   /** The texts edited by several people, by name: each is an action and a channel. */
   readonly texts = new Map<string, Carried>();
+  readonly bridgeHandlers = new Map<string, BridgeHandlerDefinition>();
+  /** What this app publishes, by name. */
+  readonly provides = new Map<string, ProvidedAction | ProvidedEvent>();
   readonly all: Branded[] = [];
 
   constructor(sources: readonly Source[]) {
@@ -81,6 +88,9 @@ export class Registry {
             throw new TypeError("Two app() definitions: an app has one app.ts.");
           app = definition as unknown as AppOptions;
         }
+        if (info.kind === "bridge")
+          for (const [name, op] of Object.entries((definition as BridgeDefinition).provides))
+            this.provides.set(bridgeName(name), op);
         const target = this.#mapFor(info.kind);
         if (target === undefined) continue;
         if (target.has(info.name)) {
@@ -161,6 +171,8 @@ export class Registry {
         return this.flags;
       case "consume":
         return this.consumes;
+      case "bridge_handler":
+        return this.bridgeHandlers;
       default:
         return undefined;
     }

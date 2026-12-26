@@ -271,6 +271,8 @@ pub enum HostCallOp {
     GuestsUnlink,
     #[serde(rename = "bridge.call")]
     BridgeCall,
+    #[serde(rename = "bridge.publish")]
+    BridgePublish,
     #[serde(rename = "teams.list")]
     TeamsList,
     #[serde(rename = "person.preferences.get")]
@@ -301,12 +303,28 @@ pub enum HostCallOp {
     AdminMembersInvite,
     #[serde(rename = "admin.members.set_disabled")]
     AdminMembersSetDisabled,
+    #[serde(rename = "admin.members.cancel_invitation")]
+    AdminMembersCancelInvitation,
+    #[serde(rename = "admin.members.renew_invitation")]
+    AdminMembersRenewInvitation,
+    #[serde(rename = "admin.members.sign_out")]
+    AdminMembersSignOut,
     #[serde(rename = "admin.teams.list")]
     AdminTeamsList,
     #[serde(rename = "admin.teams.put")]
     AdminTeamsPut,
+    #[serde(rename = "admin.teams.delete")]
+    AdminTeamsDelete,
     #[serde(rename = "admin.teams.set_member")]
     AdminTeamsSetMember,
+    #[serde(rename = "admin.sign_in.get")]
+    AdminSignInGet,
+    #[serde(rename = "admin.sign_in.set")]
+    AdminSignInSet,
+    #[serde(rename = "admin.assistants.list")]
+    AdminAssistantsList,
+    #[serde(rename = "admin.assistants.disconnect")]
+    AdminAssistantsDisconnect,
     #[serde(rename = "admin.apps.list")]
     AdminAppsList,
     #[serde(rename = "admin.apps.set_access")]
@@ -465,6 +483,7 @@ impl ::std::fmt::Display for HostCallOp {
             Self::GuestsLink => f.write_str("guests.link"),
             Self::GuestsUnlink => f.write_str("guests.unlink"),
             Self::BridgeCall => f.write_str("bridge.call"),
+            Self::BridgePublish => f.write_str("bridge.publish"),
             Self::TeamsList => f.write_str("teams.list"),
             Self::PersonPreferencesGet => f.write_str("person.preferences.get"),
             Self::PersonPreferencesPut => f.write_str("person.preferences.put"),
@@ -480,9 +499,17 @@ impl ::std::fmt::Display for HostCallOp {
             Self::AdminMembersList => f.write_str("admin.members.list"),
             Self::AdminMembersInvite => f.write_str("admin.members.invite"),
             Self::AdminMembersSetDisabled => f.write_str("admin.members.set_disabled"),
+            Self::AdminMembersCancelInvitation => f.write_str("admin.members.cancel_invitation"),
+            Self::AdminMembersRenewInvitation => f.write_str("admin.members.renew_invitation"),
+            Self::AdminMembersSignOut => f.write_str("admin.members.sign_out"),
             Self::AdminTeamsList => f.write_str("admin.teams.list"),
             Self::AdminTeamsPut => f.write_str("admin.teams.put"),
+            Self::AdminTeamsDelete => f.write_str("admin.teams.delete"),
             Self::AdminTeamsSetMember => f.write_str("admin.teams.set_member"),
+            Self::AdminSignInGet => f.write_str("admin.sign_in.get"),
+            Self::AdminSignInSet => f.write_str("admin.sign_in.set"),
+            Self::AdminAssistantsList => f.write_str("admin.assistants.list"),
+            Self::AdminAssistantsDisconnect => f.write_str("admin.assistants.disconnect"),
             Self::AdminAppsList => f.write_str("admin.apps.list"),
             Self::AdminAppsSetAccess => f.write_str("admin.apps.set_access"),
             Self::AdminAppsVersions => f.write_str("admin.apps.versions"),
@@ -586,6 +613,7 @@ impl ::std::str::FromStr for HostCallOp {
             "guests.link" => Ok(Self::GuestsLink),
             "guests.unlink" => Ok(Self::GuestsUnlink),
             "bridge.call" => Ok(Self::BridgeCall),
+            "bridge.publish" => Ok(Self::BridgePublish),
             "teams.list" => Ok(Self::TeamsList),
             "person.preferences.get" => Ok(Self::PersonPreferencesGet),
             "person.preferences.put" => Ok(Self::PersonPreferencesPut),
@@ -601,9 +629,17 @@ impl ::std::str::FromStr for HostCallOp {
             "admin.members.list" => Ok(Self::AdminMembersList),
             "admin.members.invite" => Ok(Self::AdminMembersInvite),
             "admin.members.set_disabled" => Ok(Self::AdminMembersSetDisabled),
+            "admin.members.cancel_invitation" => Ok(Self::AdminMembersCancelInvitation),
+            "admin.members.renew_invitation" => Ok(Self::AdminMembersRenewInvitation),
+            "admin.members.sign_out" => Ok(Self::AdminMembersSignOut),
             "admin.teams.list" => Ok(Self::AdminTeamsList),
             "admin.teams.put" => Ok(Self::AdminTeamsPut),
+            "admin.teams.delete" => Ok(Self::AdminTeamsDelete),
             "admin.teams.set_member" => Ok(Self::AdminTeamsSetMember),
+            "admin.sign_in.get" => Ok(Self::AdminSignInGet),
+            "admin.sign_in.set" => Ok(Self::AdminSignInSet),
+            "admin.assistants.list" => Ok(Self::AdminAssistantsList),
+            "admin.assistants.disconnect" => Ok(Self::AdminAssistantsDisconnect),
             "admin.apps.list" => Ok(Self::AdminAppsList),
             "admin.apps.set_access" => Ok(Self::AdminAppsSetAccess),
             "admin.apps.versions" => Ok(Self::AdminAppsVersions),

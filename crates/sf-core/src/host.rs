@@ -450,6 +450,7 @@ pub const OPS: &[(&str, Option<ResourceKind>)] = &[
     ("http.fetch", None),
     ("webhook.send", None),
     ("bridge.call", Some(ResourceKind::Bridge)),
+    ("bridge.publish", Some(ResourceKind::Bridge)),
     ("people.get", None),
     ("people.search", None),
     ("teams.list", None),
@@ -471,6 +472,14 @@ pub const OPS: &[(&str, Option<ResourceKind>)] = &[
     ("admin.members.list", None),
     ("admin.members.invite", None),
     ("admin.members.set_disabled", None),
+    ("admin.members.cancel_invitation", None),
+    ("admin.members.renew_invitation", None),
+    ("admin.members.sign_out", None),
+    ("admin.sign_in.get", None),
+    ("admin.sign_in.set", None),
+    ("admin.assistants.list", None),
+    ("admin.assistants.disconnect", None),
+    ("admin.teams.delete", None),
     ("admin.teams.list", None),
     ("admin.teams.put", None),
     ("admin.teams.set_member", None),
@@ -545,6 +554,14 @@ pub const PERMISSION_OPS: &[(&str, &str)] = &[
     ("admin.members.list", "system.members.manage"),
     ("admin.members.invite", "system.members.manage"),
     ("admin.members.set_disabled", "system.members.manage"),
+    ("admin.members.cancel_invitation", "system.members.manage"),
+    ("admin.members.renew_invitation", "system.members.manage"),
+    ("admin.members.sign_out", "system.members.manage"),
+    ("admin.sign_in.get", "system.members.manage"),
+    ("admin.sign_in.set", "system.members.manage"),
+    ("admin.assistants.list", "system.members.manage"),
+    ("admin.assistants.disconnect", "system.members.manage"),
+    ("admin.teams.delete", "system.members.manage"),
     ("admin.teams.list", "system.members.manage"),
     ("admin.teams.put", "system.members.manage"),
     ("admin.teams.set_member", "system.members.manage"),
@@ -668,6 +685,8 @@ pub fn is_secret_name(name: &str) -> bool {
 pub enum Actor {
     User(String),
     Job(String),
+    /// Another app that calls by itself through a bridge, by its app id.
+    App(String),
     /// Whoever asks at the public address of an app, by the name the door made for the day.
     Anyone(String),
     /// A guest of the app, who is no member (`gst_<ULID>`).
@@ -686,6 +705,7 @@ impl Actor {
         match self {
             Self::User(id) => json!({ "kind": "user", "id": id }),
             Self::Job(id) => json!({ "kind": "job", "id": id }),
+            Self::App(id) => json!({ "kind": "app", "id": id }),
             Self::Anyone(id) => json!({ "kind": "anyone", "id": id }),
             Self::Guest(id) => json!({ "kind": "guest", "id": id }),
             Self::Machine { id, .. } => json!({ "kind": "machine", "id": id }),
@@ -698,6 +718,7 @@ impl Actor {
         match self {
             Self::User(id)
             | Self::Job(id)
+            | Self::App(id)
             | Self::Anyone(id)
             | Self::Guest(id)
             | Self::Machine { id, .. } => Some(id),
@@ -705,11 +726,12 @@ impl Actor {
         }
     }
 
-    /// Whose requests are counted, and named in the log: a person's or a machine's.
+    /// Whose requests are counted, and named in the log: a person's, a machine's, or
+    /// those of an app that calls by itself.
     #[must_use]
     pub fn member(&self) -> Option<&str> {
         match self {
-            Self::User(id) | Self::Machine { id, .. } => Some(id),
+            Self::User(id) | Self::App(id) | Self::Machine { id, .. } => Some(id),
             _ => None,
         }
     }
@@ -719,12 +741,20 @@ impl Actor {
 pub trait Tickets: Send + Sync {
     /// The actor of a ticket, or `None` when it is unknown or expired.
     fn resolve(&self, ticket: &str) -> Option<Actor>;
+    /// How many apps led each other to the work of this ticket, as the host signed it.
+    fn hops(&self, _ticket: &str) -> u32 {
+        0
+    }
 }
 
 /// Issues tickets: the front door, for each request, job or delivery.
 pub trait TicketIssuer: Send + Sync {
     /// A new ticket for `actor`, or `None` when none can be made (no randomness).
-    fn issue(&self, actor: Actor) -> Option<String>;
+    fn issue(&self, actor: Actor) -> Option<String> {
+        self.issue_after(actor, 0)
+    }
+    /// A new ticket for work that `hops` apps led each other to.
+    fn issue_after(&self, actor: Actor, hops: u32) -> Option<String>;
     /// Forgets a ticket once its request or job is over.
     fn revoke(&self, ticket: &str);
     /// Gives a ticket as long again, for a request whose answer is still being sent.

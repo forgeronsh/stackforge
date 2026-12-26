@@ -137,7 +137,7 @@ fn literal_fields(function: &str) -> &'static [&'static str] {
             "timeout",
             "outputs",
         ],
-        "handler" => &["name", "event", "mode", "from"],
+        "handler" => &["name", "event", "mode"],
         "webhook" => &[
             "name",
             "description",
@@ -156,7 +156,7 @@ fn literal_fields(function: &str) -> &'static [&'static str] {
             "autoReplies",
             "maxBytes",
         ],
-        "trigger" => &["name", "description"],
+        "trigger" | "bridge_handler" => &["name", "description"],
         "message" => &["name", "description"],
         "page" => &["name", "path", "title", "access", "audience", "embed"],
         "route" => &[
@@ -185,7 +185,15 @@ fn literal_fields(function: &str) -> &'static [&'static str] {
         ],
         "module" => &["name", "uses", "description"],
         "bridge" => &["major", "provides"],
-        "consume" => &["name", "app", "operation", "major", "description"],
+        "consume" => &[
+            "name",
+            "app",
+            "operation",
+            "event",
+            "major",
+            "description",
+            "unattended",
+        ],
         _ => &[],
     }
 }
@@ -227,7 +235,7 @@ fn family_folder(function: &str) -> Option<&'static [&'static str]> {
         "query" => &["queries/"],
         "job" | "schedule" => &["triggers/", "jobs/"],
         "handler" => &["triggers/", "handlers/"],
-        "webhook" | "mail" | "receivedMail" | "trigger" => &["triggers/"],
+        "webhook" | "mail" | "receivedMail" | "trigger" | "bridge_handler" => &["triggers/"],
         "importer" => &["imports/"],
         "exporter" => &["exports/"],
         "sharedText" => &["texts/"],
@@ -539,10 +547,14 @@ fn check_fields(decls: &[Decl<'_>], findings: &mut Vec<Finding>) {
                             on.range,
                             "trigger() must say in place what starts it".to_owned(),
                         )
-                        .help("write `on: on.cron(...)`, `on.event(...)`, `on.timer(...)`, `on.webhook(...)`, `on.mail(...)` or `on.mailStatus(...)`, with plain values"),
+                        .help("write `on: on.cron(...)`, `on.event(...)`, `on.timer(...)`, `on.webhook(...)`, `on.mail(...)`, `on.mailStatus(...)` or `on.bridge(...)`, with plain values"),
                     );
                 }
-                for key in required_fields(d.function) {
+                let required = match d.function {
+                    "consume" if o.get("event").is_some() => &["name", "app", "major", "payload"],
+                    function => required_fields(function),
+                };
+                for key in required {
                     if o.get(key).is_none() {
                         findings.push(missing(d, key));
                     }
@@ -1231,6 +1243,24 @@ fn check_permissions(app: Option<&Decl<'_>>, decls: &[Decl<'_>], findings: &mut 
                     "on.mailStatus()".to_owned(),
                 ));
             }
+            "consume" => {
+                uses.push((
+                    "bridges.consume",
+                    d.path,
+                    d.name_range,
+                    "consume()".to_owned(),
+                ));
+                if let Some(node) = d.field("unattended")
+                    && node.as_bool() == Some(true)
+                {
+                    uses.push((
+                        "bridges.unattended",
+                        d.path,
+                        node.range,
+                        "`unattended` in consume()".to_owned(),
+                    ));
+                }
+            }
             "receivedMail" => {
                 uses.push((
                     "email.receive",
@@ -1330,56 +1360,24 @@ fn check_not_ready(app: Option<&Decl<'_>>, decls: &[Decl<'_>], findings: &mut Ve
             }
         }
     }
-    for d in decls {
-        match d.function {
-            "handler" => {
-                if let Some(node) = d.field("from") {
-                    findings.push(not_ready(
-                        d.path,
-                        node.range,
-                        "a handler of another app's event (`from`)",
-                        "handle an event of this app, or read the other app from a job",
-                    ));
-                }
-            }
-            "bridge" => {
-                for (name, node) in d
-                    .field("provides")
-                    .and_then(Node::as_object)
-                    .unwrap_or_default()
-                {
-                    if node.get("event").is_some() {
-                        findings.push(not_ready(
-                            d.path,
-                            node.range,
-                            &format!("an event in a bridge (`{name}`)"),
-                            "publish an action: `{ action: \"...\" }`",
-                        ));
-                    }
-                }
-            }
-            // The pages open to anyone are a module of their own, made of whole files: the code of
-            // a page for the members would leave with it.
-            "page" => {
-                let shut = |d: &Decl<'_>| {
-                    let audience = d.field("audience").and_then(Node::as_str);
-                    d.function == "page" && audience.unwrap_or("members") == "members"
-                };
-                if let Some(node) = d.field("audience")
-                    && !shut(d)
-                    && decls
-                        .iter()
-                        .any(|other| other.path == d.path && shut(other))
-                {
-                    findings.push(not_ready(
-                        d.path,
-                        node.range,
-                        "a page open to anyone in the file of one for the members",
-                        "give it a file of its own",
-                    ));
-                }
-            }
-            _ => {}
+    // The pages open to anyone are a module of their own, made of whole files: the code of a page
+    // for the members would leave with it.
+    let shut = |d: &Decl<'_>| {
+        let audience = d.field("audience").and_then(Node::as_str);
+        d.function == "page" && audience.unwrap_or("members") == "members"
+    };
+    for d in decls.iter().filter(|d| d.function == "page" && !shut(d)) {
+        if let Some(node) = d.field("audience")
+            && decls
+                .iter()
+                .any(|other| other.path == d.path && shut(other))
+        {
+            findings.push(not_ready(
+                d.path,
+                node.range,
+                "a page open to anyone in the file of one for the members",
+                "give it a file of its own",
+            ));
         }
     }
 }
@@ -2160,7 +2158,6 @@ fn build_manifest(
                 let mut h = Map::new();
                 h.insert("module".to_owned(), json!(d.folder));
                 insert_opt(&mut h, "event", d.field("event"));
-                insert_opt(&mut h, "from", d.field("from"));
                 h.insert(
                     "mode".to_owned(),
                     d.field("mode")
@@ -2196,13 +2193,10 @@ fn build_manifest(
                     .and_then(Node::as_object)
                     .unwrap_or_default()
                 {
-                    let Some(action) = node.get("action").and_then(Node::as_str) else {
-                        continue;
-                    };
                     let mut p = Map::new();
-                    p.insert("action".to_owned(), json!(action));
-                    insert_opt(&mut p, "version", node.get("version"));
-                    insert_opt(&mut p, "description", node.get("description"));
+                    for key in ["action", "event", "version", "description", "unattended"] {
+                        insert_opt(&mut p, key, node.get(key));
+                    }
                     provides.insert(key_of(op), Json::Object(p));
                 }
             }
@@ -2277,8 +2271,8 @@ fn build_manifest(
     }
     resources.insert("realtime".to_owned(), realtime);
 
-    // Bridges consumed stay out of the static manifest in phase 1: manifest/4 requires the
-    // provider's hash, which only the deployment knows (agreed with the build worker).
+    // What the app consumes, and its triggers of it, stay out of the static manifest: a contract is
+    // known by its hash, which the build worker computes from the schemas.
     let consumes = Map::new();
 
     let mut permissions = field("permissions")

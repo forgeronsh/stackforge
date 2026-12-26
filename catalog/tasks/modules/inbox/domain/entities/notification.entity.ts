@@ -63,6 +63,14 @@ export const Notification = entity("Notification", NotificationSchema, {
   snooze(notification, until: Date): NotificationRow {
     return make({ ...notification, snoozedUntil: until, readAt: null });
   },
+  /** Back in the inbox before its time. */
+  wake(notification): NotificationRow {
+    return make({ ...notification, snoozedUntil: null });
+  },
+  /** Back in the inbox after it was cleared. */
+  restore(notification): NotificationRow {
+    return make({ ...notification, archivedAt: null });
+  },
   /** Whether this notification says more than another kind would (a mention over a comment). */
   outranks(notification, kind: NotificationKindValue): boolean {
     return WEIGHT[notification.kind] >= WEIGHT[kind];

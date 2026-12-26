@@ -726,7 +726,7 @@ impl Runtime {
                     Arc::new(move || url.clone())
                 }),
                 bridges: Some((
-                    bundle.consumes.clone(),
+                    bundle.bridges.clone(),
                     Arc::new(crate::bridges::NoProviders) as Arc<dyn sf_host::Bridges>,
                 )),
             },
@@ -823,9 +823,11 @@ fn dev_mailboxes(app: &str) -> sf_host::Mailboxes {
 fn connecting(accounts: &Arc<DevPlace>, actor: &Actor) -> axum::Router {
     let by = match actor {
         Actor::User(id) | Actor::Job(id) => id.clone(),
-        Actor::Anyone(_) | Actor::Guest(_) | Actor::Machine { .. } | Actor::None => {
-            crate::LOCAL_PERSON.to_owned()
-        }
+        Actor::App(_)
+        | Actor::Anyone(_)
+        | Actor::Guest(_)
+        | Actor::Machine { .. }
+        | Actor::None => crate::LOCAL_PERSON.to_owned(),
     };
     let (place, person) = (Arc::clone(accounts), by.clone());
     let start = move |UrlPath(name): UrlPath<String>, RawQuery(query): RawQuery| async move {

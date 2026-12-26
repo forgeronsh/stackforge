@@ -23,7 +23,7 @@ use crate::holds::{self, HOLD_TABLES};
 use crate::quotas;
 use crate::retention::{self, RETAIN_TABLE, RetainRules};
 use crate::search::{self, Search, Words};
-use crate::work::{self, Work};
+use crate::work::{self, Starter, Work};
 
 /// The table where the host notes the migrations it applied. The app cannot read or write it.
 const MIGRATIONS_TABLE: &str = "_stackforge_migrations";
@@ -439,7 +439,7 @@ impl Database {
         clock: &Clock,
         started: Started,
         room: Option<Room>,
-        by: Option<&str>,
+        by: Starter<'_>,
     ) -> OpResult {
         let work = args.get("work");
         if work.is_some() {
@@ -858,7 +858,10 @@ mod tests {
             &at(0),
             Clock::Fixed(String::new()).started(),
             None,
-            Some("ada"),
+            Starter {
+                person: Some("ada"),
+                hops: 0,
+            },
         )
     }
 
@@ -918,7 +921,8 @@ mod tests {
         let mut db = db(false);
         let cron = json!({ "id": "digest@now", "kind": "cron", "name": "digest", "input": null });
         for (run, tries) in [(event("evt_1"), 9), (cron, 4)] {
-            db.runs(&at(0), |w, now| w.start(&run, now, None)).unwrap();
+            db.runs(&at(0), |w, now| w.start(&run, now, Starter::default()))
+                .unwrap();
             let mut waits = Vec::new();
             loop {
                 let leased = db
@@ -1159,7 +1163,7 @@ mod tests {
         let clock = Clock::Fixed("2026-12-17T09:00:00Z".into());
         for _ in 0..2 {
             let error = db
-                .batch(&late, &clock, clock.started(), None, None)
+                .batch(&late, &clock, clock.started(), None, Starter::default())
                 .unwrap_err();
             assert_eq!(error.kind, ErrorKind::ConstraintFailed);
         }
@@ -1241,7 +1245,7 @@ mod tests {
         let clock = Clock::Fixed("2026-12-24T09:00:00Z".into());
         let write = |db: &mut Database, sql: &str| {
             let args = json!({ "statements": [{ "sql": sql }] });
-            db.batch(&args, &clock, clock.started(), None, None)
+            db.batch(&args, &clock, clock.started(), None, Starter::default())
                 .unwrap();
         };
         write(&mut db, &define("cf_abcd0123"));

@@ -46,9 +46,14 @@ afterAll(async () => {
  */
 const CACHE_APP = `
 const KEY = "https://cache.forgeron.test/shared";
+const seen = [];
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    if (url.pathname === "/memory") {
+      seen.push(url.hostname);
+      return Response.json(seen);
+    }
     if (url.pathname === "/origin") return new Response(ctx.props.origin);
     if (url.pathname === "/crash") throw new Error("the app broke");
     if (url.pathname === "/who") return new Response(request.headers.get("x-stackforge-actor"));
@@ -451,6 +456,20 @@ export default {
       });
     }
   });
+});
+
+describe("the memory of an app", () => {
+  it("is one Organization's: the same version elsewhere starts from nothing", async () => {
+    const names = ["carre", "dune"];
+    const digests = [];
+    for (const handle of names) digests.push(await installed(handle));
+    expect(digests[0]).toBe(digests[1]);
+    for (const handle of names) {
+      const cookie = await signedIn(handle);
+      const reply = await at(`https://cache-${handle}.forgeron.test/memory`, { cookie });
+      expect(await reply.json()).toEqual([`cache-${handle}.forgeron.test`]);
+    }
+  }, 60_000);
 });
 
 describe("a big bundle", () => {

@@ -55,10 +55,12 @@ import { watchSlas } from "./modules/issues/jobs/watch-slas.job.ts";
 import { commentPolicy } from "./modules/issues/policies/comment.policy.ts";
 import { cycleProgress } from "./modules/issues/queries/cycle-progress.query.ts";
 import { getIssue } from "./modules/issues/queries/get-issue.query.ts";
+import { issueStates } from "./modules/issues/queries/issue-states.query.ts";
 import { issueActivity } from "./modules/issues/queries/issue-activity.query.ts";
 import { listIssues } from "./modules/issues/queries/list-issues.query.ts";
 import { listTemplates } from "./modules/issues/queries/list-templates.query.ts";
 import { projectProgress } from "./modules/issues/queries/project-progress.query.ts";
+import { projectsProgress } from "./modules/issues/queries/projects-progress.query.ts";
 import { today } from "./modules/issues/queries/today.query.ts";
 import { triageQueue } from "./modules/issues/queries/triage-queue.query.ts";
 import { finder } from "./modules/issues/services/finder.service.ts";
@@ -102,6 +104,7 @@ import { teams } from "./modules/teams/data/tables/teams.table.ts";
 import { teamCreated } from "./modules/teams/events/team-created.event.ts";
 import { teamKeyChanged } from "./modules/teams/events/team-key-changed.event.ts";
 import { teamPolicy } from "./modules/teams/policies/team.policy.ts";
+import { fileableTeams } from "./modules/teams/queries/fileable-teams.query.ts";
 import { getTeam } from "./modules/teams/queries/get-team.query.ts";
 import { listPeople } from "./modules/teams/queries/list-people.query.ts";
 import { lookup } from "./modules/teams/queries/lookup.query.ts";
@@ -169,9 +172,11 @@ const definitions = [
   cycleProgress,
   getIssue,
   issueActivity,
+  issueStates,
   listIssues,
   listTemplates,
   projectProgress,
+  projectsProgress,
   today,
   triageQueue,
   finder,
@@ -215,6 +220,7 @@ const definitions = [
   teamCreated,
   teamKeyChanged,
   teamPolicy,
+  fileableTeams,
   getTeam,
   listTeams,
   listPeople,

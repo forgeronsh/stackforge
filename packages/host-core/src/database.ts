@@ -40,6 +40,19 @@ export type Batch = {
 const forbidden =
   /^\s*(create|alter|drop|attach|detach|pragma|vacuum|reindex|begin|commit|rollback|savepoint|release)\b/i;
 
+/** What SQLite reads as no word of a statement: quoted text and names, comments. */
+const quoted =
+  /'[^']*(?:'|$)|"[^"]*(?:"|$)|`[^`]*(?:`|$)|\[[^\]]*(?:\]|$)|--[^\n]*|\/\*[^]*?(?:\*\/|$)/g;
+
+/** Whether `sql` is, or holds after a comment or another statement, one an app may not run. */
+const isForbidden = (sql: string): boolean =>
+  forbidden.test(sql) ||
+  (/;|--|\/\*/.test(sql) &&
+    sql
+      .replace(quoted, (text) => (/^(?:--|\/\*)/.test(text) ? " " : "x"))
+      .split(";")
+      .some((statement) => forbidden.test(statement)));
+
 /** The host's own tables beside the app's: its migrations, its runs. */
 const hidden = /\b_sf_(run|step|wait|signal|approval|answer|host)\b/i;
 
@@ -211,6 +224,7 @@ export class AppDatabase {
     { statements, reads, work }: Batch,
     now: number,
     by: string | null = null,
+    hops = 0,
   ): OpResult<"database.batch"> {
     // Before the transaction: it may create its tables.
     const runs = work === undefined ? undefined : this.#work();
@@ -222,7 +236,7 @@ export class AppDatabase {
         const statement = statements[index];
         if (statement !== undefined) results.push(this.#run(statement, index));
       }
-      const once = work === undefined ? undefined : runs?.apply(work, now, by);
+      const once = work === undefined ? undefined : runs?.apply(work, now, by, hops);
       if (touchesFields(statements)) keepFields(this.#driver);
       return { results, ...(once === undefined ? {} : { once }) };
     });
@@ -302,7 +316,7 @@ export class AppDatabase {
   }
 
   #run(statement: Statement, index: number): QueryResult {
-    if (forbidden.test(statement.sql)) {
+    if (isForbidden(statement.sql)) {
       throw new Failure(
         hostError(
           "forbidden_statement",

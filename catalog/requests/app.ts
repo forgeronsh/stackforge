@@ -41,6 +41,10 @@ export default app({
       level: "sensitive",
       why: "Find the manager of a person by their team, and give a role to a whole team.",
     },
+    "bridges.consume": {
+      level: "sensitive",
+      why: "Ask People who the manager of a person is, with the rights of the one who asks.",
+    },
     "email.send": {
       level: "sensitive",
       why: "Tell people that a request waits for them, and tell the person who asked what was decided.",

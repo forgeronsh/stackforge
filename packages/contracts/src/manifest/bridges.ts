@@ -2,11 +2,12 @@ import { canonicalDigest } from "../canonical.ts";
 import type { Manifest } from "./schema.ts";
 
 /*
- * Bridges v1: versioned contracts between apps. A provider publishes existing actions or
+ * Bridges: versioned contracts between apps. A provider publishes existing actions or
  * queries under stable names (`bridges.provides`), each with the hash of its contract; a
  * consumer keeps its own copy of the contract, the build computes the same hash from it and
  * writes it in `bridges.consumes`. At run time and at install, the two hashes are compared:
- * the same string means the same contract.
+ * the same string means the same contract. An event is published the same way, for the apps that
+ * have a handler of it.
  */
 
 /**
@@ -78,6 +79,45 @@ export function bridgeOperationHash(
   });
 }
 
+/** The hash of an event another app is told of: the digest of `{ event, major }`, its payload. */
+export function bridgeEventHash(payload: unknown, major: number): Promise<string> {
+  return canonicalDigest({ event: contractShape(payload ?? null), major });
+}
+
+type SchemasOf = {
+  actions: Record<string, { input: string; output?: string | undefined }>;
+  events: { emits: Record<string, { payload: string }> };
+  schemas: Record<string, unknown>;
+};
+
+/** The hash of what an app publishes, from its schemas; undefined when it has no such thing. */
+export async function providedHash(
+  { actions, events, schemas }: SchemasOf,
+  op: { action?: string | undefined; event?: string | undefined; version: string },
+): Promise<string | undefined> {
+  const major = majorOf(op.version);
+  if (op.event !== undefined) {
+    const event = events.emits[op.event];
+    return event && bridgeEventHash(schemas[event.payload], major);
+  }
+  const action = actions[op.action ?? ""];
+  return (
+    action &&
+    bridgeOperationHash(
+      schemas[action.input],
+      action.output === undefined ? undefined : schemas[action.output],
+      major,
+    )
+  );
+}
+
+/** The name of a bridge as the manifest writes it: `fileIssue` becomes `file-issue`. */
+export const bridgeName = (name: string): string =>
+  name
+    .replace(/([a-z0-9])([A-Z])/g, "$1-$2")
+    .replace(/[._]/g, "-")
+    .toLowerCase();
+
 export function majorOf(version: string): number {
   return Number.parseInt(version.split(".")[0] ?? "0", 10);
 }
@@ -86,12 +126,8 @@ export function majorOf(version: string): number {
 export async function staleBridgeHashes(manifest: Manifest): Promise<string[]> {
   const stale: string[] = [];
   for (const [name, op] of Object.entries(manifest.bridges.provides)) {
-    const action = manifest.actions[op.action];
-    if (action === undefined) continue;
-    const input = manifest.schemas[action.input];
-    const output = action.output === undefined ? undefined : manifest.schemas[action.output];
-    if ((await bridgeOperationHash(input, output, majorOf(op.version))) !== op.hash)
-      stale.push(name);
+    const hash = await providedHash(manifest, op);
+    if (hash !== undefined && hash !== op.hash) stale.push(name);
   }
   return stale;
 }
@@ -104,15 +140,15 @@ export function permissionsDigest(manifest: Manifest): Promise<string> {
 export type ConsumedBridge = Manifest["bridges"]["consumes"][string];
 export type ProvidedBridges = Manifest["bridges"]["provides"];
 
-/** Where a consumed operation leads, or why it leads nowhere. */
+/** Where a consumed operation leads (an event leads to no action), or why it leads nowhere. */
 export type BridgeTarget =
-  | { ok: true; action: string }
+  | { ok: true; action: string | undefined }
   | { ok: false; kind: "unavailable" | "precondition_failed"; message: string };
 
 /**
  * Finds a consumed operation among what the provider publishes now: `provides` is the
  * provider's `bridges.provides` (undefined when it is not installed). The major version and the
- * hash must both match.
+ * hash must both match, and an operation the consumer calls by itself must still be open to that.
  */
 export function resolveBridge(
   consumed: ConsumedBridge,
@@ -143,6 +179,12 @@ export function resolveBridge(
       ok: false,
       kind: "precondition_failed",
       message: `The contract of ${name} changed since this app was built (SF2008).`,
+    };
+  if (consumed.unattended && !op.unattended)
+    return {
+      ok: false,
+      kind: "precondition_failed",
+      message: `${name} is no longer open to an app that calls it by itself.`,
     };
   return { ok: true, action: op.action };
 }

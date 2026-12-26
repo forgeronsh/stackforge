@@ -132,6 +132,7 @@ import type {
   AppData,
   AppHostObject,
   BridgeRoute,
+  BridgeSubscribers,
   ChatTest,
   HostBindings,
   MailTest,
@@ -159,7 +160,9 @@ import type {
 } from "@stackforge/contracts/host-api";
 import type {
   AgentCall,
+  ConsumerBridges,
   Finished,
+  HostSetup,
   ListedPerson,
   MarketplaceApp,
   OutgoingNotification,
@@ -312,6 +315,10 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS sf_install_history (seq INTEGER PRIMARY KEY, app TEXT NOT NULL,
     entry TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS sf_app_code (app TEXT PRIMARY KEY, digest TEXT NOT NULL)`,
+  // Whose apps a bridge joins: another app that takes the identifier of one of them does not get
+  // the access that an admin gave to the first (#peers).
+  `CREATE TABLE IF NOT EXISTS sf_bridge_peer (app TEXT NOT NULL, peer TEXT NOT NULL,
+    app_developer TEXT, peer_developer TEXT, PRIMARY KEY (app, peer))`,
   // Sign in with Forgeron: which member a Forgeron Cloud account is, made once at its first
   // sign-in (by its proven address), then followed by the account id, never by the address.
   `CREATE TABLE IF NOT EXISTS sf_account_link (account TEXT PRIMARY KEY,
@@ -605,7 +612,13 @@ export interface Launcher {
     teams: { id: string; name: string }[];
   };
   hub: InstalledApp | null;
-  apps: (InstalledApp & { name: string; summary: string | null; icon: string | null })[];
+  apps: (InstalledApp & {
+    name: string;
+    summary: string | null;
+    icon: string | null;
+    /** Whether its version runs workflows or jobs: without any, it asks for no approval. */
+    works: boolean;
+  })[];
 }
 
 /** A notification of a person's inbox, addresses aside; `app` is one they may open. */
@@ -615,6 +628,9 @@ interface InboxEntry {
   title: string;
   body: string | null;
   link: string | null;
+  /** Whose action it comes from. */
+  by: { id: string; name: string | null } | null;
+  tag: string | null;
   /** Seconds since the epoch. */
   at: number;
   read: boolean;
@@ -812,6 +828,7 @@ const DIRECTORY = new Set([
   "sf_install",
   "sf_install_history",
   "sf_app_code",
+  "sf_bridge_peer",
   "sf_account_link",
   "sf_company_link",
   "sf_directory_person",
@@ -990,6 +1007,8 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       ctx.storage.sql.exec("ALTER TABLE notification ADD COLUMN pushed INTEGER");
     if (!this.#rows("PRAGMA table_info(person)").some((column) => column[1] === "phone"))
       ctx.storage.sql.exec("ALTER TABLE person ADD COLUMN phone TEXT");
+    if (!this.#rows("PRAGMA table_info(notification)").some((column) => column[1] === "actor"))
+      ctx.storage.sql.exec("ALTER TABLE notification ADD COLUMN actor TEXT");
     for (const team of BUILT_IN_TEAMS) {
       ctx.storage.sql.exec(
         "INSERT OR IGNORE INTO team (id, name, built_in) VALUES (?, ?, 1)",
@@ -1083,6 +1102,17 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       name: String(r[1]),
       builtIn: Number(r[2]) === 1,
     }));
+  }
+
+  /** Deletes a team: its people stay in the Organization, and what it opened closes. */
+  deleteTeam(id: string): void {
+    this.#requireTeam(id);
+    this.ctx.storage.transactionSync(() => {
+      this.ctx.storage.sql.exec("DELETE FROM app_access WHERE subject = ?", `team:${id}`);
+      this.ctx.storage.sql.exec("DELETE FROM team_member WHERE team = ?", id);
+      this.ctx.storage.sql.exec("DELETE FROM team_grant WHERE team = ?", id);
+      this.ctx.storage.sql.exec("DELETE FROM team WHERE id = ? AND built_in = 0", id);
+    });
   }
 
   #requireTeam(team: string): void {
@@ -1719,6 +1749,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     digest: string | null;
     version: string | null;
     pending: boolean;
+    paused?: AppPause;
   }[] {
     return this.#rows(
       `SELECT a.app, a.slug, c.digest, i.state FROM sf_app a
@@ -1726,12 +1757,14 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
        ORDER BY a.app`,
     ).map((r) => {
       const state = r[3] === null ? null : (JSON.parse(String(r[3])) as InstallState);
+      const pause = this.#pauseNow(String(r[0]), state?.current ?? null);
       return {
         app: String(r[0]),
         slug: String(r[1]),
         digest: r[2] === null ? null : String(r[2]),
         version: state?.current?.version ?? null,
         pending: (state?.pending ?? null) !== null,
+        ...(pause?.active === true ? { paused: pause.pause } : {}),
       };
     });
   }
@@ -2697,7 +2730,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
        LEFT JOIN sf_app_code c ON c.app = a.app LEFT JOIN sf_install i ON i.app = a.app
        ORDER BY a.app`,
     );
-    const subjects = subjectsOf(this.#teams(person));
+    const subjects = subjectsOf(this.#teams(person), person);
     let hub: InstalledApp | null = null;
     const apps: Launcher["apps"] = [];
     for (const row of rows) {
@@ -2716,6 +2749,8 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         name: about?.name || installed.slug,
         summary: about?.summary ?? null,
         icon: about?.icon ?? null,
+        // An install kept from an older version may not list its resources.
+        works: state?.current?.resources?.some((r) => r.kind === "job") ?? true,
       });
     }
     apps.sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
@@ -2731,6 +2766,26 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       hub,
       apps,
     };
+  }
+
+  /** When each person last used a session (seconds), those who ever signed in. */
+  lastSeen(): Map<string, number> {
+    return new Map(
+      this.#rows("SELECT person, MAX(touched) FROM org_session GROUP BY person").map((r) => [
+        String(r[0]),
+        Number(r[1]),
+      ]),
+    );
+  }
+
+  /** How many passkeys each person made here, those with one. */
+  passkeyCounts(): Map<string, number> {
+    return new Map(
+      this.#rows("SELECT person, COUNT(*) FROM sf_passkey GROUP BY person").map((r) => [
+        String(r[0]),
+        Number(r[1]),
+      ]),
+    );
   }
 
   /** The open sessions of `person`, newest first, with the names of the apps each opened. */
@@ -2776,8 +2831,11 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     return which === "others" || ending.length > 0;
   }
 
-  /** What a subject is given in an app; `null` takes it away. */
-  setGrant(app: string, subject: string, grant: Grant | null): void {
+  /**
+   * What a subject is given in an app, for good or `until` a time (seconds); `null` takes it
+   * away. The time is kept beside the grant: past it, the grant gives nothing.
+   */
+  setGrant(app: string, subject: string, grant: Grant | null, until?: number): void {
     if (parseSubject(subject) === null) throw new Error(`\`${subject}\` is not a subject.`);
     if (grant === null)
       this.ctx.storage.sql.exec(
@@ -2791,34 +2849,46 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
          ON CONFLICT (app, subject) DO UPDATE SET grant_json = excluded.grant_json`,
         app,
         subject,
-        JSON.stringify(grant),
+        JSON.stringify(until === undefined ? grant : { ...grant, until }),
       );
   }
 
-  #app(app: string): { access: AppAccess; grants: Grants } | null {
+  #app(
+    app: string,
+  ): { access: AppAccess; grants: Grants; until: Partial<Record<Subject, number>> } | null {
     const row = this.#rows("SELECT access FROM sf_app WHERE app = ?", app)[0];
     if (!row) return null;
     const grants: Grants = {};
-    for (const [subject, grant] of this.#rows(
+    const until: Partial<Record<Subject, number>> = {};
+    const now = nowSeconds();
+    for (const [subject, kept] of this.#rows(
       "SELECT subject, grant_json FROM app_access WHERE app = ?",
       app,
-    ))
-      grants[String(subject) as Subject] = JSON.parse(String(grant)) as Grant;
-    return { access: AppAccess.fromManifest(JSON.parse(String(row[0]))), grants };
+    )) {
+      const { until: end, ...grant } = JSON.parse(String(kept)) as Grant & { until?: number };
+      if (end !== undefined && end <= now) continue;
+      grants[String(subject) as Subject] = grant;
+      if (end !== undefined) until[String(subject) as Subject] = end;
+    }
+    return { access: AppAccess.fromManifest(JSON.parse(String(row[0]))), grants, until };
   }
 
   /** What an app declares to grant from (its manifest's `access`) and who has what. */
-  appAccess(app: string): { access: unknown; grants: Grants } | null {
+  appAccess(
+    app: string,
+  ): { access: unknown; grants: Grants; until: Partial<Record<Subject, number>> } | null {
     const row = this.#rows("SELECT access FROM sf_app WHERE app = ?", app)[0];
     const found = this.#app(app);
-    return row && found ? { access: JSON.parse(String(row[0])), grants: found.grants } : null;
+    return row && found
+      ? { access: JSON.parse(String(row[0])), grants: found.grants, until: found.until }
+      : null;
   }
 
   /** Whether a person may use what requires `level` in an app, and why. */
   decide(person: string, app: string, level: string): Decision {
     const found = this.#app(app);
     if (!found) return { decision: "deny", missing: level };
-    return found.access.decide(subjectsOf(this.#teams(person)), found.grants, level);
+    return found.access.decide(subjectsOf(this.#teams(person), person), found.grants, level);
   }
 
   // --- sessions ---
@@ -3025,7 +3095,10 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         kind: "user",
         id: org.person,
         session: org.id,
-        levels: found.access.levelsOf(subjectsOf(this.#teams(org.person)), found.grants),
+        levels: found.access.levelsOf(
+          subjectsOf(this.#teams(org.person), org.person),
+          found.grants,
+        ),
         assurance: org.s.assurance,
         about: this.#about(org.person),
       },
@@ -3187,7 +3260,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
   ): ResolvedPerson | null {
     const found = this.#app(app);
     if (!found) return null;
-    const levels = found.access.levelsOf(subjectsOf(this.#teams(person)), found.grants);
+    const levels = found.access.levelsOf(subjectsOf(this.#teams(person), person), found.grants);
     if (levels.length === 0) return null;
     return { kind: "user", id: person, session, levels, assurance, about: this.#about(person) };
   }
@@ -3679,8 +3752,8 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         ? (value as Record<string, Record<string, unknown>>)
         : {};
     const bridges = (live?.bridges ?? null) as {
-      provides?: Record<string, unknown>;
-      consumes?: Record<string, { app?: string }>;
+      provides?: ProvidedBridges;
+      consumes?: Record<string, ConsumedBridge>;
     } | null;
     const profiles = Object.values(
       objectOf((live?.access as { profiles?: unknown } | null)?.profiles),
@@ -3705,9 +3778,13 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
                   : shownLevel(live, this.#policy().revoked, rfc3339(Date.now())).level,
               permissions: live.permissions as PermissionFacts,
               bridges: {
-                provides: Object.keys(bridges?.provides ?? {}),
+                provides: Object.entries(bridges?.provides ?? {}).map(
+                  ([name, p]) =>
+                    `${name}${p.event !== undefined ? " (event)" : p.unattended ? " (also to apps by themselves)" : ""}`,
+                ),
                 consumes: Object.entries(bridges?.consumes ?? {}).map(
-                  ([name, c]) => `${name} (${c.app ?? "?"})`,
+                  ([name, c]) =>
+                    `${name} (${c.app}${c.event ? ", event" : c.unattended ? ", also by itself" : ""})`,
                 ),
               },
               resources: live.resources,
@@ -4008,6 +4085,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       const builders = org.root.authorities
         .filter((a) => a.role === "release-ca" || a.role === "official")
         .map((a) => a.id);
+      const first = state.current === null;
       const installer = new Installer(
         state,
         this.#runtime(placeOf(org), app),
@@ -4035,6 +4113,9 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       );
       this.#history(app, installer.history);
       const live = installer.state.current;
+      // A first install, or a version an admin approved: they said yes to its bridges as they are.
+      const approved = installer.history.some((e) => e["approvedBy"] !== undefined);
+      if (live) this.#joinPeers(app, first || approved);
       if (live) {
         this.ctx.storage.sql.exec(
           "INSERT OR REPLACE INTO sf_app_code (app, digest) VALUES (?, ?)",
@@ -4137,14 +4218,82 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
   }
 
   /**
-   * Where a bridge call of the app `from` goes (Bridges v1), for the App Host that makes it: the
+   * Whether a bridge still joins the apps of the same two developers as when it was approved. The
+   * first time, it is kept. From then on, a developer no seal proves is another one.
+   */
+  #samePeers(consumer: Release, provider: Release): boolean {
+    const names = [consumer.appId, provider.appId] as const;
+    const now = [consumer.developer ?? null, provider.developer ?? null];
+    const row = this.#rows(
+      "SELECT app_developer, peer_developer FROM sf_bridge_peer WHERE app = ? AND peer = ?",
+      ...names,
+    )[0];
+    const kept = now.map((developer, i) => row?.[i] ?? developer);
+    if (now.some((developer, i) => developer !== kept[i])) return false;
+    if (row === undefined || kept.some((developer, i) => developer !== row[i]))
+      this.ctx.storage.sql.exec(
+        `INSERT OR REPLACE INTO sf_bridge_peer (app, peer, app_developer, peer_developer)
+         VALUES (?, ?, ?, ?)`,
+        ...names,
+        ...(kept as (string | null)[]),
+      );
+    return true;
+  }
+
+  /** Keeps whose apps the bridges of `app` join, both ways, as soon as both are installed. */
+  #joinPeers(app: string, approved: boolean): void {
+    if (approved) this.ctx.storage.sql.exec("DELETE FROM sf_bridge_peer WHERE app = ?", app);
+    const releases = this.#rows("SELECT state FROM sf_install").flatMap(([text]) => {
+      const { current } = JSON.parse(String(text)) as InstallState;
+      return current === null ? [] : [current];
+    });
+    for (const consumer of releases)
+      for (const peer of new Set(Object.values(consumesOf(consumer)).map((c) => c.app))) {
+        const provider = releases.find((r) => r.appId === peer);
+        if (provider !== undefined && (consumer.appId === app || peer === app))
+          this.#samePeers(consumer, provider);
+      }
+  }
+
+  /**
+   * The apps that may be told of the event `name` of the app `from`: those whose live version
+   * consumes it, was granted it, and is of the developer it was granted to. A paused one is among
+   * them: what it is told waits until it runs again.
+   */
+  bridgeSubscribers(from: string, name: string): BridgeSubscribers {
+    const state = this.installState(from);
+    const provider = expired(state) ? null : (state?.current ?? null);
+    if (provider === null) return { provides: {}, subscribers: [] };
+    const { storage } = this.#place();
+    return {
+      provides: (provider.bridges as { provides?: ProvidedBridges } | null)?.provides ?? {},
+      subscribers: this.#rows("SELECT state FROM sf_install WHERE app <> ?", from).flatMap(
+        (row) => {
+          const other = JSON.parse(String(row[0])) as InstallState;
+          const live = expired(other) ? null : other.current;
+          if (live === null || live.permissions["bridges.consume"] === undefined) return [];
+          const consumes = consumesOf(live);
+          const wanted = Object.values(consumes).some(
+            (c) => c.event === true && c.app === from && c.operation === name,
+          );
+          if (!wanted || !this.#samePeers(live, provider)) return [];
+          const { handlers = {} } = live.bridges as Partial<ConsumerBridges>;
+          return [{ host: `${storage}/${live.appId}`, bridges: { consumes, handlers } }];
+        },
+      ),
+    };
+  }
+
+  /**
+   * Where a bridge call of the app `from` goes, for the App Host that makes it: the
    * provider's host and code, the action its live version publishes under that name, and the
-   * person as the provider sees them (their levels there). The hashes must match.
+   * person as the provider sees them (their levels there). Without a person, the app itself, with
+   * the access level of that action alone. The hashes must match.
    */
   bridgeTarget(
     from: string,
     consumed: ConsumedBridge,
-    person: string,
+    person: string | null,
     seen: { session: string; assurance: Assurance } | null,
   ): BridgeRoute {
     const row = this.#rows(
@@ -4167,6 +4316,31 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         : ((live.bridges as { provides?: ProvidedBridges } | null)?.provides ?? {});
     const target = resolveBridge(consumed, provides);
     if (!target.ok) return target;
+    const refused = (message: string) =>
+      ({ ok: false, kind: "precondition_failed", message }) as const;
+    const { action } = target;
+    if (action === undefined)
+      return refused(`${consumed.app} / ${consumed.operation} is an event: nobody calls it.`);
+    const caller = this.installState(from)?.current ?? null;
+    if (caller === null || live === null)
+      return { ok: false, kind: "unavailable", message: `${from} is not installed here.` };
+    if (!this.#samePeers(caller, live))
+      return refused(
+        `${consumed.app} or ${from} now comes from another developer than when their bridge was approved, or from one no seal proves: an admin has to approve ${from} again.`,
+      );
+    const where = {
+      ok: true as const,
+      host: `${this.#place().storage}/${consumed.app}`,
+      address: this.#place().address,
+      digest: String(row?.[1]),
+      action,
+    };
+    if (person === null) {
+      const level = live.unattended?.[consumed.operation];
+      return level === undefined
+        ? refused(`${consumed.app} / ${consumed.operation} is not open to an app by itself.`)
+        : { ...where, person: { kind: "app", id: from, levels: [level] } };
+    }
     // The session of the request that calls; without it (a fixed ticket), the person's newest.
     const newest = this.sessionsOf(person)[0];
     const session =
@@ -4182,14 +4356,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         ok: true,
         refused: { code: "FORBIDDEN", message: `You have no access to ${consumed.app}.` },
       };
-    return {
-      ok: true,
-      host: `${this.#place().storage}/${consumed.app}`,
-      address: this.#place().address,
-      digest: String(row?.[1]),
-      action: target.action,
-      person: resolved,
-    };
+    return { ...where, person: resolved };
   }
 
   /**
@@ -4322,6 +4489,16 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         person: (id) => this.person(id),
         teams: () => this.teams(),
         putTeam: (id, name) => this.putTeam(id, name),
+        deleteTeam: (id) => this.deleteTeam(id),
+        endSessionsOf: (p) => this.endSessionsOf(p),
+        revokeInvitation: (id) => this.revokeInvitation(id),
+        lastSeen: () => this.lastSeen(),
+        passkeyCounts: () => this.passkeyCounts(),
+        accountLinks: () => this.accountLinks(),
+        signInMethods: () => this.signInMethods(),
+        setSignInMethod: (method, on) => this.setSignInMethod(method, on),
+        mcpConnections: () => this.mcpConnections(),
+        revokeMcpConnection: (id, by) => this.revokeMcpConnection(id, by),
         addToTeam: (p, t) => this.addToTeam(p, t),
         removeFromTeam: (p, t) => this.removeFromTeam(p, t),
         setActive: (p, a) => this.setActive(p, a),
@@ -4330,7 +4507,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         memberByEmail: (e) => this.memberByEmail(e),
         apps: () => this.apps(),
         appAccess: (a) => this.appAccess(a),
-        setGrant: (a, s, g) => this.setGrant(a, s, g),
+        setGrant: (a, s, g, until) => this.setGrant(a, s, g, until),
         onlyTrusted: () => this.onlyTrusted(),
         setOnlyTrusted: (v) => this.setOnlyTrusted(v),
         officialBuildsOnly: () => this.officialBuildsOnly(),
@@ -4847,6 +5024,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
           title: `The app ${row.slug} is close to its limit`,
           body: `${quotaText(name, used)} so far, and it may use ${quotaText(name, limit)}.`,
           link: null,
+          by: null,
           tag: `quota.${name}`,
           message: null,
         });
@@ -5190,8 +5368,8 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
   /** Leaves a notification of `app` in a person's inbox, and forgets the oldest past the bound. */
   async notify(app: string, n: OutgoingNotification): Promise<string> {
     const id = this.#rows(
-      `INSERT INTO notification (person, app, tag, title, body, link, created, message, pushed)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+      `INSERT INTO notification (person, app, tag, title, body, link, created, message, pushed, actor)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
       n.person,
       app,
       n.tag,
@@ -5201,6 +5379,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       nowSeconds(),
       n.message ?? null,
       n.push === undefined ? null : 1,
+      n.by,
     )[0]?.[0];
     this.#rows(
       `DELETE FROM notification WHERE person = ?1 AND id <= (SELECT id FROM notification
@@ -5440,7 +5619,8 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     const open = JSON.stringify([...apps.keys()]);
     const mine = "person = ? AND app IN (SELECT value FROM json_each(?))";
     const rows = this.#rows(
-      `SELECT id, app, title, body, link, created, read FROM notification
+      `SELECT id, app, title, body, link, created, read, tag, actor,
+         (SELECT name FROM person WHERE id = notification.actor) FROM notification
        WHERE ${mine} AND id < ? ORDER BY id DESC LIMIT ${INBOX_PAGE + 1}`,
       person,
       open,
@@ -5453,12 +5633,14 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     )[0]?.[0];
     const entries = rows
       .slice(0, INBOX_PAGE)
-      .map(([id, app, title, body, link, created, read]) => ({
+      .map(([id, app, title, body, link, created, read, tag, actor, name]) => ({
         id: String(id),
         app: apps.get(String(app))!,
         title: String(title),
         body: body as string | null,
         link: link as string | null,
+        by: actor === null ? null : { id: String(actor), name: name as string | null },
+        tag: tag as string | null,
         at: Number(created),
         read: read !== null,
       }));
@@ -5467,6 +5649,27 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       entries,
       next: rows.length > INBOX_PAGE ? (entries.at(-1)?.id ?? null) : null,
     };
+  }
+
+  /** The names of these people, those the directory knows. */
+  namesOf(people: string[]): Record<string, string | null> {
+    return Object.fromEntries(
+      this.#rows(
+        "SELECT id, name FROM person WHERE id IN (SELECT value FROM json_each(?))",
+        JSON.stringify(people),
+      ).map(([id, name]) => [String(id), name as string | null]),
+    );
+  }
+
+  /** Puts one notification of the person's back among the unread; false when it is not theirs. */
+  markUnread(person: string, id: number): boolean {
+    return (
+      this.#rows(
+        "UPDATE notification SET read = NULL WHERE person = ? AND id = ? RETURNING id",
+        person,
+        id,
+      ).length > 0
+    );
   }
 
   /** Marks one notification of the person's read, or all of them (`null`); false when it is not theirs. */
@@ -5990,11 +6193,19 @@ function sameText(a: string, b: string): boolean {
   return diff === 0;
 }
 
-/** The bridges a release consumes, as a HostSetup takes them (none: left out). */
-function bridgesOf(release: { bridges: unknown }): {
-  bridges?: Record<string, ConsumedBridge>;
-} {
-  const consumes = (release.bridges as { consumes?: Record<string, ConsumedBridge> } | null)
-    ?.consumes;
-  return consumes && Object.keys(consumes).length > 0 ? { bridges: consumes } : {};
+/** The bridges a release consumes. */
+const consumesOf = (release: { bridges: unknown }): Record<string, ConsumedBridge> =>
+  (release.bridges as { consumes?: Record<string, ConsumedBridge> } | null)?.consumes ?? {};
+
+/** The bridges a release consumes and the events it publishes, as a HostSetup takes them. */
+function bridgesOf(release: {
+  bridges: unknown;
+}): Partial<Pick<HostSetup, "bridges" | "publishes">> {
+  const bridges = consumesOf(release);
+  const provides = (release.bridges as { provides?: ProvidedBridges } | null)?.provides ?? {};
+  const publishes = Object.keys(provides).filter((name) => provides[name]?.event !== undefined);
+  return {
+    ...(Object.keys(bridges).length > 0 ? { bridges } : {}),
+    ...(publishes.length > 0 ? { publishes } : {}),
+  };
 }
