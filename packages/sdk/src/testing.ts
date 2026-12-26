@@ -690,7 +690,7 @@ export function testApp(options: TestAppOptions): TestApp {
     personVaults.set(of.person, given);
     return given;
   };
-  const pages = new TestPages(registry.app.realtime ?? {}, async (person, action, where) => {
+  const pages = new TestPages(registry.realtime, async (person, action, where) => {
     const caller: Caller = {
       // As on a real host: the action is asked with the teams of the person too.
       person: { kind: "user", ...person, teams: options.people?.[person.id]?.teams ?? [] },

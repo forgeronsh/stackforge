@@ -5,7 +5,7 @@ import { checkStatement, Failure } from "@stackforge/host-core";
 
 import type { SqlExecution } from "../context.ts";
 import { sqlParam } from "../runtime/connectors.ts";
-import { fromBase64 } from "../runtime/host.ts";
+import { fromBase64 } from "../runtime/base64.ts";
 
 type Rows = readonly Record<string, unknown>[];
 type Reply = Rows | number | SqlExecution;

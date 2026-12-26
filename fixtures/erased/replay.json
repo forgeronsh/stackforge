@@ -4,7 +4,9 @@
     "CREATE TABLE deals (id TEXT PRIMARY KEY, title TEXT NOT NULL, company TEXT REFERENCES companies(id) ON DELETE SET NULL)",
     "CREATE TABLE notes (id TEXT PRIMARY KEY, deal TEXT NOT NULL REFERENCES deals(id) ON DELETE CASCADE)",
     "CREATE TABLE invoices (id TEXT PRIMARY KEY, deal TEXT NOT NULL REFERENCES deals(id), line TEXT REFERENCES notes(id))",
-    "CREATE TABLE tasks (id TEXT PRIMARY KEY, deal TEXT REFERENCES deals(id), who TEXT, team TEXT)"
+    "CREATE TABLE tasks (id TEXT PRIMARY KEY, deal TEXT REFERENCES deals(id), who TEXT, team TEXT)",
+    "CREATE TABLE _sf_text (name TEXT, key TEXT, \"table\" TEXT, people TEXT)",
+    "CREATE TABLE _sf_text_update (name TEXT, key TEXT, data TEXT)"
   ],
   "history": ["companies", "deals", "notes", "tasks"],
   "copy": [
@@ -13,6 +15,8 @@
     "INSERT INTO notes VALUES ('n1', 'd1'), ('n2', 'd2')",
     "INSERT INTO invoices VALUES ('i1', 'd1', NULL), ('i2', 'd2', 'n1')",
     "INSERT INTO tasks VALUES ('t1', 'd1', 'per_ada', '[\"per_ada\",\"per_bob\"]'), ('t2', 'd2', 'per_adam', '[]')",
+    "INSERT INTO _sf_text VALUES ('body', 'd1', 'deals', '{}'), ('body', 'd2', 'deals', '{\"per_ada\":1}'), ('text', 'd1', 'tasks', '{}'), ('text', 'n1', 'notes', '{}')",
+    "INSERT INTO _sf_text_update VALUES ('body', 'd1', 'secret'), ('body', 'd2', 'other'), ('text', 'd1', 'kept'), ('text', 'n1', 'secret')",
     "UPDATE deals SET title = 'Secret too' WHERE id = 'd1'",
     "INSERT INTO _sf_erased (\"table\", row, at) VALUES ('deals', 'd3', '2026-01-01')"
   ],
@@ -23,9 +27,10 @@
     ["gone", "g1", "2026-02-03"],
     ["tasks/who", "per_ada", "2026-02-04"],
     ["tasks/team", "per_ada", "2026-02-04"],
-    ["tasks/left", "per_ada", "2026-02-04"]
+    ["tasks/left", "per_ada", "2026-02-04"],
+    ["_sf_text/people", "per_ada", "2026-02-04"]
   ],
-  "again": 6,
+  "again": 7,
   "left": {
     "companies": [["c1", "Acme"]],
     "deals": [
@@ -38,7 +43,16 @@
       ["t1", null, "per_former", "[\"per_former\",\"per_bob\"]"],
       ["t2", "d2", "per_adam", "[]"]
     ],
+    "_sf_text": [
+      ["body", "d2", "deals", "{\"per_former\":1}"],
+      ["text", "d1", "tasks", "{}"]
+    ],
+    "_sf_text_update": [
+      ["body", "d2", "other"],
+      ["text", "d1", "kept"]
+    ],
     "_sf_erased": [
+      ["_sf_text/people", "per_ada", "2026-02-04"],
       ["companies", "c2", "2026-02-02"],
       ["deals", "d1", "2026-02-01"],
       ["deals", "d3", "2026-01-01"],

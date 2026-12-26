@@ -72,11 +72,19 @@ export class Writes {
   round = 0;
   /** The first write of each batch, when the app has something to say with it: who writes. */
   readonly #opening: (() => Statement) | undefined;
+  /** The last writes of each batch, when those it holds call for more. */
+  readonly #closing: ((statements: readonly Statement[]) => Statement[]) | undefined;
 
-  constructor(session: HostSession, mode: "batch" | "forbid", opening?: () => Statement) {
+  constructor(
+    session: HostSession,
+    mode: "batch" | "forbid",
+    opening?: () => Statement,
+    closing?: (statements: readonly Statement[]) => Statement[],
+  ) {
     this.#session = session;
     this.#mode = mode;
     this.#opening = opening;
+    this.#closing = closing;
   }
 
   get mode(): "batch" | "forbid" {
@@ -177,9 +185,16 @@ export class Writes {
     this.#unchecked = true;
   }
 
-  /** A read of the app; in a batch, kept to be checked when the batch goes out. */
-  async read(sql: string, params: SqlValue[]): Promise<Rows> {
-    const track = this.mode === "batch";
+  /**
+   * A read of the app; in a batch, kept to be checked when the batch goes out, unless what it
+   * gives may change meanwhile without harm (`track: false`).
+   */
+  async read(
+    sql: string,
+    params: SqlValue[],
+    { track: wanted = true }: { track?: boolean } = {},
+  ): Promise<Rows> {
+    const track = wanted && this.mode === "batch";
     const after = this.pending.length;
     const pending = [...this.pending];
     const reply = await this.#session.reply("database.query", MAIN, {
@@ -219,6 +234,9 @@ export class Writes {
     const { run: _, ...moves } = progress;
     if (!this.waits && Object.keys(moves).length === 0) return;
     const statements = this.pending.splice(0, this.pending.length);
+    const more = this.#closing?.(statements) ?? [];
+    // No room left: the next batch that calls for them does it.
+    if (statements.length + more.length <= limits.batch_statements) statements.push(...more);
     const start = this.#start.splice(0);
     const cancel = this.#cancel.splice(0);
     const signal = this.#signal.splice(0);
@@ -286,8 +304,13 @@ function brokenLink(error: HostError, statements: Statement[]): StackforgeError 
 
 type Rows = OpResult<"database.query">;
 
-export async function select(writes: Writes, sql: string, params: unknown[]) {
-  const result = await writes.read(sql, params.map(sqlParam));
+export async function select(
+  writes: Writes,
+  sql: string,
+  params: unknown[],
+  options?: { track?: boolean },
+) {
+  const result = await writes.read(sql, params.map(sqlParam), options);
   return result.rows.map((row) =>
     Object.fromEntries(result.columns.map((column, i) => [column, sqlValue(row[i] ?? null)])),
   );

@@ -17,8 +17,9 @@ import type {
   Files,
 } from "../context.ts";
 import { StackforgeError, isStackforgeError } from "../errors.ts";
+import { toBase64 } from "./base64.ts";
 import { decode } from "./codec.ts";
-import { fromHostError, toBase64, type HostSession } from "./host.ts";
+import { fromHostError, type HostSession } from "./host.ts";
 import { jsonSchemaOf, portable } from "./schema.ts";
 
 type UserPart = Extract<AiMessage, { role: "user" }>["content"][number];

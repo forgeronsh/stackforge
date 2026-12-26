@@ -28,6 +28,11 @@ import type { PageDefinition } from "../declarations.ts";
 import { createHooks } from "../hooks.ts";
 import { membersOf, realtime, type PresenceMember, type RealtimeFrame } from "./realtime.ts";
 import { action, query } from "./client.ts";
+import {
+  connectSharedText,
+  type SharedTextConnection,
+  type SharedTextState,
+} from "./shared-text.ts";
 import { withBase, withoutBase } from "./base.ts";
 import { compile, match } from "./router.ts";
 import { Shell } from "./shell.ts";
@@ -229,6 +234,49 @@ export function usePresence(
     realtime().setPresence(key === undefined ? { channel } : { channel, key }, JSON.parse(json));
   }, [channel, key, json]);
   return members;
+}
+
+// Shared texts.
+
+export type { SharedTextState, SharedTextStatus } from "./shared-text.ts";
+
+export interface OpenText extends SharedTextState {
+  /** The text (Yjs), for the editor; `null` until it was read once. */
+  doc: SharedTextConnection["doc"] | null;
+  /** What Tiptap's CollaborationCaret takes, to show everyone's cursor. */
+  provider: Pick<SharedTextConnection, "awareness"> | null;
+}
+
+const NOT_OPEN: OpenText = {
+  status: "loading",
+  write: false,
+  people: [],
+  error: undefined,
+  doc: null,
+  provider: null,
+};
+
+/**
+ * Opens a `sharedText()` of the app while the component is shown, with those who have it open:
+ * `const body = useSharedText("pages.body", page.id)`. Give `body.doc` to an editor for Yjs once it
+ * is there, and let the person type when `body.write`. What is written is saved by itself.
+ */
+export function useSharedText(name: string, id: string): OpenText {
+  const [open, setOpen] = useState<{ of: string; state: OpenText }>();
+  const of = `${name}/${id}`;
+  useEffect(() => {
+    let connection: SharedTextConnection | undefined;
+    const show = (state: SharedTextState) => {
+      if (connection === undefined) return;
+      const shown =
+        state.status === "loading" ? NOT_OPEN : { doc: connection.doc, provider: connection };
+      setOpen({ of, state: { ...shown, ...state } as OpenText });
+    };
+    connection = connectSharedText(name, id, show);
+    return () => connection.close();
+  }, [name, id, of]);
+  // Another text was asked for since: what is open is not this one.
+  return open?.of === of ? open.state : NOT_OPEN;
 }
 
 // The app.

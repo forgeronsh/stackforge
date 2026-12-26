@@ -1,6 +1,7 @@
 import type { FileInfo, FileRange, Files, FileUpload } from "../context.ts";
 import { StackforgeError } from "../errors.ts";
-import { fromBase64, MAIN, toBase64, type HostSession } from "./host.ts";
+import { fromBase64, toBase64 } from "./base64.ts";
+import { MAIN, type HostSession } from "./host.ts";
 
 /** What one call reads or writes: under the limits of host-api/1 (`blob_json_bytes`). */
 const PIECE = 8 * 1024 ** 2;

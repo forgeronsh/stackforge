@@ -1,5 +1,6 @@
 import { StackforgeError } from "../errors.ts";
-import { fromBase64, toBase64, type HostSession } from "./host.ts";
+import { fromBase64, toBase64 } from "./base64.ts";
+import type { HostSession } from "./host.ts";
 
 /*
  * `ctx.http.fetch`: the shape of fetch, over the host's `http.fetch` (host-api/1). The app's code

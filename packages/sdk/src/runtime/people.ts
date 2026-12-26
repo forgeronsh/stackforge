@@ -90,6 +90,8 @@ export async function erasePerson(
   person: string,
   at: string,
   settle: () => Promise<void>,
+  /** Whether the app has a `sharedText()`: the host keeps who wrote in one until `saved` ran. */
+  texts = false,
 ): Promise<PersonReport> {
   const report: PersonReport = { deleted: {}, replaced: {}, kept: {} };
   const erase = async (starts: { table: string; ids: string[] }[]): Promise<boolean> => {
@@ -146,6 +148,10 @@ export async function erasePerson(
     writes.add({ sql: "INSERT INTO _sf_history_now (one, at) VALUES (1, '')", params: [] });
   }
   if (history) writes.add(forget("_sf_history", ["by", "changes"], person));
+  if (texts) {
+    fields.push("_sf_text/people");
+    writes.add(forget("_sf_text", ["people"], person));
+  }
   writes.add({
     sql: `INSERT OR REPLACE INTO _sf_erased ("table", row, at) SELECT value, ?, ? FROM json_each(?)`,
     params: [person, at, JSON.stringify(fields)],

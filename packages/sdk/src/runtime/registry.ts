@@ -1,3 +1,4 @@
+import type { RealtimeChannelRule } from "@stackforge/contracts/realtime";
 import { bridgeName } from "@stackforge/contracts/manifest";
 
 import {
@@ -30,6 +31,7 @@ import { checkSealed } from "../sealed.ts";
 import type { FlagDefinition, SettingDefinition } from "../setting.ts";
 import type { WorkflowDefinition } from "../workflow.ts";
 import { checkRelations } from "./columns.ts";
+import { sharedTextOf, type Carried } from "./shared-texts.ts";
 import { workOf } from "./transfer.ts";
 
 const BUILT_IN_LEVELS = ["read", "write", "delete", "admin"] as const;
@@ -62,6 +64,8 @@ export class Registry {
   readonly flags = new Map<string, FlagDefinition>();
   /** The operations and the events of other apps this one consumes, by name. */
   readonly consumes = new Map<string, Branded>();
+  /** The texts edited by several people, by name: each is an action and a channel. */
+  readonly texts = new Map<string, Carried>();
   readonly bridgeHandlers = new Map<string, BridgeHandlerDefinition>();
   /** What this app publishes, by name. */
   readonly provides = new Map<string, ProvidedAction | ProvidedEvent>();
@@ -93,6 +97,8 @@ export class Registry {
           throw new TypeError(`Two ${info.kind} definitions are named \`${info.name}\`.`);
         }
         target.set(info.name, definition as never);
+        const text = sharedTextOf(definition);
+        if (text !== undefined) this.#sharedText(info.name, text);
         const work = workOf(definition);
         if (work === undefined) continue;
         if (this.workflows.has(work.name))
@@ -104,9 +110,24 @@ export class Registry {
       throw new TypeError("No app() definition: give the default export of app.ts.");
     this.app = app;
     checkRelations(this.tables);
+    for (const [name, { channel, table }] of this.texts) {
+      if (channel in (app.realtime ?? {}))
+        throw new TypeError(`The channel \`${channel}\` is the one of the text \`${name}\`.`);
+      if (!this.tables.has(table))
+        throw new TypeError(`The text \`${name}\` needs the table \`${table}\`.`);
+    }
     checkSealed(this.tables, app.data);
     for (const { options } of this.workflows.values())
       for (const event of options.waitsFor ?? []) this.awaited.add(event);
+  }
+
+  #sharedText(name: string, text: Carried): void {
+    this.texts.set(name, text);
+    const { saved } = text;
+    if (saved === undefined) return;
+    // No event of the app has this name: the host alone runs it, when it is due.
+    const options = { name, event: `text:${name}` };
+    this.handlers.set(name, { name, options, run: saved } as unknown as HandlerDefinition);
   }
 
   #mapFor(kind: DefinitionKind): Map<string, unknown> | undefined {
@@ -157,9 +178,17 @@ export class Registry {
     }
   }
 
-  /** The realtime channels app.ts declares. */
+  /** The realtime channels: those app.ts declares, and one per text. */
+  get realtime(): Record<string, RealtimeChannelRule> {
+    const ofTexts = [...this.texts.values()].map((d) => [d.channel, d.rule] as const);
+    return {
+      ...(this.app.realtime as Record<string, RealtimeChannelRule> | undefined),
+      ...Object.fromEntries(ofTexts),
+    };
+  }
+
   get channels(): string[] {
-    return Object.keys(this.app.realtime ?? {});
+    return Object.keys(this.realtime);
   }
 
   /** Every access level of the app: built-in and its own. */
