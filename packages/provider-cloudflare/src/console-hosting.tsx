@@ -549,6 +549,27 @@ export function eventsOf(org: HostingOrg, facts: HostingFactsView): HostingEvent
         line: "It runs again, with its data",
         state: "done",
       });
+    else if (h.action === "retention")
+      events.push({
+        at,
+        title: `${who} keeps its data another time`,
+        line: "The rows whose time is over are erased each night",
+        state: "done",
+      });
+    else if (h.action === "hold" || h.action === "hold-ended")
+      events.push({
+        at,
+        title: `${who} ${h.action === "hold" ? "holds a row" : "no longer holds a row"}`,
+        line: h.action === "hold" ? "Nothing erases it meanwhile" : "It goes when its time is over",
+        state: "done",
+      });
+    else if (h.action === "agreement" || h.action === "agreement-ended")
+      events.push({
+        at,
+        title: `${who} ${h.action === "agreement" ? "agrees to" : "ends"} the use of protected fields`,
+        line: h.action === "agreement" ? "The app opens them row by row" : "They stay closed",
+        state: "done",
+      });
     else if (h.action === "erased")
       events.push({
         at,

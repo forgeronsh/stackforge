@@ -51,6 +51,37 @@ pub fn run(term: &Term, args: &HostArgs) -> Result<Exit, Failure> {
         HostCommand::HeldMails(args) => held_mails(term, &Socket::of(path)?, args),
         HostCommand::Remove(args) => remove(term, &Socket::of(path)?, args),
         HostCommand::Removed => removed(term, &Socket::of(path)?),
+        HostCommand::AuditRetention(keep) => {
+            let socket = Socket::of(path)?;
+            crate::retention::audit(term, keep, |set| match set {
+                Some(set) => socket.json("POST", "/v1/audit", set),
+                None => socket.json("GET", "/v1/audit", &Value::Null),
+            })
+        }
+        HostCommand::Agreements => {
+            let all = Socket::of(path)?.json("GET", "/v1/agreements", &Value::Null)?;
+            Ok(crate::agreements::show(term, &all))
+        }
+        HostCommand::Agree(agree) => {
+            let all = Socket::of(path)?.json("POST", "/v1/agreements", &agree.request())?;
+            Ok(crate::agreements::show(term, &all))
+        }
+        HostCommand::EndAgreement(of) => {
+            let all = Socket::of(path)?.json("POST", "/v1/agreements", &of.end())?;
+            Ok(crate::agreements::show(term, &all))
+        }
+        HostCommand::Holds => {
+            let held = Socket::of(path)?.json("GET", "/v1/holds", &Value::Null)?;
+            Ok(crate::holds::show(term, &held))
+        }
+        HostCommand::Hold(hold) => {
+            let held = Socket::of(path)?.json("POST", "/v1/holds", &hold.request())?;
+            Ok(crate::holds::show(term, &held))
+        }
+        HostCommand::EndHold(of) => {
+            let held = Socket::of(path)?.json("POST", "/v1/holds", &of.request(None))?;
+            Ok(crate::holds::show(term, &held))
+        }
         HostCommand::ExportPerson(of) => {
             let copy = format!("{}?copy=1", person_path(&of.person));
             let found = Socket::of(path)?.json("GET", &copy, &Value::Null)?;
@@ -64,6 +95,16 @@ pub fn run(term: &Term, args: &HostArgs) -> Result<Exit, Failure> {
             }
             let done = socket.json("POST", &path, &json!({ "force": of.force }))?;
             crate::person::erased(term, of, &done)
+        }
+        HostCommand::Retention(args) => {
+            let (socket, path) = (
+                Socket::of(path)?,
+                format!("/v1/apps/{}/retention", args.app.app),
+            );
+            crate::retention::run(term, &args.app.app, &args.keep, |set| match set {
+                Some(set) => socket.json("POST", &path, set),
+                None => socket.json("GET", &path, &Value::Null),
+            })
         }
         HostCommand::PutBack(app) => put_back(term, &Socket::of(path)?, app),
         HostCommand::Invite(invite) => self::invite(term, &Socket::of(path)?, invite),

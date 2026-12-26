@@ -1,0 +1,58 @@
+[
+  {
+    "table": "visits",
+    "columns": [
+      "id",
+      "personId",
+      "note",
+      "createdAt",
+      "createdBy",
+      "deletedBy"
+    ],
+    "triggers": {
+      "_sf_hold_rows_visits": "CREATE TRIGGER \"_sf_hold_rows_visits\" BEFORE DELETE ON \"visits\" WHEN EXISTS (SELECT 1 FROM _sf_hold AS h WHERE (h.\"table\" = 'visits' AND h.row = OLD.\"id\") OR (h.\"table\" = '' AND EXISTS (SELECT 1 FROM json_each(json_array(json_array(OLD.\"id\", OLD.\"personId\", OLD.\"note\", OLD.\"createdAt\"))) AS g, json_each(g.value) AS v WHERE (v.value = h.row OR instr(v.value, json_quote(h.row)) > 0)))) BEGIN SELECT RAISE(ABORT, 'This row is held by an admin: it cannot be erased.'); END",
+      "_sf_hold_past_visits": "CREATE TRIGGER \"_sf_hold_past_visits\" BEFORE DELETE ON _sf_history WHEN OLD.\"table\" = 'visits' AND EXISTS (SELECT 1 FROM _sf_hold AS h WHERE (h.\"table\" = 'visits' AND h.row = OLD.row) OR (h.\"table\" = '' AND (instr(OLD.changes, h.row) > 0 OR EXISTS (SELECT 1 FROM \"visits\" AS r, json_each(json_array(json_array(r.\"id\", r.\"personId\", r.\"note\", r.\"createdAt\"))) AS g, json_each(g.value) AS v WHERE (v.value = h.row OR instr(v.value, json_quote(h.row)) > 0) AND r.\"id\" = OLD.row)))) BEGIN INSERT OR REPLACE INTO _sf_hold_past (id, \"table\", row, at, by, action, kind, changes) VALUES (OLD.id, OLD.\"table\", OLD.row, OLD.at, OLD.by, OLD.action, OLD.kind, OLD.changes); END"
+    }
+  },
+  {
+    "table": "it's",
+    "columns": [
+      "id",
+      "f0",
+      "f1",
+      "f2",
+      "f3",
+      "f4",
+      "f5",
+      "f6",
+      "f7",
+      "f8",
+      "f9",
+      "f10",
+      "f11",
+      "f12",
+      "f13",
+      "f14",
+      "f15",
+      "f16",
+      "f17",
+      "f18",
+      "f19",
+      "f20",
+      "f21",
+      "f22",
+      "f23",
+      "f24",
+      "f25",
+      "f26",
+      "f27",
+      "f28",
+      "f29",
+      "f30"
+    ],
+    "triggers": {
+      "_sf_hold_rows_it's": "CREATE TRIGGER \"_sf_hold_rows_it's\" BEFORE DELETE ON \"it's\" WHEN EXISTS (SELECT 1 FROM _sf_hold AS h WHERE (h.\"table\" = 'it''s' AND h.row = OLD.\"id\") OR (h.\"table\" = '' AND EXISTS (SELECT 1 FROM json_each(json_array(json_array(OLD.\"id\", OLD.\"f0\", OLD.\"f1\", OLD.\"f2\", OLD.\"f3\", OLD.\"f4\", OLD.\"f5\", OLD.\"f6\", OLD.\"f7\", OLD.\"f8\", OLD.\"f9\", OLD.\"f10\", OLD.\"f11\", OLD.\"f12\", OLD.\"f13\", OLD.\"f14\", OLD.\"f15\", OLD.\"f16\", OLD.\"f17\", OLD.\"f18\", OLD.\"f19\", OLD.\"f20\", OLD.\"f21\", OLD.\"f22\", OLD.\"f23\", OLD.\"f24\", OLD.\"f25\", OLD.\"f26\", OLD.\"f27\", OLD.\"f28\"), json_array(OLD.\"f29\", OLD.\"f30\"))) AS g, json_each(g.value) AS v WHERE (v.value = h.row OR instr(v.value, json_quote(h.row)) > 0)))) BEGIN SELECT RAISE(ABORT, 'This row is held by an admin: it cannot be erased.'); END",
+      "_sf_hold_past_it's": "CREATE TRIGGER \"_sf_hold_past_it's\" BEFORE DELETE ON _sf_history WHEN OLD.\"table\" = 'it''s' AND EXISTS (SELECT 1 FROM _sf_hold AS h WHERE (h.\"table\" = 'it''s' AND h.row = OLD.row) OR (h.\"table\" = '' AND (instr(OLD.changes, h.row) > 0 OR EXISTS (SELECT 1 FROM \"it's\" AS r, json_each(json_array(json_array(r.\"id\", r.\"f0\", r.\"f1\", r.\"f2\", r.\"f3\", r.\"f4\", r.\"f5\", r.\"f6\", r.\"f7\", r.\"f8\", r.\"f9\", r.\"f10\", r.\"f11\", r.\"f12\", r.\"f13\", r.\"f14\", r.\"f15\", r.\"f16\", r.\"f17\", r.\"f18\", r.\"f19\", r.\"f20\", r.\"f21\", r.\"f22\", r.\"f23\", r.\"f24\", r.\"f25\", r.\"f26\", r.\"f27\", r.\"f28\"), json_array(r.\"f29\", r.\"f30\"))) AS g, json_each(g.value) AS v WHERE (v.value = h.row OR instr(v.value, json_quote(h.row)) > 0) AND r.\"id\" = OLD.row)))) BEGIN INSERT OR REPLACE INTO _sf_hold_past (id, \"table\", row, at, by, action, kind, changes) VALUES (OLD.id, OLD.\"table\", OLD.row, OLD.at, OLD.by, OLD.action, OLD.kind, OLD.changes); END"
+    }
+  }
+]

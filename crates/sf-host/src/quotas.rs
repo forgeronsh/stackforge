@@ -22,13 +22,14 @@ pub(crate) const DAY: i64 = 86_400;
 
 /// Each quota with its window in seconds; `None` for a size in bytes (`quotaWindows` of the
 /// contract).
-pub const QUOTAS: [(&str, Option<i64>); 8] = [
+pub const QUOTAS: [(&str, Option<i64>); 9] = [
     ("requests_per_person", Some(60)),
     ("requests", Some(60)),
     ("visits", Some(DAY)),
     ("http_calls", Some(DAY)),
     ("mail_recipients", Some(DAY)),
     ("jobs", Some(DAY)),
+    ("compute_seconds", Some(DAY)),
     ("database_bytes", None),
     ("file_bytes", None),
 ];
@@ -76,6 +77,7 @@ pub fn quota_text(name: &str, limit: i64) -> String {
         "http_calls" => format!("{limit} calls outside in 24 hours"),
         "mail_recipients" => format!("{limit} mail recipients in 24 hours"),
         "jobs" => format!("{limit} jobs in 24 hours"),
+        "compute_seconds" => format!("{limit} seconds of compute() in 24 hours"),
         "database_bytes" => format!("{limit} of database"),
         _ => format!("{limit} of files"),
     }
