@@ -940,13 +940,13 @@ describe("the Administration ops of an Organization", () => {
   it("turns Sign in with Forgeron off, and reads the assistants people connected", async () => {
     const root = (await org("addPerson", { name: "Ivo", email: "ivo@admin.test" })) as string;
     await org("addToTeam", root, "admin");
-    const on = { ok: true, value: { forgeron: true } };
+    const on = { ok: true, value: { forgeron: true, company: null } };
     expect(await admin("admin.sign_in.get", {}, root)).toEqual(on);
     expect(await admin("admin.sign_in.set", { forgeron: false }, root)).toEqual({
       ok: true,
-      value: { forgeron: false },
+      value: { forgeron: false, company: null },
     });
-    expect(await org("signInMethods")).toEqual({ forgeron: false });
+    expect(await org("signInMethods")).toEqual({ forgeron: false, company: null });
     expect(await admin("admin.sign_in.set", { forgeron: true }, root)).toEqual(on);
     expect(await admin("admin.assistants.list", {}, root)).toMatchObject({ ok: true });
     expect(await admin("admin.assistants.disconnect", { connection: "gone" }, root)).toMatchObject({

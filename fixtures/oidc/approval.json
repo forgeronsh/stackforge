@@ -1,0 +1,672 @@
+[
+  {
+    "name": "a person of the company",
+    "issuer": "https://id.moreau.example",
+    "domain": null,
+    "asks": {
+      "client": "https://claude.ai/client",
+      "issuer": "https://moreau.forgeron.run",
+      "resource": "https://moreau.forgeron.run/mcp"
+    },
+    "now": 1798000000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"k\",\"typ\":\"oauth-id-jag+jwt\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":\"https://moreau.forgeron.run\",\"client_id\":\"https://claude.ai/client\",\"jti\":\"a-1\",\"iat\":1797999995,\"exp\":1798000300,\"resource\":\"https://moreau.forgeron.run/mcp\",\"scope\":\"mcp\",\"auth_time\":1797999100,\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "VT7RVh-Vugh_4Ouf9JOaoL_1V0Xsz89XHp-On4tjS3aL2hEs59dLDutqMpdgTZ7Lmu66pkKPirumKKyyzb7KnA",
+    "keys": [
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "5LsXJBfmoP3t70NP2MusDumG7lfN2nBwjaZtxXxVunE",
+        "y": "8pgWLEJilNKqfWQJRmHLtlrgR6hjbgoILwcRSt41Vp8",
+        "kid": "k",
+        "use": "sig",
+        "alg": "ES256"
+      }
+    ],
+    "expect": {
+      "person": {
+        "subject": "u-1",
+        "email": "marie@moreau.example",
+        "name": "Marie Petit",
+        "at": 1797999100
+      },
+      "id": "a-1",
+      "until": 1798000360
+    }
+  },
+  {
+    "name": "a changed signature",
+    "issuer": "https://id.moreau.example",
+    "domain": null,
+    "asks": {
+      "client": "https://claude.ai/client",
+      "issuer": "https://moreau.forgeron.run",
+      "resource": "https://moreau.forgeron.run/mcp"
+    },
+    "now": 1798000000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"k\",\"typ\":\"oauth-id-jag+jwt\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":\"https://moreau.forgeron.run\",\"client_id\":\"https://claude.ai/client\",\"jti\":\"a-1\",\"iat\":1797999995,\"exp\":1798000300,\"resource\":\"https://moreau.forgeron.run/mcp\",\"scope\":\"mcp\",\"auth_time\":1797999100,\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "VD7RVh-Vugh_4Ouf9JOaoL_1V0Xsz89XHp-On4tjS3aL2hEs59dLDutqMpdgTZ7Lmu66pkKPirumKKyyzb7KnA",
+    "keys": [
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "5LsXJBfmoP3t70NP2MusDumG7lfN2nBwjaZtxXxVunE",
+        "y": "8pgWLEJilNKqfWQJRmHLtlrgR6hjbgoILwcRSt41Vp8",
+        "kid": "k",
+        "use": "sig",
+        "alg": "ES256"
+      }
+    ],
+    "expect": "signature"
+  },
+  {
+    "name": "no resource named",
+    "issuer": "https://id.moreau.example",
+    "domain": null,
+    "asks": {
+      "client": "https://claude.ai/client",
+      "issuer": "https://moreau.forgeron.run",
+      "resource": "https://moreau.forgeron.run/mcp"
+    },
+    "now": 1798000000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"k\",\"typ\":\"oauth-id-jag+jwt\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":\"https://moreau.forgeron.run\",\"client_id\":\"https://claude.ai/client\",\"jti\":\"a-1\",\"iat\":1797999995,\"exp\":1798000300,\"scope\":\"mcp\",\"auth_time\":1797999100,\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "AKdCAfu6_fLnl1e8HzVv44x4QOvt-reLy5XjJlI2IiKJNCE-ipHWMowbO-tH9xivSml3E117ti6VDK49KhRL-Q",
+    "keys": [
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "5LsXJBfmoP3t70NP2MusDumG7lfN2nBwjaZtxXxVunE",
+        "y": "8pgWLEJilNKqfWQJRmHLtlrgR6hjbgoILwcRSt41Vp8",
+        "kid": "k",
+        "use": "sig",
+        "alg": "ES256"
+      }
+    ],
+    "expect": {
+      "person": {
+        "subject": "u-1",
+        "email": "marie@moreau.example",
+        "name": "Marie Petit",
+        "at": 1797999100
+      },
+      "id": "a-1",
+      "until": 1798000360
+    }
+  },
+  {
+    "name": "the address without its path",
+    "issuer": "https://id.moreau.example",
+    "domain": null,
+    "asks": {
+      "client": "https://claude.ai/client",
+      "issuer": "https://moreau.forgeron.run",
+      "resource": "https://moreau.forgeron.run/mcp"
+    },
+    "now": 1798000000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"k\",\"typ\":\"oauth-id-jag+jwt\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":\"https://moreau.forgeron.run\",\"client_id\":\"https://claude.ai/client\",\"jti\":\"a-1\",\"iat\":1797999995,\"exp\":1798000300,\"resource\":[\"https://moreau.forgeron.run\"],\"scope\":\"mcp\",\"auth_time\":1797999100,\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "khB7u2j1DI-2eGDGpgVE5a4dz2-rrGQ9m5TO-z_PRipNLBAt4gJu6gfjqD-6ddD7djUdOOTuWC2n28KsalF-Eg",
+    "keys": [
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "5LsXJBfmoP3t70NP2MusDumG7lfN2nBwjaZtxXxVunE",
+        "y": "8pgWLEJilNKqfWQJRmHLtlrgR6hjbgoILwcRSt41Vp8",
+        "kid": "k",
+        "use": "sig",
+        "alg": "ES256"
+      }
+    ],
+    "expect": {
+      "person": {
+        "subject": "u-1",
+        "email": "marie@moreau.example",
+        "name": "Marie Petit",
+        "at": 1797999100
+      },
+      "id": "a-1",
+      "until": 1798000360
+    }
+  },
+  {
+    "name": "one resource of several",
+    "issuer": "https://id.moreau.example",
+    "domain": null,
+    "asks": {
+      "client": "https://claude.ai/client",
+      "issuer": "https://moreau.forgeron.run",
+      "resource": "https://moreau.forgeron.run/mcp"
+    },
+    "now": 1798000000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"k\",\"typ\":\"oauth-id-jag+jwt\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":\"https://moreau.forgeron.run\",\"client_id\":\"https://claude.ai/client\",\"jti\":\"a-1\",\"iat\":1797999995,\"exp\":1798000300,\"resource\":[\"https://other.example/mcp\",\"https://moreau.forgeron.run/mcp\"],\"scope\":\"mcp\",\"auth_time\":1797999100,\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "YaErP20sz8rBAnWha1YUzEtKEIJxfHxVj6ntCpnYgxDIbqeadd3WIcfUh9-T-zwORffpFbc9NSdbGVmZUSbF_A",
+    "keys": [
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "5LsXJBfmoP3t70NP2MusDumG7lfN2nBwjaZtxXxVunE",
+        "y": "8pgWLEJilNKqfWQJRmHLtlrgR6hjbgoILwcRSt41Vp8",
+        "kid": "k",
+        "use": "sig",
+        "alg": "ES256"
+      }
+    ],
+    "expect": {
+      "person": {
+        "subject": "u-1",
+        "email": "marie@moreau.example",
+        "name": "Marie Petit",
+        "at": 1797999100
+      },
+      "id": "a-1",
+      "until": 1798000360
+    }
+  },
+  {
+    "name": "another resource",
+    "issuer": "https://id.moreau.example",
+    "domain": null,
+    "asks": {
+      "client": "https://claude.ai/client",
+      "issuer": "https://moreau.forgeron.run",
+      "resource": "https://moreau.forgeron.run/mcp"
+    },
+    "now": 1798000000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"k\",\"typ\":\"oauth-id-jag+jwt\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":\"https://moreau.forgeron.run\",\"client_id\":\"https://claude.ai/client\",\"jti\":\"a-1\",\"iat\":1797999995,\"exp\":1798000300,\"resource\":\"https://other.example/mcp\",\"scope\":\"mcp\",\"auth_time\":1797999100,\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "qUYzBF2Gvik-tueF-0H03Qgks7Dd8B_R9AyFpUIVMItEFcGDAnkveyLiRiUYuSvHlYa7OclzTluGGa5pNOysDg",
+    "keys": [
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "5LsXJBfmoP3t70NP2MusDumG7lfN2nBwjaZtxXxVunE",
+        "y": "8pgWLEJilNKqfWQJRmHLtlrgR6hjbgoILwcRSt41Vp8",
+        "kid": "k",
+        "use": "sig",
+        "alg": "ES256"
+      }
+    ],
+    "expect": "resource"
+  },
+  {
+    "name": "the type in another case",
+    "issuer": "https://id.moreau.example",
+    "domain": null,
+    "asks": {
+      "client": "https://claude.ai/client",
+      "issuer": "https://moreau.forgeron.run",
+      "resource": "https://moreau.forgeron.run/mcp"
+    },
+    "now": 1798000000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"k\",\"typ\":\"OAuth-ID-JAG+JWT\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":\"https://moreau.forgeron.run\",\"client_id\":\"https://claude.ai/client\",\"jti\":\"a-1\",\"iat\":1797999995,\"exp\":1798000300,\"resource\":\"https://moreau.forgeron.run/mcp\",\"scope\":\"mcp\",\"auth_time\":1797999100,\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "_JbCe8J9jOBV_K8yHsO8yjMwqKTbiczcOiVYGWmgSr16lHYMTHlm8qtZXlzI8aZYSbvmciDJdSepHt1Xfuzf8w",
+    "keys": [
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "5LsXJBfmoP3t70NP2MusDumG7lfN2nBwjaZtxXxVunE",
+        "y": "8pgWLEJilNKqfWQJRmHLtlrgR6hjbgoILwcRSt41Vp8",
+        "kid": "k",
+        "use": "sig",
+        "alg": "ES256"
+      }
+    ],
+    "expect": {
+      "person": {
+        "subject": "u-1",
+        "email": "marie@moreau.example",
+        "name": "Marie Petit",
+        "at": 1797999100
+      },
+      "id": "a-1",
+      "until": 1798000360
+    }
+  },
+  {
+    "name": "an identity token",
+    "issuer": "https://id.moreau.example",
+    "domain": null,
+    "asks": {
+      "client": "https://claude.ai/client",
+      "issuer": "https://moreau.forgeron.run",
+      "resource": "https://moreau.forgeron.run/mcp"
+    },
+    "now": 1798000000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"k\",\"typ\":\"JWT\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":\"https://moreau.forgeron.run\",\"client_id\":\"https://claude.ai/client\",\"jti\":\"a-1\",\"iat\":1797999995,\"exp\":1798000300,\"resource\":\"https://moreau.forgeron.run/mcp\",\"scope\":\"mcp\",\"auth_time\":1797999100,\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "vIyfH9WHwtIu8Fbi1COSXLD0Sy14pbRk16-xZRn4mEAX04viWmBQTMYV5IXRjalkAmsrgA6bMomp52k49XE5fw",
+    "keys": [
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "5LsXJBfmoP3t70NP2MusDumG7lfN2nBwjaZtxXxVunE",
+        "y": "8pgWLEJilNKqfWQJRmHLtlrgR6hjbgoILwcRSt41Vp8",
+        "kid": "k",
+        "use": "sig",
+        "alg": "ES256"
+      }
+    ],
+    "expect": "type"
+  },
+  {
+    "name": "no type",
+    "issuer": "https://id.moreau.example",
+    "domain": null,
+    "asks": {
+      "client": "https://claude.ai/client",
+      "issuer": "https://moreau.forgeron.run",
+      "resource": "https://moreau.forgeron.run/mcp"
+    },
+    "now": 1798000000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"k\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":\"https://moreau.forgeron.run\",\"client_id\":\"https://claude.ai/client\",\"jti\":\"a-1\",\"iat\":1797999995,\"exp\":1798000300,\"resource\":\"https://moreau.forgeron.run/mcp\",\"scope\":\"mcp\",\"auth_time\":1797999100,\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "iE9poNkVzqtTj5YtrFXc7JDXf41tw7wr4MoWWixO2kB4QUHDrRbP6Jh_NWEaCV7XofYYCuKnxV038eIlIjWU0g",
+    "keys": [
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "5LsXJBfmoP3t70NP2MusDumG7lfN2nBwjaZtxXxVunE",
+        "y": "8pgWLEJilNKqfWQJRmHLtlrgR6hjbgoILwcRSt41Vp8",
+        "kid": "k",
+        "use": "sig",
+        "alg": "ES256"
+      }
+    ],
+    "expect": "type"
+  },
+  {
+    "name": "another application",
+    "issuer": "https://id.moreau.example",
+    "domain": null,
+    "asks": {
+      "client": "https://claude.ai/client",
+      "issuer": "https://moreau.forgeron.run",
+      "resource": "https://moreau.forgeron.run/mcp"
+    },
+    "now": 1798000000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"k\",\"typ\":\"oauth-id-jag+jwt\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":\"https://moreau.forgeron.run\",\"client_id\":\"https://evil.example/client\",\"jti\":\"a-1\",\"iat\":1797999995,\"exp\":1798000300,\"resource\":\"https://moreau.forgeron.run/mcp\",\"scope\":\"mcp\",\"auth_time\":1797999100,\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "yi5dZ4Ft2ZPcmRWb8KBGpXvnXq_tXQ8YqJAtq7S9sP7H0HD89R8qwsCCooJMOWHrp5D3d8v1AVBmyhQbJTjxHQ",
+    "keys": [
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "5LsXJBfmoP3t70NP2MusDumG7lfN2nBwjaZtxXxVunE",
+        "y": "8pgWLEJilNKqfWQJRmHLtlrgR6hjbgoILwcRSt41Vp8",
+        "kid": "k",
+        "use": "sig",
+        "alg": "ES256"
+      }
+    ],
+    "expect": "client"
+  },
+  {
+    "name": "no application",
+    "issuer": "https://id.moreau.example",
+    "domain": null,
+    "asks": {
+      "client": "https://claude.ai/client",
+      "issuer": "https://moreau.forgeron.run",
+      "resource": "https://moreau.forgeron.run/mcp"
+    },
+    "now": 1798000000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"k\",\"typ\":\"oauth-id-jag+jwt\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":\"https://moreau.forgeron.run\",\"jti\":\"a-1\",\"iat\":1797999995,\"exp\":1798000300,\"resource\":\"https://moreau.forgeron.run/mcp\",\"scope\":\"mcp\",\"auth_time\":1797999100,\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "p_rFoxuqTW-wqBH2foZSCg4-WJv3OMySqlIy-QHfB3GvFVi9iS56QUTv-d4B-LhG-lMWSqfnkk-HJ5MadHjBIA",
+    "keys": [
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "5LsXJBfmoP3t70NP2MusDumG7lfN2nBwjaZtxXxVunE",
+        "y": "8pgWLEJilNKqfWQJRmHLtlrgR6hjbgoILwcRSt41Vp8",
+        "kid": "k",
+        "use": "sig",
+        "alg": "ES256"
+      }
+    ],
+    "expect": "client"
+  },
+  {
+    "name": "another Organization",
+    "issuer": "https://id.moreau.example",
+    "domain": null,
+    "asks": {
+      "client": "https://claude.ai/client",
+      "issuer": "https://moreau.forgeron.run",
+      "resource": "https://moreau.forgeron.run/mcp"
+    },
+    "now": 1798000000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"k\",\"typ\":\"oauth-id-jag+jwt\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":\"https://other.forgeron.run\",\"client_id\":\"https://claude.ai/client\",\"jti\":\"a-1\",\"iat\":1797999995,\"exp\":1798000300,\"resource\":\"https://moreau.forgeron.run/mcp\",\"scope\":\"mcp\",\"auth_time\":1797999100,\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "BFA0DT10y3f6lQRGKoxK7JByCg4Jl-9MA8mUiL65YP5HUQSkowf5xsJoBA3_VkboH0DEoOVBKE1ofdgZm41_1A",
+    "keys": [
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "5LsXJBfmoP3t70NP2MusDumG7lfN2nBwjaZtxXxVunE",
+        "y": "8pgWLEJilNKqfWQJRmHLtlrgR6hjbgoILwcRSt41Vp8",
+        "kid": "k",
+        "use": "sig",
+        "alg": "ES256"
+      }
+    ],
+    "expect": "audience"
+  },
+  {
+    "name": "another Organization too",
+    "issuer": "https://id.moreau.example",
+    "domain": null,
+    "asks": {
+      "client": "https://claude.ai/client",
+      "issuer": "https://moreau.forgeron.run",
+      "resource": "https://moreau.forgeron.run/mcp"
+    },
+    "now": 1798000000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"k\",\"typ\":\"oauth-id-jag+jwt\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":[\"https://moreau.forgeron.run\",\"https://other.forgeron.run\"],\"client_id\":\"https://claude.ai/client\",\"jti\":\"a-1\",\"iat\":1797999995,\"exp\":1798000300,\"resource\":\"https://moreau.forgeron.run/mcp\",\"scope\":\"mcp\",\"auth_time\":1797999100,\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "M-8H8rFuR_PVDYImJGwEMDKWJSBz-eA7zWI2WTwnA1Ola0yolkNV61BVltm8k83mK6GR68CJmM9V1k1Ng0vZfQ",
+    "keys": [
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "5LsXJBfmoP3t70NP2MusDumG7lfN2nBwjaZtxXxVunE",
+        "y": "8pgWLEJilNKqfWQJRmHLtlrgR6hjbgoILwcRSt41Vp8",
+        "kid": "k",
+        "use": "sig",
+        "alg": "ES256"
+      }
+    ],
+    "expect": "audience"
+  },
+  {
+    "name": "a list of this one alone",
+    "issuer": "https://id.moreau.example",
+    "domain": null,
+    "asks": {
+      "client": "https://claude.ai/client",
+      "issuer": "https://moreau.forgeron.run",
+      "resource": "https://moreau.forgeron.run/mcp"
+    },
+    "now": 1798000000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"k\",\"typ\":\"oauth-id-jag+jwt\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":[\"https://moreau.forgeron.run\"],\"client_id\":\"https://claude.ai/client\",\"jti\":\"a-1\",\"iat\":1797999995,\"exp\":1798000300,\"resource\":\"https://moreau.forgeron.run/mcp\",\"scope\":\"mcp\",\"auth_time\":1797999100,\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "iDAJvz1kK8ngPtUT5-i9fqhBqjkrxxDzSvdk7HGRiPOx6hlHQuVcq6JJYxcfhwlydmUGWUvr4g7N2OXr87Ik9A",
+    "keys": [
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "5LsXJBfmoP3t70NP2MusDumG7lfN2nBwjaZtxXxVunE",
+        "y": "8pgWLEJilNKqfWQJRmHLtlrgR6hjbgoILwcRSt41Vp8",
+        "kid": "k",
+        "use": "sig",
+        "alg": "ES256"
+      }
+    ],
+    "expect": {
+      "person": {
+        "subject": "u-1",
+        "email": "marie@moreau.example",
+        "name": "Marie Petit",
+        "at": 1797999100
+      },
+      "id": "a-1",
+      "until": 1798000360
+    }
+  },
+  {
+    "name": "no id",
+    "issuer": "https://id.moreau.example",
+    "domain": null,
+    "asks": {
+      "client": "https://claude.ai/client",
+      "issuer": "https://moreau.forgeron.run",
+      "resource": "https://moreau.forgeron.run/mcp"
+    },
+    "now": 1798000000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"k\",\"typ\":\"oauth-id-jag+jwt\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":\"https://moreau.forgeron.run\",\"client_id\":\"https://claude.ai/client\",\"iat\":1797999995,\"exp\":1798000300,\"resource\":\"https://moreau.forgeron.run/mcp\",\"scope\":\"mcp\",\"auth_time\":1797999100,\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "k1lLJzigmZ3wSZ0ecILJa64TYi9QLTXZsdVGloKXXFN_6jrWVJ-Cq1HRdOaHGyUPcBZHD33aSJfA7_MLQIJXSQ",
+    "keys": [
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "5LsXJBfmoP3t70NP2MusDumG7lfN2nBwjaZtxXxVunE",
+        "y": "8pgWLEJilNKqfWQJRmHLtlrgR6hjbgoILwcRSt41Vp8",
+        "kid": "k",
+        "use": "sig",
+        "alg": "ES256"
+      }
+    ],
+    "expect": "id"
+  },
+  {
+    "name": "an empty id",
+    "issuer": "https://id.moreau.example",
+    "domain": null,
+    "asks": {
+      "client": "https://claude.ai/client",
+      "issuer": "https://moreau.forgeron.run",
+      "resource": "https://moreau.forgeron.run/mcp"
+    },
+    "now": 1798000000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"k\",\"typ\":\"oauth-id-jag+jwt\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":\"https://moreau.forgeron.run\",\"client_id\":\"https://claude.ai/client\",\"jti\":\"\",\"iat\":1797999995,\"exp\":1798000300,\"resource\":\"https://moreau.forgeron.run/mcp\",\"scope\":\"mcp\",\"auth_time\":1797999100,\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "_cwQx0i_AqY4h-7m8skHOALTRIe37JJdaCGEMT-jxyLwjR3m2xUvKDzFQtfFbEuKSbrbmv7YCaDtfFpZ11YNMg",
+    "keys": [
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "5LsXJBfmoP3t70NP2MusDumG7lfN2nBwjaZtxXxVunE",
+        "y": "8pgWLEJilNKqfWQJRmHLtlrgR6hjbgoILwcRSt41Vp8",
+        "kid": "k",
+        "use": "sig",
+        "alg": "ES256"
+      }
+    ],
+    "expect": "id"
+  },
+  {
+    "name": "an address nobody proved",
+    "issuer": "https://id.moreau.example",
+    "domain": null,
+    "asks": {
+      "client": "https://claude.ai/client",
+      "issuer": "https://moreau.forgeron.run",
+      "resource": "https://moreau.forgeron.run/mcp"
+    },
+    "now": 1798000000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"k\",\"typ\":\"oauth-id-jag+jwt\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":\"https://moreau.forgeron.run\",\"client_id\":\"https://claude.ai/client\",\"jti\":\"a-1\",\"iat\":1797999995,\"exp\":1798000300,\"resource\":\"https://moreau.forgeron.run/mcp\",\"scope\":\"mcp\",\"auth_time\":1797999100,\"email\":\"marie@moreau.example\",\"name\":\"Marie Petit\"}",
+    "signature": "1VLazlmOoeojsYsJ5esH6Tq6nm1S51Z2R8sFipGolp4tGCTAoGC_2BkRIVDIprV6O4n9BlN3VF4j_SUDVp3Oqg",
+    "keys": [
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "5LsXJBfmoP3t70NP2MusDumG7lfN2nBwjaZtxXxVunE",
+        "y": "8pgWLEJilNKqfWQJRmHLtlrgR6hjbgoILwcRSt41Vp8",
+        "kid": "k",
+        "use": "sig",
+        "alg": "ES256"
+      }
+    ],
+    "expect": {
+      "person": {
+        "subject": "u-1",
+        "email": null,
+        "name": "Marie Petit",
+        "at": 1797999100
+      },
+      "id": "a-1",
+      "until": 1798000360
+    }
+  },
+  {
+    "name": "nobody",
+    "issuer": "https://id.moreau.example",
+    "domain": null,
+    "asks": {
+      "client": "https://claude.ai/client",
+      "issuer": "https://moreau.forgeron.run",
+      "resource": "https://moreau.forgeron.run/mcp"
+    },
+    "now": 1798000000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"k\",\"typ\":\"oauth-id-jag+jwt\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"aud\":\"https://moreau.forgeron.run\",\"client_id\":\"https://claude.ai/client\",\"jti\":\"a-1\",\"iat\":1797999995,\"exp\":1798000300,\"resource\":\"https://moreau.forgeron.run/mcp\",\"scope\":\"mcp\",\"auth_time\":1797999100,\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "LnIfvGXjIFctvq4AMfwF6_D7TP0GO5_fN0hltPhRMrkvTMN_dVyXVjbPQMbu-IoZHXuDv-mNrvIlgd3YdWPNmA",
+    "keys": [
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "5LsXJBfmoP3t70NP2MusDumG7lfN2nBwjaZtxXxVunE",
+        "y": "8pgWLEJilNKqfWQJRmHLtlrgR6hjbgoILwcRSt41Vp8",
+        "kid": "k",
+        "use": "sig",
+        "alg": "ES256"
+      }
+    ],
+    "expect": "subject"
+  },
+  {
+    "name": "expired",
+    "issuer": "https://id.moreau.example",
+    "domain": null,
+    "asks": {
+      "client": "https://claude.ai/client",
+      "issuer": "https://moreau.forgeron.run",
+      "resource": "https://moreau.forgeron.run/mcp"
+    },
+    "now": 1798000000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"k\",\"typ\":\"oauth-id-jag+jwt\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":\"https://moreau.forgeron.run\",\"client_id\":\"https://claude.ai/client\",\"jti\":\"a-1\",\"iat\":1797999995,\"exp\":1797999940,\"resource\":\"https://moreau.forgeron.run/mcp\",\"scope\":\"mcp\",\"auth_time\":1797999100,\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "tku9DpARYEK1mOEf8vNU6pFsx4gGUOEUmpmWczBeIVVtgGTosv9sHiJI2Jj6Gb3RUJ55mfjA4MFyL8_daJZL2g",
+    "keys": [
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "5LsXJBfmoP3t70NP2MusDumG7lfN2nBwjaZtxXxVunE",
+        "y": "8pgWLEJilNKqfWQJRmHLtlrgR6hjbgoILwcRSt41Vp8",
+        "kid": "k",
+        "use": "sig",
+        "alg": "ES256"
+      }
+    ],
+    "expect": "time"
+  },
+  {
+    "name": "no end",
+    "issuer": "https://id.moreau.example",
+    "domain": null,
+    "asks": {
+      "client": "https://claude.ai/client",
+      "issuer": "https://moreau.forgeron.run",
+      "resource": "https://moreau.forgeron.run/mcp"
+    },
+    "now": 1798000000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"k\",\"typ\":\"oauth-id-jag+jwt\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":\"https://moreau.forgeron.run\",\"client_id\":\"https://claude.ai/client\",\"jti\":\"a-1\",\"iat\":1797999995,\"resource\":\"https://moreau.forgeron.run/mcp\",\"scope\":\"mcp\",\"auth_time\":1797999100,\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "chQ3GN_RXlKWE5MGBOCmSYe6AjxB9xhEKjYuH4fb9Z5LSZb_q-9n-s_I8wM1YTSB5Jec4N4A_uN12q1TQ-MlQg",
+    "keys": [
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "5LsXJBfmoP3t70NP2MusDumG7lfN2nBwjaZtxXxVunE",
+        "y": "8pgWLEJilNKqfWQJRmHLtlrgR6hjbgoILwcRSt41Vp8",
+        "kid": "k",
+        "use": "sig",
+        "alg": "ES256"
+      }
+    ],
+    "expect": "time"
+  },
+  {
+    "name": "another issuer",
+    "issuer": "https://id.moreau.example",
+    "domain": null,
+    "asks": {
+      "client": "https://claude.ai/client",
+      "issuer": "https://moreau.forgeron.run",
+      "resource": "https://moreau.forgeron.run/mcp"
+    },
+    "now": 1798000000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"k\",\"typ\":\"oauth-id-jag+jwt\"}",
+    "claims": "{\"iss\":\"https://id.other.example\",\"sub\":\"u-1\",\"aud\":\"https://moreau.forgeron.run\",\"client_id\":\"https://claude.ai/client\",\"jti\":\"a-1\",\"iat\":1797999995,\"exp\":1798000300,\"resource\":\"https://moreau.forgeron.run/mcp\",\"scope\":\"mcp\",\"auth_time\":1797999100,\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "epz6mU_TKX0HuZW4bCfaaVKEuJY8x0_7IQTZkQ4a0qW5_wV4bW2z5FGtj3z4VB7gVwxW9Nn_4mDGFqzzNkQ2Ug",
+    "keys": [
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "5LsXJBfmoP3t70NP2MusDumG7lfN2nBwjaZtxXxVunE",
+        "y": "8pgWLEJilNKqfWQJRmHLtlrgR6hjbgoILwcRSt41Vp8",
+        "kid": "k",
+        "use": "sig",
+        "alg": "ES256"
+      }
+    ],
+    "expect": "issuer"
+  },
+  {
+    "name": "an account of Microsoft",
+    "issuer": "https://login.microsoftonline.com/t-1/v2.0",
+    "domain": null,
+    "asks": {
+      "client": "https://claude.ai/client",
+      "issuer": "https://moreau.forgeron.run",
+      "resource": "https://moreau.forgeron.run/mcp"
+    },
+    "now": 1798000000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"k\",\"typ\":\"oauth-id-jag+jwt\"}",
+    "claims": "{\"iss\":\"https://login.microsoftonline.com/t-1/v2.0\",\"sub\":\"u-1\",\"aud\":\"https://moreau.forgeron.run\",\"client_id\":\"https://claude.ai/client\",\"jti\":\"a-1\",\"iat\":1797999995,\"exp\":1798000300,\"resource\":\"https://moreau.forgeron.run/mcp\",\"scope\":\"mcp\",\"auth_time\":1797999100,\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\",\"oid\":\"o-1\"}",
+    "signature": "tL3I4iMDnEe4SDiXlOXNcccKRTtm09qZbNdmlo97h2xQOs7yj464GObj-ueAk1bfp0G1gp_fbO79DjC3BSxhqw",
+    "keys": [
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "5LsXJBfmoP3t70NP2MusDumG7lfN2nBwjaZtxXxVunE",
+        "y": "8pgWLEJilNKqfWQJRmHLtlrgR6hjbgoILwcRSt41Vp8",
+        "kid": "k",
+        "use": "sig",
+        "alg": "ES256"
+      }
+    ],
+    "expect": {
+      "person": {
+        "subject": "o-1",
+        "email": null,
+        "name": "Marie Petit",
+        "at": 1797999100
+      },
+      "id": "a-1",
+      "until": 1798000360
+    }
+  },
+  {
+    "name": "another Workspace",
+    "issuer": "https://accounts.google.com",
+    "domain": "moreau.example",
+    "asks": {
+      "client": "https://claude.ai/client",
+      "issuer": "https://moreau.forgeron.run",
+      "resource": "https://moreau.forgeron.run/mcp"
+    },
+    "now": 1798000000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"k\",\"typ\":\"oauth-id-jag+jwt\"}",
+    "claims": "{\"iss\":\"https://accounts.google.com\",\"sub\":\"u-1\",\"aud\":\"https://moreau.forgeron.run\",\"client_id\":\"https://claude.ai/client\",\"jti\":\"a-1\",\"iat\":1797999995,\"exp\":1798000300,\"resource\":\"https://moreau.forgeron.run/mcp\",\"scope\":\"mcp\",\"auth_time\":1797999100,\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\",\"hd\":\"other.example\"}",
+    "signature": "gEYaBD3Siv4WemAEFgLjtgwsyi8aGNVqBykwIuG9gczQ1ubEDK_XpiE57O6c6WmVTxw4ExnqlFPABv6SiyHeWg",
+    "keys": [
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "5LsXJBfmoP3t70NP2MusDumG7lfN2nBwjaZtxXxVunE",
+        "y": "8pgWLEJilNKqfWQJRmHLtlrgR6hjbgoILwcRSt41Vp8",
+        "kid": "k",
+        "use": "sig",
+        "alg": "ES256"
+      }
+    ],
+    "expect": "directory"
+  }
+]

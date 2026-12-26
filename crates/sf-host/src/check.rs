@@ -140,14 +140,16 @@ fn list(args: &Value) -> Result<(), ()> {
     ok(within(int(args, "limit"), 1, 1000))
 }
 
-/// What a wait asks for: a time, an event or an approval, and never the last two together.
+/// What a wait asks for: a time, an event, an approval or a compute, and never two of the last
+/// three together; a compute has no time.
 fn wait(wait: &Value) -> Result<(), ()> {
     let has = |key: &str| wait.get(key).is_some();
-    ok(has("at") || has("event") || has("approval"))?;
+    let one = ["event", "approval", "compute"].map(has);
+    let asked = one.iter().filter(|has| **has).count();
+    ok(asked < 2 && (asked == 1 || has("at")) && !(has("compute") && has("at")))?;
     let Some(approval) = wait.get("approval") else {
         return Ok(());
     };
-    ok(!has("event"))?;
     ok((1..=50).contains(&len(approval, "to")))?;
     ok(within(int(approval, "need"), 1, 50))
 }
@@ -233,6 +235,28 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
             }
         }
         "blob.put" => typed::<ops::HostOpsBlobPutArgs>(args),
+        "blob.resize" => {
+            typed::<ops::HostOpsBlobResizeArgs>(args)?;
+            let side = |name| within(int(args, name), 1, limits::IMAGE_SIDE);
+            ok(side("width") && side("height") && within(int(args, "quality"), 1, 100))
+        }
+        "blob.pdf" => {
+            typed::<ops::HostOpsBlobPdfArgs>(args)?;
+            let text = |name| {
+                let text = args.get(name).and_then(Value::as_str);
+                text.map_or(0, str::len)
+            };
+            let margin = args.get("margin").and_then(Value::as_f64).unwrap_or(15.0);
+            let attached = args.get("attachments").and_then(Value::as_array);
+            let attached = attached.map(Vec::as_slice).unwrap_or_default();
+            ok(text("html") <= limits::DOCUMENT_HTML_BYTES
+                && text("header") <= limits::DOCUMENT_BAND_BYTES
+                && text("footer") <= limits::DOCUMENT_BAND_BYTES
+                && (0.0..=100.0).contains(&margin)
+                && len(args, "images") <= limits::DOCUMENT_FILES
+                && len(args, "fonts") <= limits::DOCUMENT_FILES
+                && attached.len() <= limits::DOCUMENT_ATTACHMENTS)
+        }
         "blob.url" => {
             typed::<ops::HostOpsBlobUrlArgs>(args)?;
             match args.get("expires_seconds") {
@@ -468,6 +492,15 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
         }
         "person.preferences.get" => typed::<ops::HostOpsPersonPreferencesGetArgs>(args),
         "settings.read" => typed::<ops::HostOpsSettingsReadArgs>(args),
+        "enclave.seal" => {
+            typed::<ops::HostOpsEnclaveSealArgs>(args)?;
+            let values = args.get("values").and_then(Value::as_object);
+            ok(values.is_some_and(|values| (1..=20).contains(&values.len())))
+        }
+        "enclave.open" => {
+            typed::<ops::HostOpsEnclaveOpenArgs>(args)?;
+            ok((1..=20).contains(&len(args, "fields")))
+        }
         "audit.record" => typed::<ops::HostOpsAuditRecordArgs>(args),
         "rate.take" => {
             typed::<ops::HostOpsRateTakeArgs>(args)?;

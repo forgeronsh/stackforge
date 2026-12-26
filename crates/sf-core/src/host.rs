@@ -266,6 +266,13 @@ pub mod limits {
     pub const BLOB_PART_BYTES: u64 = 8_388_608;
     pub const BLOB_PARTS: u64 = 10_000;
     pub const BLOB_UPLOAD_SECONDS: i64 = 604_800;
+    pub const IMAGE_BYTES: u64 = 33_554_432;
+    pub const IMAGE_SIDE: i64 = 4096;
+    pub const DOCUMENT_HTML_BYTES: usize = 4_194_304;
+    pub const DOCUMENT_BAND_BYTES: usize = 65_536;
+    pub const DOCUMENT_FILES_BYTES: u64 = 16_777_216;
+    pub const DOCUMENT_FILES: usize = 100;
+    pub const DOCUMENT_ATTACHMENTS: usize = 10;
     pub const QUEUE_MESSAGE_BYTES: usize = 131_072;
     pub const QUEUE_BATCH: usize = 100;
     pub const QUEUE_DELAY_SECONDS: i64 = 43_200;
@@ -312,6 +319,13 @@ pub mod limits {
             "blob_part_bytes": BLOB_PART_BYTES,
             "blob_parts": BLOB_PARTS,
             "blob_upload_seconds": BLOB_UPLOAD_SECONDS,
+            "image_bytes": IMAGE_BYTES,
+            "image_side": IMAGE_SIDE,
+            "document_html_bytes": DOCUMENT_HTML_BYTES,
+            "document_band_bytes": DOCUMENT_BAND_BYTES,
+            "document_files_bytes": DOCUMENT_FILES_BYTES,
+            "document_files": DOCUMENT_FILES,
+            "document_attachments": DOCUMENT_ATTACHMENTS,
             "queue_message_bytes": QUEUE_MESSAGE_BYTES,
             "queue_batch": QUEUE_BATCH,
             "queue_delay_seconds": QUEUE_DELAY_SECONDS,
@@ -405,6 +419,8 @@ pub const OPS: &[(&str, Option<ResourceKind>)] = &[
     ("blob.head", Some(ResourceKind::Blob)),
     ("blob.get", Some(ResourceKind::Blob)),
     ("blob.put", Some(ResourceKind::Blob)),
+    ("blob.resize", Some(ResourceKind::Blob)),
+    ("blob.pdf", Some(ResourceKind::Blob)),
     ("blob.url", Some(ResourceKind::Blob)),
     ("blob.upload", Some(ResourceKind::Blob)),
     ("blob.upload_status", Some(ResourceKind::Blob)),
@@ -446,6 +462,8 @@ pub const OPS: &[(&str, Option<ResourceKind>)] = &[
     ("person.preferences.get", None),
     ("person.preferences.put", None),
     ("audit.record", None),
+    ("enclave.seal", None),
+    ("enclave.open", None),
     ("rate.take", None),
     ("settings.read", None),
     ("ai.generate", None),
@@ -633,6 +651,8 @@ pub fn writes_store(op: &str) -> bool {
         "kv.put"
             | "kv.delete"
             | "blob.put"
+            | "blob.resize"
+            | "blob.pdf"
             | "blob.delete"
             | "blob.upload"
             | "blob.upload_part"

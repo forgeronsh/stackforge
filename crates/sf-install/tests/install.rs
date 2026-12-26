@@ -200,6 +200,7 @@ struct FakeRuntime {
     /// Called once migrations are applied, before resume returns: to stop the world there.
     after_migrate: Option<Box<dyn FnMut()>>,
     in_use: Vec<String>,
+    lost_settings: Vec<String>,
 }
 
 impl FakeRuntime {
@@ -210,6 +211,7 @@ impl FakeRuntime {
             fail_on: None,
             after_migrate: None,
             in_use: Vec::new(),
+            lost_settings: Vec::new(),
         }
     }
 
@@ -233,6 +235,10 @@ impl Runtime for FakeRuntime {
     fn pause(&mut self) -> Result<(), String> {
         self.running = None;
         Ok(())
+    }
+
+    fn lost_settings(&self, _next: &Value) -> Vec<String> {
+        self.lost_settings.clone()
     }
 
     fn in_use(&self) -> Vec<String> {
@@ -1158,6 +1164,29 @@ fn a_version_breaking_a_promise_of_the_live_one_waits_for_an_admin() {
         ),
         "1.2.0"
     );
+}
+
+#[test]
+fn an_admin_decides_when_a_setting_they_gave_would_stop_counting() {
+    let s = server();
+    let mut inst = installer(&s);
+    let mut rt = FakeRuntime::new(&s.db_dir);
+    let lost = "setting approval.above: 800 given to everyone is no longer accepted";
+    // Nobody gave anything to an app that is not there yet.
+    rt.lost_settings = vec![lost.to_owned()];
+    let mut install = |version: &str, rt: &mut FakeRuntime| {
+        let next = Version { version, ..v1() };
+        let bundle = sealed(&s.bundles, &next);
+        inst.receive(&bundle, &Update::default(), &policy(false), rt, now())
+            .unwrap()
+    };
+    assert_eq!(live_version(&install("1.0.0", &mut rt)), "1.0.0");
+    let Outcome::WaitingApproval { added, .. } = install("1.1.0", &mut rt) else {
+        panic!("expected waiting");
+    };
+    assert_eq!(added, [lost]);
+    rt.lost_settings.clear();
+    assert_eq!(live_version(&install("1.2.0", &mut rt)), "1.2.0");
 }
 
 #[test]

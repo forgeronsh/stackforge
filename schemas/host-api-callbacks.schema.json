@@ -238,7 +238,8 @@
                     "enum": [
                       "sleep",
                       "event",
-                      "approval"
+                      "approval",
+                      "compute"
                     ]
                   },
                   "failed": {
@@ -385,7 +386,8 @@
                     "enum": [
                       "sleep",
                       "event",
-                      "approval"
+                      "approval",
+                      "compute"
                     ]
                   },
                   "failed": {

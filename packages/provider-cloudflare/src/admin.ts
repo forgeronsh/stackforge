@@ -22,6 +22,7 @@ import {
 } from "@stackforge/contracts/host-api";
 import type { SettingChange } from "@stackforge/contracts/settings";
 import {
+  newestFirst,
   type AiBook,
   ADMIN_TEAM,
   AppAccess,
@@ -98,7 +99,7 @@ export interface AdminOrg {
   passkeyCounts(): Map<string, number>;
   /** The Forgeron account linked to each person who has one. */
   accountLinks(): Record<string, string>;
-  signInMethods(): { forgeron: boolean };
+  signInMethods(): { forgeron: boolean; company: { name: string; only: boolean } | null };
   setSignInMethod(method: "forgeron", on: boolean): void;
   mcpConnections(): {
     id: string;
@@ -393,6 +394,11 @@ const escalation = (org: AdminOrg, by: string, teams: string[]): string | null =
     : null;
 };
 
+const signInOf = (org: AdminOrg): OpResult<"admin.sign_in.get"> => {
+  const { forgeron, company } = org.signInMethods();
+  return { forgeron, company: company && { name: company.name, required: company.only } };
+};
+
 /** Whether `person` is the only active person of the admin team. */
 const lastAdmin = (org: AdminOrg, person: string): boolean => {
   const admins = org.people().filter((p) => !p.disabled && p.teams.includes(ADMIN_TEAM));
@@ -495,10 +501,10 @@ async function run(
       org.endSessionsOf(args.person);
       return ok({});
     case "admin.sign_in.get":
-      return ok(org.signInMethods());
+      return ok(signInOf(org));
     case "admin.sign_in.set":
       org.setSignInMethod("forgeron", args.forgeron === true);
-      return ok(org.signInMethods());
+      return ok(signInOf(org));
     case "admin.assistants.list":
       return ok({
         connections: org.mcpConnections().map((c) => ({
@@ -720,11 +726,10 @@ async function run(
       const matching = (await org.auditOfApps())
         .filter((e) => row === null || e.app_id === row.app)
         .filter((e) => args.person === undefined || e.actor.id === args.person)
-        .filter((e) => args.decision === undefined || e.decision === args.decision)
-        .filter((e) => args.before === undefined || e.at < args.before)
-        .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : b.seq - a.seq));
+        .filter((e) => args.decision === undefined || e.decision === args.decision);
+      const events = newestFirst(matching, args.before);
       const limit = (args.limit as number | undefined) ?? 100;
-      return ok({ events: matching.slice(0, limit), more: matching.length > limit });
+      return ok({ events: events.slice(0, limit), more: events.length > limit });
     }
     case "admin.logs.search":
     case "admin.logs.run":

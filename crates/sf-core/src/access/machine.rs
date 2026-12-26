@@ -11,6 +11,9 @@ const CHECKSUM: usize = 6;
 /// What an Organization keeps at most.
 pub const MACHINES_MAX: usize = 200;
 pub const KEYS_PER_MACHINE: usize = 10;
+pub const TRUSTS_PER_MACHINE: usize = 20;
+/// How long a key given for the token of a trusted service works, in seconds.
+pub const PASS_SECONDS: i64 = 60 * 60;
 /// How long a key lives, in days: unless said otherwise, and at most (`KEY_DAYS`).
 pub const KEY_DAYS: u32 = 365;
 pub const KEY_DAYS_MAX: u32 = 3 * 365;

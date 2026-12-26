@@ -161,6 +161,12 @@ impl LiveApp {
         self.home.join("data")
     }
 
+    /// The file of its database, there once a version of it ran.
+    fn database(&self) -> PathBuf {
+        let name = format!("{}.sqlite", sf_host::WORK_DATABASE);
+        self.data_dir().join("db").join(name)
+    }
+
     fn current_slot(&self) -> Option<Arc<Slot>> {
         self.slot.read().ok().and_then(|s| s.clone())
     }
@@ -567,6 +573,13 @@ impl LiveApp {
             .ok_or_else(|| "the app's folder is not under a state folder".to_owned())?;
         let vault = crate::vault::Vault::shared(state_dir).map_err(|e| e.to_string())?;
         setup.vault = Some(vault.for_app(&self.name));
+        let enclave = crate::agreements::Keeper {
+            key: vault.enclave_key(&self.name).map_err(|e| e.to_string())?,
+            agreements: Arc::new(crate::agreements::OfApp {
+                state: state_dir.to_path_buf(),
+                app: self.name.clone(),
+            }),
+        };
         let book = crate::ai::shared(state_dir).map_err(|e| e.to_string())?;
         let opened = app::open_host(
             setup,
@@ -607,6 +620,7 @@ impl LiveApp {
                 )),
                 sms: Some(crate::serve::sms(&self.sms, self.org.as_ref(), &self.name)),
                 webhooks: bundle.webhooks.clone(),
+                computes: bundle.computes.clone(),
                 leaving: bundle.leaving.clone(),
                 webhooks_out: self
                     .org
@@ -619,6 +633,7 @@ impl LiveApp {
                     .and_then(|org| crate::guests::entry(org, &self.name, &bundle)),
                 mail_triggers: bundle.mail_triggers.clone(),
                 mailboxes: crate::mail_server::mailboxes(self.mail_domain.as_ref(), &self.name),
+                enclave: Some((bundle.data.clone(), enclave)),
                 faults: None,
             },
         )
@@ -733,7 +748,23 @@ impl Runtime for Switch<'_> {
 
     fn resume(&mut self, release: &Path, version: &Release) -> Result<Vec<String>, String> {
         let _guard = self.handle.enter();
+        // The version already here starts even when Docker is down: its jobs wait for it.
+        let live = self.app.live_dir().canonicalize().ok();
+        if live.is_none() || live != release.canonicalize().ok() {
+            let bundle = AppBundle::read(release).map_err(|e| e.to_string())?;
+            if !bundle.computes.is_empty() {
+                let integrity = self.app.integrity.current();
+                self.handle
+                    .block_on(crate::compute::check(&self.app.data_dir(), integrity))?;
+            }
+        }
         self.app.start_version(release, version)
+    }
+
+    fn lost_settings(&self, next: &Value) -> Vec<String> {
+        let org = self.app.org.as_ref();
+        let lost = org.and_then(|org| org.members().settings_lost(&self.app.name, next).ok());
+        lost.unwrap_or_default()
     }
 
     fn in_use(&self) -> Vec<String> {
@@ -945,7 +976,14 @@ pub(crate) fn serve_admin(
         .route("/v1/apps/{app}", get(status).delete(remove))
         .route("/v1/removed", get(removed))
         .route("/v1/removed/{app}", post(put_back))
+        .route("/v1/audit", get(audit_days).post(set_audit_days))
+        .route("/v1/agreements", get(agreements).post(set_agreement))
+        .route("/v1/holds", get(holds).post(set_hold))
         .route("/v1/people/{person}", get(person).post(erase_person))
+        .route(
+            "/v1/apps/{app}/retention",
+            get(retention).post(set_retention),
+        )
         .route("/v1/apps/{app}/installs", post(install))
         .route("/v1/apps/{app}/approve", post(approve))
         .route("/v1/apps/{app}/decline", post(decline))
@@ -1246,6 +1284,13 @@ async fn remove(
             }
         },
     };
+    if days == Some(0) {
+        match admin.floor.held(&name) {
+            Ok(None) => {}
+            Ok(Some(why)) => return api_error(StatusCode::CONFLICT, "SF7001", &why, &[]),
+            Err(e) => return failed(&e.to_string()),
+        }
+    }
     match admin.floor.remove(&name, days).await {
         Ok(Some(_)) if days == Some(0) => {
             axum::Json(json!({ "outcome": "erased" })).into_response()
@@ -1263,6 +1308,185 @@ async fn remove(
 async fn removed(State(admin): State<Arc<Admin>>) -> Response {
     match admin.floor.removed() {
         Ok(apps) => axum::Json(json!({ "apps": apps })).into_response(),
+        Err(e) => failed(&e.to_string()),
+    }
+}
+
+/// How many days the audit logs of this server are kept.
+async fn audit_days(State(admin): State<Arc<Admin>>) -> Response {
+    match admin.floor.audit_days() {
+        Ok(days) => axum::Json(json!({ "days": days })).into_response(),
+        Err(e) => failed(&e.to_string()),
+    }
+}
+
+/// How many days to keep them; none without end.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetAuditDays {
+    days: Option<u32>,
+    #[serde(default)]
+    sure: bool,
+}
+
+async fn set_audit_days(
+    State(admin): State<Arc<Admin>>,
+    axum::Json(asked): axum::Json<SetAuditDays>,
+) -> Response {
+    if asked
+        .days
+        .is_some_and(|days| !(30..=36_500).contains(&days))
+    {
+        let why = "The audit log is kept from 30 to 36500 days, or without end.";
+        return api_error(StatusCode::BAD_REQUEST, "SF7001", why, &[]);
+    }
+    let floor = &admin.floor;
+    let set = tokio::task::block_in_place(|| floor.set_audit_days(asked.days, asked.sure));
+    match set.and_then(|gone| Ok((gone, floor.audit_days()?))) {
+        Ok((gone, days)) => axum::Json(json!({ "days": days, "gone": gone })).into_response(),
+        Err(e) => failed(&e.to_string()),
+    }
+}
+
+/// The Enclave fields the apps ask for, and what was agreed to.
+async fn agreements(State(admin): State<Arc<Admin>>) -> Response {
+    match admin.floor.agreements() {
+        Ok(all) => axum::Json(json!({ "agreements": all })).into_response(),
+        Err(e) => failed(&e.to_string()),
+    }
+}
+
+/// What to agree to, or no more.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub(crate) struct SetAgreement {
+    pub app: String,
+    pub domain: String,
+    pub days: Option<u32>,
+    pub per_day: Option<u32>,
+    #[serde(default)]
+    pub ended: bool,
+}
+
+async fn set_agreement(
+    State(admin): State<Arc<Admin>>,
+    axum::Json(asked): axum::Json<SetAgreement>,
+) -> Response {
+    let days = asked.days.is_none_or(|days| (1..=36_500).contains(&days));
+    let rows = asked.per_day.is_none_or(|n| (1..=1_000_000).contains(&n));
+    if !days || !rows {
+        let why = "An agreement lasts from 1 to 36500 days, for 1 to 1000000 rows a day.";
+        return api_error(StatusCode::BAD_REQUEST, "SF7001", why, &[]);
+    }
+    match admin.floor.set_agreement(&asked).await {
+        Ok(true) => agreements(State(admin)).await,
+        Ok(false) => {
+            let why = format!("{} asks for nothing in {}.", asked.app, asked.domain);
+            api_error(StatusCode::NOT_FOUND, "SF7001", &why, &[])
+        }
+        Err(e) => failed(&e.to_string()),
+    }
+}
+
+/// What is held: nothing erases it meanwhile.
+async fn holds(State(admin): State<Arc<Admin>>) -> Response {
+    match admin.floor.holds() {
+        Ok(held) => axum::Json(held).into_response(),
+        Err(e) => failed(&e.to_string()),
+    }
+}
+
+/// What to hold, or no more: a person, or a row of an app.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SetHold {
+    #[serde(default)]
+    pub person: Option<String>,
+    #[serde(default)]
+    pub app: Option<String>,
+    #[serde(default)]
+    pub table: Option<String>,
+    #[serde(default)]
+    pub row: Option<String>,
+    /// Why; none ends the hold.
+    pub why: Option<String>,
+}
+
+async fn set_hold(
+    State(admin): State<Arc<Admin>>,
+    axum::Json(asked): axum::Json<SetHold>,
+) -> Response {
+    let done = admin.floor.set_hold(&asked).await;
+    match done.and_then(|there| {
+        if there {
+            admin.floor.holds().map(Some)
+        } else {
+            Ok(None)
+        }
+    }) {
+        Ok(Some(held)) => axum::Json(held).into_response(),
+        Ok(None) => {
+            let why = "There is nothing such to hold on this server.";
+            api_error(StatusCode::NOT_FOUND, "SF7001", why, &[])
+        }
+        Err(e) => failed(&e.to_string()),
+    }
+}
+
+/// How long the tables of an app keep their rows.
+async fn retention(State(admin): State<Arc<Admin>>, UrlPath(name): UrlPath<String>) -> Response {
+    match find(&admin, &name) {
+        Ok(app) => match sf_host::retention(&app.database()) {
+            Ok(tables) => axum::Json(json!({ "tables": tables })).into_response(),
+            Err(e) => failed(&e.to_string()),
+        },
+        Err(response) => response,
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Keep {
+    table: String,
+    /// Some days, null for no end, or `declared`.
+    days: Value,
+    /// Set even when rows are over, so go the next night.
+    #[serde(default)]
+    sure: bool,
+}
+
+async fn set_retention(
+    State(admin): State<Arc<Admin>>,
+    UrlPath(name): UrlPath<String>,
+    axum::Json(keep): axum::Json<Keep>,
+) -> Response {
+    let app = match find(&admin, &name) {
+        Ok(app) => app,
+        Err(response) => return response,
+    };
+    let kept = match (&keep.days, keep.days.as_i64()) {
+        (Value::Null, _) => sf_host::Kept::Forever,
+        (Value::String(text), _) if text == "declared" => sf_host::Kept::Declared,
+        (_, Some(days)) if (1..=36_500).contains(&days) => sf_host::Kept::Days(days),
+        _ => {
+            let why = "`days` is 1 to 36500, null for no end, or `declared`.";
+            return api_error(StatusCode::BAD_REQUEST, "SF7001", why, &[]);
+        }
+    };
+    let database = app.database();
+    let set = sf_host::set_retention(&database, &keep.table, kept, keep.sure)
+        .and_then(|gone| Ok((gone, sf_host::retention(&database)?)));
+    match set {
+        Ok((Some(gone), tables)) => {
+            axum::Json(json!({ "tables": tables, "gone": gone })).into_response()
+        }
+        Ok((None, _)) => {
+            let why = format!(
+                "{name} says of no table `{}` how long it keeps its rows.",
+                keep.table
+            );
+            api_error(StatusCode::CONFLICT, "SF7001", &why, &[])
+        }
         Err(e) => failed(&e.to_string()),
     }
 }

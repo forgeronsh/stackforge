@@ -169,14 +169,14 @@ impl sf_host::Admin for AdminFor {
                 members.revoke_sessions_of(person).map_err(store)?;
                 Ok(json!({}))
             }
-            "admin.sign_in.get" => Ok(json!({ "forgeron": false })),
+            "admin.sign_in.get" => sign_in(admin),
             "admin.sign_in.set" => {
                 if args.get("forgeron").and_then(Value::as_bool) == Some(true) {
                     return Err(refused(
                         "Sign in with Forgeron opens an Organization on Forgeron Cloud: a local server has none.",
                     ));
                 }
-                Ok(json!({ "forgeron": false }))
+                sign_in(admin)
             }
             "admin.assistants.list" => assistants(admin),
             "admin.assistants.disconnect" => {
@@ -622,6 +622,13 @@ fn renew_invitation(admin: &OrgAdmin, id: &str, by: &str) -> OpResult {
     )
 }
 
+/// The ways to sign in besides a passkey and a mailed code: a server has no Forgeron account.
+fn sign_in(admin: &OrgAdmin) -> OpResult {
+    let company = admin.org.members().company().map_err(store)?;
+    let company = company.map(|c| json!({ "name": c.name, "required": c.required }));
+    Ok(json!({ "forgeron": null, "company": company }))
+}
+
 fn assistants(admin: &OrgAdmin) -> OpResult {
     let open = admin.org.members().mcp_connections(None).map_err(store)?;
     let connections: Vec<Value> = open
@@ -1002,6 +1009,21 @@ fn live_version(outcome: &sf_install::Outcome, installer: &sf_install::Installer
     }
 }
 
+/// The events before `before`, the newest first. Times are compared as times: one without
+/// milliseconds (`09:00:05Z`) comes after `09:00:05.900Z` as text. `newestFirst` of host-core.
+fn newest_first(events: Vec<Value>, before: Option<&str>) -> Vec<Value> {
+    let read = |at: &str| chrono::DateTime::parse_from_rfc3339(at).ok();
+    let until = before.and_then(read);
+    let mut timed: Vec<_> = events
+        .into_iter()
+        .map(|e| (e.get("at").and_then(Value::as_str).and_then(read), e))
+        .filter(|(at, _)| before.is_none() || (at.is_some() && *at < until))
+        .collect();
+    let seq = |e: &Value| e.get("seq").and_then(Value::as_u64).unwrap_or_default();
+    timed.sort_by_key(|(at, e)| std::cmp::Reverse((*at, seq(e))));
+    timed.into_iter().map(|(_, e)| e).collect()
+}
+
 fn audit_search(admin: &OrgAdmin, args: &Value) -> OpResult {
     let app = args.get("app").and_then(Value::as_str);
     if let Some(label) = app {
@@ -1031,20 +1053,9 @@ fn audit_search(admin: &OrgAdmin, args: &Value) -> OpResult {
         events.extend(found.into_iter().map(|e| e.0).filter(|e| {
             person.is_none_or(|p| e.pointer("/actor/id").and_then(Value::as_str) == Some(p))
                 && decision.is_none_or(|d| e.get("decision").and_then(Value::as_str) == Some(d))
-                && before
-                    .is_none_or(|b| e.get("at").and_then(Value::as_str).is_some_and(|at| at < b))
         }));
     }
-    let key = |e: &Value| {
-        (
-            e.get("at")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned(),
-            e.get("seq").and_then(Value::as_u64).unwrap_or_default(),
-        )
-    };
-    events.sort_by_key(|e| std::cmp::Reverse(key(e)));
+    let mut events = newest_first(events, before);
     let more = events.len() > limit;
     events.truncate(limit);
     Ok(json!({ "events": events, "more": more }))
@@ -1475,6 +1486,21 @@ mod tests {
             )
             .unwrap_err();
         assert_eq!(error.kind, ErrorKind::PreconditionFailed);
+    }
+
+    #[test]
+    fn a_time_without_milliseconds_is_where_it_belongs() {
+        let events: Vec<Value> = ["05Z", "05.400Z", "05.400Z", "06Z"]
+            .iter()
+            .zip(1..)
+            .map(|(s, seq)| json!({ "seq": seq, "at": format!("2026-12-25T08:23:{s}") }))
+            .collect();
+        let seqs = |before| -> Vec<u64> {
+            let found = newest_first(events.clone(), before);
+            found.iter().map(|e| e["seq"].as_u64().unwrap()).collect()
+        };
+        assert_eq!(seqs(None), [4, 3, 2, 1]);
+        assert_eq!(seqs(Some("2026-12-25T08:23:05.400Z")), [1]);
     }
 
     #[test]

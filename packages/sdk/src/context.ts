@@ -7,8 +7,10 @@ import type {
   OpResult,
 } from "@stackforge/contracts/host-api";
 import type { Kysely } from "kysely";
+import type { ReactNode } from "react";
 import type { z } from "zod";
 
+import type { Sealed } from "./sealed.ts";
 import type { FlagDefinition, SettingDefinition } from "./setting.ts";
 
 /*
@@ -947,6 +949,87 @@ export interface Files {
   cancelUpload(id: string): Promise<boolean>;
 }
 
+/** What {@link Images.resize} is asked. */
+export interface ResizeOptions {
+  /** The key the smaller picture is kept under: a file there is replaced. */
+  save: string;
+  /** In pixels, 4096 at most. With one of the two, the other follows. */
+  width?: number;
+  height?: number;
+  /**
+   * With both: `inside` (the default) keeps the whole picture within them, `cover` fills them and
+   * cuts what goes past, on both sides alike.
+   */
+  fit?: "inside" | "cover";
+  /** Without it, a PNG when the picture lets something show through, a JPEG otherwise. */
+  format?: "jpeg" | "png" | "webp";
+  /** Of a JPEG, from 1 to 100: 80 without it. */
+  quality?: number;
+  metadata?: Record<string, string>;
+}
+
+/** A picture the app keeps, with its size in pixels. */
+export interface ImageInfo extends FileInfo {
+  width: number;
+  height: number;
+}
+
+/** The pictures among the files of the app: JPEG, PNG and WebP. */
+export interface Images {
+  /**
+   * Makes the picture `key` smaller and keeps it under `save`; its bytes never pass through the
+   * app. It is never made larger than it is. A photo is turned the way it was held, and what the
+   * phone wrote in it (where, when, with what) is left out. A file that is not a picture is a
+   * CONFLICT, one with too many pixels TOO_LARGE.
+   */
+  resize(key: string, options: ResizeOptions): Promise<ImageInfo>;
+}
+
+/** What {@link Documents.pdf} is asked. */
+export interface PdfOptions {
+  /** The key the PDF is kept under: a file there is replaced. */
+  save: string;
+  /** `A4` without it. */
+  size?: "A3" | "A4" | "A5" | "Letter";
+  landscape?: boolean;
+  /** In millimetres, on the four sides: 15 without it, 100 at most. */
+  margin?: number;
+  /** Repeated on every page, in the margin: `<PageNumber />` and `<TotalPages />` go here. */
+  header?: ReactNode;
+  footer?: ReactNode;
+  /** What a reader shows as the name of the document. */
+  title?: string;
+  author?: string;
+  /** Of the text, for a screen reader: `fr`, `en-GB`. */
+  language?: string;
+  /** Fonts of the app's files (TTF, OTF, WOFF2), by key, before Forgeron Text. */
+  fonts?: string[];
+  /** Writes a PDF/A-3a, made to be kept for years; it needs a `language`. */
+  archive?: boolean;
+  /** Text files inside the PDF, as electronic invoices have. */
+  attachments?: PdfAttachment[];
+  metadata?: Record<string, string>;
+}
+
+export interface PdfAttachment {
+  filename: string;
+  content: string;
+  contentType: string;
+  description?: string;
+  /** What it is to the pages: `alternative` for the XML of an invoice, `supplement` without it. */
+  relationship?: "source" | "data" | "alternative" | "supplement";
+}
+
+/** Documents made of components, as pages are. */
+export interface Documents {
+  /**
+   * Writes a PDF and keeps it under `save`. The components give HTML with inline styles or a
+   * `<style>`; they may be async, but have no hooks. The `src` of an `<img>` is the key of a file
+   * of the app: a document reaches no address. What a PDF cannot hold is a CONFLICT that says why.
+   */
+  pdf(document: ReactNode, options: PdfOptions): Promise<FileInfo>;
+}
+
 export interface Audit {
   /**
    * A business event worth keeping (who approved a discount): kept in the audit log of the app
@@ -1389,6 +1472,46 @@ export interface Approvals {
   ): Promise<{ status: "open" | "approved" | "declined"; missing: number }>;
 }
 
+type AnyRow = z.ZodType<{ id: string }>;
+
+/** The fields of a row that are sealed. */
+type SealedKey<Row> = {
+  [K in keyof Row]-?: NonNullable<Row[K]> extends Sealed ? K : never;
+}[keyof Row] &
+  string;
+type OpenOf<V> = NonNullable<V> extends Sealed<infer T> ? T : never;
+
+/** The Enclave fields of the app (`sealed()`, and `data` in app.ts). */
+export interface EnclaveClient {
+  /**
+   * Closes values, to write in a row of `table`: `ctx.employees.insert({ name, ...(await
+   * ctx.enclave.seal(employees, { iban })) })`.
+   */
+  seal<
+    S extends AnyRow,
+    V extends { [K in SealedKey<z.output<S>>]?: OpenOf<z.output<S>[K]> | null },
+  >(
+    table: { readonly name: string; readonly row: S },
+    values: V,
+  ): Promise<{
+    [K in keyof V & SealedKey<z.output<S>>]: null extends V[K]
+      ? z.output<S>[K]
+      : NonNullable<z.output<S>[K]>;
+  }>;
+  /**
+   * Opens fields of one row, for the person who acts: `ctx.enclave.open(employees, id, ["iban"], {
+   * why: "Pays the salary of June" })`. Throws NOT_FOUND when they see no such row. The audit log keeps who
+   * opened what, of which row and why. The same call can then send nothing outside the
+   * Organization: no mail, no message, no request.
+   */
+  open<S extends AnyRow, K extends SealedKey<z.output<S>>>(
+    table: { readonly name: string; readonly row: S },
+    id: string,
+    fields: readonly K[],
+    options: { why: string },
+  ): Promise<{ [F in K]: OpenOf<z.output<S>[F]> | null }>;
+}
+
 /** The built-ins of the context. */
 export interface BaseContext {
   readonly clock: Clock;
@@ -1416,6 +1539,8 @@ export interface BaseContext {
   /** The guests of the app; needs `guests` and the permission `guests.sign-in` in app.ts. */
   readonly guests: GuestBook;
   readonly sms: SmsClient;
+  /** The fields closed by the host; needs `data` in app.ts. */
+  readonly enclave: EnclaveClient;
   readonly bridges: Bridges;
   readonly directory: Directory;
   readonly admin: Administration;
@@ -1430,6 +1555,8 @@ export interface BaseContext {
   readonly connectors: Readonly<AppConnectors & Record<string, Connector & SqlConnector>>;
   readonly kv: Kv;
   readonly files: Files;
+  readonly images: Images;
+  readonly documents: Documents;
   readonly ai: Ai;
   readonly realtime: Realtime;
   /** The public API of the modules this one `uses`, by module name. */

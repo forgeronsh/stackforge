@@ -453,6 +453,7 @@ describe("backups of an Organization", () => {
     const sent = await org("invite", "zoe@globex.test", [], ann);
     expect(sent).toMatchObject({ email: "zoe@globex.test" });
     await org("chooseMail", ann, { app: null, message: null, mail: "never" });
+    await org("choosePush", ann, { app: null, message: null, push: "off" });
     const { key } = (await org("backup")) as { key: string };
 
     const mails = [{ app: "", message: "", mail: "never" }];
@@ -462,11 +463,54 @@ describe("backups of an Organization", () => {
         email: "ann@globex.test",
         teams: expect.arrayContaining(["admin"]),
         mails,
+        pushes: [{ app: "", message: "", push: "off" }],
+        devices: [],
       },
       apps: { "local.hello": { about: {}, mentions: { greetings: [expect.any(String)] } } },
       unable: [],
     });
     const apps = { "local.hello": { deleted: {}, replaced: { greetings: 1 }, kept: {} } };
+    // Nothing erases who is held, nor a row, and a backup put back does not end a hold.
+    const row = async (id: string, why: string | null) =>
+      (await org("setHold", { app: "hello", table: "greetings", row: id }, why, "acc")) as any;
+    const { apps: found } = (await org("exportPerson", ann)) as any;
+    const greeting = found["local.hello"].mentions.greetings[0] as string;
+    // The audit log is kept without end, unless the owner says how long; whole while a row is held.
+    // Less than no day: what was just written is old.
+    const audited = async () => ((await appHost("audit")) as { op: string }[]).map((e) => e.op);
+    for (const op of ["one", "two", "three"]) await appHost("note", op, null, ann);
+    const whole = await audited();
+    expect(whole).toEqual(["one", "two", "three"]);
+    expect(await org("auditDays")).toBeNull();
+    expect(await org("setAuditDays", -2, false)).toEqual({ days: null, gone: 2 });
+    expect(await org("setAuditDays", -2, true)).toMatchObject({ days: -2 });
+    expect(await row("none", "a dispute")).toBeNull();
+    expect(await row(greeting, "a dispute")).toMatchObject({
+      rows: [{ app: "local.hello", table: "greetings", row: greeting, why: "a dispute" }],
+    });
+    await org("night");
+    expect(await audited()).toEqual(whole);
+    expect(await org("setHold", { person: "ann@globex.test" }, "a claim", "acc")).toMatchObject({
+      people: [{ person: ann, email: "ann@globex.test", why: "a claim" }],
+    });
+    expect(await erase(ann)).toMatchObject({ refused: expect.stringContaining("a claim") });
+    const now = { days: 0, force: true };
+    expect(await org("removeApp", "local.hello", now, "acc")).toMatchObject({
+      refused: expect.stringContaining("held"),
+    });
+    expect(await org("restoreBackup", key, { withoutBackup: true })).toMatchObject({ ok: true });
+    expect(await org("setHold", { person: ann }, null, "acc")).toMatchObject({
+      people: [],
+      rows: [{ row: greeting }],
+    });
+    expect(await org("removeApp", "local.hello", now, "acc")).toMatchObject({
+      refused: expect.stringContaining("1 of its rows"),
+    });
+    expect(await row(greeting, null)).toEqual({ people: [], rows: [] });
+    await org("night");
+    expect(await audited()).toEqual(["three", "audit.cut"]);
+    expect(await org("setAuditDays", null, false)).toEqual({ days: null, gone: 0 });
+
     const plan = { person: { id: ann }, apps, unable: [], erased: false };
     expect(await erase("ann@globex.test", { plan: true })).toMatchObject(plan);
     expect(await org("person", ann)).toMatchObject({ disabled: false });
@@ -483,6 +527,7 @@ describe("backups of an Organization", () => {
     expect(await org("restoreBackup", key, { withoutBackup: true })).toMatchObject({ ok: true });
     expect(await org("person", ann)).toBeNull();
     expect(await org("mailChoices", ann)).toMatchObject({ choices: [] });
+    expect(await org("pushChoices", ann)).toMatchObject({ choices: [] });
     const { databases } = (await appHost("exportData")) as {
       databases: { main: { rows: Record<string, unknown> } };
     };
