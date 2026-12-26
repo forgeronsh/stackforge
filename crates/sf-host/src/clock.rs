@@ -64,6 +64,13 @@ pub fn add_seconds(at: &str, seconds: i64) -> Option<String> {
         .map(format_timestamp)
 }
 
+/// Whether `a` comes before `b`; false when one of them is no time.
+#[must_use]
+pub fn is_before(a: &str, b: &str) -> bool {
+    let read = |at: &str| at.parse::<jiff::Timestamp>().ok();
+    matches!((read(a), read(b)), (Some(a), Some(b)) if a < b)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -18,6 +18,7 @@ export {
 } from "./app.ts";
 export type {
   AggregateOptions,
+  AppConnectors,
   Ai,
   AiAsk,
   AiCallOptions,
@@ -30,18 +31,34 @@ export type {
   BaseContext,
   Bridges,
   Clock,
+  Connector,
+  ConnectorInit,
+  ConnectorStatus,
+  SqlConnector,
+  SqlExecution,
+  SqlInput,
   Context,
   Administration,
   Directory,
   DirectoryPerson,
   Email,
+  Guest,
+  GuestBook,
+  GuestExport,
   Events,
   FileInfo,
   FileRange,
   Files,
+  ImageInfo,
+  Images,
+  Documents,
+  PdfAttachment,
+  PdfOptions,
+  ResizeOptions,
   FileUpload,
   Http,
   Ids,
+  AppAddress,
   Instance,
   JobRun,
   Kv,
@@ -55,6 +72,7 @@ export type {
   CustomWhere,
   FieldFilter,
   FindOptions,
+  Flags,
   HistoryEntry,
   InTrash,
   ListOptions,
@@ -67,9 +85,15 @@ export type {
   LogLevel,
   Mail,
   MailAddress,
+  MailReply,
+  ReceivedMail,
   MailAttachment,
   SentMail,
   SentMailStatus,
+  SentSms,
+  Sms,
+  SmsClient,
+  EnclaveClient,
   Notify,
   OrderBy,
   PendingApproval,
@@ -84,6 +108,7 @@ export type {
   SearchResult,
   Secrets,
   Sequences,
+  Settings,
   TableRepo,
   Timers,
   Trashed,
@@ -101,9 +126,20 @@ export {
   type Right,
   type RightsFilter,
   type TableDefinition,
+  type PersonMark,
   type TableOptions,
   type TableRights,
 } from "./data.ts";
+export { sealed, type Sealed } from "./sealed.ts";
+export {
+  flag,
+  setting,
+  type FlagDefinition,
+  type FlagOptions,
+  type SettingDefinition,
+  type SettingOptions,
+  type SettingScope,
+} from "./setting.ts";
 export {
   CHANNEL_PERMISSIONS,
   bridge,
@@ -125,6 +161,7 @@ export {
   type ConsumeOptions,
   type PageOptions,
   type Channel,
+  type ChatText,
   type EventDefinition,
   type HandlerDefinition,
   type JobDefinition,
@@ -145,12 +182,15 @@ export {
   definitionsIn,
   type DefinitionInfo,
   type DefinitionKind,
+  type Duration,
 } from "./definition.ts";
 export {
   on,
   trigger,
   type MailDefinition,
   type MailEnd,
+  type MailReceivedDelivery,
+  type MailSource,
   type MailStatusDelivery,
   type MailStatusSource,
   type WebhookDefinition,
@@ -165,7 +205,13 @@ export {
   isStackforgeError,
   type ErrorCode,
 } from "./errors.ts";
-export { action, query, type OperationDefinition, type OperationOptions } from "./operations.ts";
+export {
+  action,
+  query,
+  type Audience,
+  type OperationDefinition,
+  type OperationOptions,
+} from "./operations.ts";
 export { csv, sse, type CsvOptions, type Send } from "./responses.ts";
 export {
   route,
@@ -181,13 +227,15 @@ export {
   type ExporterDefinition,
   type ImporterDefinition,
 } from "./importer.ts";
+export { readSheet, sheetNames, writeSheet } from "./sheet.ts";
+export type { Sheet, SheetCell, SheetColumn, SheetRow } from "./sheets.ts";
 export type { ExporterOptions, ImportedRow, ImporterOptions } from "./transfers.ts";
+export { compute, type ComputeDefinition, type ComputeOptions, type Computed } from "./compute.ts";
 export {
   workflow,
   type Approved,
   type ApprovalOptions,
   type Approver,
-  type Duration,
   type Saved,
   type Step,
   type StepInfo,
@@ -195,3 +243,4 @@ export {
   type WorkflowOptions,
 } from "./workflow.ts";
 export { migrationSql, tableSql } from "./runtime/migrations.ts";
+export { FORMER_MEMBER } from "./runtime/people.ts";

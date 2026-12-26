@@ -77,6 +77,13 @@ pub(crate) fn restore(point: &Path, db_dir: &Path) -> Result<(), Refusal> {
         let beside: PathBuf = db_dir.join(format!("{name}.restoring"));
         fs::copy(saved.join(name), &beside)
             .map_err(|e| Refusal::io("copy the restore point", &e))?;
+        crate::erased::erase_since(&live, &beside).map_err(|e| {
+            Refusal::new(
+                "SF7009",
+                format!("The server could not put the database {name} back."),
+            )
+            .detail(e.to_string())
+        })?;
         if let Ok(file) = fs::File::open(&beside) {
             let _synced = file.sync_all();
         }
@@ -118,5 +125,48 @@ fn remove_sidecars(path: &Path) -> Result<(), Refusal> {
 pub(crate) fn sync_dir(dir: &Path) {
     if let Ok(file) = fs::File::open(dir) {
         let _synced = file.sync_all();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_restore_point_does_not_bring_back_what_was_erased_since() {
+        let dir = tempfile::tempdir().unwrap();
+        let (live, point) = (dir.path().join("db"), dir.path().join("point"));
+        fs::create_dir_all(&live).unwrap();
+        let open = || rusqlite::Connection::open(live.join("main.sqlite")).unwrap();
+        let sql = "PRAGMA journal_mode = WAL; CREATE TABLE notes (id TEXT PRIMARY KEY);
+             CREATE TABLE _sf_erased (\"table\" TEXT, row TEXT, at TEXT);
+             CREATE TABLE _sf_retain (\"table\" TEXT PRIMARY KEY, field, declared, days, chosen);
+             INSERT INTO _sf_retain VALUES ('notes', 'createdAt', 30, 30, 0);
+             INSERT INTO notes VALUES ('erased'), ('deleted'), ('kept');";
+        open().execute_batch(sql).unwrap();
+        snapshot(&live, &point).unwrap();
+        let sql = "DELETE FROM notes WHERE id <> 'kept';
+             UPDATE _sf_retain SET days = NULL, chosen = 1;
+             INSERT INTO _sf_erased VALUES ('notes', 'erased', '2026-12-25');";
+        open().execute_batch(sql).unwrap();
+        for _ in 0..2 {
+            restore(&point, &live).unwrap();
+            let left: String = open()
+                .query_row(
+                    "SELECT group_concat(id) FROM (SELECT id FROM notes ORDER BY id)",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(left, "deleted,kept");
+            // Nor does it bring back how long rows were kept before an admin said otherwise.
+            let chosen: (Option<i64>, i64) = open()
+                .query_row("SELECT days, chosen FROM _sf_retain", [], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })
+                .unwrap();
+            assert_eq!(chosen, (None, 1));
+        }
+        assert_eq!(databases(&live).unwrap(), ["main.sqlite"]);
     }
 }

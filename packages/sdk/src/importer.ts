@@ -15,7 +15,8 @@ import type { ExporterOptions, ImportedRow, ImporterOptions } from "./transfers.
 export type ImporterDefinition = OperationDefinition<typeof ImportCall, typeof ImportAnswer>;
 
 /**
- * Rows from a CSV or JSON file, 100,000 and 100 MB at most, in `imports/`:
+ * Rows from an Excel (.xlsx), CSV or JSON file, 100,000 and 100 MB at most (20 MB for Excel), in
+ * `imports/`:
  * `importer({ name, description, access, into: "companies", row, match: ["domain"] },
  *   (row, { companies }, { existing }) => existing ? companies.patch(existing.id, row) : ...)`.
  * What throws refuses the row alone, and the others go on; the refused ones come back in a file,
@@ -31,7 +32,7 @@ export function importer<R extends z.ZodObject, const T extends string>(
 export type ExporterDefinition = OperationDefinition<typeof ExportCall, typeof ExportAnswer>;
 
 /**
- * The rows of a table as a CSV or JSON Lines file, in `exports/`, with an address that expires.
+ * The rows of a table as an Excel, CSV or JSON Lines file, in `exports/`, with an address that expires.
  * The custom fields of the table come after the columns. Each export is in the audit log.
  */
 export function exporter<const T extends string>(options: ExporterOptions<T>): ExporterDefinition {

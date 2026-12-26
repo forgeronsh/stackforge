@@ -12,6 +12,9 @@
  * - Which migrations may run is the {@link MigrationRule}'s call: sf-install runs sf-migrate on
  *   the server; in Forgeron Cloud the build already ran it, and its seal says so.
  */
+import type { ConnectorDeclaration } from "../connectors.ts";
+import type { EnclaveRequest } from "../enclave.ts";
+import type { DeclaredSettings } from "../settings.ts";
 import type { RealtimeChannelRule } from "@stackforge/contracts/realtime";
 import { compareSemver, type TrustEnvelope } from "@stackforge/contracts/trust";
 import { migrationsDigest } from "@stackforge/contracts/deploy";
@@ -20,6 +23,8 @@ import {
   type ConsumedBridge,
   type MailTrigger,
   type ProvidedBridges,
+  type Compute,
+  type GuestRules,
   type Webhook,
 } from "@stackforge/contracts/manifest";
 
@@ -27,6 +32,8 @@ import {
   addedAccess,
   declaredDestructive,
   historyRules,
+  objectOr,
+  retainRules,
   parseRelease,
   type DeclaredResource,
   type Migration,
@@ -44,6 +51,7 @@ import {
 import { fileLimits, type FileLimits } from "../files.ts";
 import { outlineOf, type ManifestOutline } from "./outline.ts";
 import type { HistoryRules } from "../history.ts";
+import type { RetainRules } from "../retention.ts";
 import type { CronJob } from "../state.ts";
 
 /** How many versions are kept, the live one included, ready for a rollback. */
@@ -65,15 +73,29 @@ export interface Release extends SealedRelease {
   crons: CronJob[];
   /** Absent in a version received before webhooks: none. */
   webhooks?: Record<string, Webhook>;
+  /** The events that may leave as webhooks. Absent in a version received before them: none. */
+  leaving?: string[];
   /** Absent in a version received before the triggers of mails: none. */
   mail?: Record<string, MailTrigger>;
+  /** Who may become a guest of the app; absent, it has none. */
+  guests?: GuestRules;
+  /** The heavy work it asks for, by name; absent, it has none. */
+  computes?: Record<string, Compute>;
   /** The secrets it declares, for the Vault's screens. Absent on versions kept from before. */
   secrets?: SecretDeclaration[];
+  /** The connectors it declares, for the Administration. Absent on versions kept from before. */
+  connectors?: ConnectorDeclaration[];
+  /** Its Enclave fields (`data` of the manifest); absent, it has none. */
+  enclave?: EnclaveRequest[];
+  /** Its settings and flags; absent, it has none. */
+  settings?: DeclaredSettings;
   /** The realtime channels (`resources.realtime`); absent in versions kept before M03. */
   realtime?: Record<string, RealtimeChannelRule>;
   receivedAt: string;
   /** The tables that keep a history; absent in a release installed before it existed. */
   history?: HistoryRules;
+  /** How long the tables that say so keep their rows; absent when none does. */
+  retain?: RetainRules;
   /** What people see of the app: its manifest's name, summary and icon (under assets/). */
   about?: { name: string; summary?: string; icon?: string };
   /** What the console shows of its manifest (pages, actions, views, events); absent before it did. */
@@ -130,6 +152,8 @@ export const emptyInstallState = (): InstallState => ({
 
 /** The server's side of the app while the installer works. */
 export interface InstallRuntime {
+  /** Its boxes for the heavy work of apps (`compute()`), and how long one may run; absent, none. */
+  computes?: { seconds: number };
   /** A restore point of the app's data, as it is now. */
   restorePoint(): Promise<unknown>;
   /** Puts the app's data back as it was at `point`. */
@@ -144,6 +168,8 @@ export interface InstallRuntime {
    * of them is refused. Absent, nothing is checked (a server with one app).
    */
   consumers?(): readonly { app: string; consumes: Record<string, ConsumedBridge> }[];
+  /** What an admin gave to the settings that `next` would no longer count (`SettingStore.lost`). */
+  lostSettings?(from: Release, next: Release): string[];
 }
 
 /** What an install package asks, beside the bundle (C7, `install-package`). */
@@ -285,6 +311,21 @@ export class Installer {
       now,
     );
     if (!sealed.ok) return fail(sealed.code, sealed.message);
+    const { computes } = objectOr(p.manifest.resources);
+    if (computes !== undefined) {
+      const most = this.runtime.computes?.seconds;
+      if (most === undefined)
+        return fail(
+          "SF7009",
+          "This app runs heavy work apart (compute()), which Forgeron Cloud does not do yet: a server of your own does.",
+        );
+      for (const [name, declared] of Object.entries(objectOr(computes)))
+        if (Number(objectOr(declared).timeoutSeconds) > most)
+          fail(
+            "SF7009",
+            `The compute \`${name}\` may take more than ${most / 60} minutes, the most on Forgeron Cloud: lower its \`timeout\`.`,
+          );
+    }
     if (update.publisher !== undefined && sealed.publisher?.account !== update.publisher)
       fail(
         "SF6004",
@@ -332,6 +373,7 @@ export class Installer {
     const unconfirmed = ruled.destructive.filter((m) => !confirmed.includes(m));
     if (unconfirmed.length > 0)
       fail("SF7006", "A destructive migration needs your confirmation.", unconfirmed);
+    const retain = retainRules(p.manifest);
     const release: Release = {
       digest: p.digest,
       appId: p.appId,
@@ -354,16 +396,29 @@ export class Installer {
       realtime: p.realtime,
       crons: p.crons,
       webhooks: p.webhooks,
+      leaving: p.leaving,
       mail: p.mail,
+      ...(p.guests === undefined ? {} : { guests: p.guests }),
+      ...(p.computes === undefined ? {} : { computes: p.computes }),
+      ...(p.enclave === undefined ? {} : { enclave: p.enclave }),
+      ...(p.settings === undefined ? {} : { settings: p.settings }),
       secrets: p.secrets,
+      ...(p.connectors.length === 0 ? {} : { connectors: p.connectors }),
       receivedAt: now,
       history: historyRules(p.manifest),
+      ...(Object.keys(retain).length === 0 ? {} : { retain }),
       about: aboutOf(p.manifest),
       outline: outlineOf(p.manifest),
       destructive: ruled.destructive,
     };
     // The first install of an app is approved when the admin installs it.
-    const added = s.current ? addedAccess(s.current, release) : [];
+    // What an admin gave to a setting and the version no longer takes is theirs to decide too.
+    const added = s.current
+      ? [
+          ...addedAccess(s.current, release),
+          ...(this.runtime.lostSettings?.(s.current, release) ?? []),
+        ]
+      : [];
     if (added.length > 0 && update.approval === undefined) {
       if (s.pending)
         this.#log(now, "superseded", s.pending.release.version, {

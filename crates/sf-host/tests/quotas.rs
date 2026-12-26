@@ -8,17 +8,21 @@ use std::sync::{Arc, Mutex};
 
 use sf_core::host::{ErrorKind, HostError};
 use sf_host::{
-    Clock, Directory, Host, Inbox, Integrity, Notification, People, Person, Setup, Storage,
-    TicketBook,
+    Clock, Directory, Host, Inbox, Integrity, MailChoice, Notification, People, Person, Setup,
+    Storage, TicketBook,
 };
 
 #[derive(Default)]
 struct Told(Mutex<Vec<Notification>>);
 
 impl Inbox for Told {
-    fn deliver(&self, notification: &Notification) -> Result<Option<String>, HostError> {
+    fn deliver(&self, notification: &Notification) -> Result<String, HostError> {
         self.0.lock().unwrap().push(notification.clone());
-        Ok(Some("ntf_1".into()))
+        Ok("ntf_1".into())
+    }
+
+    fn notice(&self, _: &str, _: &str, _: Option<&str>) -> Result<(MailChoice, bool), HostError> {
+        Ok((MailChoice::Wait, false))
     }
 }
 

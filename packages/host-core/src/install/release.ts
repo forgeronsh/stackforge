@@ -3,6 +3,9 @@
  * the host setup it asks for. The same reading as sf-install's `release::parse` and sf-serve's
  * `AppBundle::read`.
  */
+import type { ConnectorDeclaration } from "../connectors.ts";
+import type { EnclaveRequest } from "../enclave.ts";
+import { declaredSettings, type DeclaredSettings } from "../settings.ts";
 import {
   BUNDLE_INDEX,
   BundleSchema,
@@ -14,11 +17,15 @@ import {
   MailTriggerSchema,
   WebhookSchema,
   type MailTrigger,
+  type Compute,
+  type GuestRules,
+  GuestsSchema,
   type Webhook,
 } from "@stackforge/contracts/manifest";
 import type { RealtimeChannelRule } from "@stackforge/contracts/realtime";
 
 import type { HistoryRules } from "../history.ts";
+import type { RetainRules } from "../retention.ts";
 import { NIGHTLY_CRON, type CronJob } from "../state.ts";
 import type { InstallRefusal } from "./seal.ts";
 
@@ -34,9 +41,21 @@ export interface Migration {
 
 /** A resource the host gives the app, as host-api/1's setup lists it. */
 export interface DeclaredResource {
-  kind: "database" | "kv" | "blob" | "queue" | "job" | "schedule" | "secret" | "realtime";
+  kind:
+    | "database"
+    | "kv"
+    | "blob"
+    | "queue"
+    | "job"
+    | "schedule"
+    | "secret"
+    | "realtime"
+    | "connector";
   name: string;
-  /** A secret each person gives their own value of (`resources.personSecrets`). */
+  /**
+   * A secret each person gives their own value of (`resources.personSecrets`), or a connector
+   * each person connects an account of their own to (`delegated`).
+   */
   scope?: "person";
 }
 
@@ -65,10 +84,20 @@ export interface Parsed {
   resources: DeclaredResource[];
   crons: CronJob[];
   webhooks: Record<string, Webhook>;
+  leaving: string[];
   mail: Record<string, MailTrigger>;
+  /** Who may become a guest of the app, and how long they stay; absent, it has none. */
+  guests?: GuestRules;
   secrets: SecretDeclaration[];
+  connectors: ConnectorDeclaration[];
+  /** Its Enclave fields (`data` of the manifest); absent, it has none. */
+  enclave?: EnclaveRequest[];
+  /** Its settings and flags; absent, it has none. */
+  settings?: DeclaredSettings;
   /** The realtime channels the manifest declares, by name (`resources.realtime`). */
   realtime: Record<string, RealtimeChannelRule>;
+  /** The heavy work it asks for (`resources.computes`), by name; absent, it has none. */
+  computes?: Record<string, Compute>;
 }
 
 /** The name the host gives the app's single database, kv, blob store and queue. */
@@ -76,7 +105,7 @@ const SINGLE = "main";
 
 const decoder = new TextDecoder();
 
-const objectOr = (value: unknown): Record<string, unknown> =>
+export const objectOr = (value: unknown): Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : {};
@@ -126,7 +155,16 @@ export async function parseRelease(
       bridges: manifest.bridges ?? null,
       ...resourcesOf(manifest),
       webhooks: webhooksOf(manifest),
+      leaving: leavingOf(manifest),
       mail: mailOf(manifest),
+      ...guestsOf(manifest),
+      ...computesOf(manifest),
+      ...(Array.isArray(manifest.data) && manifest.data.length > 0
+        ? { enclave: manifest.data as EnclaveRequest[] }
+        : {}),
+      ...((manifest.settings ?? manifest.flags) === undefined
+        ? {}
+        : { settings: declaredSettings(manifest) }),
     },
   };
 }
@@ -140,6 +178,7 @@ function resourcesOf(manifest: Record<string, unknown>): {
   resources: DeclaredResource[];
   crons: CronJob[];
   secrets: SecretDeclaration[];
+  connectors: ConnectorDeclaration[];
   realtime: Record<string, RealtimeChannelRule>;
 } {
   const declared = objectOr(manifest.resources);
@@ -179,6 +218,25 @@ function resourcesOf(manifest: Record<string, unknown>): {
   }
   for (const name of Object.keys(objectOr(declared.realtime)))
     resources.push({ kind: "realtime", name });
+  const connectors: ConnectorDeclaration[] = [];
+  for (const [name, value] of Object.entries(objectOr(manifest.connectors))) {
+    const { type, why, mode, scopes, write } = objectOr(value);
+    const delegated = mode === "delegated";
+    resources.push({
+      kind: "connector",
+      name,
+      ...(delegated ? { scope: "person" as const } : {}),
+      ...(write === true ? { write } : {}),
+    });
+    connectors.push({
+      name,
+      type: String(type),
+      why: typeof why === "string" ? why : "",
+      mode: delegated ? "delegated" : "application",
+      scopes: Array.isArray(scopes) ? scopes.map(String) : [],
+      ...(write === true ? { write } : {}),
+    });
+  }
   const crons: CronJob[] = [];
   for (const [name, job] of Object.entries(objectOr(manifest.jobs))) {
     const j = objectOr(job);
@@ -190,11 +248,30 @@ function resourcesOf(manifest: Record<string, unknown>): {
     });
   }
   const tables = Object.values(objectOr(manifest.tables)).map(objectOr);
-  if (tables.some((t) => (t.trash ?? t.history ?? t.customFields) !== undefined)) {
+  // Guests who no longer come are erased each night too.
+  if (
+    guestsOf(manifest).guests !== undefined ||
+    tables.some((t) => (t.trash ?? t.retain ?? t.history ?? t.customFields) !== undefined)
+  ) {
     resources.push({ kind: "job", name: NIGHTLY_CRON.name });
     crons.push(NIGHTLY_CRON);
   }
-  return { resources, crons, secrets, realtime: realtimeOf(declared.realtime) };
+  return { resources, crons, secrets, connectors, realtime: realtimeOf(declared.realtime) };
+}
+
+/** The computes of the manifest: none without the permission, which an admin approves. */
+function computesOf(manifest: Record<string, unknown>): { computes?: Record<string, Compute> } {
+  const computes = objectOr(manifest.resources).computes;
+  if (computes === undefined || objectOr(manifest.permissions)["compute.run"] === undefined)
+    return {};
+  return { computes: computes as Record<string, Compute> };
+}
+
+/** The guests of the manifest: none without the permission, which an admin approves. */
+function guestsOf(manifest: Record<string, unknown>): { guests?: GuestRules } {
+  if (objectOr(manifest.permissions)["guests.sign-in"] === undefined) return {};
+  const guests = GuestsSchema.safeParse(manifest.guests);
+  return guests.success ? { guests: guests.data } : {};
 }
 
 /** The webhooks of the manifest: none without the permission, which an admin approves. */
@@ -208,13 +285,22 @@ function webhooksOf(manifest: Record<string, unknown>): Record<string, Webhook> 
   return webhooks;
 }
 
-/** The triggers of its mails: none without the permission to send some. */
+/** The events an admin may have sent to other services (`webhook: true`). */
+function leavingOf(manifest: Record<string, unknown>): string[] {
+  return Object.entries(objectOr(objectOr(manifest.events).emits))
+    .filter(([, event]) => objectOr(event).webhook === true)
+    .map(([name]) => name);
+}
+
+/** The triggers of its mails: none without the permission to send some, or to receive some. */
 function mailOf(manifest: Record<string, unknown>): Record<string, MailTrigger> {
-  if (objectOr(manifest.permissions)["email.send"] === undefined) return {};
+  const permissions = objectOr(manifest.permissions);
   const triggers: Record<string, MailTrigger> = {};
   for (const [name, value] of Object.entries(objectOr(manifest.mail))) {
     const trigger = MailTriggerSchema.safeParse(value);
-    if (trigger.success) triggers[name] = trigger.data;
+    if (!trigger.success) continue;
+    const needed = trigger.data.on === "status" ? "email.send" : "email.receive";
+    if (permissions[needed] !== undefined) triggers[name] = trigger.data;
   }
   return triggers;
 }
@@ -227,6 +313,17 @@ export function historyRules(manifest: Record<string, unknown>): HistoryRules {
       if (history === undefined) return [];
       const { except } = objectOr(history);
       return [[name, { except: Array.isArray(except) ? except.map(String) : [] }]];
+    }),
+  );
+}
+
+/** How long the tables that say so keep their rows (`tables.*.retain`). */
+export function retainRules(manifest: Record<string, unknown>): RetainRules {
+  return Object.fromEntries(
+    Object.entries(objectOr(manifest.tables)).flatMap(([name, table]) => {
+      const { days, after } = objectOr(objectOr(table).retain);
+      if (typeof days !== "number") return [];
+      return [[name, { days, ...(typeof after === "string" ? { after } : {}) }]];
     }),
   );
 }

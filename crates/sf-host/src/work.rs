@@ -45,19 +45,35 @@ CREATE INDEX IF NOT EXISTS _sf_approval_open ON _sf_approval (asked_at) WHERE st
 CREATE TABLE IF NOT EXISTS _sf_answer (run TEXT NOT NULL, step TEXT NOT NULL,
   person TEXT NOT NULL, approved INTEGER NOT NULL, comment TEXT, at INTEGER NOT NULL,
   PRIMARY KEY (run, step, person));
+CREATE TABLE IF NOT EXISTS _sf_compute (seq INTEGER PRIMARY KEY, run TEXT NOT NULL,
+  step TEXT NOT NULL, name TEXT NOT NULL, args TEXT NOT NULL, state TEXT NOT NULL,
+  attempt INTEGER NOT NULL DEFAULT 0, tries INTEGER NOT NULL DEFAULT 0, wake INTEGER,
+  UNIQUE (run, step));
+CREATE INDEX IF NOT EXISTS _sf_compute_wake ON _sf_compute (wake) WHERE wake IS NOT NULL;
+CREATE TABLE IF NOT EXISTS _sf_once (key TEXT PRIMARY KEY, digest TEXT NOT NULL, attempt TEXT,
+  result TEXT, until INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS _sf_once_until ON _sf_once (until);
 ";
 
 /// Columns that came after the tables: an app installed before gets them here.
-const ADDED: [(&str, &str, &str); 7] = [
+const ADDED: [(&str, &str, &str); 9] = [
     ("_sf_run", "since", "INTEGER NOT NULL DEFAULT 0"),
     ("_sf_run", "output", "TEXT"),
     ("_sf_run", "sequence", "TEXT"),
     // Who started it, as their ticket says: what they started, a run it starts is theirs too.
     ("_sf_run", "starter", "TEXT"),
+    // The version of the app that had it last: a new one takes it only when its code follows.
+    ("_sf_run", "code", "TEXT"),
+    // A yes is signed with a passkey, on the hosts that have them.
+    ("_sf_approval", "sign", "INTEGER NOT NULL DEFAULT 0"),
     ("_sf_approval", "link", "TEXT"),
     ("_sf_step", "kind", "TEXT NOT NULL DEFAULT 'run'"),
     ("_sf_step", "failed", "INTEGER NOT NULL DEFAULT 0"),
 ];
+/// What a wait `w` is, as its step says it.
+const WAIT_KIND: &str = "CASE WHEN event IS NOT NULL THEN 'event' WHEN EXISTS (SELECT 1
+  FROM _sf_approval a WHERE a.run = w.run AND a.step = w.step) THEN 'approval' WHEN EXISTS (SELECT 1
+  FROM _sf_compute c WHERE c.run = w.run AND c.step = w.step) THEN 'compute' ELSE 'sleep' END";
 const ADDED_INDEXES: &str = "
 CREATE INDEX IF NOT EXISTS _sf_run_sequence ON _sf_run (name, sequence) WHERE sequence IS NOT NULL
   AND ended_at IS NULL;
@@ -81,10 +97,10 @@ pub(crate) fn prepare(db: &Connection) -> rusqlite::Result<()> {
     db.execute_batch(ADDED_INDEXES)
 }
 
-const SECOND: i64 = 1000;
+pub(crate) const SECOND: i64 = 1000;
 const DAY: i64 = 86_400 * SECOND;
 /// The wait before each new try, in seconds: about a day in all.
-const DELAYS: [i64; 8] = [10, 30, 120, 600, 1800, 7200, 21_600, 54_000];
+pub(crate) const DELAYS: [i64; 8] = [10, 30, 120, 600, 1800, 7200, 21_600, 54_000];
 /// A cron comes back by itself: it is tried again only while its time is near.
 const CRON_TRIES: i64 = 4;
 /// The most the delivery of a webhook takes: its body, its id and its event.
@@ -92,6 +108,10 @@ const WEBHOOK_INPUT_BYTES: usize = WEBHOOK_BYTES + 4096;
 /// How long a run that ended stays readable.
 const KEEP_DONE: i64 = 7 * DAY;
 const KEEP_FAILED: i64 = 30 * DAY;
+/// How long an action asked with a key is held by an attempt that says nothing more.
+const ONCE_HELD: i64 = 60 * SECOND;
+/// How long its answer is given again.
+const ONCE_KEPT: i64 = DAY;
 
 /// One attempt of a run.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,6 +136,11 @@ pub struct LeasedRun {
     pub scheduled_at: String,
     /// The steps saved so far, in their order, as the callback carries them.
     pub steps: Vec<Value>,
+    /// The version of the app that had it last, by digest.
+    pub code: Option<String>,
+    /// What it waited for when it rested (`name`, `kind`), or `None` when it did not. The last of
+    /// `steps` may be of them.
+    pub rested: Option<Vec<Value>>,
 }
 
 impl LeasedRun {
@@ -231,8 +256,14 @@ impl Work<'_> {
             .map_err(|e| failed(&e))
     }
 
-    /// Saves the work of a batch, in the batch's own transaction.
-    pub(crate) fn apply(&self, work: &Value, now: i64, by: Option<&str>) -> Result<(), HostError> {
+    /// Saves the work of a batch, in the batch's own transaction. Gives what a `once` that takes
+    /// an action found.
+    pub(crate) fn apply(
+        &self,
+        work: &Value,
+        now: i64,
+        by: Option<&str>,
+    ) -> Result<Option<Value>, HostError> {
         let run = work.get("run").map(|run| Attempt {
             id: text(run, "id").unwrap_or_default().to_owned(),
             attempt: run.get("attempt").and_then(Value::as_i64).unwrap_or(0),
@@ -305,7 +336,59 @@ impl Work<'_> {
         for event in list(work, "signal") {
             self.signal(event, now)?;
         }
-        Ok(())
+        work.get("once")
+            .map_or(Ok(None), |once| self.once(once, now))
+    }
+
+    /// Takes, keeps or gives back an action asked with a key.
+    fn once(&self, once: &Value, now: i64) -> Result<Option<Value>, HostError> {
+        let of = |field: &str| text(once, field).unwrap_or_default();
+        let (key, attempt, digest) = (of("key"), of("attempt"), of("digest"));
+        match of("do") {
+            "drop" => {
+                self.exec(
+                    "DELETE FROM _sf_once WHERE key = ?1 AND attempt = ?2",
+                    [key, attempt],
+                )?;
+                return Ok(None);
+            }
+            "keep" => {
+                let result = once.get("result").map(step_text).transpose()?;
+                let kept = self.exec(
+                    "UPDATE _sf_once SET attempt = NULL, result = ?3, until = ?4 WHERE key = ?1 AND attempt = ?2",
+                    params![key, attempt, result, now + ONCE_KEPT],
+                )?;
+                if kept == 0 {
+                    return Err(HostError::new(
+                        ErrorKind::Unavailable,
+                        "This took too long: another call with the same key took over.",
+                    ));
+                }
+                return Ok(None);
+            }
+            _ => {}
+        }
+        self.exec("DELETE FROM _sf_once WHERE until <= ?1", [now])?;
+        let taken = self.exec(
+            "INSERT OR IGNORE INTO _sf_once (key, digest, attempt, until) VALUES (?1, ?2, ?3, ?4)",
+            params![key, digest, attempt, now + ONCE_HELD],
+        )?;
+        if taken > 0 {
+            return Ok(Some(json!({ "state": "new", "digest": digest })));
+        }
+        let (first, held, answer): (String, bool, Option<String>) = self
+            .0
+            .query_row(
+                "SELECT digest, attempt IS NOT NULL, result FROM _sf_once WHERE key = ?1",
+                [key],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .map_err(|e| failed(&e))?;
+        let mut found = json!({ "state": if held { "running" } else { "done" }, "digest": first });
+        if let (Some(answer), Some(found)) = (answer, found.as_object_mut()) {
+            found.insert("result".to_owned(), parsed(&answer));
+        }
+        Ok(Some(found))
     }
 
     /// Refuses what an attempt sends once the run went on without it.
@@ -401,6 +484,7 @@ impl Work<'_> {
             params![run, step, name, fields, text(wait, "at").and_then(millis)],
         )?;
         self.ask(run, wait, now)?;
+        self.keep_compute(run, wait, now)?;
         let Some(name) = name else { return Ok(()) };
         let after: i64 = self.one(
             "SELECT max((SELECT since FROM _sf_run WHERE id = ?1), coalesce((SELECT max(signal)
@@ -514,11 +598,10 @@ impl Work<'_> {
             params![run, now],
         )?;
         self.exec(
-            "INSERT INTO _sf_step (run, name, value, kind)
-             SELECT run, step, value, CASE WHEN event IS NOT NULL THEN 'event' WHEN EXISTS (SELECT 1
-                 FROM _sf_approval a WHERE a.run = w.run AND a.step = w.step) THEN 'approval'
-               ELSE 'sleep' END
-             FROM _sf_wait w WHERE run = ?1 AND given = 0 AND due IS NOT NULL ORDER BY due, rowid",
+            &format!(
+                "INSERT INTO _sf_step (run, name, value, kind) SELECT run, step, value, {WAIT_KIND}
+                 FROM _sf_wait w WHERE run = ?1 AND given = 0 AND due IS NOT NULL ORDER BY due, rowid"
+            ),
             [run],
         )?;
         self.exec(
@@ -638,9 +721,11 @@ impl Work<'_> {
                 tries: row.get::<_, i64>(6)? + 1,
                 scheduled_at: iso(row.get(7)?),
                 steps: Vec::new(),
+                code: row.get(8)?,
+                rested: (row.get::<_, String>(9)? == "waiting").then(Vec::new),
             })
         };
-        let columns = "SELECT id, kind, name, input, person, attempt, tries, due_at FROM _sf_run";
+        let columns = "SELECT id, kind, name, input, person, attempt, tries, due_at, code, state FROM _sf_run";
         let due = match only {
             Some(id) => self.rows(
                 &format!("{columns} WHERE state = 'ready' AND id = ?1"),
@@ -662,6 +747,9 @@ impl Work<'_> {
                 "UPDATE _sf_run SET state = 'running', attempt = ?2, tries = tries + 1, wake = NULL WHERE id = ?1",
                 params![run.id, run.attempt],
             )?;
+            if run.rested.is_some() {
+                run.rested = Some(self.waits_of(&run.id)?);
+            }
             if run.kind == "workflow" {
                 self.give(&run.id, now)?;
             }
@@ -685,6 +773,33 @@ impl Work<'_> {
             leased.push(run);
         }
         Ok(leased)
+    }
+
+    /// What a run at rest waits for.
+    fn waits_of(&self, run: &str) -> Result<Vec<Value>, HostError> {
+        self.rows(
+            &format!("SELECT w.step, {WAIT_KIND} FROM _sf_wait w WHERE run = ?1 AND given = 0"),
+            [run],
+            |row| Ok(json!({ "name": row.get::<_, String>(0)?, "kind": row.get::<_, String>(1)? })),
+        )
+    }
+
+    /// Keeps which version of the app has a run in hand.
+    pub(crate) fn ran_by(&self, run: &Attempt, code: &str) -> Result<(), HostError> {
+        self.exec(
+            "UPDATE _sf_run SET code = ?3 WHERE id = ?1 AND attempt = ?2",
+            params![run.id, run.attempt, code],
+        )?;
+        Ok(())
+    }
+
+    /// The versions of the app that the runs not over yet may still need.
+    pub(crate) fn codes(&self) -> Result<Vec<String>, HostError> {
+        self.rows(
+            "SELECT DISTINCT code FROM _sf_run WHERE ended_at IS NULL AND code IS NOT NULL",
+            [],
+            |row| row.get(0),
+        )
     }
 
     /// How many runs the app has in hand.
@@ -814,6 +929,8 @@ impl Work<'_> {
             params![id, state, now, error],
         )?;
         self.exec("DELETE FROM _sf_wait WHERE run = ?1", [id])?;
+        // One still running is stopped: nobody waits for it any more.
+        self.exec("DELETE FROM _sf_compute WHERE run = ?1", [id])?;
         self.exec(
             "UPDATE _sf_approval SET state = 'cancelled' WHERE run = ?1 AND state = 'open'",
             [id],

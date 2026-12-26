@@ -53,7 +53,13 @@ pub struct AppBundle {
     pub crons: Vec<CronJob>,
     /// What other services may post to it, by name (`webhooks`): none without the permission.
     pub webhooks: BTreeMap<String, sf_host::Webhook>,
-    /// What it does of what became of its mails (`mail`): none without the permission to send.
+    /// The heavy work it may ask for, by name: none without the permission.
+    pub computes: BTreeMap<String, sf_host::Compute>,
+    /// The events that leave the app for the addresses an owner gives (`events.emits`, marked
+    /// `webhook`).
+    pub leaving: Vec<String>,
+    /// What it does of the mails it receives and of what became of those it sent (`mail`), as
+    /// far as it asks for the permission.
     pub mail_triggers: BTreeMap<String, sf_host::MailTrigger>,
     /// The Trust permissions the manifest asks for (`email.send`), by id.
     pub permissions: Vec<String>,
@@ -67,9 +73,85 @@ pub struct AppBundle {
     pub realtime: BTreeMap<String, sf_front::realtime::Channel>,
     /// The hosts `network.fetch` names (`targets`): what `http.fetch` may reach.
     pub network: Vec<String>,
+    /// What it opens to anyone, at its public address (the targets of `public.expose`).
+    pub open: Vec<String>,
+    /// How its guests come in (`guests`); `None`: it takes none.
+    pub guests: Option<GuestRules>,
     /// The secrets it declares, the app's (`resources.secrets`) then each person's
     /// (`resources.personSecrets`), with what the Administration and the account show of them.
     pub secrets: Vec<SecretDecl>,
+    /// The connectors it declares (`connectors`): the APIs it reaches with an account it never
+    /// sees.
+    pub connectors: Vec<ConnectorDecl>,
+    /// Its settings and flags (`declared_settings`); `None` when it has none.
+    pub settings: Option<Value>,
+    /// The Enclave fields it asks for (`data`); null when it has none.
+    pub data: Value,
+}
+
+/// The guests of an app, as its manifest says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GuestRules {
+    /// Whoever asks may come (`signUp: "open"`); otherwise only who is invited.
+    pub open: bool,
+    /// What it opens to them (the targets of `guests.sign-in`).
+    pub targets: Vec<String>,
+}
+
+/// A connector an app declares, as the Administration shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConnectorDecl {
+    pub name: String,
+    pub kind: String,
+    /// Why the app needs it.
+    pub why: String,
+    /// Each person connects an account of their own (`mode: "delegated"`).
+    pub per_person: bool,
+    /// What the app asks to do with an account.
+    pub scopes: Vec<String>,
+    /// For a database: its statements may change something.
+    pub write: bool,
+}
+
+impl ConnectorDecl {
+    /// Whether an admin gives its whole connection: an address, and what proves who calls.
+    pub(crate) fn is_given_whole(&self) -> bool {
+        self.kind == "http" || sf_host::is_database(&self.kind)
+    }
+
+    /// Whether the host knows its service: an admin gives a client for the Organization only.
+    pub(crate) fn is_provider(&self) -> bool {
+        sf_host::oauth::OAUTH_PROVIDERS.contains(&self.kind.as_str())
+    }
+}
+
+fn connector_decls(manifest: &Value) -> Vec<ConnectorDecl> {
+    let connectors = manifest.get("connectors").and_then(Value::as_object);
+    connectors
+        .into_iter()
+        .flatten()
+        .map(|(name, decl)| {
+            let text = |key: &str| {
+                let value = decl.get(key).and_then(Value::as_str);
+                value.unwrap_or_default().to_owned()
+            };
+            ConnectorDecl {
+                name: name.clone(),
+                kind: text("type"),
+                why: text("why"),
+                per_person: text("mode") == "delegated",
+                write: decl.get("write") == Some(&Value::Bool(true)),
+                scopes: decl
+                    .get("scopes")
+                    .and_then(Value::as_array)
+                    .map(|scopes| {
+                        let scopes = scopes.iter().filter_map(Value::as_str);
+                        scopes.map(str::to_owned).collect()
+                    })
+                    .unwrap_or_default(),
+            }
+        })
+        .collect()
 }
 
 /// A secret an app declares, as the Vault's screens show it.
@@ -145,6 +227,15 @@ fn names(value: Option<&Value>) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// What a permission of the manifest names.
+fn targets(manifest: &Value, permission: &str) -> Vec<String> {
+    let found = manifest
+        .get("permissions")
+        .and_then(|p| p.get(permission)?.get("targets")?.as_array());
+    let named = found.into_iter().flatten();
+    named.filter_map(Value::as_str).map(str::to_owned).collect()
+}
+
 impl AppBundle {
     /// Reads `bundle.json`, `manifest.json` and `migrations/` of a folder Bundle.
     ///
@@ -205,6 +296,7 @@ impl AppBundle {
         let mut database = Resource::new(ResourceKind::Database, SINGLE);
         database.migrations = migrations;
         database.history = history_rules(&manifest);
+        database.retain = retain_rules(&manifest);
         resources.push(database);
         if declared("kv") {
             resources.push(Resource::new(ResourceKind::Kv, SINGLE));
@@ -254,6 +346,13 @@ impl AppBundle {
         for name in realtime.keys() {
             resources.push(Resource::new(ResourceKind::Realtime, name.clone()));
         }
+        let connectors = connector_decls(&manifest);
+        for connector in &connectors {
+            let mut resource = Resource::new(ResourceKind::Connector, connector.name.clone());
+            resource.per_person = connector.per_person;
+            resource.write = connector.write;
+            resources.push(resource);
+        }
         let mut crons = Vec::new();
         if let Some(jobs) = manifest.get("jobs").and_then(Value::as_object) {
             for (name, job) in jobs {
@@ -280,25 +379,69 @@ impl AppBundle {
             .transpose()
             .map_err(|e| invalid(&manifest_path, &format!("webhooks: {e}")))?
             .unwrap_or_default();
-        let mail_triggers = manifest
+        let mut computes: BTreeMap<String, sf_host::Compute> = manifest
+            .pointer("/resources/computes")
+            .filter(|_| manifest.pointer("/permissions/compute.run").is_some())
+            .map(|computes| serde_json::from_value(computes.clone()))
+            .transpose()
+            .map_err(|e| invalid(&manifest_path, &format!("computes: {e}")))?
+            .unwrap_or_default();
+        for compute in computes.values_mut() {
+            let inside = compute
+                .script
+                .components()
+                .all(|part| matches!(part, std::path::Component::Normal(_)));
+            compute.script = dir.join(&compute.script);
+            if !inside || !compute.script.is_file() {
+                return Err(invalid(
+                    &compute.script,
+                    "the script of a compute is missing",
+                ));
+            }
+        }
+        let leaving = manifest
+            .pointer("/events/emits")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten()
+            .filter(|(_, event)| event.get("webhook") == Some(&Value::Bool(true)))
+            .map(|(name, _)| name.clone())
+            .collect();
+        let mut mail_triggers: BTreeMap<String, sf_host::MailTrigger> = manifest
             .get("mail")
-            .filter(|_| manifest.pointer("/permissions/email.send").is_some())
             .map(|mail| serde_json::from_value(mail.clone()))
             .transpose()
             .map_err(|e| invalid(&manifest_path, &format!("mail: {e}")))?
             .unwrap_or_default();
-        // Each night, the SDK deletes what stayed long enough in a trash, a history or a removed
-        // custom field.
-        let nightly = manifest
-            .get("tables")
-            .and_then(Value::as_object)
-            .is_some_and(|tables| {
-                tables.values().any(|t| {
-                    ["trash", "history", "customFields"]
-                        .iter()
-                        .any(|k| t.get(k).is_some())
-                })
+        let asks = |permission: &str| {
+            manifest
+                .get("permissions")
+                .is_some_and(|all| all.get(permission).is_some())
+        };
+        mail_triggers.retain(|_, trigger| match trigger.on.as_str() {
+            "received" => asks("email.receive"),
+            _ => asks("email.send"),
+        });
+        let guests = manifest
+            .get("guests")
+            .filter(|_| manifest.pointer("/permissions/guests.sign-in").is_some())
+            .map(|guests| GuestRules {
+                open: guests.get("signUp").and_then(Value::as_str) == Some("open"),
+                targets: targets(&manifest, "guests.sign-in"),
             });
+        // Each night, the SDK deletes what stayed long enough in a trash, a history or a removed
+        // custom field, and the guests who no longer come.
+        let nightly = guests.is_some()
+            || manifest
+                .get("tables")
+                .and_then(Value::as_object)
+                .is_some_and(|tables| {
+                    tables.values().any(|t| {
+                        ["trash", "retain", "history", "customFields"]
+                            .iter()
+                            .any(|k| t.get(k).is_some())
+                    })
+                });
         if nightly {
             resources.push(Resource::new(ResourceKind::Job, NIGHTLY_CRON));
             crons.push(CronJob {
@@ -309,13 +452,8 @@ impl AppBundle {
         }
         let assets = Some(dir.join("assets")).filter(|a| a.is_dir());
         let permissions = names(manifest.get("permissions"));
-        let network = manifest
-            .get("permissions")
-            .and_then(|p| p.get("network.fetch")?.get("targets")?.as_array())
-            .into_iter()
-            .flatten()
-            .filter_map(|t| t.as_str().map(str::to_owned))
-            .collect();
+        let open = targets(&manifest, "public.expose");
+        let network = targets(&manifest, "network.fetch");
         let access = manifest
             .get("access")
             .map(AppAccess::from_manifest)
@@ -339,14 +477,21 @@ impl AppBundle {
             resources,
             crons,
             webhooks,
+            computes,
+            leaving,
             mail_triggers,
             permissions,
             access,
             secrets: secret_decls(resources_of),
+            connectors,
+            settings: sf_members::declared_settings(&manifest),
+            data: manifest.get("data").cloned().unwrap_or_default(),
             consumes,
             provides,
             realtime,
             network,
+            open,
+            guests,
         })
     }
 
@@ -391,6 +536,24 @@ fn history_rules(manifest: &Value) -> sf_host::HistoryRules {
                     .filter_map(Value::as_str)
                     .map(str::to_owned)
                     .collect(),
+            ))
+        })
+        .collect()
+}
+
+/// How long the tables that say so keep their rows.
+fn retain_rules(manifest: &Value) -> sf_host::RetainRules {
+    let tables = manifest.get("tables").and_then(Value::as_object);
+    tables
+        .into_iter()
+        .flatten()
+        .filter_map(|(name, table)| {
+            let retain = table.get("retain")?;
+            let after = retain.get("after").and_then(Value::as_str);
+            let days = retain.get("days").and_then(Value::as_i64)?;
+            Some((
+                name.clone(),
+                (after.unwrap_or("createdAt").to_owned(), days),
             ))
         })
         .collect()
@@ -481,9 +644,12 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         for table in manifest["tables"].as_object_mut().unwrap().values_mut() {
             table["trash"] = serde_json::json!({ "days": 30 });
+            table["retain"] = serde_json::json!({ "days": 9, "after": "leftAt" });
         }
         std::fs::write(&path, manifest.to_string()).unwrap();
         let bundle = AppBundle::read(&dir).unwrap();
+        let rules = super::retain_rules(&manifest);
+        assert_eq!(rules.values().next().unwrap(), &("leftAt".to_owned(), 9));
         assert_eq!(
             bundle
                 .crons

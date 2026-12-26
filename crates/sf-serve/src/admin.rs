@@ -19,8 +19,9 @@ use sf_core::access::subject::{ADMIN_TEAM, Subject};
 use sf_core::host::{ErrorKind, HostError, OpResult};
 use sf_front::ByLabel;
 use sf_install::{Refusal, Release, Rollback, revocations};
-use sf_members::MemberError;
+use sf_members::{MemberError, SettingChange};
 
+use crate::accounts::Accounts;
 use crate::install::LiveApp;
 use crate::manifest::SecretDecl;
 use crate::sign_in::Org;
@@ -205,11 +206,46 @@ impl sf_host::Admin for AdminFor {
                 Ok(json!({ "quotas": sf_host::read_quotas(&data_of(admin, text("app"))?)? }))
             }
             "admin.quotas.set" => quota_set(admin, args),
+            "admin.embeds.get" => {
+                Ok(json!({ "sites": sf_host::read_embeds(&data_of(admin, text("app"))?)? }))
+            }
+            "admin.embeds.set" => {
+                let sites = args.get("sites").and_then(Value::as_array);
+                let sites: Vec<String> = sites
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|site| site.as_str().map(str::to_owned))
+                    .collect();
+                let data = data_of(admin, text("app"))?;
+                Ok(json!({ "sites": sf_host::set_embeds(&data, &sites)? }))
+            }
             "admin.mail.blocked" | "admin.mail.unblock" => blocked_mail(admin, op, args),
+            "admin.settings.list" => {
+                crate::settings::read(&admin.org.members(), text("app")).map_err(member)
+            }
+            "admin.settings.set" | "admin.settings.delete" | "admin.settings.order" => {
+                setting_change(admin, op, args, by)
+            }
             "admin.secrets.list" => secrets_list(admin, text("app")),
             "admin.secrets.set" | "admin.secrets.delete" => {
                 secret_change(admin, op, text("app"), text("name"), args, by)
             }
+            "admin.connectors.list"
+            | "admin.connectors.set"
+            | "admin.connectors.connect"
+            | "admin.connectors.delete"
+            | "admin.oauth.list"
+            | "admin.oauth.set"
+            | "admin.oauth.delete" => {
+                let app = text("app");
+                if op.starts_with("admin.connectors.") && !admin.org.apps().contains_key(app) {
+                    return Err(refused(format!("No app `{app}` on this server.")));
+                }
+                Accounts(&*admin.org).admin(op, app, args, by)
+            }
+            "admin.agents.list" | "admin.agents.create" | "admin.agents.delete" => Err(refused(
+                "This host has no agents: it reaches the network it is in by itself.",
+            )),
             "admin.trust.get" => Ok(trust_json(admin)),
             "admin.trust.set" => {
                 let trust = admin.trust()?;
@@ -248,6 +284,27 @@ impl sf_host::Admin for AdminFor {
             )),
         }
     }
+}
+
+/// Gives, takes away or orders the values of a setting or a flag.
+fn setting_change(admin: &OrgAdmin, op: &str, args: &Value, by: &str) -> OpResult {
+    let mut change = args.as_object().cloned().unwrap_or_default();
+    let app = change.remove("app").unwrap_or_default();
+    let kind = match op {
+        "admin.settings.set" => "set",
+        "admin.settings.delete" => "unset",
+        _ => "order",
+    };
+    change.insert("do".into(), kind.into());
+    let change: SettingChange = serde_json::from_value(Value::Object(change))
+        .map_err(|e| refused(format!("This change is not valid: {e}.")))?;
+    let app = app.as_str().unwrap_or_default();
+    let changed =
+        crate::settings::change(&admin.org.members(), app, &change, by).map_err(member)?;
+    Ok(match change {
+        SettingChange::Unset { .. } => json!({ "deleted": changed }),
+        _ => json!({}),
+    })
 }
 
 /// What the Organization's AI is and costs.
@@ -405,6 +462,7 @@ fn member(error: MemberError) -> HostError {
         MemberError::Escalation(_) => {
             HostError::new(ErrorKind::PermissionDenied, error.to_string())
         }
+        MemberError::Refused(message) => refused(message),
         other => refused(capitalized(&other.to_string())),
     }
 }
@@ -822,6 +880,21 @@ fn live_version(outcome: &sf_install::Outcome, installer: &sf_install::Installer
     }
 }
 
+/// The events before `before`, the newest first. Times are compared as times: one without
+/// milliseconds (`09:00:05Z`) comes after `09:00:05.900Z` as text. `newestFirst` of host-core.
+fn newest_first(events: Vec<Value>, before: Option<&str>) -> Vec<Value> {
+    let read = |at: &str| chrono::DateTime::parse_from_rfc3339(at).ok();
+    let until = before.and_then(read);
+    let mut timed: Vec<_> = events
+        .into_iter()
+        .map(|e| (e.get("at").and_then(Value::as_str).and_then(read), e))
+        .filter(|(at, _)| before.is_none() || (at.is_some() && *at < until))
+        .collect();
+    let seq = |e: &Value| e.get("seq").and_then(Value::as_u64).unwrap_or_default();
+    timed.sort_by_key(|(at, e)| std::cmp::Reverse((*at, seq(e))));
+    timed.into_iter().map(|(_, e)| e).collect()
+}
+
 fn audit_search(admin: &OrgAdmin, args: &Value) -> OpResult {
     let app = args.get("app").and_then(Value::as_str);
     if let Some(label) = app {
@@ -851,20 +924,9 @@ fn audit_search(admin: &OrgAdmin, args: &Value) -> OpResult {
         events.extend(found.into_iter().map(|e| e.0).filter(|e| {
             person.is_none_or(|p| e.pointer("/actor/id").and_then(Value::as_str) == Some(p))
                 && decision.is_none_or(|d| e.get("decision").and_then(Value::as_str) == Some(d))
-                && before
-                    .is_none_or(|b| e.get("at").and_then(Value::as_str).is_some_and(|at| at < b))
         }));
     }
-    let key = |e: &Value| {
-        (
-            e.get("at")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned(),
-            e.get("seq").and_then(Value::as_u64).unwrap_or_default(),
-        )
-    };
-    events.sort_by_key(|e| std::cmp::Reverse(key(e)));
+    let mut events = newest_first(events, before);
     let more = events.len() > limit;
     events.truncate(limit);
     Ok(json!({ "events": events, "more": more }))
@@ -925,6 +987,19 @@ mod tests {
                             label: None,
                             help: None,
                             kind: None,
+                        }],
+                        leaving: Vec::new(),
+                        settings: Some(json!({
+                            "settings": { "page.size": { "module": "notes", "label": "Notes a page", "scope": "team", "schema": { "type": "number", "default": 20 }, "required": false } },
+                            "flags": {}
+                        })),
+                        connectors: vec![crate::manifest::ConnectorDecl {
+                            name: "erp".to_owned(),
+                            kind: "http".to_owned(),
+                            why: "Reads the orders.".to_owned(),
+                            write: false,
+                            per_person: false,
+                            scopes: Vec::new(),
                         }],
                     },
                 )]
@@ -1018,6 +1093,73 @@ mod tests {
                 &f.camille,
             )
             .unwrap();
+        assert_eq!(deleted["deleted"], true);
+    }
+
+    #[test]
+    fn an_admin_gives_a_setting_and_takes_it_back() {
+        let f = fixture("settings");
+        let call = |op: &str, args: Value, by: &str| f.admin.call(op, &args, by);
+        let set = json!({ "app": "notes", "name": "page.size", "to": "everyone", "value": 50 });
+        assert_eq!(
+            call("admin.settings.set", set.clone(), &f.camille).unwrap(),
+            json!({})
+        );
+        let list = json!({ "app": "notes" });
+        let found = call("admin.settings.list", list, &f.camille).unwrap();
+        assert_eq!(found["settings"][0]["values"][0]["value"], 50);
+        assert_eq!(
+            found["settings"][0]["values"][0]["updated_by"],
+            f.camille.as_str()
+        );
+
+        let member = call("admin.settings.set", set, &f.jules).unwrap_err();
+        assert_eq!(member.kind, ErrorKind::PermissionDenied);
+        let other = json!({ "app": "notes", "name": "other", "to": "everyone", "value": 1 });
+        let unknown = call("admin.settings.set", other, &f.camille).unwrap_err();
+        assert_eq!(unknown.kind, ErrorKind::PreconditionFailed);
+
+        let back = json!({ "app": "notes", "name": "page.size", "to": "everyone" });
+        for deleted in [true, false] {
+            let made = call("admin.settings.delete", back.clone(), &f.camille).unwrap();
+            assert_eq!(made, json!({ "deleted": deleted }));
+        }
+    }
+
+    #[test]
+    fn an_admin_connects_an_app_and_the_proof_is_never_read_back() {
+        let f = fixture("connectors");
+        let call = |op: &str, args: Value, by: &str| f.admin.call(op, &args, by);
+        let app = json!({ "app": "notes" });
+        let set = |url: &str, name: &str| json!({ "app": "notes", "name": name, "url": url, "auth": { "kind": "bearer", "token": "t-123" } });
+        let before = call("admin.connectors.list", app.clone(), &f.camille).unwrap();
+        assert_eq!(before["connectors"][0]["connected"], false);
+
+        let url = "https://erp.example.com/api";
+        call("admin.connectors.set", set(url, "erp"), &f.camille).unwrap();
+        let after = call("admin.connectors.list", app, &f.camille).unwrap();
+        let erp = &after["connectors"][0];
+        assert_eq!(
+            (erp["url"].as_str(), erp["auth"].as_str()),
+            (Some(url), Some("bearer"))
+        );
+        assert_eq!(erp["updated_by"], f.camille.as_str());
+        assert!(!after.to_string().contains("t-123"));
+
+        // Only a declared connector, outside the network, and with `apps.secrets`.
+        for (url, name) in [
+            (url, "crm"),
+            ("https://10.0.0.8", "erp"),
+            ("http://erp.example.com", "erp"),
+        ] {
+            let refused = call("admin.connectors.set", set(url, name), &f.camille).unwrap_err();
+            assert_eq!(refused.kind, ErrorKind::PreconditionFailed, "{url}");
+        }
+        let member = call("admin.connectors.set", set(url, "erp"), &f.jules).unwrap_err();
+        assert_eq!(member.kind, ErrorKind::PermissionDenied);
+
+        let one = json!({ "app": "notes", "name": "erp" });
+        let deleted = call("admin.connectors.delete", one, &f.camille).unwrap();
         assert_eq!(deleted["deleted"], true);
     }
 
@@ -1149,6 +1291,21 @@ mod tests {
             )
             .unwrap_err();
         assert_eq!(error.kind, ErrorKind::PreconditionFailed);
+    }
+
+    #[test]
+    fn a_time_without_milliseconds_is_where_it_belongs() {
+        let events: Vec<Value> = ["05Z", "05.400Z", "05.400Z", "06Z"]
+            .iter()
+            .zip(1..)
+            .map(|(s, seq)| json!({ "seq": seq, "at": format!("2026-12-25T08:23:{s}") }))
+            .collect();
+        let seqs = |before| -> Vec<u64> {
+            let found = newest_first(events.clone(), before);
+            found.iter().map(|e| e["seq"].as_u64().unwrap()).collect()
+        };
+        assert_eq!(seqs(None), [4, 3, 2, 1]);
+        assert_eq!(seqs(Some("2026-12-25T08:23:05.400Z")), [1]);
     }
 
     #[test]

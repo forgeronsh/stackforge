@@ -5,11 +5,13 @@
 // in the audit.
 import type { Screen } from "@stackforge/blocks";
 import type { Json } from "@stackforge/contracts/realtime";
-import type { AppSpan, AuditEvent } from "@stackforge/contracts/host-api";
+import type { AppSpan, AuditEvent, Connection } from "@stackforge/contracts/host-api";
+import { MailTriggerSchema, type MailTrigger } from "@stackforge/contracts/manifest";
 import {
   HostFake,
   World,
   type Answer,
+  type CapturedMail,
   type FailingOp,
   type Fault,
   type FaultOptions,
@@ -18,7 +20,7 @@ import {
 import type { z } from "zod";
 
 import type { AppOptions } from "./app.ts";
-import type { Person } from "./context.ts";
+import type { MailAttachment, Person } from "./context.ts";
 import type { TableDefinition } from "./data.ts";
 import type { JobDefinition, ScheduleDefinition, ScreenDefinition } from "./declarations.ts";
 import { definitionOf, type Branded } from "./definition.ts";
@@ -30,20 +32,33 @@ import { Writes } from "./runtime/database.ts";
 import { tableRepo } from "./runtime/table-repo.ts";
 import {
   Engine,
+  PERSON_JOB,
+  tagOf,
   type BusinessRecord,
   type Caller,
   type Delivery,
   type TrustRecord,
 } from "./runtime/engine.ts";
+import type { PersonCopy, PersonReport } from "./runtime/people.ts";
 import type { LogEntry } from "./runtime/telemetry.ts";
 import {
+  isDatabase,
+  isOAuthProvider,
+  providerService,
   AppAccess,
   Failure,
   NIGHTLY_CRON,
+  type MailChoice,
   fileLimits,
+  readAddress,
   subjectsOf,
+  utf8,
   type FileUrlGrant,
   type Grants,
+  type IncomingMail,
+  type MailAnswer,
+  type Retention,
+  recordedWebhooks,
 } from "@stackforge/host-core";
 import { hostError } from "@stackforge/contracts/host-api";
 import type { AiScript } from "@stackforge/testing";
@@ -53,9 +68,34 @@ import { tableSql } from "./runtime/migrations.ts";
 import { Registry, type Source } from "./runtime/registry.ts";
 import { refusal } from "./runtime/routes.ts";
 import { TestClock, type Span } from "./testing/clock.ts";
+import { testDatabases, testDatabaseUrl, type TestDatabase } from "./testing/databases.ts";
+import { TestSettings, type TestFlagsOf, type TestSettingsOf } from "./testing/settings.ts";
 import { TestPages, type TestPage } from "./testing/pages.ts";
 
 export { script, type AiScript, type Scripted } from "@stackforge/testing";
+
+/** Where a connector leads in a test. Google and Microsoft have their own `url`. */
+export interface TestConnection {
+  url?: string;
+  /** What proves who calls; for an account, a token of the test unless given. */
+  auth?: Connection["auth"];
+  /** The address of the account (`status().account`). */
+  account?: string;
+}
+
+export type { TestDatabase };
+
+/** What stands for the script of a `compute()` in a test. */
+export type TestCompute = (
+  input: any,
+  files: Readonly<Record<string, Uint8Array>>,
+) => ComputeLeft | Promise<ComputeLeft>;
+export interface ComputeLeft {
+  /** What it would write in `output.json`. */
+  output?: unknown;
+  /** The files it would leave, by name. */
+  files?: Readonly<Record<string, Uint8Array | string>>;
+}
 
 export interface TestAppOptions {
   /** The default export of app.ts. */
@@ -66,12 +106,37 @@ export interface TestAppOptions {
   grants?: { except?: string[]; only?: string[] };
   /** Values of the secrets app.ts declares. */
   secrets?: Record<string, string>;
+  /**
+   * Where the connectors of app.ts lead, by name; one that is absent is not connected. `http`
+   * and `fetch` below answer their addresses, as those of `ctx.http.fetch`.
+   */
+  connections?: Record<string, TestConnection>;
+  /**
+   * The accounts people connected (`mode: "delegated"`), by person id then connector: in the
+   * place of what `connections` gives everyone.
+   */
+  personConnections?: Record<string, Record<string, TestConnection>>;
+  /**
+   * What the databases of app.ts answer (`type: "postgres"` or `"mysql"`), by connector: the
+   * rows of a statement, or how many it changed. One that is absent is not connected.
+   * `{ warehouse: (sql, params) => [{ id: 1 }] }`.
+   */
+  databases?: Record<string, TestDatabase>;
   /** Values each person gave the person secrets app.ts declares, by person id then name. */
   personSecrets?: Record<string, Record<string, string>>;
+  /**
+   * The values given to everyone, by the name of the setting (`{ "approval.above": 1000 }`);
+   * without one, the test reads the default of the code. A value its schema refuses throws.
+   */
+  settings?: Record<string, unknown>;
+  /** The flags turned on or off for everyone, by name. */
+  flags?: Record<string, boolean>;
   /** Data domains whose owner approved the app; default: every domain app.ts asks for. */
   agreements?: string[];
   /** The Organization's instance the app runs in (`ctx.instance`); default: `main`. */
   instance?: string;
+  /** Where people reach the app (`app.url`): its Organization's own domain; default `app.test`. */
+  domain?: string;
   /** The start of the clock; default 2027-01-01T09:00:00Z. */
   now?: string;
   /**
@@ -109,8 +174,20 @@ export interface TestAppOptions {
   http?: Record<string, Answer | readonly Answer[]>;
   /** What answers the addresses `http` does not list. */
   fetch?: (url: string, init: RequestInit) => Response | Promise<Response>;
+  /**
+   * The addresses an owner gave, with the events each one receives:
+   * `{ "https://hooks.example.com/crm": ["deal.won"] }`. `http` says what they answer, and
+   * `t.http.calls` holds what they were sent.
+   */
+  webhooks?: Record<string, readonly string[]>;
   /** What the models answer (`script`); without it the Organization has no AI set up. */
   ai?: AiScript;
+  /**
+   * What each `compute()` leaves, by its name, as no script runs in a test:
+   * `{ "sales.forecast": ({ month }, files) => ({ output: { next: 5 }, files: { "next.csv": "a,b" } }) }`.
+   * `files` are those it starts with, by name. Throw for a script that fails.
+   */
+  compute?: Record<string, TestCompute>;
   /**
    * What the app may use, to see what it does at the limit (`{ http_calls: 2 }`): past it, a call
    * is refused as the platform refuses it. Absent, nothing is limited.
@@ -118,6 +195,59 @@ export interface TestAppOptions {
   quotas?: Partial<
     Record<"http_calls" | "mail_recipients" | "database_bytes" | "file_bytes", number>
   >;
+}
+
+/** A mail written to the app in a test. */
+export interface TestMail {
+  /** By default someone from outside; `{ person: "lea" }`, a member of the Organization. */
+  from?: string | { email: string; name?: string } | { person: string };
+  subject?: string;
+  text?: string;
+  html?: string;
+  cc?: string[];
+  replyTo?: string;
+  attachments?: readonly MailAttachment[];
+  headers?: Record<string, string>;
+  /** `false`: nothing proves that `from` wrote it. */
+  verified?: boolean;
+}
+
+/** The mails the app receives; what they start has run once a call is awaited. */
+export interface TestInbox {
+  /**
+   * Someone writes to `to`: `support`, `support+paris`, or a whole address `ctx.email.address`
+   * gave. Says what their server is told: `{ accepted: false, reason }` for a mail sent back.
+   */
+  receive(mail: TestMail & { to: string }): Promise<MailAnswer>;
+  /** Whoever received a mail of the app answers it, what they answer quoted below. */
+  reply(sent: MailDelivery, answer: TestMail): Promise<MailAnswer>;
+}
+
+/** A text message the app sent. */
+export interface SmsDelivery extends Delivery {
+  /** What `ctx.sms.send` gave, and `ctx.sms.get` takes. */
+  id: string;
+  /** How many messages it is billed as. */
+  content: { text: string; parts: number };
+  /** The phone got it: `ctx.sms.get` says so. */
+  deliver(): void;
+  /** It never arrives, for `reason`. */
+  fail(reason?: string): void;
+}
+
+/** A message the app posted in a chat channel. */
+export interface ChatDelivery {
+  /** The app's own name of the channel. */
+  channel: string;
+  to: string;
+  message: string;
+  content: {
+    title?: string | undefined;
+    text?: string | undefined;
+    fields: Record<string, string>;
+    link?: { text: string; path: string } | undefined;
+  };
+  at: string;
 }
 
 /**
@@ -187,6 +317,15 @@ export interface TestApp {
   /** The same app, as another person: `app.as({ profile: "sales" })`. */
   as(person: TestPerson): TestApp;
   /**
+   * The same app, as a visitor of its public address, whom nobody signed in; `link`: the address
+   * `ctx.guests.link` gave them.
+   */
+  anyone(how?: { link?: string }): TestApp;
+  /** The same app, as a guest of it, by their id (`gst_test` by default). */
+  guest(id?: string): TestApp;
+  /** The same app, as a program with a key: `app.machine({ levels: ["read"] })`. */
+  machine(machine: { levels: string[]; name?: string }): TestApp;
+  /**
    * A valid row from the table's schema, with `values` on top, written straight to the database.
    * A row it must point at (`one`) is made too, unless `values` names it.
    */
@@ -196,10 +335,30 @@ export interface TestApp {
   ): Promise<Row>;
   rows(table: string | TableDefinition): Promise<Record<string, unknown>[]>;
   /**
-   * What the host does each night, now: it empties the trash and forgets the old history.
-   * `clock.advance` does it too.
+   * What the host does each night, now: it erases what is over (`retain`), empties the trash, forgets the old history and
+   * erases the guests who no longer come. `clock.advance` does it too.
    */
   nightly(): Promise<void>;
+  /** How long the tables that say so (`retain`) keep their rows, as an admin sees and sets it. */
+  retention: {
+    list(): Retention[];
+    /** Some days, null for no end, or `declared` for what the table asks. */
+    set(table: string | TableDefinition, days: number | null | "declared"): void;
+  };
+  /**
+   * Holds a row, or the rows that name a person, as an admin does for a dispute: nothing erases them
+   * (`CONFLICT`) until the function it gives is called.
+   */
+  hold(what: { table: string | TableDefinition; id: string } | { person: string }): () => void;
+  /** What the host does when a person asks for what is held of them, or leaves for good. */
+  people: {
+    /** What `erase` would do. Nothing changes. */
+    plan(person: string): Promise<PersonReport>;
+    /** Erases the rows about them, and puts a former member where others name them. */
+    erase(person: string): Promise<PersonReport>;
+    /** The copy of what the app holds of them. */
+    export(person: string): Promise<PersonCopy>;
+  };
   runJob(job: JobDefinition, run?: { runId?: string }): Promise<void>;
   /** Hands a webhook what its service would send, as if its signature had been checked. */
   runWebhook(
@@ -249,6 +408,9 @@ export interface TestApp {
     set(name: string, value: string, of?: { person: string }): void;
     unset(name: string, of?: { person: string }): void;
   };
+  /** What an admin gives to the settings and flags of the app while it runs. */
+  readonly settings: TestSettingsOf;
+  readonly flags: TestFlagsOf;
   /** Replaces names of the context (a service, a table) for the next calls. */
   override(values: Record<string, unknown>): void;
   readonly events: {
@@ -257,13 +419,36 @@ export interface TestApp {
   };
   /**
    * What the app sent, by channel. `email` holds the mails the host kept (`ctx.email.send` and
-   * the email of `notify`): `to` is the first address, `message` the tag, `content` the mail.
+   * the email of `notify`, which waits 5 minutes for the notification to be read): `to` is the first address, `message` the tag, `content` the mail.
    * `t.outbox.email[0].bounce({ reason })` plays what comes back, as `deliver` and `complain` do.
    * `in-app` holds the notifications it delivered: `content` is `{ title, body, link }`.
+   * `push` holds what the devices of the people show, as if each person had one: `at` once
+   * `clock.advance("1m")` let the notification stay unread, or at once for an urgent message.
+   * `sms` holds the text messages: `to` is the number, or the id of the person; that of an urgent
+   * message is there once `clock.advance("15m")` let its notification stay unread.
+   * `chat` holds what it posted: `channel` is the app's name of the channel, as `to`.
    */
-  readonly outbox: Readonly<Record<"sms" | "chat" | "in-app", Delivery[]>> & {
+  readonly outbox: {
+    readonly "in-app": Delivery[];
+    readonly push: Delivery[];
     readonly email: MailDelivery[];
+    readonly sms: SmsDelivery[];
+    readonly chat: ChatDelivery[];
   };
+  /** The inbox of each person in the Organization, where the notifications go. */
+  readonly notifications: {
+    /** The person reads all they have: the mails that say the same no longer leave. */
+    read(person: string): void;
+    /**
+     * When those mails leave for this person: `wait` (as at first) if the notification is still
+     * unread after 5 minutes, `now`, or `never`; for one `message` of the app, or for all.
+     */
+    mail(person: string, choice: MailChoice, message?: { name: string }): void;
+    /** Whether their devices show the pushes of one `message` of the app, or of all. */
+    push(person: string, choice: "on" | "off", message?: { name: string }): void;
+  };
+  /** The mails the app receives (`on.mail`): `app.inbox.receive({ to: "support", text })`. */
+  readonly inbox: TestInbox;
   /**
    * The realtime messages the app published (`ctx.realtime.publish`), oldest first: what the
    * pages that joined the channel would have received.
@@ -287,18 +472,83 @@ export interface TestApp {
 }
 
 /** The triggers of the mails as a manifest has them, without their code. */
-const mailTriggers = (registry: Registry) =>
+const mailTriggers = (registry: Registry): Record<string, MailTrigger> =>
   Object.fromEntries(
     [...registry.mails].map(([name, { options }]) => [
       name,
-      {
-        module: "test",
-        on: options.on,
-        status: [...options.status],
-        ...(options.tag === undefined ? {} : { tag: options.tag }),
-      },
+      MailTriggerSchema.parse(
+        options.on === "status"
+          ? { module: "test", on: options.on, status: options.status, tag: options.tag }
+          : {
+              module: "test",
+              on: options.on,
+              address: options.address,
+              from: options.from,
+              domains: options.domains,
+              unverified: options.unverified,
+              auto_replies: options.autoReplies,
+              max_bytes: options.maxBytes,
+            },
+      ),
     ]),
   );
+
+const TEST_DOMAIN = "people.test";
+
+/** A mail written in a test, as the door of a host reads one. */
+function incoming(mail: TestMail, to: string, n: number): IncomingMail {
+  const [local = "", domain] = to.split("@");
+  const { box, tag } = readAddress(
+    domain === undefined ? local.replace(/(\+|$)/, ".test$1") : local,
+  );
+  const files = (mail.attachments ?? []).map((file) => ({
+    filename: file.filename,
+    contentType: file.contentType,
+    content: typeof file.content === "string" ? utf8(file.content) : file.content,
+    inlineId: file.inlineId ?? null,
+  }));
+  const from = mail.from ?? "someone@example.com";
+  const headers = Object.entries(mail.headers ?? {}).map(([k, v]) => [k.toLowerCase(), v]);
+  const proof = mail.verified === false ? "fail" : "pass";
+  return {
+    box,
+    tag,
+    envelopeFrom: null,
+    from:
+      typeof from === "string"
+        ? { email: from }
+        : "person" in from
+          ? { email: personAddress(from.person) }
+          : from,
+    to: [{ email: to }],
+    cc: (mail.cc ?? []).map((email) => ({ email })),
+    replyTo: mail.replyTo === undefined ? null : { email: mail.replyTo },
+    subject: mail.subject ?? "",
+    text: mail.text ?? null,
+    html: mail.html ?? null,
+    headers: { "message-id": `<${n}@mail.test>`, ...Object.fromEntries(headers) },
+    auth: { spf: proof, dkim: proof, dmarc: proof },
+    attachments: files,
+    size: files.reduce(
+      (sum, file) => sum + file.content.length,
+      utf8((mail.text ?? "") + (mail.html ?? "")).length,
+    ),
+  };
+}
+
+/** What signs the webhooks of a test: a secret nobody keeps. */
+const WEBHOOK_SECRET = `whsec_${"A".repeat(43)}=`;
+
+/** The addresses of `webhooks`, each with an id of its own, as the host reads them. */
+const addressesOf = (given: Readonly<Record<string, readonly string[]>>) =>
+  Object.fromEntries(
+    Object.entries(given).map(([url, events], at) => [
+      `whk_${at + 1}`,
+      { url, events: [...events], secrets: [WEBHOOK_SECRET] },
+    ]),
+  );
+const personAddress = (id: string) =>
+  `${id.toLowerCase().replace(/[^a-z0-9._-]/g, "-")}@${TEST_DOMAIN}`;
 
 /** HostFake answers synchronously; host-api/1 clients await. */
 function fakeTransport(host: HostFake): HostTransport {
@@ -342,9 +592,13 @@ export function testApp(options: TestAppOptions): TestApp {
   let counter = 0;
   let idCounter = 0;
   const now = (): Date => clock.now();
-  const where = options.instance === undefined ? {} : { instance: options.instance };
+  const origin = `https://${options.domain ?? "app.test"}`;
+  const where = {
+    origin,
+    ...(options.instance === undefined ? {} : { instance: options.instance }),
+  };
   let overrides: Record<string, unknown> = {};
-  const outbox = { email: [], sms: [], chat: [], "in-app": [] } as Record<string, Delivery[]>;
+  const outbox = {};
   const trust: TrustRecord[] = [];
   const records: BusinessRecord[] = [];
   const logs: LogEntry[] = [];
@@ -362,6 +616,44 @@ export function testApp(options: TestAppOptions): TestApp {
   const fileAccess = fileLimits({ resources: registry.app.resources });
   const addresses = new Map<string, FileUrlGrant>();
   const vault = { ...options.secrets };
+  const given = new TestSettings(registry, options.settings, options.flags);
+  const connectors = registry.app.connectors ?? {};
+  const connectionsOf = (all: Record<string, TestConnection> = {}): Record<string, Connection> =>
+    Object.fromEntries(
+      Object.entries(all).map(([name, given]) => {
+        const type = connectors[name]?.type;
+        if (type === undefined) throw new TypeError(`app.ts declares no connector \`${name}\`.`);
+        const known = isOAuthProvider(type)
+          ? providerService(type, { client_id: "test", client_secret: "test" })
+          : null;
+        const url = given.url ?? known?.url;
+        if (url === undefined) throw new TypeError(`The connection \`${name}\` needs a \`url\`.`);
+        if (isDatabase(type))
+          return [name, { url, auth: { kind: "basic", username: "test", password: "test" } }];
+        if (type === "http") return [name, { url, auth: given.auth ?? { kind: "none" } }];
+        return [
+          name,
+          {
+            url,
+            auth: given.auth ?? { kind: "bearer", token: "test-token" },
+            account: { label: given.account ?? null, hosts: known?.hosts ?? [] },
+          },
+        ];
+      }),
+    );
+  const databases = options.databases ?? {};
+  const connections = connectionsOf({
+    ...Object.fromEntries(
+      Object.keys(databases).map((name) => [
+        name,
+        { url: testDatabaseUrl(connectors[name]?.type ?? "", name) },
+      ]),
+    ),
+    ...options.connections,
+  });
+  const personConnections = new Map(
+    Object.entries(options.personConnections ?? {}).map(([id, all]) => [id, connectionsOf(all)]),
+  );
   const personVaults = new Map(
     Object.entries(options.personSecrets ?? {}).map(([id, given]) => [id, { ...given }]),
   );
@@ -391,6 +683,42 @@ export function testApp(options: TestAppOptions): TestApp {
       throw error;
     }
   });
+  /** The people the test had write, by address: those the directory does not list. */
+  const writers = new Map<string, string>();
+  let mails = 0;
+  const receive = async (mail: TestMail, to: string): Promise<MailAnswer> => {
+    if (typeof mail.from === "object" && "person" in mail.from) {
+      const { person } = mail.from;
+      const listed = options.people?.[person]?.email;
+      writers.set(personAddress(person), person);
+      if (listed !== undefined) mail = { ...mail, from: listed };
+    }
+    const answer = await host.receiveMail(incoming(mail, to, (mails += 1)));
+    await clock.settle();
+    return answer;
+  };
+  const inbox: TestInbox = {
+    receive: ({ to, ...mail }) => receive(mail, to),
+    reply: (sent, { text, ...answer }) => {
+      const mail = sent.content as CapturedMail;
+      const from = answer.from ?? mail.to[0] ?? sent.to;
+      const quoted = (mail.text ?? "").split("\n").map((line) => `> ${line}`);
+      return receive(
+        {
+          subject: mail.subject.startsWith("Re: ") ? mail.subject : `Re: ${mail.subject}`,
+          ...answer,
+          from,
+          ...(text === undefined
+            ? {}
+            : {
+                text: [text, "", `On ${mail.at}, ${mail.from.email} wrote:`, ...quoted].join("\n"),
+              }),
+          headers: { "in-reply-to": `<${mail.message_id}@mail.test>`, ...answer.headers },
+        },
+        (mail.reply_to ?? mail.from).email,
+      );
+    },
+  };
   const world = new World(options.http, options.fetch);
   const host = new HostFake(
     {
@@ -408,6 +736,11 @@ export function testApp(options: TestAppOptions): TestApp {
             [...registry.tables.values()]
               .filter((t) => t.history !== undefined)
               .map((t) => [t.name, { except: [...t.history!.except] }]),
+          ),
+          retain: Object.fromEntries(
+            [...registry.tables.values()]
+              .filter((t) => t.retain !== undefined)
+              .map((t) => [t.name, { ...t.retain! }]),
           ),
         },
         { kind: "kv", name: MAIN },
@@ -431,22 +764,32 @@ export function testApp(options: TestAppOptions): TestApp {
           name,
           scope: "person" as const,
         })),
+        ...Object.entries(connectors).map(([name, { mode, write }]) => ({
+          kind: "connector" as const,
+          name,
+          ...(mode === "delegated" ? { scope: "person" as const } : {}),
+          ...(write === true ? { write } : {}),
+        })),
         ...registry.channels.map((name) => ({ kind: "realtime" as const, name })),
       ],
       agreements: options.agreements ?? (registry.app.data ?? []).map((d) => d.domain),
+      enclave: (registry.app.data ?? []).map(({ domain, mode, fields }) => ({
+        domain,
+        mode,
+        fields,
+      })),
       grants,
       people: options.people ?? {},
       teams: options.teams ?? {},
       network: registry.app.permissions?.["network.fetch"]?.targets ?? [],
       quotas: options.quotas ?? {},
+      ...(registry.app.guests === undefined ? {} : { guests: registry.app.guests }),
     },
     {
       now: () => now().toISOString(),
       mail: mailTriggers(registry),
-      person: (id) => ({
-        email: `${id.toLowerCase().replace(/[^a-z0-9._-]/g, "-")}@people.test`,
-        name: id,
-      }),
+      person: (id) => ({ email: personAddress(id), name: id }),
+      personAt: (email) => writers.get(email),
       ...(options.org === undefined ? {} : { admin: options.org.admin }),
       ...(fileAccess === null ? {} : { files: fileAccess }),
       fileUrl: (grant) => {
@@ -456,9 +799,16 @@ export function testApp(options: TestAppOptions): TestApp {
       },
       ...(options.ai === undefined ? {} : { ai: options.ai.service }),
       outside: world.outside,
+      leaving: [...registry.events.values()].filter((e) => e.webhook).map((e) => e.name),
+      computes: [...registry.computes.keys()],
+      webhooks: recordedWebhooks(addressesOf(options.webhooks ?? {})),
+      database: testDatabases(databases),
       realtime: pages.publish,
       secret: (name, person) =>
         person === undefined ? vault[name] : personVaults.get(person)?.[name],
+      connection: (name, person) =>
+        (person === null ? undefined : personConnections.get(person)?.[name]) ?? connections[name],
+      settings: () => given.values,
       own: [SEED, ROWS],
       bridges: Object.fromEntries(
         [...registry.consumes.values()].map((c) => {
@@ -538,6 +888,47 @@ export function testApp(options: TestAppOptions): TestApp {
         at,
       })),
   });
+  Object.defineProperty(outbox, "push", {
+    enumerable: true,
+    get: (): Delivery[] =>
+      host.pushes.map(({ person, message, title, body, tag, urgent, link, at }) => ({
+        channel: "push",
+        to: person,
+        message: message ?? "",
+        content: { title, body, tag, urgent, link },
+        at,
+      })),
+  });
+  Object.defineProperty(outbox, "sms", {
+    enumerable: true,
+    get: (): SmsDelivery[] =>
+      host.texts.map(({ id, to, tag, text, parts, at }) => ({
+        channel: "sms",
+        id,
+        to,
+        message: tag ?? "",
+        content: { text, parts },
+        at,
+        deliver: () => host.smsNews(id, "delivered"),
+        fail: (reason) => host.smsNews(id, "failed", reason),
+      })),
+  });
+  Object.defineProperty(outbox, "chat", {
+    enumerable: true,
+    get: (): ChatDelivery[] =>
+      host.chats.map(({ channel, tag, title, text, fields, link, at }) => ({
+        channel,
+        to: channel,
+        message: tag ?? "",
+        content: {
+          title,
+          text,
+          fields: Object.fromEntries((fields ?? []).map((f) => [f.name, f.value])),
+          link,
+        },
+        at,
+      })),
+  });
   const transport = fakeTransport(host);
   const requestOf = (kind: "req" | "job") => `${kind}_${String((counter += 1)).padStart(4, "0")}`;
 
@@ -549,12 +940,34 @@ export function testApp(options: TestAppOptions): TestApp {
         cron,
         timezone,
       })),
-      // As at install: the host empties the trash and forgets the old history.
-      ...([...registry.tables.values()].some((t) => (t.trash ?? t.history) !== undefined)
+      // As at install: the host erases what is over, and the guests gone.
+      ...(registry.app.guests !== undefined ||
+      [...registry.tables.values()].some((t) => (t.trash ?? t.retain ?? t.history) !== undefined)
         ? [NIGHTLY_CRON]
         : []),
     ],
     runs: () => host.runs,
+    compute: () =>
+      host.compute(async ({ name, input }, files) => {
+        const stands = options.compute?.[name];
+        if (stands === undefined)
+          throw new Error(
+            `no script runs in a test: say what \`${name}\` leaves in testApp({ compute })`,
+          );
+        const { output, files: left = {} } = await stands(input, files);
+        const missing = registry.computes.get(name)?.options.outputs?.find((f) => !(f in left));
+        if (missing !== undefined) throw new Error(`it left no \`${missing}\``);
+        const text = new TextEncoder();
+        return {
+          output: JSON.parse(JSON.stringify(output ?? null)) as never,
+          files: Object.fromEntries(
+            Object.entries(left).map(([file, body]) => [
+              file,
+              typeof body === "string" ? text.encode(body) : body,
+            ]),
+          ),
+        };
+      }),
     advance: (leased) =>
       clock.stoppable(leased.run.name, transport, (reached) =>
         engine.advance(leased, {
@@ -595,7 +1008,6 @@ export function testApp(options: TestAppOptions): TestApp {
       },
       trust: (record) => trust.push(record),
       business: (record) => records.push(record),
-      deliver: (delivery) => outbox[delivery.channel]?.push(delivery),
       emitted: (event) => events.push({ name: event.name, payload: event.payload }),
     },
   });
@@ -625,6 +1037,11 @@ export function testApp(options: TestAppOptions): TestApp {
       await clock.settle();
     }
   };
+  const forPerson = (): Caller => ({
+    person: { kind: "job", id: PERSON_JOB, levels: [] },
+    requestId: requestOf("job"),
+    ...where,
+  });
   /** A job or a schedule the test runs itself: its failure is the test's to see. */
   const direct = (
     name: string,
@@ -650,7 +1067,12 @@ export function testApp(options: TestAppOptions): TestApp {
   const make = (person: Caller["person"]): TestApp => {
     // Each call carries a ticket for its person, as the front door gives one per request.
     const ticket =
-      person.kind === "none" ? undefined : host.ticket({ kind: person.kind, id: person.id });
+      person.kind === "none" ||
+      person.kind === "anyone" ||
+      person.kind === "guest" ||
+      person.kind === "machine"
+        ? undefined
+        : host.ticket({ kind: person.kind, id: person.id });
     const caller = (): Caller => ({
       person,
       requestId: requestOf("req"),
@@ -693,6 +1115,14 @@ export function testApp(options: TestAppOptions): TestApp {
           (who.profile === undefined ? registry.levels : registry.profileLevels(who.profile));
         return make({ kind: "user", id: who.id ?? `p_${who.profile ?? "other"}`, levels });
       },
+      anyone: ({ link } = {}) => {
+        const held = link === undefined ? null : host.guests.opened(link.split("#link=")[1] ?? "");
+        const opens = held === null ? {} : { link: held };
+        return make({ kind: "anyone", id: "visitor_test", levels: [], ...opens });
+      },
+      guest: (id = "gst_test") => make({ kind: "guest", id, levels: [] }),
+      machine: ({ levels, name = "Test machine" }) =>
+        make({ kind: "machine", id: "mch_00000000000000000000000000", levels, name }),
       seed: async (table, values = {}) => {
         const definition = tableOf(table as string | TableDefinition);
         const session = new HostSession(transport, SEED);
@@ -732,6 +1162,24 @@ export function testApp(options: TestAppOptions): TestApp {
             },
           ),
         ),
+      retention: {
+        list: () => host.retention.list(),
+        set: (table, days) => {
+          const { name } = tableOf(table);
+          if (host.retention.set(name, days) === null)
+            throw new TypeError(`\`${name}\` has no \`retain\`.`);
+        },
+      },
+      hold: (what) =>
+        host.hold(
+          "person" in what ? what : { table: tableOf(what.table).name, row: what.id },
+          "a test holds it",
+        ),
+      people: {
+        plan: (person) => engine.erasePerson(person, forPerson(), { plan: true }),
+        erase: (person) => settled(engine.erasePerson(person, forPerson())),
+        export: (person) => engine.copyPerson(person, forPerson()),
+      },
       runJob: (job, run) => direct(job.name, run, (at, by) => engine.runJob(job.name, at, by)),
       runSchedule: (schedule, input, run) =>
         direct(schedule.name, run, (at, by) => engine.runSchedule(schedule.name, input, at, by)),
@@ -746,8 +1194,7 @@ export function testApp(options: TestAppOptions): TestApp {
         ),
       crash: (target, how = {}) => clock.stop(target.name, how.afterStep),
       fetch: async (url, init) => {
-        if (url.startsWith("/"))
-          return settled(routed(new Request(`https://app.test${url}`, init)));
+        if (url.startsWith("/")) return settled(routed(new Request(`${origin}${url}`, init)));
         const grant = addresses.get(url.split("?")[0]!);
         if (grant === undefined || Date.parse(grant.expiresAt) <= now().getTime())
           return Response.json(
@@ -784,12 +1231,26 @@ export function testApp(options: TestAppOptions): TestApp {
           delete vaultOf(name, of)[name];
         },
       },
+      settings: given,
+      flags: given,
       override: (values) => {
         overrides = { ...overrides, ...values };
       },
       events: {
         all: events,
         emitted: (name) => events.filter((e) => e.name === name).map((e) => e.payload),
+      },
+      inbox,
+      notifications: {
+        read: (person) => host.readInbox(person),
+        mail: (person, choice, message) => {
+          const key = message === undefined ? person : `${person} ${tagOf(message.name)}`;
+          host.mailChoices.set(key, choice);
+        },
+        push: (person, choice, message) => {
+          const key = message === undefined ? person : `${person} ${tagOf(message.name)}`;
+          host.pushChoices.set(key, choice);
+        },
       },
       outbox: outbox as TestApp["outbox"],
       published: host.published,

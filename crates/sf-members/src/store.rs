@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde_json::Value;
 use sf_core::access::invitation::normalize_email;
 use sf_core::access::platform::{self, BUILT_IN_TEAMS};
@@ -17,7 +17,7 @@ use crate::token::{fingerprint, new_code, new_id, new_token};
 /// How long a mailed sign-in code is valid: ten minutes.
 pub const SIGN_IN_CODE_TTL: i64 = 10 * 60;
 /// Wrong codes before a code is burnt.
-const CODE_ATTEMPTS: i64 = 5;
+pub(crate) const CODE_ATTEMPTS: i64 = 5;
 /// At most this many codes are mailed to one address in [`CODE_WINDOW`] seconds.
 pub const CODES_PER_WINDOW: i64 = 5;
 pub const CODE_WINDOW: i64 = 60 * 60;
@@ -39,10 +39,10 @@ CREATE TABLE IF NOT EXISTS app_session (token_sha256 TEXT PRIMARY KEY, org_sessi
 CREATE TABLE IF NOT EXISTS handshake_code (code_sha256 TEXT PRIMARY KEY, org_session TEXT NOT NULL REFERENCES org_session(id) ON DELETE CASCADE, app TEXT NOT NULL, expires INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS sign_in_code (email TEXT PRIMARY KEY, code_sha256 TEXT NOT NULL, expires INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS sign_in_rate (email TEXT PRIMARY KEY, window_start INTEGER NOT NULL, sent INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS phone_code (person TEXT PRIMARY KEY REFERENCES person(id) ON DELETE CASCADE, phone TEXT NOT NULL, code_sha256 TEXT NOT NULL, expires INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS notification (id INTEGER PRIMARY KEY AUTOINCREMENT, person TEXT NOT NULL REFERENCES person(id) ON DELETE CASCADE, app TEXT NOT NULL, tag TEXT, title TEXT NOT NULL, body TEXT, link TEXT, created INTEGER NOT NULL, read INTEGER);
 CREATE INDEX IF NOT EXISTS notification_person ON notification (person, id);
-CREATE TABLE IF NOT EXISTS notification_choice (person TEXT NOT NULL REFERENCES person(id) ON DELETE CASCADE, app TEXT NOT NULL, in_app INTEGER NOT NULL DEFAULT 1, email INTEGER NOT NULL DEFAULT 1, PRIMARY KEY (person, app));
-CREATE TABLE IF NOT EXISTS notification_pause (person TEXT PRIMARY KEY REFERENCES person(id) ON DELETE CASCADE, until INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS message_mail (person TEXT NOT NULL, app TEXT NOT NULL, message TEXT NOT NULL, mail TEXT NOT NULL, PRIMARY KEY (person, app, message));
 CREATE TABLE IF NOT EXISTS oauth_client (id TEXT PRIMARY KEY, name TEXT NOT NULL, redirect_uris TEXT NOT NULL, kind TEXT NOT NULL, created INTEGER NOT NULL, fetched INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS oauth_grant (id TEXT PRIMARY KEY, client TEXT NOT NULL, person TEXT NOT NULL REFERENCES person(id) ON DELETE CASCADE, resource TEXT NOT NULL, scope TEXT NOT NULL, method TEXT NOT NULL, authenticated_at INTEGER NOT NULL, created INTEGER NOT NULL, used INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS oauth_code (code_sha256 TEXT PRIMARY KEY, client TEXT NOT NULL, person TEXT NOT NULL REFERENCES person(id) ON DELETE CASCADE, redirect_uri TEXT NOT NULL, challenge TEXT NOT NULL, resource TEXT NOT NULL, scope TEXT NOT NULL, method TEXT NOT NULL, authenticated_at INTEGER NOT NULL, expires INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0, grant_id TEXT);
@@ -89,8 +89,15 @@ pub enum MemberError {
     Escalation(Vec<&'static str>),
     #[error("the admin team always holds every permission")]
     LockedTeam,
+    #[error("this company account is not a member")]
+    CompanyUnknown,
+    #[error("this member signs in with another account of the company")]
+    CompanyTaken,
     #[error("OAuth: {}", .0.as_str())]
     OAuth(crate::oauth::OAuthRefusal),
+    /// What a change to the machines, the webhooks or the company's sign-in did wrong, in a sentence.
+    #[error("{0}")]
+    Refused(String),
 }
 
 /// A person, as the store keeps them, with their teams.
@@ -115,6 +122,13 @@ pub struct PendingInvitation {
     pub invited_by: Option<String>,
     /// Seconds since the epoch.
     pub expires: i64,
+}
+
+/// An invitation as its acceptance needs it.
+pub(crate) struct Invited {
+    id: String,
+    pub(crate) invitation: Invitation,
+    teams: Vec<String>,
 }
 
 /// Who a valid session lets in.
@@ -152,11 +166,11 @@ pub struct Members {
     policy: SessionPolicy,
 }
 
-fn strings(text: &str) -> Vec<String> {
+pub(crate) fn strings(text: &str) -> Vec<String> {
     serde_json::from_str::<Vec<String>>(text).unwrap_or_default()
 }
 
-fn json_list(items: &[impl AsRef<str>]) -> String {
+pub(crate) fn json_list(items: &[impl AsRef<str>]) -> String {
     Value::from(
         items
             .iter()
@@ -185,13 +199,23 @@ impl Members {
 
     fn init(conn: Connection, policy: SessionPolicy) -> Result<Self, MemberError> {
         conn.execute_batch(SCHEMA)?;
-        // A column that came after the table.
-        let known: bool = conn.query_row(
-            "SELECT count(*) > 0 FROM pragma_table_info('notification') WHERE name = 'actor'",
-            [],
-            |row| row.get(0),
-        )?;
-        if !known {
+        conn.execute_batch(crate::machines::SCHEMA)?;
+        conn.execute_batch(crate::webhooks::SCHEMA)?;
+        conn.execute_batch(crate::company::SCHEMA)?;
+        conn.execute_batch(crate::devices::SCHEMA)?;
+        conn.execute_batch(crate::directory::SCHEMA)?;
+        conn.execute_batch(crate::settings::SCHEMA)?;
+        // A store of before the mails waited for the notifications has no such column.
+        if !conn.column_exists(None, "notification", "message")? {
+            conn.execute_batch("ALTER TABLE notification ADD COLUMN message TEXT")?;
+        }
+        if !conn.column_exists(None, "notification", "pushed")? {
+            conn.execute_batch("ALTER TABLE notification ADD COLUMN pushed INTEGER")?;
+        }
+        if !conn.column_exists(None, "person", "phone")? {
+            conn.execute_batch("ALTER TABLE person ADD COLUMN phone TEXT")?;
+        }
+        if !conn.column_exists(None, "notification", "actor")? {
             conn.execute_batch("ALTER TABLE notification ADD COLUMN actor TEXT")?;
         }
         for team in BUILT_IN_TEAMS {
@@ -205,6 +229,12 @@ impl Members {
             )?;
         }
         Ok(Self { conn, policy })
+    }
+
+    /// Several writes that count together. It takes its turn to write from the start: what begins
+    /// by reading is refused at once when the server, or a command beside it, writes meanwhile.
+    pub(crate) fn writing(&self) -> rusqlite::Result<Transaction<'_>> {
+        Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)
     }
 
     #[must_use]
@@ -278,7 +308,7 @@ impl Members {
             .transpose()
     }
 
-    fn person_by_email(&self, email: &str) -> Result<Option<PersonRow>, MemberError> {
+    pub(crate) fn person_by_email(&self, email: &str) -> Result<Option<PersonRow>, MemberError> {
         let id: Option<String> = self
             .conn
             .query_row(
@@ -288,6 +318,15 @@ impl Members {
             )
             .optional()?;
         id.map_or(Ok(None), |id| self.person(&id))
+    }
+
+    /// A person by their id or their address.
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub fn find_person(&self, who: &str) -> Result<Option<PersonRow>, MemberError> {
+        self.person(who)?
+            .map_or_else(|| self.person_by_email(who), |found| Ok(Some(found)))
     }
 
     /// Everyone, by name then id.
@@ -473,6 +512,7 @@ impl Members {
     /// # Errors
     /// When the store fails.
     pub fn install_app(&self, app: &str, access: &AppAccess) -> Result<(), MemberError> {
+        self.keep_levels(app, &access.all_levels())?;
         if self.app_grants(app)?.is_some() {
             return Ok(());
         }
@@ -504,6 +544,25 @@ impl Members {
             params![app, subject.to_string(), grant.to_json().to_string()],
         )?;
         Ok(())
+    }
+
+    /// Forgets who had access to an app that is erased, its settings, what it told them, and its
+    /// machines.
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub fn forget_app(&self, app: &str) -> Result<(), MemberError> {
+        for table in [
+            "app_access",
+            "app_setting",
+            "app_session",
+            "handshake_code",
+            "notification",
+        ] {
+            self.conn
+                .execute(&format!("DELETE FROM {table} WHERE app = ?1"), params![app])?;
+        }
+        self.forget_app_of_machines(app)
     }
 
     /// The grants of an app; `None` before it is installed.
@@ -648,45 +707,105 @@ impl Members {
         name: Option<&str>,
         now: i64,
     ) -> Result<String, MemberError> {
+        // Where the company's account is required, an invitation is accepted with it.
+        if self.company_required()? {
+            return Err(MemberError::InvitationUnknown);
+        }
         let found = self
-            .conn
-            .query_row(
-                "SELECT id, email, teams, created, expires, accepted, revoked FROM invitation WHERE token_sha256 = ?1",
-                params![fingerprint(token)],
-                |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        Invitation {
-                            email: row.get(1)?,
-                            created: row.get(3)?,
-                            expires: row.get(4)?,
-                            accepted: row.get(5)?,
-                            revoked: row.get::<_, i64>(6)? != 0,
-                        },
-                        row.get::<_, String>(2)?,
-                    ))
-                },
-            )
-            .optional()?;
-        let (id, invitation, teams) = found.ok_or(MemberError::InvitationUnknown)?;
-        invitation
+            .invited_with(token)?
+            .ok_or(MemberError::InvitationUnknown)?;
+        found
+            .invitation
             .check_accept(email, now)
             .map_err(MemberError::Invitation)?;
-        let person = self.add_person(&invitation.email, name, false, now)?;
-        for team in strings(&teams) {
+        self.accept(&found, name, now)
+    }
+
+    const INVITED_COLUMNS: &'static str =
+        "SELECT id, email, teams, created, expires, accepted, revoked FROM invitation";
+
+    fn invited(row: &rusqlite::Row<'_>) -> rusqlite::Result<Invited> {
+        Ok(Invited {
+            id: row.get(0)?,
+            invitation: Invitation {
+                email: row.get(1)?,
+                created: row.get(3)?,
+                expires: row.get(4)?,
+                accepted: row.get(5)?,
+                revoked: row.get::<_, i64>(6)? != 0,
+            },
+            teams: strings(&row.get::<_, String>(2)?),
+        })
+    }
+
+    /// The invitation whose link holds `token`.
+    pub(crate) fn invited_with(&self, token: &str) -> Result<Option<Invited>, MemberError> {
+        let sql = format!("{} WHERE token_sha256 = ?1", Self::INVITED_COLUMNS);
+        let found = self
+            .conn
+            .query_row(&sql, params![fingerprint(token)], Self::invited);
+        Ok(found.optional()?)
+    }
+
+    /// The invitation that waits for an address.
+    pub(crate) fn invited_at(&self, email: &str, now: i64) -> Result<Option<Invited>, MemberError> {
+        let sql = format!(
+            "{} WHERE email = ?1 AND accepted IS NULL AND revoked = 0 AND expires > ?2 ORDER BY created DESC LIMIT 1",
+            Self::INVITED_COLUMNS
+        );
+        let address = normalize_email(email);
+        let found = self
+            .conn
+            .query_row(&sql, params![address, now], Self::invited);
+        Ok(found.optional()?)
+    }
+
+    /// The invited person joins the invited teams that still exist.
+    pub(crate) fn accept(
+        &self,
+        invited: &Invited,
+        name: Option<&str>,
+        now: i64,
+    ) -> Result<String, MemberError> {
+        let person = self.add_person(&invited.invitation.email, name, false, now)?;
+        for team in &invited.teams {
             // A team deleted since the invitation is skipped.
-            if self.require_team(&team).is_ok() {
-                self.add_to_team(&team, &person)?;
+            if self.require_team(team).is_ok() {
+                self.add_to_team(team, &person)?;
             }
         }
         self.conn.execute(
             "UPDATE invitation SET accepted = ?2, accepted_by = ?3 WHERE id = ?1",
-            params![id, now, person],
+            params![invited.id, now, person],
         )?;
         Ok(person)
     }
 
     // Sign-in codes by mail.
+
+    /// Counts one more code to an address or a phone; false past those of an hour.
+    pub(crate) fn may_send_code(&self, address: &str, now: i64) -> Result<bool, MemberError> {
+        let window: Option<(i64, i64)> = self
+            .conn
+            .query_row(
+                "SELECT window_start, sent FROM sign_in_rate WHERE email = ?1",
+                params![address],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let (start, sent) = match window {
+            Some((start, sent)) if now < start.saturating_add(CODE_WINDOW) => (start, sent),
+            _ => (now, 0),
+        };
+        if sent >= CODES_PER_WINDOW {
+            return Ok(false);
+        }
+        self.conn.execute(
+            "INSERT INTO sign_in_rate (email, window_start, sent) VALUES (?1, ?2, ?3) ON CONFLICT (email) DO UPDATE SET window_start = excluded.window_start, sent = excluded.sent",
+            params![address, start, sent.saturating_add(1)],
+        )?;
+        Ok(true)
+    }
 
     /// A six-digit code for an active person's address, to mail; `None` for an address that is
     /// no one's, or that got [`CODES_PER_WINDOW`] codes in the last hour (the screen says the
@@ -698,25 +817,12 @@ impl Members {
         let Some(person) = self.person_by_email(email)?.filter(|p| !p.disabled) else {
             return Ok(None);
         };
-        let window: Option<(i64, i64)> = self
-            .conn
-            .query_row(
-                "SELECT window_start, sent FROM sign_in_rate WHERE email = ?1",
-                params![person.email],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()?;
-        let (start, sent) = match window {
-            Some((start, sent)) if now < start.saturating_add(CODE_WINDOW) => (start, sent),
-            _ => (now, 0),
-        };
-        if sent >= CODES_PER_WINDOW {
+        if self.company_only(&person.teams)? {
             return Ok(None);
         }
-        self.conn.execute(
-            "INSERT INTO sign_in_rate (email, window_start, sent) VALUES (?1, ?2, ?3) ON CONFLICT (email) DO UPDATE SET window_start = excluded.window_start, sent = excluded.sent",
-            params![person.email, start, sent.saturating_add(1)],
-        )?;
+        if !self.may_send_code(&person.email, now)? {
+            return Ok(None);
+        }
         let code = new_code()?;
         self.conn.execute(
             "INSERT INTO sign_in_code (email, code_sha256, expires, attempts) VALUES (?1, ?2, ?3, 0) ON CONFLICT (email) DO UPDATE SET code_sha256 = excluded.code_sha256, expires = excluded.expires, attempts = 0",
@@ -764,6 +870,9 @@ impl Members {
             .person_by_email(&email)?
             .filter(|p| !p.disabled)
             .ok_or(MemberError::Code(CodeRefusal::Unknown))?;
+        if self.company_only(&person.teams)? {
+            return Err(MemberError::Code(CodeRefusal::Unknown));
+        }
         Ok(person.id)
     }
 
@@ -779,6 +888,20 @@ impl Members {
         method: Method,
         now: i64,
     ) -> Result<(String, String), MemberError> {
+        self.start_session_proven(person, method, now, now)
+    }
+
+    /// The same, for a proof made elsewhere: it keeps its own time (`proven`), never a later one.
+    ///
+    /// # Errors
+    /// `UnknownPerson` for an unknown or disabled person.
+    pub fn start_session_proven(
+        &self,
+        person: &str,
+        method: Method,
+        proven: i64,
+        now: i64,
+    ) -> Result<(String, String), MemberError> {
         if self.person(person)?.is_none_or(|p| p.disabled) {
             return Err(MemberError::UnknownPerson(person.to_owned()));
         }
@@ -787,7 +910,7 @@ impl Members {
         let token = new_token()?;
         self.conn.execute(
             "INSERT INTO org_session (id, token_sha256, person, method, authenticated_at, created, touched, expires) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            params![id, fingerprint(&token), person, method.as_str(), now, session.created, session.touched, session.expires],
+            params![id, fingerprint(&token), person, method.as_str(), proven.min(now), session.created, session.touched, session.expires],
         )?;
         Ok((id, token))
     }
@@ -915,6 +1038,9 @@ impl Members {
             "DELETE FROM app_session WHERE org_session = ?1",
             params![session],
         )?;
+        // Signed out: nothing shows any more on the browsers of this session.
+        self.conn
+            .execute("DELETE FROM device WHERE session = ?1", params![session])?;
         Ok(())
     }
 
@@ -931,11 +1057,15 @@ impl Members {
             "UPDATE org_session SET revoked = 1 WHERE person = ?1",
             params![person],
         )?;
+        self.conn
+            .execute("DELETE FROM device WHERE person = ?1", params![person])?;
         Ok(())
     }
 
-    /// Ends every session, every code and every connection of an MCP client: after a restore,
-    /// those ended since the backup would live again.
+    /// Ends every session, every code, every connection of an MCP client, every key of a
+    /// machine and what stands for one, the token of the directory, every webhook and every device
+    /// that shows pushes: after a restore, those ended since the backup would live again, and a copy
+    /// would write to the services of the first.
     ///
     /// # Errors
     /// When the store fails.
@@ -947,6 +1077,11 @@ impl Members {
              DELETE FROM sign_in_code;
              DELETE FROM oauth_token;
              DELETE FROM oauth_code;
+             DELETE FROM machine_key;
+             DELETE FROM machine_trust;
+             DELETE FROM directory_token;
+             DELETE FROM webhook_out;
+             DELETE FROM device;
              UPDATE org_session SET revoked = 1;
              COMMIT;",
         )?;

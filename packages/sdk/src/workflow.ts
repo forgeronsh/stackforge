@@ -1,8 +1,9 @@
 import type { z } from "zod";
 
+import type { Computed, ComputeDefinition } from "./compute.ts";
 import type { ApprovalAnswer, Context } from "./context.ts";
 import type { EventDefinition } from "./declarations.ts";
-import { brand, splitOptions, type Branded } from "./definition.ts";
+import { brand, splitOptions, type Branded, type Duration } from "./definition.ts";
 
 /*
  * Work in steps, that lasts: an ordinary function which can stop for a week, survive a crash and
@@ -47,9 +48,6 @@ export interface StepInfo {
   readonly key: string;
 }
 
-/** `30s`, `10m`, `6h`, `7d`, `2w`, or milliseconds. */
-export type Duration = number | `${number}${"s" | "m" | "h" | "d" | "w"}`;
-
 export interface Step {
   /**
    * Runs `body` once: its writes and its result are saved together. It gets the context of an
@@ -86,6 +84,18 @@ export interface Step {
    * never who started the workflow, unless `self` says so.
    */
   approval(name: string, options: ApprovalOptions): Promise<Approved>;
+  /**
+   * Runs a `compute()` in a box of its own, and stops until it is over. Nothing of it is kept
+   * unless it ended well: then the files named in `save` are among those of the app, each at its
+   * key. A script that fails, or takes too long, is not tried again: the step throws, with the
+   * end of what the script wrote in `details.data.log`. One the server cut off starts again.
+   */
+  compute<I extends z.ZodType, O extends z.ZodType | undefined, F extends string>(
+    name: string,
+    definition: ComputeDefinition<I, O, F>,
+    input: z.input<I>,
+    options?: { save?: Partial<Record<F, string>> },
+  ): Promise<Computed<O, F>>;
 }
 
 /** Someone, or whoever is in a team when they answer. */
@@ -103,6 +113,12 @@ export interface ApprovalOptions {
   within?: Duration;
   /** Lets who started the workflow answer too. */
   self?: boolean;
+  /**
+   * A yes is signed with the person's passkey: they give it on the sign-in address of the
+   * Organization (`signAt` of `approvals.list`), where no code of the app runs. In development
+   * nobody signs: `approvals.answer` takes the yes.
+   */
+  sign?: boolean;
 }
 
 export interface Approved {

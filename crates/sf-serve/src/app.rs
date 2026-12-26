@@ -21,6 +21,7 @@ use tokio::task::{JoinHandle as Task, JoinSet};
 
 use crate::dev::{DevError, DevEvent, Sink};
 use crate::host_http::{self, HostHttp};
+use crate::older::{Older, follows, steps_at_rest};
 use crate::runs::{OpenRun, stopped};
 
 /// The folder of the sockets under `state`. A Unix socket path holds about 100 bytes: a deep
@@ -57,17 +58,38 @@ pub(crate) struct Extras {
     /// The inboxes of the Organization's people; `None`: there is no Organization.
     pub inbox: Option<Arc<dyn sf_host::Inbox>>,
     /// The origin that serves the app's file addresses (`blob.url`); `None`: none are handed out.
-    pub file_origin: Option<String>,
+    pub file_origin: Option<Arc<dyn Fn() -> String + Send + Sync>>,
     /// The other apps it reaches through bridges (Bridges v1); `None`: none.
     pub bridges: Option<HostBridges>,
+    /// Who knows where its connectors lead; `None`: none is connected.
+    pub connections: Option<Arc<dyn sf_host::Connections>>,
+    /// What was given to its settings and flags.
+    pub settings: Option<Arc<dyn sf_host::SettingSource>>,
     /// The models of the Organization; `None`: it has none.
     pub ai: Option<Arc<dyn sf_core::host::Ai>>,
     /// Who sends the app's mails; `None`: they are kept as files.
     pub mailer: Option<Arc<dyn sf_host::Mailer>>,
     /// What other services may post to it (`webhooks` of the manifest).
     pub webhooks: std::collections::BTreeMap<String, sf_host::Webhook>,
-    /// What it does of what became of its mails (`mail` of the manifest).
+    /// The heavy work it may ask for (`resources.computes` of the manifest).
+    pub computes: std::collections::BTreeMap<String, sf_host::Compute>,
+    /// Its events that leave it, and who knows where to; `None`: nobody gave an address.
+    pub leaving: Vec<String>,
+    pub webhooks_out: Option<Arc<dyn sf_host::WebhookTargets>>,
+    /// What it opens to anyone (the targets of `public.expose`).
+    pub open: Vec<String>,
+    /// How its guests come in; `None`: it takes none.
+    pub guests: Option<sf_host::GuestEntry>,
+    /// What it does of mails (`mail` of the manifest).
     pub mail_triggers: std::collections::BTreeMap<String, sf_host::MailTrigger>,
+    /// The addresses it receives mails at; `None`: it receives none.
+    pub mailboxes: Option<sf_host::Mailboxes>,
+    /// Who posts in its chat channels; `None`: what it posts is shown, never sent.
+    pub chat: Option<Arc<dyn sf_host::Chat>>,
+    /// Who sends its text messages; `None`: they are shown, never sent.
+    pub sms: Option<Arc<dyn sf_host::Sms>>,
+    /// The Enclave fields it asks for (`data` of the manifest), and who keeps them.
+    pub enclave: Option<(Value, crate::agreements::Keeper)>,
     /// The failures a developer asks for; `None` but in `stackforge dev`.
     pub faults: Option<Arc<sf_host::Faults>>,
 }
@@ -121,6 +143,8 @@ pub(crate) fn open_host(
             HostEvent::Audit(_)
             | HostEvent::Mail(_)
             | HostEvent::Notification(_)
+            | HostEvent::Chat(_)
+            | HostEvent::Sms(_)
             | HostEvent::NearQuota { .. } => {}
         }
     }
@@ -131,9 +155,28 @@ pub(crate) fn open_host(
         host.serve_admin(admin);
     }
     host.serve_webhooks(extras.webhooks);
+    host.serve_computes(extras.computes, data);
+    host.serve_webhooks_out(extras.leaving, extras.webhooks_out);
+    host.expose(extras.open);
+    if let Some(guests) = extras.guests {
+        host.serve_guests(guests);
+    }
     host.follow_mails(extras.mail_triggers);
+    if let Some(mailboxes) = extras.mailboxes {
+        host.serve_mailboxes(mailboxes);
+    }
     if let Some(mailer) = extras.mailer {
         host.serve_mail(mailer);
+    }
+    if let Some(settings) = extras.settings {
+        host.serve_settings(settings);
+    }
+    if let Some((data, keeper)) = extras.enclave {
+        let uses = sf_host::EnclaveUse::list(&data);
+        host.serve_enclave(uses, &keeper.key, keeper.agreements);
+    }
+    if let Some(connections) = extras.connections {
+        host.serve_connections(connections);
     }
     if let Some(ai) = extras.ai {
         host.serve_ai(ai);
@@ -147,13 +190,19 @@ pub(crate) fn open_host(
     if let Some(inbox) = extras.inbox {
         host.serve_inbox(inbox);
     }
+    if let Some(chat) = extras.chat {
+        host.serve_chat(chat);
+    }
+    if let Some(sms) = extras.sms {
+        host.serve_sms(sms);
+    }
     host.serve_outside(Arc::new(crate::outside::Network::new()));
     if let Some(hub) = extras.realtime {
         host.serve_realtime(Arc::new(HubSink(hub)));
     }
     // The addresses of its files (`blob.url`): the front of this origin serves them.
     if let Some(origin) = extras.file_origin {
-        host.serve_file_urls(sf_host::FileUrls::random(&origin).map_err(DevError::Random)?);
+        host.serve_file_urls(sf_host::FileUrls::random(origin).map_err(DevError::Random)?);
     }
     let audit_sink = Arc::clone(sink);
     host.on_event(move |event| match event {
@@ -170,6 +219,26 @@ pub(crate) fn open_host(
             subject: mail.subject.clone(),
             path: mail.path.clone(),
         }),
+        HostEvent::Sms(message) => {
+            let text = |at: &str| message.pointer(at).and_then(serde_json::Value::as_str);
+            audit_sink(DevEvent::Sms {
+                to: text("/to/person")
+                    .or(text("/to"))
+                    .unwrap_or_default()
+                    .to_owned(),
+                text: text("/text").unwrap_or_default().to_owned(),
+            });
+        }
+        HostEvent::Chat(message) => {
+            let text = |key: &str| message.get(key).and_then(serde_json::Value::as_str);
+            audit_sink(DevEvent::Chat {
+                channel: text("channel").unwrap_or_default().to_owned(),
+                title: text("title")
+                    .or(text("text"))
+                    .unwrap_or_default()
+                    .to_owned(),
+            });
+        }
         HostEvent::Notification(n) => audit_sink(DevEvent::Notification {
             person: n.person.clone(),
             title: n.title.clone(),
@@ -272,12 +341,13 @@ pub(crate) fn launch(
     (folder, entry): (&Path, &Path),
     (host_socket, app_socket): (&Path, &Path),
     token: String,
+    origin: Option<String>,
 ) -> std::io::Result<Launch> {
     let own = app_socket.parent().unwrap_or(Path::new("/"));
     // What a run left there ends with it.
     let _absent = std::fs::remove_dir_all(own);
     std::fs::create_dir_all(own)?;
-    let mut env = app_env(host_socket, token, app_socket, false);
+    let mut env = app_env(host_socket, token, app_socket, false, origin);
     env.insert("TMPDIR".into(), own.display().to_string());
     // The version's folder may be a link: the rule is on what it names.
     let folder = std::fs::canonicalize(folder)?;
@@ -296,12 +366,14 @@ pub(crate) fn launch(
     })
 }
 
-/// The environment of the app's process: where the host is, its token, where to listen.
+/// The environment of the app's process: where the host is, its token, where to listen, and
+/// where people reach the app (`app.url`).
 pub(crate) fn app_env(
     host_socket: &Path,
     token: String,
     app_socket: &Path,
     dev: bool,
+    origin: Option<String>,
 ) -> BTreeMap<String, String> {
     let mut env = BTreeMap::new();
     env.insert(
@@ -313,6 +385,9 @@ pub(crate) fn app_env(
         "STACKFORGE_APP_URL".into(),
         format!("unix:{}", app_socket.display()),
     );
+    if let Some(origin) = origin {
+        env.insert("STACKFORGE_APP_ORIGIN".into(), origin);
+    }
     if dev {
         env.insert("STACKFORGE_DEV".into(), "1".into());
     }
@@ -339,15 +414,19 @@ pub(crate) async fn jobs_loop(
     upstream: Arc<dyn Upstream>,
     tickets: Arc<SignedTickets>,
     sink: Sink,
+    older: Option<Arc<Older>>,
 ) {
+    let computes = crate::compute::computes_loop(Arc::clone(&host), Arc::clone(&sink));
     let app = App {
         host,
         tickets,
         sink,
+        older,
     };
     tokio::join!(
         runs_loop(&app, &jobs, &crons, &upstream),
         older_jobs_loop(&app, &jobs, &upstream),
+        computes,
     );
 }
 
@@ -362,6 +441,8 @@ pub(crate) struct App {
     pub host: Arc<Host>,
     pub tickets: Arc<SignedTickets>,
     pub sink: Sink,
+    /// The versions before the live one, where the app is installed.
+    pub older: Option<Arc<Older>>,
 }
 
 /// Hands the runs that are due to the app (sf-host's `work.rs`), and starts those of its crons.
@@ -439,6 +520,66 @@ fn start_crons(host: &Host, jobs: &Jobs, crons: &[CronJob], now: &str) -> Result
 /// # Errors
 /// Why the app did not run it to its end, in words.
 pub(crate) async fn advance(app: &App, socket: &Path, run: &LeasedRun) -> Result<(), String> {
+    match version_for(app, socket, run).await {
+        Ok(Some(lease)) => advance_on(app, &lease.socket, run).await,
+        Ok(None) => advance_on(app, socket, run).await,
+        Err(why) => {
+            let why: String = why.chars().take(2000).collect();
+            tokio::task::block_in_place(|| app.host.finish_run(&run.attempt(), Some(&why)))
+                .map_err(|e| e.to_string())?;
+            (app.sink)(DevEvent::Warning {
+                message: format!("`{}` ({}): {why}", run.name, run.id),
+            });
+            Err(why)
+        }
+    }
+}
+
+/// The older version a workflow goes on with, or `None` for the live one: when its code takes the
+/// same path to where the run stands.
+async fn version_for(
+    app: &App,
+    socket: &Path,
+    run: &LeasedRun,
+) -> Result<Option<sf_front::Lease>, String> {
+    let Some(older) = app.older.as_ref().filter(|_| run.kind == "workflow") else {
+        return Ok(None);
+    };
+    if run.code.as_ref() == Some(&older.live) {
+        return Ok(None);
+    }
+    if let Some(last) = &run.code {
+        let body = json!({
+            "type": "run.replay",
+            "run": run_json(run),
+            "steps": steps_at_rest(run),
+        });
+        let id = sf_front::request_id();
+        let reply = call_back(socket, "/__stackforge/host/replay", &body, &id).await;
+        if !matches!(&reply, Ok((200, reply)) if follows(run, reply)) {
+            return older.acquire(last).await.map(Some);
+        }
+    }
+    tokio::task::block_in_place(|| app.host.ran_by(&run.attempt(), &older.live))
+        .map_err(|e| e.to_string())?;
+    Ok(None)
+}
+
+/// A run as the callbacks carry it.
+fn run_json(run: &LeasedRun) -> Value {
+    json!({
+        "id": run.id,
+        "kind": run.kind,
+        "name": run.name,
+        "input": run.input,
+        "person": run.person,
+        "attempt": run.attempt,
+        "tries": run.tries,
+        "scheduled_at": run.scheduled_at,
+    })
+}
+
+async fn advance_on(app: &App, socket: &Path, run: &LeasedRun) -> Result<(), String> {
     let (kind, source) = match run.kind.as_str() {
         "cron" => ("cron", "cron"),
         "timer" => ("timer", "timer"),
@@ -449,16 +590,7 @@ pub(crate) async fn advance(app: &App, socket: &Path, run: &LeasedRun) -> Result
     };
     let mut body = json!({
         "type": "run.advance",
-        "run": {
-            "id": run.id,
-            "kind": run.kind,
-            "name": run.name,
-            "input": run.input,
-            "person": run.person,
-            "attempt": run.attempt,
-            "tries": run.tries,
-            "scheduled_at": run.scheduled_at,
-        },
+        "run": run_json(run),
         "steps": run.steps,
     });
     let ticket = TicketIssuer::issue(&*app.tickets, Actor::Job(run.name.clone()));
@@ -524,6 +656,7 @@ async fn older_jobs_loop(app: &App, jobs: &Jobs, upstream: &Arc<dyn Upstream>) {
         host,
         tickets,
         sink,
+        older: _,
     } = app;
     let telemetry = host.telemetry();
     let clock = Clock::System;
@@ -619,6 +752,35 @@ async fn wake(upstream: &Arc<dyn Upstream>, sink: &Sink) -> Option<sf_front::Lea
 /// How long the app has to answer one of its jobs: one that never ends must not keep the
 /// others waiting.
 const CALLBACK_WITHIN: Duration = Duration::from_secs(300);
+
+/// What the app holds of a person of the Organization, or their erasure (`person.ask`): the
+/// `report` or the `copy` it answers, or why it could not, for the operator.
+pub(crate) async fn ask_person(
+    upstream: &dyn Upstream,
+    tickets: &SignedTickets,
+    person: &str,
+    ask: &str,
+) -> Result<Value, String> {
+    let lease = upstream.acquire().await?;
+    let ticket = TicketIssuer::issue(tickets, Actor::Job("_sf.person".to_owned()))
+        .ok_or("no ticket could be issued")?;
+    let body = json!({ "type": "person.ask", "ticket": ticket, "person": person, "ask": ask });
+    let id = sf_front::request_id();
+    let reply = call_back(&lease.socket, "/__stackforge/host/person", &body, &id).await;
+    tickets.revoke(&ticket);
+    match reply {
+        Ok((404, _)) => Err("it was built before it could: update it".to_owned()),
+        Ok((200, mut answer)) => {
+            let state = answer.as_object_mut().and_then(|a| a.remove("state"));
+            if state.is_some_and(|state| state != "failed") {
+                return Ok(answer);
+            }
+            let why = answer.get("error").and_then(Value::as_str);
+            Err(why.unwrap_or("it gave no answer").to_owned())
+        }
+        other => Err(refusal(&other)),
+    }
+}
 
 /// The app's reply to a job, or why there is none, in words.
 async fn call_back(

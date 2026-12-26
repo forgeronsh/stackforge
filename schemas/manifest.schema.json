@@ -165,6 +165,27 @@
             "$ref": "#/$defs/Connector"
           }
         },
+        "guests": {
+          "$ref": "#/$defs/Guests"
+        },
+        "settings": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/SettingName"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/Setting"
+          }
+        },
+        "flags": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/SettingName"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/Flag"
+          }
+        },
         "data": {
           "type": "array",
           "items": {
@@ -362,6 +383,14 @@
         "access": {
           "$ref": "#/$defs/AccessLevel"
         },
+        "audience": {
+          "$ref": "#/$defs/Audience"
+        },
+        "asApp": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
         "input": {
           "$ref": "#/$defs/SchemaRef"
         },
@@ -413,6 +442,13 @@
       ],
       "additionalProperties": false
     },
+    "Audience": {
+      "type": "string",
+      "enum": [
+        "public",
+        "guests"
+      ]
+    },
     "SchemaRef": {
       "type": "string",
       "pattern": "^[A-Za-z][A-Za-z0-9_-]*(\\.[A-Za-z0-9_-]+)*$",
@@ -425,6 +461,7 @@
           "type": "string",
           "enum": [
             "person",
+            "caller",
             "app"
           ]
         },
@@ -468,6 +505,13 @@
         "access": {
           "$ref": "#/$defs/AccessLevel"
         },
+        "audience": {
+          "$ref": "#/$defs/Audience"
+        },
+        "embed": {
+          "type": "boolean",
+          "const": true
+        },
         "params": {
           "$ref": "#/$defs/SchemaRef"
         }
@@ -509,6 +553,14 @@
         },
         "access": {
           "$ref": "#/$defs/AccessLevel"
+        },
+        "audience": {
+          "$ref": "#/$defs/Audience"
+        },
+        "asApp": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
         },
         "input": {
           "$ref": "#/$defs/SchemaRef"
@@ -595,6 +647,24 @@
           ],
           "additionalProperties": false
         },
+        "retain": {
+          "type": "object",
+          "properties": {
+            "days": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 36500
+            },
+            "after": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "days"
+          ],
+          "additionalProperties": false
+        },
         "customFields": {
           "type": "boolean",
           "const": true
@@ -613,6 +683,50 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 36500
+            }
+          },
+          "additionalProperties": false
+        },
+        "outside": {
+          "type": "object",
+          "properties": {
+            "public": {
+              "type": "object",
+              "properties": {
+                "insert": {
+                  "type": "boolean",
+                  "const": true
+                },
+                "read": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {}
+                },
+                "columns": {
+                  "minItems": 1,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              },
+              "additionalProperties": false
+            },
+            "guests": {
+              "type": "object",
+              "properties": {
+                "own": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "own"
+              ],
+              "additionalProperties": false
             }
           },
           "additionalProperties": false
@@ -730,6 +844,16 @@
       "additionalProperties": false
     },
     "MailTrigger": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/MailStatusTrigger"
+        },
+        {
+          "$ref": "#/$defs/MailReceivedTrigger"
+        }
+      ]
+    },
+    "MailStatusTrigger": {
       "type": "object",
       "properties": {
         "module": {
@@ -772,6 +896,74 @@
       ],
       "additionalProperties": false
     },
+    "MailReceivedTrigger": {
+      "type": "object",
+      "properties": {
+        "module": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,39}$"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "on": {
+          "type": "string",
+          "const": "received"
+        },
+        "address": {
+          "type": "string",
+          "pattern": "^(?!r-)[a-z][a-z0-9-]{0,29}$"
+        },
+        "from": {
+          "default": "anyone",
+          "type": "string",
+          "enum": [
+            "anyone",
+            "members",
+            "domains"
+          ]
+        },
+        "domains": {
+          "minItems": 1,
+          "maxItems": 100,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+[a-z0-9-]{2,}$"
+          }
+        },
+        "unverified": {
+          "default": "flag",
+          "type": "string",
+          "enum": [
+            "flag",
+            "reject"
+          ]
+        },
+        "auto_replies": {
+          "default": "drop",
+          "type": "string",
+          "enum": [
+            "drop",
+            "deliver"
+          ]
+        },
+        "max_bytes": {
+          "default": 10000000,
+          "type": "integer",
+          "minimum": 1024,
+          "maximum": 26214400
+        }
+      },
+      "required": [
+        "module",
+        "on",
+        "address"
+      ],
+      "additionalProperties": false
+    },
     "Events": {
       "type": "object",
       "properties": {
@@ -790,6 +982,10 @@
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 2000
+              },
+              "webhook": {
+                "type": "boolean",
+                "const": true
               }
             },
             "required": [
@@ -855,6 +1051,7 @@
             "type": "string",
             "enum": [
               "in-app",
+              "push",
               "email",
               "sms",
               "chat"
@@ -970,6 +1167,15 @@
             "additionalProperties": false
           }
         },
+        "computes": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/ActionName"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/Compute"
+          }
+        },
         "secrets": {
           "type": "object",
           "propertyNames": {
@@ -1044,6 +1250,58 @@
       ],
       "additionalProperties": false
     },
+    "Compute": {
+      "type": "object",
+      "properties": {
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "tools": {
+          "type": "string",
+          "enum": [
+            "python"
+          ]
+        },
+        "script": {
+          "type": "string",
+          "pattern": "^worker\\/compute\\/[A-Za-z0-9_@-][A-Za-z0-9._@-]*$"
+        },
+        "size": {
+          "type": "string",
+          "enum": [
+            "small",
+            "medium",
+            "large"
+          ]
+        },
+        "timeoutSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 21600
+        },
+        "outputs": {
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ComputeFile"
+          }
+        }
+      },
+      "required": [
+        "tools",
+        "script",
+        "size",
+        "timeoutSeconds",
+        "outputs"
+      ],
+      "additionalProperties": false
+    },
+    "ComputeFile": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$"
+    },
     "RealtimeChannel": {
       "type": "object",
       "properties": {
@@ -1115,12 +1373,15 @@
           ]
         },
         "scopes": {
-          "minItems": 1,
+          "default": [],
           "type": "array",
           "items": {
             "type": "string",
             "minLength": 1
           }
+        },
+        "write": {
+          "type": "boolean"
         },
         "why": {
           "type": "string",
@@ -1131,8 +1392,108 @@
       "required": [
         "type",
         "mode",
-        "scopes",
         "why"
+      ],
+      "additionalProperties": false
+    },
+    "Guests": {
+      "type": "object",
+      "properties": {
+        "signUp": {
+          "type": "string",
+          "enum": [
+            "invited",
+            "open"
+          ]
+        },
+        "keep": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,3} (days|months)$"
+        }
+      },
+      "required": [
+        "signUp",
+        "keep"
+      ],
+      "additionalProperties": false
+    },
+    "SettingName": {
+      "type": "string",
+      "maxLength": 80,
+      "pattern": "^[a-z][a-zA-Z0-9-]*(\\.[a-z][a-zA-Z0-9-]*){0,2}$"
+    },
+    "Setting": {
+      "type": "object",
+      "properties": {
+        "module": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,39}$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "instance",
+            "team",
+            "person"
+          ]
+        },
+        "schema": {
+          "$ref": "#/$defs/SchemaRef"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "was": {
+          "$ref": "#/$defs/SettingName"
+        }
+      },
+      "required": [
+        "module",
+        "label",
+        "scope",
+        "schema",
+        "required"
+      ],
+      "additionalProperties": false
+    },
+    "Flag": {
+      "type": "object",
+      "properties": {
+        "module": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,39}$"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "default": {
+          "type": "boolean"
+        },
+        "until": {
+          "type": "string",
+          "format": "date",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+        },
+        "was": {
+          "$ref": "#/$defs/SettingName"
+        }
+      },
+      "required": [
+        "module",
+        "description",
+        "default"
       ],
       "additionalProperties": false
     },

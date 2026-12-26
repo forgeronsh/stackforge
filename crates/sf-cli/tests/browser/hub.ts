@@ -95,7 +95,7 @@ try {
   await page.fill('input[name="code"]', await signInCode(asked));
   await Promise.all([page.waitForURL(`${input.hub}**`), page.click("button")]);
 
-  // The hub: the apps she can open with their icons, and the MCP address.
+  // The hub: the apps she can open with their icons.
   await page.waitForSelector('nav[aria-label="Your apps"] a');
   const cards = await page.$$eval('nav[aria-label="Your apps"] a', (links) =>
     links.map((link) => link.textContent ?? ""),
@@ -111,9 +111,6 @@ try {
   check(!cards.some((text) => text.includes("Hub")), `the hub lists itself: ${cards.join(" | ")}`);
   const icons = await iconsLoaded(page, 'nav[aria-label="Your apps"]');
   check(icons.includes("/_sf/icons/tasks"), `Tasks icon not loaded: ${icons.join(", ")}`);
-  const body = (await page.textContent("body")) ?? "";
-  check(body.includes("claude mcp add --transport http"), "no MCP command on the hub");
-  check(body.includes("/mcp"), "no MCP address on the hub");
   await shot(page, "hub");
 
   // Tasks: the app switcher of its workspace frame, and the way back to the hub.
@@ -125,14 +122,20 @@ try {
   const launcher = await iconsLoaded(page, '[role="dialog"][aria-label="Apps"]');
   check(launcher.includes("/_sf/icons/notes"), `launcher icons: ${launcher.join(", ")}`);
   await shot(page, "tasks-launcher");
-  await Promise.all([page.waitForURL(`${input.hub}**`), page.click("text=Back to the hub")]);
+  await Promise.all([page.waitForURL(`${input.hub}**`), page.click("text=Back to the Hub")]);
 
-  // Her account: this browser is the one session.
+  // Her account: who she is, this browser as the one session, and the address for Claude.
   await page.goto(new URL("/account", input.hub).toString());
-  await page.waitForSelector("text=This browser");
-  const account = (await page.textContent("body")) ?? "";
-  check(account.includes(input.email), "the account page does not show her address");
+  await page.waitForSelector(`text=${input.email}`);
   await shot(page, "account");
+  await page.goto(new URL("/account/sessions", input.hub).toString());
+  await page.waitForSelector("text=This browser");
+  await shot(page, "account-sessions");
+  await page.goto(new URL("/account/claude", input.hub).toString());
+  await page.waitForSelector("text=claude mcp add --transport http");
+  const claude = (await page.textContent("body")) ?? "";
+  check(claude.includes("/mcp"), "no MCP address on the account");
+  await shot(page, "account-claude");
 
   check(problems.length === 0, problems.join("\n"));
   console.log("hub: ok");

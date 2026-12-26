@@ -13,6 +13,7 @@ use sf_serve::acme::{AcmeConfig, LETS_ENCRYPT};
 use sf_serve::backup::{BackupConfig, RecoveryKey};
 use sf_serve::door::Tls;
 use sf_serve::install::InstallConfig;
+use sf_serve::mail_server::ReceiveConfig;
 use sf_serve::serve::{AppConfig, ServeConfig, TrustFiles};
 use sf_serve::server::ServerConfig;
 use sf_serve::sign_in::SignInConfig;
@@ -127,6 +128,21 @@ pub struct Mail {
     pub user: Option<String>,
     pub password_file: Option<PathBuf>,
     pub ca: Option<PathBuf>,
+    pub receive: Option<Receive>,
+}
+
+/// The mails that come to the apps, at `<box>.<app>@<domain>`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Receive {
+    /// Its MX record names this server.
+    pub domain: String,
+    #[serde(default = "every_25")]
+    pub listen: SocketAddr,
+}
+
+fn every_25() -> SocketAddr {
+    SocketAddr::from((std::net::Ipv6Addr::UNSPECIFIED, 25))
 }
 
 #[derive(Debug, Deserialize)]
@@ -159,6 +175,8 @@ pub struct Backup {
     /// How many are kept.
     #[serde(default = "a_month")]
     pub keep: usize,
+    /// For how many days each is kept (default: whatever its age, `keep` alone decides).
+    pub days: Option<u32>,
     /// A command run after each one, with its path as last argument.
     #[serde(default)]
     pub after: Vec<String>,
@@ -204,6 +222,23 @@ pub struct App {
     /// Started with the server, never asleep.
     #[serde(default)]
     pub always_on: bool,
+    /// Domains of its own, `support.example.com`: the first is where people are, the others and
+    /// `<app>.<domain>` lead there. The DNS of each names this server.
+    #[serde(default)]
+    pub domains: Vec<String>,
+}
+
+/// A name a browser can ask and a certificate can have: two labels at least.
+fn is_domain(name: &str) -> bool {
+    let label = |l: &str| {
+        (1..=63).contains(&l.len())
+            && !l.starts_with('-')
+            && !l.ends_with('-')
+            && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    };
+    name.len() <= 253 && name.contains('.') && name.split('.').all(label)
+        // An address by number is no name.
+        && !name.bytes().all(|b| b.is_ascii_digit() || b == b'.')
 }
 
 fn wrong(path: &Path, why: impl std::fmt::Display) -> Failure {
@@ -296,6 +331,7 @@ impl HostFile {
             folder: backup.folder.clone(),
             key: recovery_key(&backup.key_file)?,
             keep: backup.keep,
+            days: backup.days,
             at,
             after: backup.after.clone(),
             files,
@@ -372,6 +408,30 @@ impl HostFile {
             ));
         }
         Ok(Some(own))
+    }
+
+    /// The domains of the apps, as the server compares them.
+    fn domains(&self, path: &Path) -> Result<BTreeMap<String, Vec<String>>, Failure> {
+        let own = self.server.domain.to_lowercase();
+        let mut seen = std::collections::BTreeSet::new();
+        let mut domains = BTreeMap::new();
+        for (app, settings) in self.apps.iter().filter(|(_, a)| !a.domains.is_empty()) {
+            let names: Vec<String> = settings.domains.iter().map(|d| d.to_lowercase()).collect();
+            for name in &names {
+                let why = if !is_domain(name) {
+                    "is not a domain name: write it as in support.example.com"
+                } else if *name == own || name.ends_with(&format!(".{own}")) {
+                    "is under the domain of this server, whose names are the apps' own"
+                } else if !seen.insert(name.clone()) {
+                    "is given twice"
+                } else {
+                    continue;
+                };
+                return Err(wrong(path, format!("[apps.{app}] domains: {name} {why}")));
+            }
+            domains.insert(app.clone(), names);
+        }
+        Ok(domains)
     }
 
     fn smtp(&self) -> Result<Option<SmtpConfig>, Failure> {
@@ -467,6 +527,7 @@ impl HostFile {
                 scheme: "https".into(),
                 port: public,
                 org_name: self.organization.name.clone(),
+                domains: self.domains(path)?,
                 ..SignInConfig::default()
             }),
             server: Some(ServerConfig {
@@ -474,6 +535,15 @@ impl HostFile {
                 tls,
                 plain_listen: self.server.plain_listen,
                 mail: self.smtp()?,
+                receive: self
+                    .mail
+                    .as_ref()
+                    .and_then(|m| m.receive.as_ref())
+                    .map(|r| ReceiveConfig {
+                        domain: r.domain.to_lowercase(),
+                        listen: r.listen,
+                        resolver: None,
+                    }),
                 metrics_listen: self.server.metrics_listen,
                 backup: self.backup(path)?,
                 sandbox: self.sandbox(path)?,
@@ -543,13 +613,17 @@ pub fn write(fresh: &Fresh<'_>) -> String {
     let mail = match &fresh.mail {
         Some(mail) => format!(
             "[mail]\nhost = {}\n# starttls (587), tls (465), or none for a relay on this machine.\n\
-             security = \"starttls\"\nfrom = {}\n{}password_file = {}\n",
+             security = \"starttls\"\nfrom = {}\n{}password_file = {}\n\n\
+             # The apps receive mail at `<box>.<app>@<domain>`: its MX record names this machine, and\n\
+             # port 25 is open. Never the domain your people have their mail at.\n\
+             # [mail.receive]\n# domain = {}\n",
             q(mail.host),
             q(mail.from),
             mail.user
                 .map(|u| format!("user = {}\n", q(u)))
                 .unwrap_or_default(),
-            p(mail.password_file)
+            p(mail.password_file),
+            q(&format!("in.{}", fresh.domain)),
         ),
         None => "# Without a mail provider nobody receives a sign-in code: fill this in.\n\
                  # [mail]\n# host = \"smtp.example.com\"\n# security = \"starttls\"\n\
@@ -581,7 +655,9 @@ pub fn write(fresh: &Fresh<'_>) -> String {
          folder = {}\nkey_file = {}\n\
          # Each day at this hour, UTC (or \"never\"), and how many are kept.\nat = \"03:00\"\nkeep = 30\n\
          # A disk that dies takes the backups beside it: copy them elsewhere. The path comes last.\n\
-         # after = [\"/usr/local/bin/copy-backup\"]\n",
+         # after = [\"/usr/local/bin/copy-backup\"]\n\n\
+         # An app at a domain of its own, whose DNS names this server.\n\
+         # [apps.helpdesk]\n# domains = [\"support.example.com\"]\n",
         q(fresh.instance),
         q(fresh.instance_name),
         q(fresh.handle),
@@ -633,6 +709,43 @@ mod tests {
                 assert_eq!(file.https.mode, https);
                 assert_eq!(file.mail.is_some(), mail);
             }
+        }
+    }
+
+    #[test]
+    fn the_mails_of_the_apps_come_in_on_port_25() {
+        // As the comment of the file says it, without its `#`.
+        let text = fresh(HttpsMode::Acme, true)
+            .replace("# [mail.receive]\n# domain", "[mail.receive]\ndomain");
+        let file: HostFile = toml::from_str(&text).unwrap();
+        let receive = file.mail.unwrap().receive.unwrap();
+        assert_eq!(receive.domain, "in.apps.acme.test");
+        assert_eq!(receive.listen.to_string(), "[::]:25");
+    }
+
+    #[test]
+    fn a_domain_of_an_app_is_a_name_of_its_own() {
+        let read = |line: &str| {
+            let text = format!(
+                "{}\n[apps.crm]\ndomains = {line}\n",
+                fresh(HttpsMode::Acme, true)
+            );
+            let file: HostFile = toml::from_str(&text).unwrap();
+            file.domains(Path::new("host.toml"))
+        };
+        assert_eq!(
+            read("[\"CRM.acme.example\", \"acme-crm.example\"]").unwrap()["crm"],
+            ["crm.acme.example", "acme-crm.example"]
+        );
+        for wrong in [
+            "[\"crm\"]",
+            "[\"https://crm.acme.example\"]",
+            "[\"*.acme.example\"]",
+            "[\"192.0.2.1\"]",
+            "[\"crm.apps.acme.test\"]",
+            "[\"a.example\", \"A.example\"]",
+        ] {
+            assert!(read(wrong).is_err(), "{wrong}");
         }
     }
 

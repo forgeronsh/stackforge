@@ -8,7 +8,8 @@ import { Timestamp } from "./values.ts";
  * secret read and every call on a resource tied to a data domain. Ordinary failures (a SQL
  * error, a missing blob) go to the logs, not here. Never a value, a row or a parameter. The app
  * adds its own business events (`audit.record`), told apart by their `op`. Events are chained by
- * hash, so history cannot be rewritten unseen.
+ * hash, so history cannot be rewritten unseen. Where an admin gave the log a time, its oldest events
+ * go, and an `audit.cut` event, chained too, says where it starts since.
  */
 export const AuditEvent = z.strictObject({
   seq: z.int().nonnegative(),
@@ -20,8 +21,11 @@ export const AuditEvent = z.strictObject({
   decision: z.enum(["allow", "deny"]),
   /** For a deny: the error kind. */
   reason: z.string().nullable(),
-  /** From the ticket: a person, a job, or nobody (a call outside any request). */
-  actor: z.strictObject({ kind: z.enum(["user", "job", "none"]), id: z.string().nullable() }),
+  /** From the ticket: a person, a job, a machine, or nobody (a call outside any request). */
+  actor: z.strictObject({
+    kind: z.enum(["user", "job", "none", "anyone", "guest", "machine"]),
+    id: z.string().nullable(),
+  }),
   request_id: z.string().nullable(),
   data_domain: z.string().nullable(),
   permission: z.string().nullable(),
@@ -52,7 +56,7 @@ export const AuditCheckpoint = z.strictObject({
   /** The host instance whose log it is (the `host` of its tickets). */
   host: z.string().min(1).max(64),
   app_id: z.string(),
-  /** Events in the log: the last one has `seq` = `size - 1`. */
+  /** Events in the log: the last one has `seq` = `size - 1`, more in a log that was cut. */
   size: z.int().nonnegative(),
   /** The `hash` of the last event, `null` for an empty log. */
   head: z

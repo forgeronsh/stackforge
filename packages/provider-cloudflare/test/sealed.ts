@@ -115,8 +115,13 @@ export interface Version {
   assets?: Record<string, string>;
   /** The manifest's `resources`; a database only otherwise. */
   resources?: Record<string, unknown>;
+  connectors?: Record<string, unknown>;
   /** The manifest's `bridges` (provides and consumes). */
   bridges?: unknown;
+  /** The manifest's `mail`: the triggers of its mails. */
+  mail?: unknown;
+  /** The manifest's `data`: the Enclave fields it asks for. */
+  data?: unknown[];
 }
 
 /** A bundle sealed by the organization and the build, its files in base64 by path. */
@@ -130,8 +135,11 @@ export async function sealedBundle(
       JSON.stringify({
         app: { id: v.app, version: v.version },
         resources: v.resources ?? { database: {} },
+        connectors: v.connectors ?? {},
         permissions: v.permissions ?? {},
         ...(v.bridges === undefined ? {} : { bridges: v.bridges }),
+        ...(v.mail === undefined ? {} : { mail: v.mail }),
+        ...(v.data === undefined ? {} : { data: v.data }),
       }),
     ),
   );

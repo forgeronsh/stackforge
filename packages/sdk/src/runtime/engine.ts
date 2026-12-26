@@ -8,6 +8,7 @@ import {
   permissionOps,
   type OpResult,
   type RunAdvance,
+  type RunReplay,
 } from "@stackforge/contracts/host-api";
 import type { Json } from "@stackforge/contracts/realtime";
 
@@ -15,14 +16,19 @@ import { z } from "zod";
 
 import type {
   Context,
+  CallerInfo,
   DirectoryPerson,
   JobRun,
   Mail,
   SentMail,
+  SentSms,
+  Sms,
   MailAddress,
+  MailReply,
   PendingApproval,
-  Person,
+  ReceivedMail,
   RunState,
+  TableRepo,
 } from "../context.ts";
 
 /** A person as host-api/1 writes them (people.get, people.search). */
@@ -37,6 +43,7 @@ interface WirePerson {
 }
 import {
   CHANNEL_PERMISSIONS,
+  type ChatText,
   type HandlerDefinition,
   type MessageDefinition,
   type ScheduleDefinition,
@@ -44,25 +51,40 @@ import {
 import type { WorkflowDefinition } from "../workflow.ts";
 import { definitionOf, type Branded } from "../definition.ts";
 import { ERROR_CODES, StackforgeError, isStackforgeError, type ErrorCode } from "../errors.ts";
-import type { OperationDefinition, RateLimit } from "../operations.ts";
+import type { Openness, OperationDefinition, RateLimit } from "../operations.ts";
 import type { MailStatusDelivery, WebhookDelivery } from "../trigger.ts";
 import { decode, toJson } from "./codec.ts";
 import { aiOf } from "./ai.ts";
-import { WriteConflict, Writes, kyselyFor, type Progress } from "./database.ts";
+import { WriteConflict, Writes, kyselyFor, select, type Progress } from "./database.ts";
+import { enclaveClient } from "./enclave.ts";
 import { filesOf } from "./files.ts";
+import { documentsOf } from "./documents.ts";
+import { imagesOf } from "./images.ts";
 import { HostSession, MAIN, fromHostError, toBase64, type HostTransport } from "./host.ts";
+import { connectorsOf } from "./connectors.ts";
 import { hostFetch } from "./http.ts";
 import { finished, inputOf, readRequest, routeFor } from "./routes.ts";
 import { Registry, type Source } from "./registry.ts";
 import { Rights } from "./rights.ts";
+import { settingsOf, type Known } from "./settings.ts";
 import { sequencesOf } from "./sequences.ts";
+import { takeOnce } from "./once.ts";
+import { CLOSED_OUTSIDE, outsideRepo } from "./outside.ts";
 import { tableRepo } from "./table-repo.ts";
+import { ownAddress } from "./address.ts";
 import { dropFields } from "./fields.ts";
 import { forget, opening } from "./history.ts";
 import { giveInside } from "./inside.ts";
+import { eraseRows, keptSince, rowsOf } from "./guests.ts";
+import { linkTo, openedBy, type HeldLink } from "./links.ts";
+import { copyOf, erasePerson, type PersonCopy, type PersonReport } from "./people.ts";
+import { eraseOver } from "./retain.ts";
 import { NIGHTLY_JOB, purge } from "./trash.ts";
 import type { LogEntry, RunRecorder, RunSink } from "./telemetry.ts";
-import { Course, answerOf, isFinal } from "./workflow.ts";
+import { Course, answerOf, isFinal, type Replayed } from "./workflow.ts";
+
+/** The name of what the host does for a person, in the log. */
+export const PERSON_JOB = "_sf.person";
 
 /*
  * The one place where definitions run: the app's server (createWorker) and testApp both go
@@ -71,17 +93,21 @@ import { Course, answerOf, isFinal } from "./workflow.ts";
 
 export interface Caller {
   person: {
-    kind: Person["kind"];
+    kind: CallerInfo["kind"];
     id: string;
     levels: readonly string[];
     name?: string | null;
     teams?: readonly string[];
     locale?: string | null;
     timeZone?: string | null;
+    /** The page that the link they hold opens, as the host found it. */
+    link?: HeldLink;
   };
   requestId: string;
   /** The Organization's instance, by name; absent, the main one. */
   instance?: string;
+  /** Where people reach the app, `https://crm-moreau.forgeron.run`. */
+  origin?: string;
   ticket?: string;
   /**
    * The host of this request only. On Forgeron Cloud the platform hands the app a capability per
@@ -123,7 +149,6 @@ export interface Delivery {
 export interface Sinks extends RunSink {
   trust(record: TrustRecord): void;
   business(record: BusinessRecord): void;
-  deliver(delivery: Delivery): void;
   emitted(event: { name: string; payload: unknown; at: string }): void;
 }
 
@@ -163,10 +188,16 @@ interface Scope {
   /** What to tell once the writes are saved: a run that saved nothing emitted nothing. */
   onCommit: (() => void)[];
   afterCommit: (() => Promise<void>)[];
+  /** Why this code may use `ctx.asApp`, when it said so. */
+  asApp?: string | undefined;
+  /** What `ctx.asApp` gives: nothing is closed. */
+  inside?: true;
   /** The action that the history names. */
   action: string;
   /** Business events (`ctx.audit.record`): kept once the writes are. */
   records: BusinessRecord[];
+  /** The settings and flags of whoever calls, read before the code runs. */
+  known?: Known;
 }
 
 const WINDOW_UNITS = { s: 1, m: 60, h: 3600, d: 86_400 };
@@ -198,7 +229,8 @@ const MAX_TURN_MS = 2000;
 
 /** Who a run is for, as the host keeps it with the run. */
 const personOf = ({ person: { kind, id, levels, name, teams } }: Caller) => ({
-  kind,
+  // Later, it is the work of the app: nobody is left to answer.
+  kind: kind === "user" || kind === "job" ? kind : ("none" as const),
   id,
   levels: [...levels],
   name: name ?? null,
@@ -222,6 +254,7 @@ export class Engine {
   /** Ends when the last run that waits for its turn is done (`#turn`). */
   #lastTurn: Promise<void> = Promise.resolve();
   readonly #grants: Set<string>;
+  readonly #known = new WeakMap<Caller, Promise<Known>>();
   /** Steps of jobs, only for a host that does not answer step.get / step.put (P1-17). */
   readonly #steps = new Map<string, unknown>();
 
@@ -254,14 +287,57 @@ export class Engine {
     input: unknown,
     caller: Caller,
   ): Promise<unknown> {
+    const { definition, given } = this.#asked(target, input, caller);
+    return this.#operate(definition, given, caller);
+  }
+
+  /**
+   * Runs an action once for `key`, chosen by the caller (`Idempotency-Key`): asked again within a
+   * day, it gives the first answer and does nothing. The answer is saved with the writes, or
+   * neither is; one that failed was not done, and runs again.
+   */
+  async runOnce(
+    target: OperationDefinition | string,
+    input: unknown,
+    caller: Caller,
+    key: string,
+  ): Promise<{ value: unknown; again: boolean }> {
+    const { definition, given } = this.#asked(target, input, caller);
+    if (definition.effect !== "write")
+      return { value: await this.#operate(definition, given, caller), again: false };
+    const once = await takeOnce(this.#session(caller), definition.name, caller.person, key, input);
+    if (once.state === "done") return { value: once.value, again: true };
+    try {
+      const value = await this.#operate(definition, given, caller, once.keep);
+      return { value, again: false };
+    } catch (error) {
+      await once.drop();
+      throw error;
+    }
+  }
+
+  /** What is called, once `caller` may call it and the input is right. */
+  #asked(target: OperationDefinition | string, input: unknown, caller: Caller) {
     const name = typeof target === "string" ? target : target.name;
     const definition = this.registry.operations.get(name);
     if (definition === undefined) {
       throw new StackforgeError("NOT_FOUND", `No action or query named \`${name}\`.`);
     }
-    const options = definition.options;
-    this.#allow(definition, caller);
-    const given = this.#input(name, options.input, input);
+    this.#allow(definition, caller, `No action or query named \`${name}\`.`);
+    return { definition, given: this.#input(name, definition.options.input, input) };
+  }
+
+  async #operate(
+    definition: OperationDefinition,
+    given: unknown,
+    caller: Caller,
+    /** What is saved with the writes, from the answer. */
+    keep?: (value: unknown) => Omit<Progress, "run">,
+  ): Promise<unknown> {
+    const { name, options } = definition;
+    const { output } = options;
+    const answer = (result: unknown) =>
+      output === undefined ? result : output.parse(decode(result, output));
     if (options.rateLimit !== undefined) await this.#limit(name, options.rateLimit, caller);
     const { result, scope } = await this.#transact(
       name,
@@ -271,16 +347,31 @@ export class Engine {
           caller,
           definition.effect === "write" ? "batch" : "forbid",
           options.emits ?? [],
+          undefined,
+          options.asApp,
         ),
       async (own) => definition.run(given as never, this.context(own)),
+      keep && ((own, done) => this.#commit(own, keep(answer(done)))),
     );
-    const output = options.output;
-    const value = output === undefined ? result : output.parse(decode(result, output));
+    const value = answer(result);
     await this.#after(scope);
     return value;
   }
 
-  #allow({ name, options }: { name: string; options: { access: string } }, caller: Caller): void {
+  #allow(
+    { name, options }: { name: string; options: Openness & { access: string } },
+    caller: Caller,
+    /** What is told to somebody it is not open to: the same as when it does not exist. */
+    unknown: string,
+  ): void {
+    const { kind } = caller.person;
+    if (options.audience === "public" && kind !== "none") return;
+    if (options.audience === "guests") {
+      if (kind === "guest") return;
+      if (kind === "anyone")
+        throw new StackforgeError("UNAUTHENTICATED", `\`${name}\` is for guests: sign in first.`);
+    }
+    if (kind === "anyone" || kind === "guest") throw new StackforgeError("NOT_FOUND", unknown);
     if (caller.person.levels.includes(options.access)) return;
     throw new StackforgeError(
       "FORBIDDEN",
@@ -310,7 +401,7 @@ export class Engine {
     if (found === null) return null;
     const { definition, params } = found;
     const { name, options } = definition;
-    this.#allow(definition, caller);
+    this.#allow(definition, caller, `Nothing at ${pathname}.`);
     const again = await readRequest(request);
     const input =
       options.input === undefined
@@ -319,7 +410,15 @@ export class Engine {
     if (options.rateLimit !== undefined) await this.#limit(name, options.rateLimit, caller);
     const { result, scope } = await this.#transact(
       name,
-      () => this.#scope(name, caller, options.method === "GET" ? "forbid" : "batch"),
+      () =>
+        this.#scope(
+          name,
+          caller,
+          options.method === "GET" ? "forbid" : "batch",
+          undefined,
+          undefined,
+          options.asApp,
+        ),
       async (own) => {
         const call = (operation: OperationDefinition, given: unknown) => {
           // Its writes are its own: a second run of the route would do them again.
@@ -346,13 +445,8 @@ export class Engine {
    */
   async #limit(name: string, limit: RateLimit, caller: Caller): Promise<void> {
     const { kind, id } = caller.person;
-    const session = new HostSession(
-      caller.transport ?? this.#options.transport,
-      caller.requestId,
-      caller.ticket,
-    );
-    const reply = await session.reply("rate.take", null, {
-      key: limit.per === "person" ? `${name}:${kind}:${id}` : name,
+    const reply = await this.#session(caller).reply("rate.take", null, {
+      key: limit.per === "app" ? name : `${name}:${kind}:${id}`,
       max: limit.max,
       window_seconds: windowSeconds(limit.window),
     });
@@ -365,7 +459,7 @@ export class Engine {
     }
     const { allowed, retry_after } = reply.result as OpResult<"rate.take">;
     if (allowed) return;
-    const whose = limit.per === "person" ? "per person" : "for the whole app";
+    const whose = limit.per === "app" ? "for the whole app" : "per person";
     throw new StackforgeError(
       "RATE_LIMITED",
       `\`${name}\` allows ${limit.max} ${limit.max === 1 ? "call" : "calls"} every ${limit.window} ${whose}: try again in ${retry_after} s.`,
@@ -402,6 +496,7 @@ export class Engine {
       input = parsed.data;
     }
     const scope = this.#scope(name, caller, "forbid", []);
+    await this.#settings(scope);
     const body = await definition.run(input as never, this.context(scope));
     await this.#commit(scope);
     try {
@@ -432,6 +527,26 @@ export class Engine {
     if (run.name === SEND_RUN) return this.#sendKept(run.input, theirs, own);
     if (run.kind === "workflow") return this.#workflow(run, steps, theirs, own);
     await this.#queued(run.name, run.input, theirs, own);
+  }
+
+  /** How far a workflow goes with these steps (`run.replay`). It does nothing. */
+  async replay({ run, steps }: Pick<RunReplay, "run" | "steps">): Promise<Replayed> {
+    const definition = this.registry.workflows.get(run.name);
+    if (definition === undefined)
+      throw new StackforgeError("NOT_FOUND", `No workflow named \`${run.name}\`.`);
+    const { options } = definition;
+    const value = options.input.parse(decode(run.input, options.input));
+    const never = () => Promise.reject(new Error("Nothing runs in a replay."));
+    const course = new Course(
+      { now: () => this.now(), isLastTry: () => true, run: never, giveUp: never, wait: never },
+      run.id,
+      options.waitsFor ?? [],
+      steps,
+      true,
+    );
+    const info = Object.freeze({ id: run.id, startedAt: new Date(run.scheduled_at) });
+    await course.go((step) => definition.run(value, { step, run: info }));
+    return course.replayed;
   }
 
   async #workflow(
@@ -476,7 +591,11 @@ export class Engine {
             await this.#commit(open(), { step: { name: key, value: why, failed: true } });
             saved();
           }),
-        wait: (waits, stop) => this.#commit(open(), { waits, ...(stop ? { park: true } : {}) }),
+        wait: async (waits, stop) => {
+          if (waits.some(({ compute }) => compute !== undefined))
+            this.#require("compute.run", `workflow.${name}`, caller);
+          await this.#commit(open(), { waits, ...(stop ? { park: true } : {}) });
+        },
       },
       id,
       options.waitsFor ?? [],
@@ -499,15 +618,82 @@ export class Engine {
     caller.recorder?.fail(outcome.error);
   }
 
-  /** Deletes what was kept long enough: trash, history, custom fields removed. */
+  /** Deletes what was kept long enough: rows, trash, history, custom fields removed, guests gone. */
   async nightly(run: { scheduledAt: Date }, caller: Caller, own?: OwnRun): Promise<void> {
     const scope = this.#scope(NIGHTLY_JOB, caller, "batch", undefined, own);
+    await eraseOver(this.registry.tables, scope.writes, run.scheduledAt, (table, what) => {
+      if ("erased" in what)
+        this.#log(scope, "info", `Erased the rows of \`${table}\` kept long enough.`, {
+          rows: what.erased,
+        });
+      else
+        this.#log(
+          scope,
+          "warn",
+          `\`${table}\` asks to keep its rows a shorter time, which would erase some at once: an admin has to agree.`,
+          { rows: what.waiting },
+        );
+    });
     await purge(this.registry.tables, scope.writes, run.scheduledAt, (table, rows) =>
       this.#log(scope, "info", `Emptied the trash of \`${table}\`.`, { rows }),
     );
     await forget(this.registry.tables, scope.writes, run.scheduledAt);
     await dropFields(this.registry.tables, scope.writes, run.scheduledAt);
+    await this.#forgetGuests(scope, run.scheduledAt);
     await this.#commit(scope, own === undefined ? {} : { end: true });
+  }
+
+  /** What the app holds of a person, for the copy they ask for. */
+  async copyPerson(person: string, caller: Caller): Promise<PersonCopy> {
+    const { writes } = this.#scope(PERSON_JOB, caller, "forbid");
+    return copyOf(this.registry.tables, writes, person);
+  }
+
+  /** Erases a person from the tables of the app; `plan`: says what that would do, and does nothing. */
+  async erasePerson(
+    person: string,
+    caller: Caller,
+    { plan = false }: { plan?: boolean } = {},
+  ): Promise<PersonReport> {
+    const { tables } = this.registry;
+    const { writes } = this.#scope(PERSON_JOB, caller, "batch");
+    const settle = async () => {
+      // A read sees the writes that wait, and a refused one refuses it.
+      if (plan) await select(writes, "SELECT 1", []);
+      else {
+        writes.forgetReads();
+        await writes.flush();
+      }
+    };
+    return erasePerson(tables, writes, person, this.now().toISOString(), settle);
+  }
+
+  /** Erases the guests who did not come for as long as the app keeps them, one by one. */
+  async #forgetGuests(scope: Scope, at: Date): Promise<void> {
+    const { guests } = this.registry.app;
+    if (guests === undefined) return;
+    const seen_before = keptSince(guests.keep, at).toISOString();
+    let after: string | undefined;
+    for (;;) {
+      const gone = await scope.session.call<OpResult<"guests.list">>("guests.list", null, {
+        seen_before,
+        ...(after === undefined ? {} : { after }),
+      });
+      if (gone.guests.length === 0) return;
+      for (const { id } of gone.guests) {
+        after = id;
+        scope.writes.forgetReads();
+        await eraseRows(this.registry.tables, scope.writes, id, at.toISOString());
+        try {
+          await scope.writes.flush();
+        } catch (error) {
+          if (!(error instanceof StackforgeError) || error.code !== "CONFLICT") throw error;
+          this.#log(scope, "error", "A guest is kept: other rows still point at theirs.", { id });
+          continue;
+        }
+        await scope.session.call("guests.remove", null, { id });
+      }
+    }
   }
 
   /** Runs a cron job, as the host fires it. */
@@ -579,7 +765,7 @@ export class Engine {
   /** Runs the trigger of a mail on what the host learned of it. */
   async runMail(
     name: string,
-    data: MailStatusDelivery["data"],
+    data: MailStatusDelivery["data"] | ReceivedMail,
     run: { runId: string; scheduledAt: Date },
     caller: Caller,
     own?: OwnRun,
@@ -587,7 +773,8 @@ export class Engine {
     const definition = this.registry.mails.get(name);
     if (definition === undefined)
       throw new StackforgeError("NOT_FOUND", `No trigger of mails named \`${name}\`.`);
-    this.#require("email.send", `mail.${name}`, caller);
+    const needed = definition.options.on === "status" ? "email.send" : "email.receive";
+    this.#require(needed, `mail.${name}`, caller);
     const { scope } = await this.#transact(
       name,
       () => this.#scope(name, caller, "batch", undefined, own),
@@ -597,21 +784,27 @@ export class Engine {
     await this.#after(scope);
   }
 
+  #session(caller: Caller): HostSession {
+    return new HostSession(
+      caller.transport ?? this.#options.transport,
+      caller.requestId,
+      caller.ticket,
+    );
+  }
+
   #scope(
     name: string,
     caller: Caller,
     mode: "batch" | "forbid",
     emits?: readonly string[],
     run?: OwnRun,
+    asApp?: string,
   ): Scope {
-    const session = new HostSession(
-      caller.transport ?? this.#options.transport,
-      caller.requestId,
-      caller.ticket,
-    );
+    const session = this.#session(caller);
     const scope: Scope = {
       caller,
       run,
+      asApp,
       session,
       action: name,
       writes: new Writes(
@@ -653,6 +846,7 @@ export class Engine {
       for (let run = 1; ; run += 1) {
         const scope = open();
         try {
+          await this.#settings(scope);
           const result = await code(scope);
           await save(scope, result);
           return { result, scope };
@@ -677,6 +871,45 @@ export class Engine {
     }
   }
 
+  /**
+   * Reads what was given to the app's settings and flags, so that the code reads them without
+   * waiting: once for a caller, however many operations they go through.
+   */
+  async #settings(scope: Scope): Promise<void> {
+    const { settings, flags, app } = this.registry;
+    if (settings.size === 0 && flags.size === 0) return;
+    const { caller } = scope;
+    let known = this.#known.get(caller);
+    if (known === undefined) {
+      const read = async () => {
+        const reply = await scope.session.reply("settings.read", null, {});
+        // A host from before settings has none to give: the defaults of the code stand.
+        if (!reply.ok && reply.error.kind !== "unknown_op")
+          throw fromHostError("settings.read", reply.error);
+        const { values } = reply.ok ? (reply.result as OpResult<"settings.read">) : { values: [] };
+        const { kind, id } = caller.person;
+        const who = kind === "user" || kind === "guest" ? id : null;
+        const declared = (name: string) => settings.has(name) || flags.has(name);
+        return settingsOf(app.id, values, declared, who, (name, to, why) =>
+          this.#log(
+            scope,
+            "warn",
+            `The value of \`${name}\` is passed over: this version refuses it.`,
+            {
+              to,
+              why,
+            },
+          ),
+        );
+      };
+      known = read();
+      this.#known.set(caller, known);
+      // A failure is this run's to tell; the next one asks again.
+      known.catch(() => this.#known.delete(caller));
+    }
+    scope.known = await known;
+  }
+
   /** Waits for the runs that asked before; gives what ends this turn. */
   async #turn(): Promise<() => void> {
     const before = this.#lastTurn;
@@ -693,6 +926,14 @@ export class Engine {
     return leave;
   }
 
+  #given({ known }: Scope): Known {
+    if (known !== undefined) return known;
+    throw new StackforgeError(
+      "INTERNAL",
+      "This app has no `setting()` nor `flag()`: declare one in a module before you read it.",
+    );
+  }
+
   /** Waits for the sync handlers: one may emit in turn, until no new work appears. */
   async #settle(scope: Scope): Promise<void> {
     while (scope.syncWork.length > 0) {
@@ -705,7 +946,7 @@ export class Engine {
     await this.#settle(scope);
     const { run } = scope;
     await scope.writes.flush(
-      run === undefined ? {} : { run: { id: run.id, attempt: run.attempt }, ...progress },
+      run === undefined ? progress : { run: { id: run.id, attempt: run.attempt }, ...progress },
     );
     for (const tell of scope.onCommit.splice(0)) tell();
     for (const record of scope.records.splice(0)) await this.#keep(scope, record);
@@ -898,11 +1139,19 @@ export class Engine {
   context(scope: Scope, extra: Record<string, unknown> = {}): Context {
     const cache = new Map<string, unknown>();
     const registry = this.registry;
-    const person = scope.caller.person;
+    const caller = scope.caller.person;
+    const noMember = caller.kind === "anyone" || caller.kind === "guest";
+    const outsider = noMember && scope.inside !== true;
+    const person =
+      noMember || caller.kind === "machine"
+        ? { kind: "none" as const, id: "anonymous", levels: [] as string[] }
+        : { ...caller, kind: caller.kind };
     const at = () => this.now().toISOString();
-    // A job is the work of the app itself: no person, no rights to hold it to.
+    // A job, like `asApp`, is the work of the app itself: no person, no rights to hold it to.
     const rights =
-      person.kind === "job" ? undefined : new Rights(registry.tables, () => ctx.person);
+      person.kind === "job" || scope.inside === true
+        ? undefined
+        : new Rights(registry.tables, () => ctx.person);
     const builtins: Record<string, () => unknown> = {
       clock: () => ({
         now: () => this.now(),
@@ -926,12 +1175,17 @@ export class Engine {
             at: at(),
             event,
             details,
-            actor: { kind: person.kind, id: person.id },
+            actor: { kind: caller.kind, id: caller.id },
             requestId: scope.caller.requestId,
           }),
       }),
-      person: () =>
-        Object.freeze({
+      person: () => {
+        if (caller.kind === "machine" && scope.inside !== true)
+          throw new StackforgeError(
+            "FORBIDDEN",
+            "This needs a person, and a machine is calling: read `ctx.caller` where both may call.",
+          );
+        return Object.freeze({
           kind: person.kind,
           id: person.id,
           name: person.name ?? null,
@@ -948,18 +1202,53 @@ export class Engine {
               await scope.session.call("person.preferences.put", null, { value: value ?? null });
             },
           }),
+        });
+      },
+      caller: () =>
+        Object.freeze({
+          kind: caller.kind,
+          id: caller.id,
+          levels: Object.freeze([...caller.levels]),
+          has: (l: string) => caller.levels.includes(l),
+          link: (page: string) => openedBy(caller.link, page),
         }),
+      asApp: () => {
+        if (scope.asApp === undefined)
+          throw new StackforgeError(
+            "INTERNAL",
+            "Say why this code needs the context of the app: `asApp` in the options of the action, query or route.",
+          );
+        if (scope.inside === true) return ctx;
+        scope.records.push({
+          at: at(),
+          event: "app.acts-as-itself",
+          details: { reason: scope.asApp },
+          actor: { kind: caller.kind, id: caller.id },
+          requestId: scope.caller.requestId,
+        });
+        return this.context({ ...scope, inside: true }, extra);
+      },
       instance: () => {
         const name = scope.caller.instance ?? "main";
         return Object.freeze({ name, main: name === "main" });
       },
+      app: () => Object.freeze({ url: (path = "/") => ownAddress(scope.caller.origin, path) }),
       requestId: () => scope.caller.requestId,
       authorize: () => (rule: string, subject?: unknown) => {
         const dot = rule.lastIndexOf(".");
         const found = registry.policies.get(rule.slice(0, dot))?.rules[rule.slice(dot + 1)];
         if (found === undefined)
           throw new StackforgeError("INTERNAL", `No policy rule \`${rule}\`.`);
-        if (!found({ person: ctx.person }, subject)) {
+        // Each is read only when the rule asks: `person` refuses a machine, `caller` does not.
+        const who = {
+          get person() {
+            return ctx.person;
+          },
+          get caller() {
+            return ctx.caller;
+          },
+        };
+        if (!found(who, subject)) {
           throw new StackforgeError("FORBIDDEN", `Not allowed by the policy \`${rule}\`.`);
         }
       },
@@ -968,12 +1257,38 @@ export class Engine {
       events: () => ({
         emit: (name: string, payload: unknown) => this.#emit(scope, name, payload),
       }),
-      notify: () => (to: string, message: { name: string }, payload: unknown) =>
-        this.#notify(scope, to, message, payload),
+      notify:
+        () => (to: string | { channel: string }, message: { name: string }, payload: unknown) =>
+          this.#notify(scope, to, message, payload),
       email: () => {
-        this.#require("email.send", "email.send", scope.caller);
+        // An app that only receives still gives its addresses out.
+        if (!this.granted("email.receive")) this.#require("email.send", "email.send", scope.caller);
+        const send = (args: MailArgs) => {
+          this.#require("email.send", "email.send", scope.caller);
+          return { id: this.#mail(scope, args) };
+        };
         return {
-          send: async (mail: Mail) => ({ id: this.#mail(scope, mailArgs(mail)) }),
+          send: async (mail: Mail) => send(mailArgs(mail)),
+          reply: async (mail: ReceivedMail, answer: MailReply) =>
+            send({
+              ...mailArgs({
+                to: mail.replyTo ?? mail.from,
+                subject: (/^re\s*:/i.test(mail.subject)
+                  ? mail.subject
+                  : `Re: ${mail.subject}`
+                ).slice(0, 998),
+                ...(mail.thread === undefined ? {} : { thread: mail.thread }),
+                ...answer,
+                from: mail.address,
+              }),
+              in_reply_to: mail.id,
+            }),
+          address: async ({ to, thread }: { to: string; thread: string }) => {
+            this.#require("email.receive", "email.address", scope.caller);
+            const args = { to, thread };
+            return (await scope.session.call<{ address: string }>("email.address", null, args))
+              .address;
+          },
           get: async (id: string) => {
             const { mail } = await scope.session.call<OpResult<"email.get">>("email.get", null, {
               id,
@@ -982,6 +1297,24 @@ export class Engine {
           },
         };
       },
+      sms: () => {
+        this.#require("sms.send", "sms.send", scope.caller);
+        return {
+          send: async ({ to, text, tag }: Sms) => ({ id: this.#sms(scope, { to, text, tag }) }),
+          get: async (id: string): Promise<SentSms | null> => {
+            const { sms } = await scope.session.call<OpResult<"sms.get">>("sms.get", null, { id });
+            if (sms === null) return null;
+            return {
+              id: sms.id,
+              at: new Date(sms.at),
+              status: sms.status,
+              ...(sms.tag === null ? {} : { tag: sms.tag }),
+              ...(sms.reason === null ? {} : { reason: sms.reason }),
+            };
+          },
+        };
+      },
+      enclave: () => enclaveClient(scope.session, (name) => resolve(name) as TableRepo<any>),
       directory: () => {
         this.#require("directory.members.read", "people.get", scope.caller);
         const person = (p: WirePerson): DirectoryPerson => ({
@@ -1024,6 +1357,46 @@ export class Engine {
               }>("teams.list", null, {})
             ).teams;
           },
+        };
+      },
+      guests: () => {
+        const call = <T>(op: string, args: Record<string, unknown>) => {
+          this.#require("guests.sign-in", op, scope.caller);
+          return scope.session.call<T>(op, null, args);
+        };
+        type View = OpResult<"guests.list">["guests"][number];
+        const shown = ({ id, email, created_at, seen_at }: View) => ({
+          id,
+          email,
+          createdAt: new Date(created_at),
+          seenAt: new Date(seen_at),
+        });
+        const get = async (id: string) => {
+          const { guest } = await call<OpResult<"guests.get">>("guests.get", { id });
+          return guest === null ? null : shown(guest);
+        };
+        return {
+          invite: (to: { email: string; path?: string }) =>
+            call<OpResult<"guests.invite">>("guests.invite", { ...to }),
+          get,
+          list: async (options: { after?: string; limit?: number } = {}) =>
+            (await call<OpResult<"guests.list">>("guests.list", options)).guests.map(shown),
+          export: async (id: string) => {
+            const guest = await get(id);
+            if (guest === null) return null;
+            return { guest, rows: await rowsOf(this.registry.tables, scope.writes, id) };
+          },
+          remove: async (id: string) => {
+            if ((await get(id)) === null) return false;
+            await eraseRows(this.registry.tables, scope.writes, id, at());
+            // Until their rows are gone, the night still finds them.
+            scope.afterCommit.push(async () => void (await call("guests.remove", { id })));
+            return true;
+          },
+          link: (link: { to: string; params?: Record<string, string>; for: string }) =>
+            call<OpResult<"guests.link">>("guests.link", linkTo(link)),
+          unlink: async (id: string) =>
+            (await call<OpResult<"guests.unlink">>("guests.unlink", { id })).removed,
         };
       },
       admin: () => {
@@ -1094,6 +1467,10 @@ export class Engine {
             set: (app: string, name: string, limit: number | null) =>
               call("admin.quotas.set", { app, name, limit }),
           },
+          embeds: {
+            get: (app: string) => call("admin.embeds.get", { app }),
+            set: (app: string, sites: string[]) => call("admin.embeds.set", { app, sites }),
+          },
           mail: {
             blocked: (filter: Record<string, unknown> = {}) => call("admin.mail.blocked", filter),
             unblock: async (email: string) =>
@@ -1155,16 +1532,18 @@ export class Engine {
             MAIN,
             {},
           );
-          return approvals.map(
-            ({ name, asked_at, asked_by, until, answers, ...asked }): PendingApproval => ({
+          return approvals.map((found): PendingApproval => {
+            const { name, asked_at, asked_by, until, answers, sign: _, sign_at, ...asked } = found;
+            return {
               ...asked,
               workflow: name,
               askedBy: asked_by,
               askedAt: new Date(asked_at),
               until: until === null ? null : new Date(until),
               answers: answers.map(answerOf),
-            }),
-          );
+              signAt: sign_at ?? null,
+            };
+          });
         },
         answer: async (
           { run, step }: { run: string; step: string },
@@ -1238,6 +1617,8 @@ export class Engine {
           return (await scope.session.call<{ value: string }>("secret.get", name, {})).value;
         },
       }),
+      settings: () => this.#given(scope).settings,
+      flags: () => this.#given(scope).flags,
       http: () => {
         this.#require("network.fetch", "http.fetch", scope.caller);
         // The host checks the address against the declared hosts, makes the call and audits it.
@@ -1245,6 +1626,7 @@ export class Engine {
           fetch: (url: string | URL, init?: RequestInit) => hostFetch(scope.session, url, init),
         };
       },
+      connectors: () => connectorsOf(scope.session, registry.connectors),
       kv: () => ({
         get: async (key: string) =>
           (await scope.session.call<{ value: string | null }>("kv.get", MAIN, { key })).value,
@@ -1263,6 +1645,8 @@ export class Engine {
           ).keys.map((k) => k.key),
       }),
       files: () => filesOf(scope.session),
+      images: () => imagesOf(scope.session),
+      documents: () => documentsOf(scope.session),
       ai: () => {
         this.#require("ai.tokens", "ai.generate", scope.caller);
         return aiOf(scope.session, () => ctx.files);
@@ -1299,12 +1683,37 @@ export class Engine {
       const service = registry.services.get(name);
       // These came after the first apps: a table or a service of that name keeps it.
       const own =
-        ["telemetry", "workflows", "approvals", "ai"].includes(name) &&
+        [
+          "telemetry",
+          "workflows",
+          "approvals",
+          "ai",
+          "caller",
+          "asApp",
+          "settings",
+          "flags",
+          "app",
+        ].includes(name) &&
         (table !== undefined || service !== undefined);
-      if (Object.hasOwn(builtins, name) && !own) value = builtins[name]!();
-      else if (table !== undefined) {
-        const stamp = () => ({ now: at(), by: person.id });
-        value = tableRepo(table, registry.tables, scope.writes, stamp, rights);
+      if (Object.hasOwn(builtins, name) && !own) {
+        if (outsider && CLOSED_OUTSIDE.has(name))
+          throw new StackforgeError(
+            "FORBIDDEN",
+            `\`${name}\` is closed to a caller who is no member: say why this code needs it with \`asApp\`, and use \`ctx.asApp\`.`,
+          );
+        value = builtins[name]!();
+      } else if (table !== undefined) {
+        const stamp = () => ({ now: at(), by: caller.id });
+        // A visitor has what `outside` opens; the rights are those of a person.
+        value = outsider
+          ? outsideRepo(
+              table,
+              registry.tables,
+              scope.writes,
+              stamp,
+              caller.kind === "guest" ? caller.id : undefined,
+            )
+          : tableRepo(table, registry.tables, scope.writes, stamp, rights);
       } else if (service !== undefined) value = service.create(ctx);
       else {
         throw new StackforgeError(
@@ -1381,6 +1790,13 @@ export class Engine {
     const event = { name, payload: value, at: this.now().toISOString() };
     scope.onCommit.push(() => this.#options.sinks.emitted(event));
     if (this.registry.awaited.has(name)) scope.writes.signal({ name, payload: toStored(value) });
+    if (declared?.webhook === true)
+      this.#send(scope, "webhook.send", {
+        event: name,
+        id: this.#runId("msg"),
+        at: event.at,
+        payload: toJson(value) ?? null,
+      });
     for (const handler of this.registry.handlers.values()) {
       if (handler.options.event !== name || handler.options.from !== undefined) continue;
       if (handler.options.mode === "sync") {
@@ -1445,7 +1861,7 @@ export class Engine {
 
   async #notify(
     scope: Scope,
-    to: string,
+    to: string | { channel: string },
     target: { name: string },
     payload: unknown,
   ): Promise<void> {
@@ -1455,7 +1871,20 @@ export class Engine {
     if (message === undefined)
       throw new StackforgeError("INTERNAL", `No message \`${target.name}\`.`);
     const value = message.payload.parse(payload);
+    if (typeof to === "object" && message.renders.chat === undefined)
+      throw new StackforgeError(
+        "INTERNAL",
+        `The message \`${message.name}\` has no \`chat\` text for the channel \`${to.channel}\`.`,
+      );
+    // The mail says the same as the notification: with one id, it can wait to see it read.
+    const said = { id: this.#runId("msg"), at: this.now().toISOString() };
+    const shown =
+      message.channels.includes("in-app") &&
+      message.renders["in-app"] !== undefined &&
+      this.granted(CHANNEL_PERMISSIONS["in-app"]);
     for (const channel of message.channels) {
+      // A channel gets the chat text and nothing else; a person, every other one.
+      if ((channel === "chat") !== (typeof to === "object")) continue;
       const permission = CHANNEL_PERMISSIONS[channel];
       if (!this.granted(permission)) {
         this.#options.sinks.trust({
@@ -1471,6 +1900,23 @@ export class Engine {
       }
       const render = message.renders[channel] as ((p: unknown) => unknown) | undefined;
       if (render === undefined) continue;
+      if (typeof to === "object") {
+        const { fields, ...text } = render(value) as ChatText;
+        this.#chat(scope, {
+          ...text,
+          channel: to.channel,
+          ...(fields === undefined
+            ? {}
+            : {
+                fields: Object.entries(fields).map(([name, field]) => ({
+                  name,
+                  value: String(field),
+                })),
+              }),
+          tag: tagOf(message.name),
+        });
+        continue;
+      }
       if (channel === "email") {
         // Mail has its host op: the host resolves the person and keeps or sends the mail.
         const { subject, body } = render(value) as { subject: string; body: unknown };
@@ -1479,28 +1925,40 @@ export class Engine {
           subject,
           ...mailBody(body),
           tag: tagOf(message.name),
-          notification: true,
+          message: { ...said, wait: shown },
         });
         continue;
       }
+      // It goes with the notification it opens.
+      if (channel === "push") continue;
       if (channel === "in-app") {
+        const text = render(value) as { title: string; body?: string; link?: string };
+        const { push } = message.renders;
+        const device =
+          push === undefined || !this.granted(CHANNEL_PERMISSIONS.push)
+            ? undefined
+            : push === true
+              ? // A device shows less than the inbox, which keeps it whole.
+                { title: text.title.slice(0, 100), body: text.body?.slice(0, 300) }
+              : push(value);
         this.#notifyInApp(scope, {
           person: to,
-          ...(render(value) as { title: string; body?: string; link?: string }),
+          ...text,
           ...(scope.caller.person.kind === "user" ? { by: scope.caller.person.id } : {}),
           tag: tagOf(message.name),
+          message: said.id,
+          ...(device && {
+            push: { ...device, urgent: definitionOf(message)?.options["urgent"] === true },
+          }),
         });
         continue;
       }
-      // sms and chat have no host op yet.
-      const delivery = {
-        channel,
-        to,
-        message: message.name,
-        content: render(value),
-        at: this.now().toISOString(),
-      };
-      scope.onCommit.push(() => this.#options.sinks.deliver(delivery));
+      this.#sms(scope, {
+        to: { person: to },
+        ...(render(value) as { text: string }),
+        tag: tagOf(message.name),
+        message: { ...said, wait: shown },
+      });
     }
   }
 
@@ -1564,6 +2022,43 @@ export class Engine {
     this.#send(scope, "notification.send", parsed.data);
   }
 
+  /** Checks a message for a chat channel now, and posts it once the writes are saved. */
+  #chat(scope: Scope, args: Record<string, unknown>): void {
+    if (scope.writes.mode === "forbid") {
+      throw new StackforgeError("INTERNAL", "A query cannot notify: do it from an action.");
+    }
+    // Its id goes with it: a send whose answer was lost does not post twice.
+    const parsed = operations["chat.send"].args.safeParse({ ...args, id: this.#runId("cht") });
+    if (!parsed.success) {
+      throw new StackforgeError("INVALID_INPUT", "Invalid chat message.", {
+        issues: parsed.error.issues.map((i) => ({
+          path: i.path.filter((p): p is string | number => typeof p !== "symbol"),
+          message: i.message,
+        })),
+      });
+    }
+    this.#send(scope, "chat.send", parsed.data);
+  }
+
+  /** Checks a text message now, and sends it once the writes are saved. Its id is known at once. */
+  #sms(scope: Scope, given: Record<string, unknown>): string {
+    if (scope.writes.mode === "forbid") {
+      throw new StackforgeError("INTERNAL", "A query cannot send a text message.");
+    }
+    const id = this.#runId("sms");
+    const parsed = operations["sms.send"].args.safeParse({ ...given, id });
+    if (!parsed.success) {
+      throw new StackforgeError("INVALID_INPUT", "Invalid text message.", {
+        issues: parsed.error.issues.map((i) => ({
+          path: i.path.filter((p): p is string | number => typeof p !== "symbol"),
+          message: i.message,
+        })),
+      });
+    }
+    this.#send(scope, "sms.send", parsed.data);
+    return id;
+  }
+
   /**
    * Checks a mail now, so that a wrong one fails in the code that wrote it, and sends it once
    * the scope's writes are saved: a failed action or job sends nothing. Its id is known at once.
@@ -1586,6 +2081,12 @@ export class Engine {
     return id;
   }
 
+  /** Where nothing is sent for real, says that a text will cost more than one message. */
+  #weigh(scope: Scope, sent: Sent | null): void {
+    if (sent?.status === "captured" && (sent.parts ?? 1) > 1)
+      this.#log(scope, "warn", `This text message is long: it is billed as ${sent.parts}.`);
+  }
+
   /**
    * Sends once the scope's writes are saved. The host keeps it with them, as a run of its own: a
    * process that stops in between loses nothing, and a send that fails is tried again. One too big
@@ -1606,9 +2107,17 @@ export class Engine {
       });
       return;
     }
+    // Nothing would come back for it: it does not wait.
+    if (args["message"] !== null && typeof args["message"] === "object")
+      args["message"] = { ...(args["message"] as Record<string, Json>), wait: false };
     scope.afterCommit.push(async () => {
       try {
-        await scope.session.call(op, null, args);
+        const sent = await scope.session.call<Sent | null>(op, null, args);
+        this.#weigh(scope, sent);
+        if (op !== "webhook.send") return;
+        await Promise.all(
+          (sent?.to ?? []).map((one) => scope.session.call(op, null, { ...args, to: one })),
+        );
       } catch (error) {
         this.#log(scope, "error", NOT_SENT[op], { error: describe(error) });
       }
@@ -1621,7 +2130,22 @@ export class Engine {
     const scope = this.#scope(SEND_RUN, caller, "batch", undefined, own);
     try {
       // The mail carries its id: one whose answer was lost does not leave twice.
-      await scope.session.call(op, null, args);
+      const sent = await scope.session.call<Sent | null>(op, null, args);
+      this.#weigh(scope, sent);
+      if (sent?.status === "held" && sent.retry_at !== undefined) {
+        const waits = [{ step: `held-${Date.parse(sent.retry_at)}`, at: sent.retry_at }];
+        return await this.#commit(scope, { waits, park: true });
+      }
+      // One run for each address: one that does not answer does not hold the others.
+      if (op === "webhook.send" && args.to === undefined)
+        for (const one of sent?.to ?? [])
+          scope.writes.start({
+            id: `${own.id}.${one}`,
+            kind: "event",
+            name: SEND_RUN,
+            input: { op, args: { ...args, to: one } } as Json,
+            person: personOf(caller),
+          });
     } catch (error) {
       if (!isFinal(error)) throw error;
       this.#log(scope, "error", NOT_SENT[op], { error: describe(error) });
@@ -1631,20 +2155,32 @@ export class Engine {
   }
 }
 
+/** What a host answers to a send. */
+interface Sent {
+  status?: string;
+  retry_at?: string;
+  parts?: number;
+  /** The addresses an event goes to, one send for each (`webhook.send`). */
+  to?: string[];
+}
+
 const NOT_SENT = {
   "email.send": "A mail could not be sent.",
   "notification.send": "A notification could not be delivered.",
+  "webhook.send": "A webhook could not be sent.",
+  "chat.send": "A chat message could not be posted.",
+  "sms.send": "A text message could not be sent.",
 } as const;
 type SendOp = keyof typeof NOT_SENT;
 
 /** What a run of the name `SEND_RUN` carries. */
 const KEPT = z.object({
-  op: z.enum(["email.send", "notification.send"]),
+  op: z.enum(["email.send", "notification.send", "webhook.send", "chat.send", "sms.send"]),
   args: z.record(z.string(), z.unknown()),
 });
 
 /** A message's name as the short label a host keeps with what it sends. */
-const tagOf = (name: string) =>
+export const tagOf = (name: string) =>
   name
     .toLowerCase()
     .replace(/[^a-z0-9_.-]/g, "-")
@@ -1692,6 +2228,7 @@ function mailArgs(mail: Mail): MailArgs {
     })),
     tag: mail.tag,
     thread: mail.thread,
+    from: mail.from,
     idempotency_key: mail.idempotencyKey,
   };
   return Object.fromEntries(Object.entries(args).filter(([, v]) => v !== undefined));

@@ -19,7 +19,7 @@ pub const MANIFEST_FORMAT: &str = "stackforge.manifest/4";
 const MAX_LINES: usize = 300;
 /// The longest window of a rate limit, `rate_window_seconds` of host-api/1: a year.
 const RATE_WINDOW_SECONDS: i64 = 31_536_000;
-const MESSAGE_CHANNELS: &[&str] = &["in-app", "email", "sms", "chat"];
+const MESSAGE_CHANNELS: &[&str] = &["in-app", "push", "email", "sms", "chat"];
 
 /// Where a file stands in the project.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -119,12 +119,23 @@ fn literal_fields(function: &str) -> &'static [&'static str] {
             "cliArgs",
             "rateLimit",
             "emits",
+            "audience",
+            "asApp",
         ],
         "importer" => &["name", "description", "access", "into", "match"],
         "exporter" => &["name", "description", "access", "from", "filter", "columns"],
         "job" => &["name", "cron", "timezone", "description"],
         "schedule" => &["name", "description"],
         "workflow" => &["name", "description", "waitsFor"],
+        "compute" => &[
+            "name",
+            "description",
+            "tools",
+            "script",
+            "size",
+            "timeout",
+            "outputs",
+        ],
         "handler" => &["name", "event", "mode", "from"],
         "webhook" => &[
             "name",
@@ -135,9 +146,18 @@ fn literal_fields(function: &str) -> &'static [&'static str] {
             "signature",
         ],
         "mail" => &["name", "description", "status", "tag"],
+        "receivedMail" => &[
+            "name",
+            "description",
+            "address",
+            "from",
+            "unverified",
+            "autoReplies",
+            "maxBytes",
+        ],
         "trigger" => &["name", "description"],
         "message" => &["name", "description"],
-        "page" => &["name", "path", "title", "access"],
+        "page" => &["name", "path", "title", "access", "audience", "embed"],
         "route" => &[
             "name",
             "description",
@@ -145,16 +165,22 @@ fn literal_fields(function: &str) -> &'static [&'static str] {
             "path",
             "access",
             "rateLimit",
+            "audience",
+            "asApp",
         ],
         "view" => &["name", "kind", "title", "description", "access"],
         "event" => &["name", "description"],
+        "setting" => &["name", "label", "description", "scope", "required", "was"],
+        "flag" => &["name", "description", "default", "until", "was"],
         "table" => &[
             "description",
             "indexes",
             "unique",
             "trash",
+            "retain",
             "history",
             "customFields",
+            "outside",
         ],
         "module" => &["name", "uses", "description"],
         "bridge" => &["major", "provides"],
@@ -171,15 +197,19 @@ fn required_fields(function: &str) -> &'static [&'static str] {
         "exporter" => &["name", "access", "from", "columns"],
         "job" => &["name", "cron"],
         "schedule" | "workflow" => &["name", "input"],
+        "compute" => &["name", "tools", "script", "input"],
         "handler" => &["name", "event"],
         "webhook" => &["name", "secret"],
         "mail" => &["name", "status"],
+        "receivedMail" => &["name", "address"],
         "trigger" => &["name", "on"],
         "message" => &["name", "payload"],
         "page" => &["name", "path", "title", "access"],
         "route" => &["name", "method", "path", "access"],
         "view" => &["name", "kind", "title", "description", "access"],
         "event" => &["name", "payload"],
+        "setting" => &["name", "label", "schema"],
+        "flag" => &["name", "description"],
         "table" => &["row"],
         "module" => &["name"],
         "app" => &["id", "name"],
@@ -195,10 +225,11 @@ fn family_folder(function: &str) -> Option<&'static [&'static str]> {
         "query" => &["queries/"],
         "job" | "schedule" => &["triggers/", "jobs/"],
         "handler" => &["triggers/", "handlers/"],
-        "webhook" | "mail" | "trigger" => &["triggers/"],
+        "webhook" | "mail" | "receivedMail" | "trigger" => &["triggers/"],
         "importer" => &["imports/"],
         "exporter" => &["exports/"],
         "workflow" => &["workflows/"],
+        "compute" => &["computes/"],
         "message" => &["messages/"],
         "route" => &["routes/"],
         "page" => &["ui/pages/"],
@@ -209,6 +240,8 @@ fn family_folder(function: &str) -> Option<&'static [&'static str]> {
         "entity" => &["domain/entities/"],
         "service" => &["services/"],
         "event" => &["events/"],
+        "setting" => &["settings/"],
+        "flag" => &["flags/"],
         _ => return None,
     })
 }
@@ -228,9 +261,12 @@ fn skeleton_kind(function: &str) -> Option<&'static str> {
         "event" => "event",
         "schedule" => "schedule",
         "webhook" => "webhook",
-        "mail" => "mail",
+        "mail" | "receivedMail" => "mail",
         "workflow" => "workflow",
+        "compute" => "compute",
         "bridge" => "bridge",
+        "setting" => "setting",
+        "flag" => "flag",
         _ => return None,
     })
 }
@@ -300,6 +336,7 @@ pub fn analyze(files: &[SourceFile]) -> Output {
     check_modules(app, &decls, &parsed, &mut findings);
     check_not_ready(app, &decls, &mut findings);
     check_rate_limits(&decls, &mut findings);
+    check_computes(&decls, &mut findings);
 
     let manifest = build_manifest(app, &decls, &parsed, files);
     let skeleton = build_skeleton(app, &decls, &parsed, &manifest);
@@ -430,7 +467,8 @@ fn check_placement(decls: &[Decl<'_>], files: &[File<'_>], findings: &mut Vec<Fi
     }
 }
 
-/// A file whose suffix says it holds SDK declarations.
+/// A file whose suffix says it holds SDK declarations; `.tsx` as well as `.ts`, for a document written
+/// in an action.
 fn is_declaration_file(path: &str) -> bool {
     [
         ".action.ts",
@@ -440,6 +478,7 @@ fn is_declaration_file(path: &str) -> bool {
         ".job.ts",
         ".schedule.ts",
         ".workflow.ts",
+        ".compute.ts",
         ".handler.ts",
         ".route.ts",
         ".trigger.ts",
@@ -452,7 +491,7 @@ fn is_declaration_file(path: &str) -> bool {
         ".policy.ts",
     ]
     .iter()
-    .any(|s| path.ends_with(s))
+    .any(|s| path.ends_with(s) || path.strip_suffix('x').is_some_and(|p| p.ends_with(s)))
 }
 
 fn check_fields(decls: &[Decl<'_>], findings: &mut Vec<Finding>) {
@@ -497,7 +536,7 @@ fn check_fields(decls: &[Decl<'_>], findings: &mut Vec<Finding>) {
                             on.range,
                             "trigger() must say in place what starts it".to_owned(),
                         )
-                        .help("write `on: on.cron(...)`, `on.event(...)`, `on.timer(...)`, `on.webhook(...)` or `on.mailStatus(...)`, with plain values"),
+                        .help("write `on: on.cron(...)`, `on.event(...)`, `on.timer(...)`, `on.webhook(...)`, `on.mail(...)` or `on.mailStatus(...)`, with plain values"),
                     );
                 }
                 for key in required_fields(d.function) {
@@ -728,6 +767,8 @@ fn check_names(decls: &[Decl<'_>], findings: &mut Vec<Finding>) {
             // A timer and a workflow are both runs of the host, known by their name and key.
             let family = match d.function {
                 "workflow" => "schedule",
+                // An admin names either by its name alone.
+                "flag" => "setting",
                 function => function,
             };
             let key = (family, name.clone());
@@ -1088,15 +1129,6 @@ fn check_permissions(app: Option<&Decl<'_>>, decls: &[Decl<'_>], findings: &mut 
             );
             continue;
         };
-        if let Some(what) = catalog::not_ready(id) {
-            findings.push(not_ready(
-                app.path,
-                request.range,
-                &format!("\"{id}\" ({what})"),
-                "remove it from the permissions of app.ts",
-            ));
-            continue;
-        }
         match request.get("level").and_then(Node::as_str) {
             Some(level) if level == expected => {}
             Some(level) => findings.push(Finding::new(
@@ -1124,7 +1156,10 @@ fn check_permissions(app: Option<&Decl<'_>>, decls: &[Decl<'_>], findings: &mut 
             );
         }
         let targets = request.get("targets").and_then(Node::as_array);
-        if catalog::needs_targets(id) && targets.is_none_or(<[Node]>::is_empty) {
+        // What these two reach is what the app opens: the manifest lists it.
+        let listed = matches!(id.as_str(), "public.expose" | "guests.sign-in");
+        let takes_targets = catalog::needs_targets(id) && !listed;
+        if takes_targets && targets.is_none_or(<[Node]>::is_empty) {
             findings.push(Finding::new(
                 "SF1026",
                 app.path,
@@ -1132,7 +1167,7 @@ fn check_permissions(app: Option<&Decl<'_>>, decls: &[Decl<'_>], findings: &mut 
                 format!("\"{id}\" needs targets: the hosts or paths it reaches"),
             ));
         }
-        if !catalog::needs_targets(id) && request.get("targets").is_some() {
+        if !takes_targets && request.get("targets").is_some() {
             findings.push(Finding::new(
                 "SF1026",
                 app.path,
@@ -1172,6 +1207,9 @@ fn check_permissions(app: Option<&Decl<'_>>, decls: &[Decl<'_>], findings: &mut 
                     format!("{}()", d.function),
                 ));
             }
+            "compute" => {
+                uses.push(("compute.run", d.path, d.name_range, "compute()".to_owned()));
+            }
             "webhook" => {
                 uses.push((
                     "webhooks.receive",
@@ -1186,6 +1224,14 @@ fn check_permissions(app: Option<&Decl<'_>>, decls: &[Decl<'_>], findings: &mut 
                     d.path,
                     d.name_range,
                     "on.mailStatus()".to_owned(),
+                ));
+            }
+            "receivedMail" => {
+                uses.push((
+                    "email.receive",
+                    d.path,
+                    d.name_range,
+                    "on.mail()".to_owned(),
                 ));
             }
             _ => {}
@@ -1220,16 +1266,6 @@ fn check_permissions(app: Option<&Decl<'_>>, decls: &[Decl<'_>], findings: &mut 
     }
     let mut seen: HashSet<(&str, &str)> = HashSet::new();
     for (permission, path, range, what) in uses {
-        if catalog::not_ready(permission).is_some() {
-            let help = match permission {
-                "sms.send" | "chat.send" => "use the `email` or `in-app` channel",
-                _ => "remove it",
-            };
-            if seen.insert((permission, path)) {
-                findings.push(not_ready(path, range, &what, help));
-            }
-            continue;
-        }
         if asked.contains(permission) || !seen.insert((permission, path)) {
             continue;
         }
@@ -1269,19 +1305,25 @@ fn not_ready(path: &str, range: Range, what: &str, help: &str) -> Finding {
     .help(help)
 }
 
-/// The options that no host serves yet and that need no permission. Those behind a permission
-/// are in [`catalog::not_ready`]. A block goes when its feature comes.
+/// The options that no host serves yet. A block goes when its feature comes.
 fn check_not_ready(app: Option<&Decl<'_>>, decls: &[Decl<'_>], findings: &mut Vec<Finding>) {
-    if let Some(app) = app
-        && let Some(node) = app.field("data")
-        && node.as_array().is_none_or(|a| !a.is_empty())
-    {
-        findings.push(not_ready(
-            app.path,
-            node.range,
-            "the shared data domains of `data`",
-            "remove `data`; to read another app's data, consume one of its bridge operations",
-        ));
+    if let Some(app) = app {
+        for (name, node) in app
+            .field("connectors")
+            .and_then(Node::as_object)
+            .unwrap_or_default()
+        {
+            let kind = node.get("type").and_then(Node::as_str).unwrap_or("?");
+            let served = ["http", "google", "microsoft", "oauth2", "postgres", "mysql"];
+            if !served.contains(&kind) {
+                findings.push(not_ready(
+                    app.path,
+                    node.range,
+                    &format!("a connector of type `{kind}` (`{name}`)"),
+                    "use the type `http`, `google`, `microsoft`, `oauth2`, `postgres` or `mysql`",
+                ));
+            }
+        }
     }
     for d in decls {
         match d.function {
@@ -1311,9 +1353,92 @@ fn check_not_ready(app: Option<&Decl<'_>>, decls: &[Decl<'_>], findings: &mut Ve
                     }
                 }
             }
+            // The pages open to anyone are a module of their own, made of whole files: the code of
+            // a page for the members would leave with it.
+            "page" => {
+                let shut = |d: &Decl<'_>| {
+                    let audience = d.field("audience").and_then(Node::as_str);
+                    d.function == "page" && audience.unwrap_or("members") == "members"
+                };
+                if let Some(node) = d.field("audience")
+                    && !shut(d)
+                    && decls
+                        .iter()
+                        .any(|other| other.path == d.path && shut(other))
+                {
+                    findings.push(not_ready(
+                        d.path,
+                        node.range,
+                        "a page open to anyone in the file of one for the members",
+                        "give it a file of its own",
+                    ));
+                }
+            }
             _ => {}
         }
     }
+}
+
+/// What the app opens to anyone, or to its guests: `openTargets` and `guestTargets` of the
+/// contracts, which the build compares with.
+fn open_targets(
+    audience: &str,
+    actions: &Map<String, Json>,
+    routes: &Map<String, Json>,
+    pages: &Map<String, Json>,
+    tables: &Map<String, Json>,
+) -> BTreeSet<String> {
+    let open =
+        |(_, it): &(&String, &Json)| it.get("audience").and_then(Json::as_str) == Some(audience);
+    let mut targets: BTreeSet<String> = actions
+        .iter()
+        .chain(routes)
+        .filter(open)
+        .map(|(name, _)| name.clone())
+        .collect();
+    for (_, page) in pages.iter().filter(open) {
+        let Some(path) = page.get("path").and_then(Json::as_str) else {
+            continue;
+        };
+        targets.insert(path.to_owned());
+        if page.get("embed") == Some(&Json::Bool(true)) {
+            targets.insert(format!("embed:{path}"));
+        }
+    }
+    for (name, table) in tables {
+        let Some(public) = table.pointer(&format!("/outside/{audience}")) else {
+            continue;
+        };
+        if public.get("own").is_some() {
+            targets.insert(format!("{name}:own"));
+        }
+        if public.get("insert").is_some() {
+            targets.insert(format!("{name}:add"));
+        }
+        if let Some(filter) = public.get("read") {
+            targets.insert(format!("{name}?{filter}"));
+        }
+        for column in public
+            .get("columns")
+            .and_then(Json::as_array)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(column) = column.as_str() {
+                targets.insert(format!("{name}.{column}"));
+            }
+        }
+    }
+    targets
+}
+
+/// Who may come in besides the members, said only when it is somebody.
+fn insert_openness(out: &mut Map<String, Json>, d: &Decl<'_>) {
+    let audience = d.field("audience");
+    if audience.and_then(Node::as_str) != Some("members") {
+        insert_opt(out, "audience", audience);
+    }
+    insert_opt(out, "asApp", d.field("asApp"));
 }
 
 /// The seconds of a window as `rateLimit` writes it (`30s`, `10m`, `1h`, `1d`).
@@ -1342,7 +1467,7 @@ fn check_rate_limits(decls: &[Decl<'_>], findings: &mut Vec<Finding>) {
         let json = |key: &str| limit.get(key).and_then(Node::to_json);
         let per = matches!(
             limit.get("per").and_then(Node::as_str),
-            Some("person" | "app")
+            Some("person" | "caller" | "app")
         );
         let max = json("max")
             .and_then(|m| m.as_f64())
@@ -1365,6 +1490,100 @@ fn check_rate_limits(decls: &[Decl<'_>], findings: &mut Vec<Finding>) {
             Finding::new("SF1040", d.path, limit.range, wrong)
                 .help("write `rateLimit: { per: \"person\", max: 10, window: \"1h\" }`"),
         );
+    }
+}
+
+/// The longest a compute may run (`timeoutSeconds` of the manifest).
+const COMPUTE_SECONDS: f64 = 21_600.0;
+
+/// The seconds a compute may run, from `"30m"` or a number of milliseconds.
+fn timeout_seconds(timeout: &Json) -> Option<f64> {
+    let seconds = if let Some(ms) = timeout.as_f64() {
+        ms / 1000.0
+    } else {
+        let text = timeout.as_str()?;
+        let unit = text.chars().last()?;
+        let each = match unit {
+            's' => 1.0,
+            'm' => 60.0,
+            'h' => 3600.0,
+            _ => return None,
+        };
+        let count = text.strip_suffix(unit)?;
+        if !count.chars().all(|c| c.is_ascii_digit() || c == '.') {
+            return None;
+        }
+        count.parse::<f64>().ok()? * each
+    };
+    (seconds > 0.0 && seconds <= COMPUTE_SECONDS).then(|| seconds.ceil())
+}
+
+/// Whether a file of a compute has a name its box takes (`ComputeFileSchema` of the contract).
+fn compute_file(name: &str) -> bool {
+    name.len() <= 100
+        && name.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+/// A compute as the manifest writes it, or what is wrong with it.
+fn compute_of(d: &Decl<'_>) -> Result<Json, &'static str> {
+    let json = |key: &str| d.field(key).and_then(Node::to_json);
+    let tools = json("tools").filter(|tools| tools == "python");
+    let tools = tools.ok_or("`tools` is \"python\"")?;
+    let script = json("script");
+    let script = script
+        .as_ref()
+        .and_then(Json::as_str)
+        .and_then(|path| path.strip_prefix("compute/"))
+        .filter(|file| compute_file(file) && file.to_ascii_lowercase().ends_with(".py"))
+        .ok_or("`script` is a Python file of the folder compute/ of the project")?;
+    let size = json("size").unwrap_or(json!("small"));
+    if !matches!(size.as_str(), Some("small" | "medium" | "large")) {
+        return Err("`size` is \"small\", \"medium\" or \"large\"");
+    }
+    let timeout = json("timeout").unwrap_or(json!("10m"));
+    let seconds = timeout_seconds(&timeout).ok_or("`timeout` is 6 hours at most: \"30m\"")?;
+    let outputs = json("outputs").unwrap_or(json!([]));
+    let named = outputs.as_array().is_some_and(|files| {
+        files.len() <= 20
+            && files
+                .iter()
+                .all(|file| file.as_str().is_some_and(compute_file))
+    });
+    if !named {
+        return Err("`outputs` lists 20 files at most, by name, without a folder");
+    }
+    let mut compute = Map::new();
+    insert_opt(&mut compute, "description", d.field("description"));
+    compute.insert("tools".to_owned(), tools);
+    compute.insert(
+        "script".to_owned(),
+        json!(format!("worker/compute/{script}")),
+    );
+    compute.insert("size".to_owned(), size);
+    #[expect(clippy::cast_possible_truncation, reason = "at most 21,600")]
+    compute.insert("timeoutSeconds".to_owned(), json!(seconds as i64));
+    compute.insert("outputs".to_owned(), outputs);
+    Ok(Json::Object(compute))
+}
+
+/// A compute the manifest would refuse (SF1042).
+fn check_computes(decls: &[Decl<'_>], findings: &mut Vec<Finding>) {
+    for d in decls.iter().filter(|d| d.function == "compute") {
+        // A field that is missing or not a literal is told by SF1025 or SF1013.
+        let given = |key: &&str| {
+            let read = d.field(key).map(|node| node.to_json().is_some());
+            read.unwrap_or(!matches!(*key, "tools" | "script"))
+        };
+        let all = ["tools", "script", "size", "timeout", "outputs"];
+        if !all.iter().all(given) {
+            continue;
+        }
+        if let Err(wrong) = compute_of(d) {
+            findings.push(Finding::new("SF1042", d.path, d.name_range, wrong));
+        }
     }
 }
 
@@ -1666,8 +1885,11 @@ fn build_manifest(
     let mut emits = Map::new();
     let mut handlers = Map::new();
     let mut messages = Map::new();
+    let mut settings = Map::new();
+    let mut flags = Map::new();
     let mut schedules = Map::new();
     let mut workflows = Map::new();
+    let mut computes = Map::new();
     let mut provides = Map::new();
     let mut database = false;
     for d in decls {
@@ -1686,6 +1908,7 @@ fn build_manifest(
                     }),
                 );
                 insert_opt(&mut a, "access", d.field("access"));
+                insert_openness(&mut a, d);
                 if matches!(d.function, "importer" | "exporter") {
                     // The SDK gives both schemas, and the work behind the action is a workflow.
                     for field in ["input", "output"] {
@@ -1743,6 +1966,10 @@ fn build_manifest(
                 for k in ["title", "path", "access"] {
                     insert_opt(&mut p, k, d.field(k));
                 }
+                insert_openness(&mut p, d);
+                if d.field("embed").and_then(Node::as_bool) == Some(true) {
+                    p.insert("embed".to_owned(), json!(true));
+                }
                 if let Some(params) = d.field("params") {
                     p.insert("params".to_owned(), json!(sref(params, &name, "params", d)));
                 }
@@ -1754,6 +1981,7 @@ fn build_manifest(
                 for k in ["description", "method", "path", "access", "rateLimit"] {
                     insert_opt(&mut r, k, d.field(k));
                 }
+                insert_openness(&mut r, d);
                 if let Some(input) = d.field("input") {
                     r.insert("input".to_owned(), json!(sref(input, &name, "input", d)));
                 }
@@ -1779,7 +2007,9 @@ fn build_manifest(
                     t.insert("row".to_owned(), json!(sref(row, &name, "row", d)));
                 }
                 insert_opt(&mut t, "trash", d.field("trash"));
+                insert_opt(&mut t, "retain", d.field("retain"));
                 insert_opt(&mut t, "customFields", d.field("customFields"));
+                insert_opt(&mut t, "outside", d.field("outside"));
                 match d.field("history").and_then(Node::to_json) {
                     // `history: true` is the history with nothing to say about it.
                     Some(Json::Bool(true)) => {
@@ -1833,6 +2063,31 @@ fn build_manifest(
                 }
                 mail.insert(name, Json::Object(m));
             }
+            "receivedMail" => {
+                let mut m = Map::new();
+                m.insert("module".to_owned(), json!(d.folder));
+                m.insert("on".to_owned(), json!("received"));
+                match d.field("from").and_then(Node::to_json) {
+                    Some(domains @ Json::Array(_)) => {
+                        m.insert("from".to_owned(), json!("domains"));
+                        m.insert("domains".to_owned(), domains);
+                    }
+                    Some(from) => {
+                        m.insert("from".to_owned(), from);
+                    }
+                    None => {}
+                }
+                for (key, option) in [
+                    ("description", "description"),
+                    ("address", "address"),
+                    ("unverified", "unverified"),
+                    ("auto_replies", "autoReplies"),
+                    ("max_bytes", "maxBytes"),
+                ] {
+                    insert_opt(&mut m, key, d.field(option));
+                }
+                mail.insert(name, Json::Object(m));
+            }
             "schedule" => {
                 let mut s = Map::new();
                 insert_opt(&mut s, "why", d.field("description"));
@@ -1843,11 +2098,44 @@ fn build_manifest(
                 insert_opt(&mut w, "why", d.field("description"));
                 workflows.insert(name, Json::Object(w));
             }
+            "compute" => {
+                // One that cannot run is told by SF1042.
+                if let Ok(compute) = compute_of(d) {
+                    computes.insert(name, compute);
+                }
+            }
             "event" => {
                 let mut e = Map::new();
                 e.insert("payload".to_owned(), json!(format!("{name}.payload")));
                 insert_opt(&mut e, "description", d.field("description"));
+                if d.field("webhook").and_then(Node::to_json) == Some(json!(true)) {
+                    e.insert("webhook".to_owned(), json!(true));
+                }
                 emits.insert(name, Json::Object(e));
+            }
+            "setting" => {
+                let mut s = Map::new();
+                s.insert("module".to_owned(), json!(d.folder));
+                for key in ["label", "description", "was"] {
+                    insert_opt(&mut s, key, d.field(key));
+                }
+                let or = |key: &str, default: Json| {
+                    d.field(key).and_then(Node::to_json).unwrap_or(default)
+                };
+                s.insert("scope".to_owned(), or("scope", json!("instance")));
+                s.insert("required".to_owned(), or("required", json!(false)));
+                s.insert("schema".to_owned(), json!(format!("{name}.schema")));
+                settings.insert(name, Json::Object(s));
+            }
+            "flag" => {
+                let mut f = Map::new();
+                f.insert("module".to_owned(), json!(d.folder));
+                for key in ["description", "until", "was"] {
+                    insert_opt(&mut f, key, d.field(key));
+                }
+                let default = d.field("default").and_then(Node::to_json);
+                f.insert("default".to_owned(), default.unwrap_or(json!(false)));
+                flags.insert(name, Json::Object(f));
             }
             "handler" => {
                 let mut h = Map::new();
@@ -1936,6 +2224,9 @@ fn build_manifest(
     if !workflows.is_empty() {
         resources.insert("workflows".to_owned(), Json::Object(workflows));
     }
+    if !computes.is_empty() {
+        resources.insert("computes".to_owned(), Json::Object(computes));
+    }
     let secrets = match field("secrets") {
         Some(node) => match &node.value {
             Value::Array(list) => Json::Object(
@@ -1957,8 +2248,7 @@ fn build_manifest(
     );
     resources.insert(
         "realtime".to_owned(),
-        app_resources
-            .and_then(|r| r.get("realtime"))
+        field("realtime")
             .and_then(Node::to_json)
             .unwrap_or(json!({})),
     );
@@ -1966,6 +2256,20 @@ fn build_manifest(
     // Bridges consumed stay out of the static manifest in phase 1: manifest/4 requires the
     // provider's hash, which only the deployment knows (agreed with the build worker).
     let consumes = Map::new();
+
+    let mut permissions = field("permissions")
+        .and_then(Node::to_json)
+        .unwrap_or(json!({}));
+    // The app says why, the build lists what: the admin reads both.
+    for (permission, audience) in [("public.expose", "public"), ("guests.sign-in", "guests")] {
+        if let Some(asked) = permissions
+            .get_mut(permission)
+            .and_then(Json::as_object_mut)
+        {
+            let targets = open_targets(audience, &actions, &routes, &pages, &tables);
+            asked.insert("targets".to_owned(), json!(targets));
+        }
+    }
 
     let mut manifest = json!({
         "format": MANIFEST_FORMAT,
@@ -1983,17 +2287,23 @@ fn build_manifest(
         "events": { "emits": emits, "handlers": handlers },
         "messages": messages,
         "resources": resources,
-        "permissions": field("permissions").and_then(Node::to_json).unwrap_or(json!({})),
+        "permissions": permissions,
         "connectors": field("connectors").and_then(Node::to_json).unwrap_or(json!({})),
         "data": field("data").and_then(Node::to_json).unwrap_or(json!([])),
         "bridges": { "provides": provides, "consumes": consumes },
         "schemas": {},
     });
     // Said only by the apps that have some: a server of before knows nothing of them.
-    if let Some(manifest) = manifest.as_object_mut()
-        && !routes.is_empty()
-    {
-        manifest.insert("routes".to_owned(), Json::Object(routes));
+    if let Some(manifest) = manifest.as_object_mut() {
+        if !routes.is_empty() {
+            manifest.insert("routes".to_owned(), Json::Object(routes));
+        }
+        insert_opt(manifest, "guests", field("guests"));
+        for (key, declared) in [("settings", settings), ("flags", flags)] {
+            if !declared.is_empty() {
+                manifest.insert(key.to_owned(), Json::Object(declared));
+            }
+        }
     }
     manifest
 }

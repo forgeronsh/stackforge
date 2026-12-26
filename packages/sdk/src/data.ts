@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import type { CustomValues, FieldFilter, Person, RowPage, Where } from "./context.ts";
 import { brand, type Branded } from "./definition.ts";
-import { elementOf, shapeOf, storageOf, typeOf, unwrap } from "./runtime/codec.ts";
+import { elementOf, isDate, shapeOf, storageOf, typeOf, unwrap } from "./runtime/codec.ts";
 
 /*
  * A table: its name, the schema of a row and its indexes. The framework adds `createdAt`,
@@ -169,6 +169,13 @@ export interface TableOptions<
    */
   trash?: T;
   /**
+   * Erases each row for good this many days after the date in its field `after` (`createdAt`
+   * without one), the night after, trash and history included: `{ days: 5 * 365, after: "leftAt" }`.
+   * A row where the date is null stays. The admin of an Organization may choose another time. A
+   * version that would so empty a part of a table waits for the admin to agree.
+   */
+  retain?: { days: number; after?: (keyof z.output<S> | "createdAt" | "updatedAt") & string };
+  /**
    * The fields `search` looks in, and what a word found in each weighs: `{ title: 5, body: 1 }`.
    * The host keeps their index: no migration, and changing them needs none.
    */
@@ -181,12 +188,48 @@ export interface TableOptions<
    */
   customFields?: C;
   /**
+   * What code run for somebody who is no member may do here; without it, nothing. `insert` lets
+   * it add rows. `read` is the filter that every read goes through, whatever the code asks, and
+   * `columns` the only fields it gives, `id` with them: `{ public: { read: { published: true },
+   * columns: ["title"] } }`. `guests` gives each guest their own rows, those whose field `own`
+   * holds their id: they read, add and change them, and see no others.
+   */
+  outside?: {
+    public?: {
+      insert?: true;
+      read?: Where<z.output<S>>;
+      columns?: (keyof z.output<S> & string)[];
+    };
+    guests?: { own: keyof z.output<S> & string };
+  };
+  /**
+   * The fields that hold the id of a person, or some in a list or an object: `about` when the row
+   * is theirs (their favorites, their file), `mention` when it only names them (the assignee of
+   * an issue). Who erases a person then erases the rows about them, and puts a former member where
+   * others name them; the copy a person asks for is made of the same. Who created a row is a
+   * mention without a word.
+   */
+  people?: { [K in keyof z.output<S> & string]?: PersonMark };
+  /**
    * Keeps what each write changes, before and after, with who made it and in which action:
    * `true`, or `{ except: ["draft"], days: 730 }`. It is kept a year without `days`. The database
    * writes it down itself, so raw SQL (`db`) and cascades are in it too. Read it with `history`,
    * and put a row back with `revert`.
    */
   history?: true | { except?: (keyof z.output<S> & string)[]; days?: number };
+}
+
+/** What a field that holds a person says of its row. */
+export type PersonMark = "about" | "mention";
+
+/** `outside` of a table, as the runtime reads it. */
+interface Outside {
+  readonly public?: {
+    readonly insert?: true;
+    readonly read?: unknown;
+    readonly columns?: readonly string[];
+  };
+  readonly guests?: { readonly own: string };
 }
 
 export type TableDefinition<
@@ -201,8 +244,11 @@ export type TableDefinition<
   readonly unique: readonly (readonly string[])[];
   readonly relations: Readonly<Rel>;
   readonly trash: T;
+  readonly retain: { readonly days: number; readonly after?: string } | undefined;
   readonly search: Readonly<Record<string, number>>;
   readonly customFields: boolean;
+  readonly outside: Outside | undefined;
+  readonly people: Readonly<Record<string, PersonMark>>;
   readonly history: { readonly except: readonly string[]; readonly days: number } | undefined;
   readonly rights: G;
   /**
@@ -270,6 +316,27 @@ export function table(
   }
   if (history !== undefined && !(Number.isInteger(history.days) && history.days >= 1))
     throw new TypeError(`The history of \`${name}\` is kept a whole number of days, 1 or more.`);
+  const retain = options.retain as { days: number; after?: string } | undefined;
+  if (retain !== undefined) checkRetain(name, row, retain);
+  const outside = options.outside as Outside | undefined;
+  if ((outside?.public?.read === undefined) !== (outside?.public?.columns === undefined))
+    throw new TypeError(
+      `What \`${name}\` opens outside is \`read\` with \`columns\`, never one alone.`,
+    );
+  const opened = [...(outside?.public?.columns ?? []), ...Object.values(outside?.guests ?? {})];
+  for (const column of opened)
+    if (!Object.hasOwn(shapeOf(row) ?? {}, column))
+      throw new TypeError(`\`${name}\` opens \`${column}\` outside, which it does not have.`);
+  const people = (options.people ?? {}) as Record<string, PersonMark>;
+  for (const [field, mark] of Object.entries(people)) {
+    if (field === "id" || !Object.hasOwn(shapeOf(row) ?? {}, field))
+      throw new TypeError(`The people of \`${name}\` are in \`${field}\`, which it does not have.`);
+    // Two people erased would become the same former member.
+    if (mark === "mention" && unique.some((fields) => (fields as string[]).includes(field)))
+      throw new TypeError(
+        `\`${field}\` of \`${name}\` is unique, so its row is \`about\` that person, not a \`mention\`.`,
+      );
+  }
   if (rights !== undefined) checkRights(name, row, search, rights);
   const schemas = {
     filter: (fields: readonly string[]) => filterSchema(name, row, fields, customFields) as never,
@@ -287,8 +354,11 @@ export function table(
       unique,
       relations,
       trash,
+      retain,
       search,
       customFields,
+      outside,
+      people,
       history,
       rights,
       ...schemas,
@@ -300,6 +370,21 @@ export function table(
       schemas: { row },
     },
   );
+}
+
+function checkRetain(
+  name: string,
+  row: RowSchema,
+  { days, after = "createdAt" }: { days: number; after?: string },
+): void {
+  if (!(Number.isInteger(days) && days >= 1 && days <= 36_500))
+    throw new TypeError(`\`${name}\` retains its rows a whole number of days, 1 to 36,500.`);
+  if (after === "createdAt" || after === "updatedAt") return;
+  const schema = shapeOf(row)?.[after];
+  if (schema === undefined || !isDate(schema))
+    throw new TypeError(
+      `\`${name}\` retains its rows after \`${after}\`, which is not one of its dates (\`z.date()\`, \`z.iso.date()\` or \`z.iso.datetime()\`).`,
+    );
 }
 
 function checkRights(

@@ -6,8 +6,10 @@
 /// an exceptional permission (level `system`).
 pub const PERMISSIONS: &[(&str, &str, bool, bool)] = &[
     ("notifications.in-app", "standard", false, false),
+    ("notifications.push", "standard", false, false),
     ("actions.on-behalf", "standard", false, false),
     ("email.send", "sensitive", false, false),
+    ("email.receive", "sensitive", false, false),
     ("sms.send", "sensitive", false, false),
     ("chat.send", "sensitive", false, false),
     ("network.fetch", "sensitive", true, false),
@@ -15,7 +17,10 @@ pub const PERMISSIONS: &[(&str, &str, bool, bool)] = &[
     ("directory.teams.read", "sensitive", false, false),
     ("ai.tokens", "sensitive", false, false),
     ("jobs.background", "sensitive", false, false),
+    ("compute.run", "sensitive", false, false),
     ("webhooks.receive", "sensitive", false, false),
+    ("public.expose", "sensitive", true, false),
+    ("guests.sign-in", "sensitive", true, false),
     ("mcp.expose", "sensitive", false, false),
     ("bridges.consume", "sensitive", false, false),
     ("connectors.use", "sensitive", false, false),

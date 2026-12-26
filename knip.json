@@ -1,5 +1,6 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
+  "ignoreBinaries": ["openssl"],
   "workspaces": {
     ".": {
       "ignoreDependencies": ["playwright-core", "@forgeron/ui"]
@@ -7,6 +8,9 @@
     "packages/*": {},
     "packages/ui": {
       "entry": ["src/components/forgeron/*.{ts,tsx}", "src/components/forgeron/**/*.{ts,tsx}"]
+    },
+    "packages/host-core": {
+      "entry": ["src/images/worker.ts", "src/documents/worker.ts"]
     },
     "packages/contracts": {
       "entry": ["scripts/*.ts"]
@@ -27,11 +31,13 @@
         "test/deploy-cloud.ts",
         "builder/main.ts",
         "src/platform.ts",
+        "src/computes-worker.ts",
         "src/seal-worker.ts",
         "src/builds-worker.ts",
         "scripts/*.ts"
       ],
-      "ignoreDependencies": ["cloudflare"]
+      "ignoreDependencies": ["cloudflare"],
+      "ignoreBinaries": ["openssl"]
     }
   },
   "ignore": ["fixtures/**", "packages/build/fixtures/**", "crates/**", "npm/**"]

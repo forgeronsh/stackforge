@@ -173,11 +173,15 @@ fn location(answer: &str) -> &str {
 
 /// Builds an app of the catalog, not sealed.
 fn build(app: &str, out: &Path) -> PathBuf {
+    build_in(&repo().join("catalog").join(app), app, out)
+}
+
+fn build_in(source: &Path, app: &str, out: &Path) -> PathBuf {
     let file = out.join(format!("{app}.sfb"));
     let output = Command::new(BIN)
         .arg("build")
         .arg("-C")
-        .arg(repo().join("catalog").join(app))
+        .arg(source)
         .arg("--out")
         .arg(&file)
         .env("STACKFORGE_PACKAGES", repo().join("packages"))
@@ -200,7 +204,7 @@ fn signal(server: &Running, name: &str) {
 }
 
 /// A member joins by the link the operator gets, and opens Notes: the session's cookie.
-fn join(host: &Host, email: &str) -> String {
+fn join(host: &Host, app: &str, email: &str) -> String {
     let (code, end) = host.run(&["invite", email, "--team", "admin"]);
     assert_eq!(code, 0, "{end}");
     let link = end["link"].as_str().unwrap();
@@ -221,20 +225,17 @@ fn join(host: &Host, email: &str) -> String {
     let handshake = host.request(
         "sign-in",
         "GET",
-        "/?app=notes&return=%2F",
+        &format!("/?app={app}&return=%2F"),
         &format!("__Host-sf_org={org}"),
         "",
     );
     let to = location(&handshake)
-        .strip_prefix(&format!("https://notes.{DOMAIN}"))
+        .strip_prefix(&format!("https://{app}.{DOMAIN}"))
         .unwrap()
         .to_owned();
     format!(
         "__Host-sf_session={}",
-        cookie(
-            &host.request("notes", "GET", &to, "", ""),
-            "__Host-sf_session"
-        )
+        cookie(&host.request(app, "GET", &to, "", ""), "__Host-sf_session")
     )
 }
 
@@ -247,6 +248,117 @@ fn processes(state: &Path) -> Vec<String> {
         .filter(|l| l.contains(launcher.to_str().unwrap()))
         .map(str::to_owned)
         .collect()
+}
+
+/// An app that keeps a field closed (`sealed`).
+fn pay(dir: &Path) -> PathBuf {
+    let source = dir.join("pay");
+    let files = [
+        (
+            "package.json",
+            r#"{ "name": "pay", "version": "1.0.0", "private": true, "type": "module" }"#,
+        ),
+        (
+            "app.ts",
+            r#"import { app } from "@stackforge/sdk";
+export default app({
+  id: "acme.pay",
+  name: "Pay",
+  modules: ["pay"],
+  interfaces: ["api"],
+  access: { profiles: { clerk: { label: "Clerk", levels: ["read", "write"], default: true } } },
+  data: [{ domain: "acme.payroll", mode: "write", fields: ["staff.iban"], why: "Pays the salaries." }],
+});
+"#,
+        ),
+        (
+            "modules/pay/data/tables/staff.table.ts",
+            r#"import { sealed, table, z } from "@stackforge/sdk";
+export const staff = table("staff", {
+  description: "Who is paid.",
+  row: z.object({ id: z.string(), iban: sealed(z.string(), { show: "last4" }).nullable() }),
+});
+"#,
+        ),
+        (
+            "modules/pay/actions/add.action.ts",
+            r#"import { action, z } from "@stackforge/sdk";
+import { staff } from "../data/tables/staff.table.ts";
+export const add = action(
+  { name: "pay.add", description: "Adds someone.", access: "write", input: z.object({ id: z.string(), iban: z.string() }), output: z.string() },
+  async ({ id, iban }, { staff: rows, enclave }) => (await rows.insert({ id, ...(await enclave.seal(staff, { iban })) })).iban!.masked,
+);
+"#,
+        ),
+        (
+            "modules/pay/actions/open.action.ts",
+            r#"import { action, z } from "@stackforge/sdk";
+import { staff } from "../data/tables/staff.table.ts";
+export const open = action(
+  { name: "pay.open", description: "Opens an address.", access: "write", input: z.object({ id: z.string() }), output: z.object({ iban: z.string().nullable() }) },
+  ({ id }, { enclave }) => enclave.open(staff, id, ["iban"], { why: "Pays June" }),
+);
+"#,
+        ),
+        ("modules/pay/actions/add.action.test.ts", "export {};"),
+        ("modules/pay/actions/open.action.test.ts", "export {};"),
+        (
+            "migrations/20261225000000_staff.sql",
+            "CREATE TABLE \"staff\" (\"id\" TEXT PRIMARY KEY NOT NULL, \"iban\" TEXT,\n  \"createdAt\" TEXT NOT NULL, \"updatedAt\" TEXT NOT NULL, \"createdBy\" TEXT) STRICT;\n",
+        ),
+    ];
+    for (path, text) in files {
+        let path = source.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let modules = repo().join("catalog/notes/node_modules");
+    std::os::unix::fs::symlink(modules, source.join("node_modules")).unwrap();
+    build_in(&source, "pay", dir)
+}
+
+/// A closed field opens under an agreement, for a person, and never after it ends.
+#[test]
+fn an_admin_agrees_to_the_fields_an_app_opens() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = Host::init(dir.path());
+    let bundle = pay(dir.path());
+    let _server = host.start();
+    let (code, end) = host.run(&["install", bundle.to_str().unwrap()]);
+    assert_eq!((code, &end["outcome"]), (0, &json!("live")), "{end}");
+    let session = join(&host, "pay", "jules@acme.test");
+    let call = |name: &str, body: &str| {
+        let path = format!("/api/pay.{name}");
+        host.request("pay", "POST", &path, &session, body)
+    };
+    let add = r#"{"id":"ada","iban":"FR7630006000011234564521"}"#;
+
+    let (code, end) = host.run(&["agreements"]);
+    let asked = &end["agreements"][0];
+    assert_eq!((code, &asked["domain"]), (0, &json!("acme.payroll")));
+    assert_eq!(asked["agreement"], Value::Null, "{end}");
+    let refused = call("add", add);
+    assert!(refused.starts_with("HTTP/1.0 403"), "{refused}");
+
+    let domain = ["pay", "--domain", "acme.payroll"];
+    let agree = [&["agree"], &domain[..], &["--days", "30", "--per-day", "1"]].concat();
+    let (code, end) = host.run(&agree);
+    let given = &end["agreements"][0]["agreement"];
+    assert_eq!((code, &given["per_day"]), (0, &json!(1)), "{end}");
+    assert_ne!(host.run(&["agree", "pay", "--domain", "acme.other"]).0, 0);
+
+    let added = call("add", add);
+    assert!(added.contains("•••• 4521"), "{added}");
+    let opened = call("open", r#"{"id":"ada"}"#);
+    assert!(opened.contains("FR7630006000011234564521"), "{opened}");
+    let again = call("open", r#"{"id":"ada"}"#);
+    assert!(again.starts_with("HTTP/1.0 429"), "{again}");
+
+    let (code, end) = host.run(&[&["end-agreement"], &domain[..]].concat());
+    assert_eq!(code, 0, "{end}");
+    assert_eq!(end["agreements"][0]["agreement"], Value::Null, "{end}");
+    let closed = call("open", r#"{"id":"ada"}"#);
+    assert!(closed.starts_with("HTTP/1.0 403"), "{closed}");
 }
 
 #[test]
@@ -284,7 +396,7 @@ fn an_organization_runs_its_own_server() {
     assert_eq!(code, 0, "{status}");
     assert_eq!(status["apps"].as_array().unwrap().len(), 2, "{status}");
 
-    let session = join(&host, "jules@acme.test");
+    let session = join(&host, "notes", "jules@acme.test");
     let written = host.request(
         "notes",
         "POST",
@@ -333,7 +445,7 @@ fn an_organization_runs_its_own_server() {
     let mut server = host.start();
     let refused = host.request("notes", "POST", "/api/notes.list", &session, "{}");
     assert!(!refused.starts_with("HTTP/1.0 200"), "{refused}");
-    let session = join(&host, "nina@acme.test");
+    let session = join(&host, "notes", "nina@acme.test");
     let listed = host.request("notes", "POST", "/api/notes.list", &session, "{}");
     assert!(
         listed.contains("Kept") && !listed.contains("Later"),
@@ -358,7 +470,7 @@ fn an_organization_runs_its_own_server() {
     let (code, end) = host.run(&["restore", moved, "--key-file", key]);
     assert_eq!(code, 0, "{end}");
     let mut server = host.start();
-    let session = join(&host, "nina@acme.test");
+    let session = join(&host, "notes", "nina@acme.test");
     let listed = host.request("notes", "POST", "/api/notes.list", &session, "{}");
     assert!(listed.contains("Kept"), "{listed}");
 
@@ -384,10 +496,98 @@ fn an_organization_runs_its_own_server() {
     assert_eq!(code, 0, "{end}");
     let gone = host.request("notes", "GET", "/", &session, "");
     assert!(gone.starts_with("HTTP/1.0 404"), "{gone}");
+    // It waits, and comes back with its data and its access.
+    let (code, end) = host.run(&["removed"]);
+    assert_eq!((code, &end["apps"][0]["app"]), (0, &json!("notes")));
+    let (code, end) = host.run(&["put-back", "notes"]);
+    assert_eq!(code, 0, "{end}");
+    let listed = host.request("notes", "POST", "/api/notes.list", &session, "{}");
+    assert!(listed.contains("Kept"), "{listed}");
 
+    // Erased, once confirmed: the backup that holds it does not bring it back.
+    let (code, end) = host.run(&["backup"]);
+    assert_eq!(code, 0, "{end}");
+    let backup = end["backup"]["path"].as_str().unwrap().to_owned();
+
+    // `notes` says of no table how long it keeps its rows: there is nothing to set.
+    let (code, end) = host.run(&["retention", "notes"]);
+    assert_eq!((code, &end["tables"]), (0, &json!([])), "{end}");
+    let set = ["retention", "notes", "--table", "notes", "--days", "9"];
+    assert_ne!(host.run(&set).0, 0);
+
+    // The audit log is kept without end, unless an admin says how long.
+    for (args, days) in [
+        (vec!["audit-retention"], json!(null)),
+        (vec!["audit-retention", "--days", "365"], json!(365)),
+        (vec!["audit-retention"], json!(365)),
+        (vec!["audit-retention", "--forever"], json!(null)),
+    ] {
+        let (code, end) = host.run(&args);
+        assert_eq!((code, &end["days"]), (0, &days), "{end}");
+    }
+
+    // Nothing erases who is held, nor an app that may hold data of them, until the hold ends.
+    let hold = ["hold", "jules@acme.test", "--why", "a dispute"];
+    let (code, end) = host.run(&hold);
+    assert_eq!(
+        (code, &end["people"][0]["why"]),
+        (0, &json!("a dispute")),
+        "{end}"
+    );
+    let refused = [
+        "erase-person",
+        "jules@acme.test",
+        "--confirm",
+        "jules@acme.test",
+    ];
+    assert_ne!(host.run(&refused).0, 0);
+    let row = [
+        "hold",
+        "--app",
+        "notes",
+        "--row",
+        "notes/none",
+        "--why",
+        "x",
+    ];
+    assert_ne!(host.run(&row).0, 0);
+    let (code, end) = host.run(&["end-hold", "jules@acme.test"]);
+    assert_eq!((code, &end["people"]), (0, &json!([])), "{end}");
+
+    // The copy of what is held of a person, then their erasure, once confirmed.
+    let who = "jules@acme.test";
+    let copy = dir.path().join("jules.json");
+    let (code, end) = host.run(&["export-person", who, "--out", copy.to_str().unwrap()]);
+    assert_eq!(code, 0, "{end}");
+    let copy: Value = serde_json::from_slice(&std::fs::read(&copy).unwrap()).unwrap();
+    assert_eq!(copy["person"]["email"], who, "{copy}");
+    assert_eq!(copy["unable"], json!([]), "{copy}");
+    let mentions = copy["apps"]["notes"]["mentions"].as_object().unwrap();
+    assert!(!mentions.is_empty(), "{copy}");
+    assert_ne!(host.run(&["erase-person", who]).0, 0);
+    let (code, end) = host.run(&["erase-person", who, "--confirm", who]);
+    assert_eq!(
+        (code, &end["erasure"]["erased"]),
+        (0, &json!(true)),
+        "{end}"
+    );
+    assert_ne!(host.run(&["export-person", who, "--out", "-"]).0, 0);
+    let listed = host.request("notes", "POST", "/api/notes.list", &session, "{}");
+    assert!(listed.contains("Kept"), "{listed}");
+
+    let erase = ["remove", "notes", "--keep-days", "0"];
+    assert_ne!(host.run(&erase).0, 0);
+    let (code, end) = host.run(&[&erase[..], &["--confirm", "notes"]].concat());
+    assert_eq!((code, &end["outcome"]), (0, &json!("erased")), "{end}");
     signal(&server, "-TERM");
     let stopped = server.0.wait().unwrap();
     assert!(stopped.success(), "SIGTERM stops it cleanly: {stopped}");
+    let (code, end) = host.run(&["restore", &backup]);
+    assert_eq!((code, &end["leftOut"]), (0, &json!(["notes"])), "{end}");
+    assert!(!dir.path().join("state/apps/notes").exists());
+    let members = std::fs::read(dir.path().join("state/members.sqlite")).unwrap();
+    let holds = |text: &str| members.windows(text.len()).any(|w| w == text.as_bytes());
+    assert!(holds("nina@acme.test") && !holds(who));
     let (code, end) = host.run(&["status"]);
     assert_eq!(code, 1, "{end}");
 }

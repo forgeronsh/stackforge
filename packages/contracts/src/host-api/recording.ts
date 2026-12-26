@@ -1,9 +1,12 @@
 import { z } from "zod";
 
+import { Connection } from "./connection.ts";
 import { AiSettingsPatch } from "./ai.ts";
+import { GuestsSchema } from "../manifest/schema.ts";
 import { HostReply } from "./envelope.ts";
 import { ResourceKind } from "./ops.ts";
 import { QuotaName } from "./quotas.ts";
+import { GivenSetting } from "./settings.ts";
 import { ResourceName, SecretName, Timestamp } from "./values.ts";
 
 /*
@@ -37,6 +40,17 @@ const ProvidedStandIn = z.strictObject({
 });
 export type ProvidedStandIn = z.infer<typeof ProvidedStandIn>;
 
+/** The Enclave fields an app uses in a data domain, and what the Organization's agreement allows. */
+const EnclaveUse = z.strictObject({
+  domain: z.string(),
+  mode: z.enum(["read", "write"]),
+  fields: z.array(z.string()),
+  /** When the agreement ends; absent, it does not. */
+  until: Timestamp.optional(),
+  /** The most rows opened in a day, by everybody; absent, no limit. */
+  per_day: z.int().positive().optional(),
+});
+
 export const RecordingHeader = z.strictObject({
   recording: z.literal("host-api/1"),
   name: z.string(),
@@ -58,13 +72,25 @@ export const RecordingHeader = z.strictObject({
       history: z
         .record(z.string(), z.strictObject({ except: z.array(z.string()).optional() }))
         .optional(),
+      /** For a database: how long its tables keep their rows (`tables.*.retain`). */
+      retain: z
+        .record(
+          z.string(),
+          z.strictObject({ days: z.int().positive(), after: z.string().optional() }),
+        )
+        .optional(),
       /**
        * For a secret: `person` when each person gives their own value (`resources.personSecrets`),
-       * read with that person's ticket. Absent: the app's, set by an admin.
+       * read with that person's ticket. Absent: the app's, set by an admin. The same for a
+       * connector: `person` when each person connects an account of their own.
        */
       scope: z.enum(["app", "person"]).optional(),
+      /** For a connector to a database: its statements may change something. */
+      write: z.boolean().optional(),
     }),
   ),
+  /** The Enclave fields of the app (`data` of the manifest): `employees.iban`, by data domain. */
+  enclave: z.array(EnclaveUse).default([]),
   /** Signed agreements of the organization, by data domain (Enclave). */
   agreements: z.array(z.string()).default([]),
   tickets: z
@@ -73,6 +99,10 @@ export const RecordingHeader = z.strictObject({
   secrets: z.record(SecretName, z.string()).default({}),
   /** The values each person gave the app's person secrets, by person id then secret name. */
   person_secrets: z.record(z.string(), z.record(SecretName, z.string())).default({}),
+  /** Where the app's connectors lead, by name: one that is absent is not connected. */
+  connections: z.record(ResourceName, Connection).default({}),
+  /** The accounts people connected (`delegated`), by person then connector. */
+  person_connections: z.record(z.string(), z.record(ResourceName, Connection)).default({}),
   /** Trust permissions the Organization granted the app (`email.send`): what guards the ops without resource. */
   grants: z.array(z.string()).default([]),
   /**
@@ -99,6 +129,21 @@ export const RecordingHeader = z.strictObject({
   integrity: z.enum(["official", "community", "modified", "development"]).default("development"),
   /** The hosts `network.fetch` names (`targets` of the manifest): what http.fetch may reach. */
   network: z.array(z.string()).default([]),
+  /** The events that may leave as webhooks (`events.emits` marked `webhook` in the manifest). */
+  leaving: z.array(z.string()).default([]),
+  /** The computes of the app (`resources.computes`), by name. */
+  computes: z.array(z.string()).default([]),
+  /** The addresses an admin gave for them, by id. */
+  webhooks_out: z
+    .record(
+      z.string(),
+      z.strictObject({
+        url: z.string(),
+        events: z.array(z.string()),
+        secrets: z.array(z.string()),
+      }),
+    )
+    .default({}),
   /**
    * The world outside, as http.fetch finds it: what each address answers. Any other address is
    * unreachable. A replay never touches the network.
@@ -136,6 +181,10 @@ export const RecordingHeader = z.strictObject({
     .default({}),
   /** The other apps of the Organization, by id, and the operations they publish. */
   providers: z.record(z.string(), z.record(z.string(), ProvidedStandIn)).default({}),
+  /** Who may become a guest of the app (`guests` of its manifest); absent, it has none. */
+  guests: GuestsSchema.optional(),
+  /** What was given to its settings and flags; the teams of a setting in the order that counts. */
+  settings: z.array(GivenSetting).default([]),
   /** What the app may use (`admin.quotas.*`): a quota not named has no limit. */
   quotas: z.partialRecord(QuotaName, z.int().nonnegative()).default({}),
 });

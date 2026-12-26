@@ -43,11 +43,14 @@ export const DefinitionKind = z.enum([
   "table",
   "entity",
   "value_object",
+  "setting",
+  "flag",
   "event",
   "schedule",
   "webhook",
   "mail",
   "workflow",
+  "compute",
   "bridge",
 ]);
 

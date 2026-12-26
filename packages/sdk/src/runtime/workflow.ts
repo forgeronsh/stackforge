@@ -1,11 +1,12 @@
-import type { OpArgs, OpResult, RunAdvance } from "@stackforge/contracts/host-api";
+import type { ComputeAnswer, OpArgs, OpResult, RunAdvance } from "@stackforge/contracts/host-api";
 import type { Json } from "@stackforge/contracts/realtime";
 import type { z } from "zod";
 
 import type { Context } from "../context.ts";
+import type { Duration } from "../definition.ts";
 import { ERROR_CODES, StackforgeError, isStackforgeError, type ErrorCode } from "../errors.ts";
-import type { Approved, Approver, Duration, Step, StepInfo } from "../workflow.ts";
-import { decode } from "./codec.ts";
+import type { Approved, Approver, Step, StepInfo } from "../workflow.ts";
+import { decode, toJson } from "./codec.ts";
 import { WriteConflict } from "./database.ts";
 
 /*
@@ -19,7 +20,9 @@ import { WriteConflict } from "./database.ts";
 
 type SavedStep = RunAdvance["steps"][number];
 type Wait = NonNullable<NonNullable<OpArgs<"database.batch">["work"]>["waits"]>[number];
-type Kind = "run" | "sleep" | "event" | "approval";
+type Kind = "run" | "sleep" | "event" | "approval" | "compute";
+/** How far the code goes with the steps it was given (`run.replay`). */
+export type Replayed = { next: { name: string; kind: Kind }[]; unknown: string[] };
 
 /** What the engine does for the steps. `saved` is called once the host has the step. */
 export interface StepHost {
@@ -66,9 +69,10 @@ type ApprovalValue = {
   status: Approved["status"];
   answers: OpResult<"approval.list">["approvals"][number]["answers"];
 };
-export const answerOf = ({ at, ...answer }: ApprovalValue["answers"][number]) => ({
+export const answerOf = ({ at, signed, ...answer }: ApprovalValue["answers"][number]) => ({
   ...answer,
   at: new Date(at),
+  signed: signed === true,
 });
 
 /** Another try may pass; any other code is an answer, the same each time. */
@@ -110,6 +114,8 @@ export class Course {
   readonly #asked = new Map<string, (step: SavedStep) => void>();
   readonly #names = new Map<string, number>();
   readonly #waits: Wait[] = [];
+  /** Only looks: what new steps the function asks for, none of which starts. */
+  readonly #next: Replayed["next"] | undefined;
   #active = 0;
   /** Grows with each step asked for: the function moved. */
   #moves = 0;
@@ -126,7 +132,9 @@ export class Course {
     run: string,
     waitsFor: readonly string[],
     saved: readonly SavedStep[],
+    replay = false,
   ) {
+    if (replay) this.#next = [];
     this.#host = host;
     this.#run = run;
     this.#waitsFor = waitsFor;
@@ -156,6 +164,11 @@ export class Course {
           ),
       );
     });
+  }
+
+  /** Where {@link go} stopped, for a course that only looks. */
+  get replayed(): Replayed {
+    return { next: this.#next ?? [], unknown: [...this.#late.keys()] };
   }
 
   readonly #step: Step = {
@@ -199,7 +212,7 @@ export class Course {
       const payload = event.payload as z.ZodType;
       return value === null ? null : (payload.parse(decode(value, payload)) as never);
     },
-    approval: async (name, { to, title, show, link, need, within, self }) => {
+    approval: async (name, { to, title, show, link, need, within, self, sign }) => {
       const { value } = await this.#ask(name, "approval", (step) => {
         this.#waits.push({
           step,
@@ -211,11 +224,49 @@ export class Course {
             ...(link === undefined ? {} : { link }),
             ...(need === undefined ? {} : { need }),
             ...(self === undefined ? {} : { self }),
+            ...(sign === undefined ? {} : { sign }),
           },
         });
       });
       const { status, answers } = value as unknown as ApprovalValue;
       return { status, answers: answers.map(answerOf) };
+    },
+    compute: async (name, { name: compute, options }, input, { save = {} } = {}) => {
+      const parsed = options.input.parse(input);
+      const keys = save as Record<string, string>;
+      const unknown = Object.keys(keys).find((file) => !options.outputs?.includes(file as never));
+      if (unknown !== undefined)
+        throw new StackforgeError(
+          "INTERNAL",
+          `The compute \`${compute}\` leaves no \`${unknown}\`: name it in its \`outputs\`.`,
+        );
+      const { value } = await this.#ask(name, "compute", (step) => {
+        this.#waits.push({
+          step,
+          compute: {
+            name: compute,
+            input: toJson(parsed) as Json,
+            files: { ...options.files?.(parsed as never) },
+            save: { ...keys },
+          },
+        });
+      });
+      const answer = value as unknown as ComputeAnswer;
+      if (answer.status === "failed")
+        throw new StackforgeError(
+          "INTERNAL",
+          `The compute \`${compute}\` failed: ${answer.error}`,
+          answer.log === "" ? {} : { data: { log: answer.log } },
+        );
+      const files = Object.entries(answer.files).map(([file, size]) => [
+        file,
+        { key: keys[file] ?? "", size },
+      ]);
+      const { output } = options;
+      return {
+        output: output === undefined ? null : output.parse(decode(answer.output, output)),
+        files: Object.fromEntries(files),
+      } as never;
     },
   };
 
@@ -235,7 +286,8 @@ export class Course {
       const known = this.#known.get(key);
       if (known === undefined) {
         this.#asked.set(key, give);
-        if (this.#broken === undefined) start(key);
+        if (this.#next !== undefined) this.#next.push({ name: key, kind });
+        else if (this.#broken === undefined) start(key);
       } else if ((known.kind ?? "run") !== kind) {
         const was = known.kind ?? "run";
         this.#stop();
@@ -310,6 +362,11 @@ export class Course {
   /** Nothing runs any more: the attempt ends here, one way or another. */
   async #rest(): Promise<void> {
     const finished = this.#finished;
+    if (finished === undefined && this.#next !== undefined && this.#next.length > 0) {
+      this.#stop();
+      this.#end({ state: "waiting" });
+      return;
+    }
     if (this.#broken === undefined && finished === undefined && this.#waits.length === 0) {
       clearTimeout(this.#idle);
       this.#idle = setTimeout(() => {

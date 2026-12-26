@@ -1,8 +1,9 @@
 import type { ScreenBody } from "@stackforge/blocks";
 import type { z } from "zod";
 
-import type { Context, JobRun, Person } from "./context.ts";
+import type { CallerInfo, Context, JobRun, Person } from "./context.ts";
 import { brand, splitOptions, type Branded } from "./definition.ts";
+import type { Audience } from "./operations.ts";
 
 /*
  * The other declarations, all of the same shape: literal options first, code after. Each has its
@@ -11,7 +12,11 @@ import { brand, splitOptions, type Branded } from "./definition.ts";
 
 // Policies
 
-export type PolicyRule<T = any> = (who: { person: Person }, subject: T) => boolean;
+/** `person` is a person: a rule that reads it refuses a machine. `caller` is whoever calls. */
+export type PolicyRule<T = any> = (
+  who: { readonly person: Person; readonly caller: Omit<CallerInfo, "link"> },
+  subject: T,
+) => boolean;
 
 export type PolicyDefinition = Branded & {
   readonly name: string;
@@ -104,22 +109,36 @@ export interface EventOptions<P extends z.ZodType> {
   name: string;
   description?: string;
   payload: P;
+  /**
+   * Lets an admin have it sent to other services, signed, at addresses they give
+   * (`stackforge webhooks`). Without it the event stays inside the app: a payload can hold what
+   * nobody outside should read.
+   */
+  webhook?: true;
 }
 
 export type EventDefinition<P extends z.ZodType = z.ZodType> = Branded & {
   readonly name: string;
   readonly payload: P;
+  readonly webhook: boolean;
 };
 
 /** The schema of an event the app emits: `event({ name: "deal.moved", payload: z.object(...) })`. */
 export function event<P extends z.ZodType>(options: EventOptions<P>): EventDefinition<P> {
   const { literal, schemas } = splitOptions({ ...options }, ["payload"]);
-  return brand(Object.freeze({ name: options.name, payload: options.payload }), {
-    kind: "event",
-    name: options.name,
-    options: literal,
-    schemas,
-  });
+  return brand(
+    Object.freeze({
+      name: options.name,
+      payload: options.payload,
+      webhook: options.webhook === true,
+    }),
+    {
+      kind: "event",
+      name: options.name,
+      options: literal,
+      schemas,
+    },
+  );
 }
 
 export interface HandlerOptions {
@@ -153,13 +172,28 @@ export function handler(options: HandlerOptions, run: HandlerDefinition["run"]):
 
 // Messages
 
-export type Channel = "in-app" | "email" | "sms" | "chat";
+export type Channel = "in-app" | "push" | "email" | "sms" | "chat";
+
+/**
+ * What a chat channel shows (Slack, Teams): a title, a text or both, then short facts and where
+ * it opens, a path of the app. Shown as written: no Markdown, and no one is called by a mention.
+ */
+export type ChatText = {
+  /** At most 10, 200 characters each: `{ Late: "12 days" }`. */
+  fields?: Readonly<Record<string, string | number>>;
+  link?: { text: string; path: string };
+} & ({ title: string; text?: string } | { title?: string; text: string });
 
 export interface Renders<P> {
   email?: (payload: P) => { subject: string; body: unknown };
   sms?: (payload: P) => { text: string };
-  chat?: (payload: P) => { text: string };
+  chat?: (payload: P) => ChatText;
   "in-app"?: (payload: P) => { title: string; body?: string; link?: string };
+  /**
+   * What the devices of the person show, beside the notification in the app, whose link it opens:
+   * `true` for the same text. With a `tag`, a device shows the last one only of those who have it.
+   */
+  push?: true | ((payload: P) => { title: string; body?: string; tag?: string });
 }
 
 export type MessageDefinition<P extends z.ZodType = z.ZodType> = Branded & {
@@ -172,12 +206,25 @@ export type MessageDefinition<P extends z.ZodType = z.ZodType> = Branded & {
 
 /**
  * A message written once, rendered per channel. The channels are the keys of `renders`; each
- * needs its permission (notifications.in-app, email.send, sms.send, chat.send).
+ * needs its permission (notifications.in-app, notifications.push, email.send, sms.send,
+ * chat.send).
+ *
+ * `urgent`: what cannot wait for the person to come back. Its `push` leaves at once, where another
+ * waits a minute to see the notification read. It alone may have a `sms` text, which leaves if
+ * the notification is still unread after 15 minutes.
  */
 export function message<P extends z.ZodType>(
-  options: { name: string; description?: string; payload: P },
+  options: { name: string; description?: string; payload: P; urgent?: boolean },
   renders: Renders<z.output<P>>,
 ): MessageDefinition<P> {
+  if (renders.sms !== undefined && options.urgent !== true)
+    throw new TypeError(
+      `The message \`${options.name}\` has a \`sms\` text: say \`urgent: true\`, or leave it out.`,
+    );
+  if (renders.push !== undefined && renders["in-app"] === undefined)
+    throw new TypeError(
+      `The message \`${options.name}\` has a \`push\`: give it an \`in-app\` text too, which it opens.`,
+    );
   const { literal, schemas } = splitOptions({ ...options }, ["payload"]);
   const channels = Object.keys(renders) as Channel[];
   return brand(Object.freeze({ name: options.name, payload: options.payload, renders, channels }), {
@@ -191,6 +238,7 @@ export function message<P extends z.ZodType>(
 /** The Trust permission each channel needs, as the manifest's rules say it. */
 export const CHANNEL_PERMISSIONS: Readonly<Record<Channel, string>> = {
   "in-app": "notifications.in-app",
+  push: "notifications.push",
   email: "email.send",
   sms: "sms.send",
   chat: "chat.send",
@@ -203,6 +251,13 @@ export interface PageOptions<P extends z.ZodType | undefined> {
   path: string;
   title: string;
   access: string;
+  /** `public` opens the page to anyone, at the public address of the app. */
+  audience?: Audience;
+  /**
+   * Another site may show the page in a frame, once an admin listed that site. With an `audience`
+   * other than the members: their session never opens inside another site.
+   */
+  embed?: true;
   params?: P;
 }
 

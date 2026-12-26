@@ -39,6 +39,16 @@ pub trait Runtime {
     /// # Errors
     /// A sentence for the person, when a migration fails or the version cannot start.
     fn resume(&mut self, release: &Path, version: &Release) -> Result<Vec<String>, String>;
+
+    /// What an admin gave to the settings that a version, by its manifest, would no longer count.
+    fn lost_settings(&self, _next: &Value) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// The versions, by digest, that work not over yet still needs: they are not cleared away.
+    fn in_use(&self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// A restore point, taken just before the first migration a version brought.
@@ -413,9 +423,13 @@ impl Installer {
             None => Vec::new(),
         };
         // A promise of the live version that this one breaks (an action gone, an input stricter,
-        // an output or an event giving less, a Bridge changed): an admin decides, as for access.
+        // an output or an event giving less, a Bridge changed): an admin decides, as for access,
+        // and as for what they gave to a setting that this version no longer takes.
         let mut added = added;
         added.extend(self.broken_promises(&parsed.manifest));
+        if self.state.current.is_some() {
+            added.extend(runtime.lost_settings(&parsed.manifest));
+        }
         if !added.is_empty() && update.approval.is_none() {
             if let Some(old) = self.state.pending.take() {
                 self.log(
@@ -691,7 +705,7 @@ impl Installer {
                 {
                     self.state.pending = None;
                 }
-                self.prune();
+                self.prune(&runtime.in_use());
                 self.save()?;
                 self.log(
                     now,
@@ -736,15 +750,18 @@ impl Installer {
         }
     }
 
-    /// Keeps the live version and the newest kept ones, [`KEPT_RELEASES`] in all; the others
-    /// leave with their restore points.
-    fn prune(&mut self) {
+    /// Keeps the live version and the newest kept ones, [`KEPT_RELEASES`] in all, and those of
+    /// `in_use`; the others leave with their restore points.
+    fn prune(&mut self, in_use: &[String]) {
         let keep = KEPT_RELEASES.saturating_sub(1);
         if self.state.kept.len() <= keep {
             return;
         }
-        let dropped = self.state.kept.split_off(keep);
-        for release in dropped {
+        for release in self.state.kept.split_off(keep) {
+            if in_use.contains(&release.digest) {
+                self.state.kept.push(release);
+                continue;
+            }
             let _removed = fs::remove_dir_all(self.release_dir(&release));
             let _removed = fs::remove_dir_all(self.point_dir(&release));
         }

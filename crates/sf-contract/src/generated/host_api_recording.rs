@@ -6,6 +6,133 @@
     reason = "typify unwraps the patterns it already checked"
 )]
 
+#[doc = "`Guests`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct Guests {
+    pub keep: GuestsKeep,
+    #[serde(rename = "signUp")]
+    pub sign_up: GuestsSignUp,
+}
+#[doc = "`GuestsKeep`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct GuestsKeep(::std::string::String);
+impl ::std::ops::Deref for GuestsKeep {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<GuestsKeep> for ::std::string::String {
+    fn from(value: GuestsKeep) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for GuestsKeep {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| {
+                ::regress::Regex::with_flags("^[1-9][0-9]{0,3} (days|months)$", "u").unwrap()
+            });
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^[1-9][0-9]{0,3} (days|months)$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for GuestsKeep {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for GuestsKeep {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for GuestsKeep {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for GuestsKeep {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`GuestsSignUp`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum GuestsSignUp {
+    #[serde(rename = "invited")]
+    Invited,
+    #[serde(rename = "open")]
+    Open,
+}
+impl ::std::convert::TryFrom<&str> for GuestsSignUp {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for GuestsSignUp {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for GuestsSignUp {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Invited => f.write_str("invited"),
+            Self::Open => f.write_str("open"),
+        }
+    }
+}
+impl ::std::str::FromStr for GuestsSignUp {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "invited" => Ok(Self::Invited),
+            "open" => Ok(Self::Open),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
 #[doc = "`HostRecordingLine`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(untagged, deny_unknown_fields)]
@@ -25,11 +152,28 @@ pub enum HostRecordingLine {
             HostRecordingLineVariant0BridgesKey,
             HostRecordingLineVariant0BridgesValue,
         >,
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        computes: ::std::vec::Vec<::std::string::String>,
+        #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
+        connections: ::std::collections::HashMap<
+            HostRecordingLineVariant0ConnectionsKey,
+            HostRecordingLineVariant0ConnectionsValue,
+        >,
         description: ::std::string::String,
         #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        enclave: ::std::vec::Vec<HostRecordingLineVariant0EnclaveItem>,
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
         grants: ::std::vec::Vec<::std::string::String>,
+        #[serde(
+            default,
+            deserialize_with = "::json_serde::deserialize_some",
+            skip_serializing_if = "::std::option::Option::is_none"
+        )]
+        guests: ::std::option::Option<Guests>,
         #[serde(default = "defaults::host_recording_line_variant0_integrity")]
         integrity: HostRecordingLineVariant0Integrity,
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        leaving: ::std::vec::Vec<::std::string::String>,
         name: ::std::string::String,
         #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
         network: ::std::vec::Vec<::std::string::String>,
@@ -43,6 +187,14 @@ pub enum HostRecordingLine {
         people: ::std::collections::HashMap<
             ::std::string::String,
             HostRecordingLineVariant0PeopleValue,
+        >,
+        #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
+        person_connections: ::std::collections::HashMap<
+            ::std::string::String,
+            ::std::collections::HashMap<
+                HostRecordingLineVariant0PersonConnectionsValueKey,
+                HostRecordingLineVariant0PersonConnectionsValueValue,
+            >,
         >,
         #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
         person_secrets: ::std::collections::HashMap<
@@ -67,6 +219,8 @@ pub enum HostRecordingLine {
         #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
         secrets:
             ::std::collections::HashMap<HostRecordingLineVariant0SecretsKey, ::std::string::String>,
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        settings: ::std::vec::Vec<HostRecordingLineVariant0SettingsItem>,
         #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
         teams:
             ::std::collections::HashMap<::std::string::String, HostRecordingLineVariant0TeamsValue>,
@@ -74,6 +228,11 @@ pub enum HostRecordingLine {
         tickets: ::std::collections::HashMap<
             ::std::string::String,
             HostRecordingLineVariant0TicketsValue,
+        >,
+        #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
+        webhooks_out: ::std::collections::HashMap<
+            ::std::string::String,
+            HostRecordingLineVariant0WebhooksOutValue,
         >,
     },
     Variant1 {
@@ -934,6 +1093,1028 @@ pub struct HostRecordingLineVariant0BridgesValue {
     pub major: i64,
     pub operation: ::std::string::String,
 }
+#[doc = "`HostRecordingLineVariant0ConnectionsKey`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostRecordingLineVariant0ConnectionsKey(::std::string::String);
+impl ::std::ops::Deref for HostRecordingLineVariant0ConnectionsKey {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostRecordingLineVariant0ConnectionsKey> for ::std::string::String {
+    fn from(value: HostRecordingLineVariant0ConnectionsKey) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostRecordingLineVariant0ConnectionsKey {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| {
+                ::regress::Regex::with_flags("^[a-z][a-z0-9_-]{0,62}$", "u").unwrap()
+            });
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^[a-z][a-z0-9_-]{0,62}$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostRecordingLineVariant0ConnectionsKey {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostRecordingLineVariant0ConnectionsKey {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostRecordingLineVariant0ConnectionsKey {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostRecordingLineVariant0ConnectionsKey {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostRecordingLineVariant0ConnectionsValue`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostRecordingLineVariant0ConnectionsValue {
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub account: ::std::option::Option<HostRecordingLineVariant0ConnectionsValueAccount>,
+    pub auth: HostRecordingLineVariant0ConnectionsValueAuth,
+    pub url: HostRecordingLineVariant0ConnectionsValueUrl,
+}
+#[doc = "`HostRecordingLineVariant0ConnectionsValueAccount`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostRecordingLineVariant0ConnectionsValueAccount {
+    pub hosts: ::std::vec::Vec<HostRecordingLineVariant0ConnectionsValueAccountHostsItem>,
+    #[serde(deserialize_with = "::std::option::Option::deserialize")]
+    pub label: ::std::option::Option<HostRecordingLineVariant0ConnectionsValueAccountLabel>,
+}
+#[doc = "`HostRecordingLineVariant0ConnectionsValueAccountHostsItem`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostRecordingLineVariant0ConnectionsValueAccountHostsItem(::std::string::String);
+impl ::std::ops::Deref for HostRecordingLineVariant0ConnectionsValueAccountHostsItem {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostRecordingLineVariant0ConnectionsValueAccountHostsItem>
+    for ::std::string::String
+{
+    fn from(value: HostRecordingLineVariant0ConnectionsValueAccountHostsItem) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostRecordingLineVariant0ConnectionsValueAccountHostsItem {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 253usize {
+            return Err("longer than 253 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostRecordingLineVariant0ConnectionsValueAccountHostsItem
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostRecordingLineVariant0ConnectionsValueAccountHostsItem {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostRecordingLineVariant0ConnectionsValueAccountHostsItem {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostRecordingLineVariant0ConnectionsValueAccountHostsItem {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostRecordingLineVariant0ConnectionsValueAccountLabel`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostRecordingLineVariant0ConnectionsValueAccountLabel(::std::string::String);
+impl ::std::ops::Deref for HostRecordingLineVariant0ConnectionsValueAccountLabel {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostRecordingLineVariant0ConnectionsValueAccountLabel>
+    for ::std::string::String
+{
+    fn from(value: HostRecordingLineVariant0ConnectionsValueAccountLabel) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostRecordingLineVariant0ConnectionsValueAccountLabel {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 320usize {
+            return Err("longer than 320 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostRecordingLineVariant0ConnectionsValueAccountLabel
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostRecordingLineVariant0ConnectionsValueAccountLabel {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostRecordingLineVariant0ConnectionsValueAccountLabel {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostRecordingLineVariant0ConnectionsValueAccountLabel {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostRecordingLineVariant0ConnectionsValueAuth`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(tag = "kind", deny_unknown_fields)]
+pub enum HostRecordingLineVariant0ConnectionsValueAuth {
+    #[serde(rename = "none")]
+    None,
+    #[serde(rename = "bearer")]
+    Bearer {
+        token: HostRecordingLineVariant0ConnectionsValueAuthToken,
+    },
+    #[serde(rename = "basic")]
+    Basic {
+        password: HostRecordingLineVariant0ConnectionsValueAuthPassword,
+        username: HostRecordingLineVariant0ConnectionsValueAuthUsername,
+    },
+    #[serde(rename = "header")]
+    Header {
+        name: HostRecordingLineVariant0ConnectionsValueAuthName,
+        value: HostRecordingLineVariant0ConnectionsValueAuthValue,
+    },
+    #[serde(rename = "oauth2")]
+    Oauth2 {
+        authorize_url: HostRecordingLineVariant0ConnectionsValueAuthAuthorizeUrl,
+        #[serde(
+            default = "defaults::host_recording_line_variant0_connections_value_auth_oauth2_client_auth"
+        )]
+        client_auth: HostRecordingLineVariant0ConnectionsValueAuthClientAuth,
+        client_id: HostRecordingLineVariant0ConnectionsValueAuthClientId,
+        client_secret: HostRecordingLineVariant0ConnectionsValueAuthClientSecret,
+        token_url: HostRecordingLineVariant0ConnectionsValueAuthTokenUrl,
+    },
+}
+#[doc = "`HostRecordingLineVariant0ConnectionsValueAuthAuthorizeUrl`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostRecordingLineVariant0ConnectionsValueAuthAuthorizeUrl(::std::string::String);
+impl ::std::ops::Deref for HostRecordingLineVariant0ConnectionsValueAuthAuthorizeUrl {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostRecordingLineVariant0ConnectionsValueAuthAuthorizeUrl>
+    for ::std::string::String
+{
+    fn from(value: HostRecordingLineVariant0ConnectionsValueAuthAuthorizeUrl) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostRecordingLineVariant0ConnectionsValueAuthAuthorizeUrl {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 2048usize {
+            return Err("longer than 2048 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostRecordingLineVariant0ConnectionsValueAuthAuthorizeUrl
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostRecordingLineVariant0ConnectionsValueAuthAuthorizeUrl {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostRecordingLineVariant0ConnectionsValueAuthAuthorizeUrl {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostRecordingLineVariant0ConnectionsValueAuthAuthorizeUrl {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostRecordingLineVariant0ConnectionsValueAuthClientAuth`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum HostRecordingLineVariant0ConnectionsValueAuthClientAuth {
+    #[serde(rename = "body")]
+    #[default]
+    Body,
+    #[serde(rename = "basic")]
+    Basic,
+}
+impl ::std::convert::TryFrom<&str> for HostRecordingLineVariant0ConnectionsValueAuthClientAuth {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostRecordingLineVariant0ConnectionsValueAuthClientAuth
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for HostRecordingLineVariant0ConnectionsValueAuthClientAuth {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Body => f.write_str("body"),
+            Self::Basic => f.write_str("basic"),
+        }
+    }
+}
+impl ::std::str::FromStr for HostRecordingLineVariant0ConnectionsValueAuthClientAuth {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "body" => Ok(Self::Body),
+            "basic" => Ok(Self::Basic),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+#[doc = "`HostRecordingLineVariant0ConnectionsValueAuthClientId`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostRecordingLineVariant0ConnectionsValueAuthClientId(::std::string::String);
+impl ::std::ops::Deref for HostRecordingLineVariant0ConnectionsValueAuthClientId {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostRecordingLineVariant0ConnectionsValueAuthClientId>
+    for ::std::string::String
+{
+    fn from(value: HostRecordingLineVariant0ConnectionsValueAuthClientId) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostRecordingLineVariant0ConnectionsValueAuthClientId {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 16384usize {
+            return Err("longer than 16384 characters".into());
+        }
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| ::regress::Regex::with_flags("^[ -~]+$", "u").unwrap());
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^[ -~]+$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostRecordingLineVariant0ConnectionsValueAuthClientId
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostRecordingLineVariant0ConnectionsValueAuthClientId {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostRecordingLineVariant0ConnectionsValueAuthClientId {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostRecordingLineVariant0ConnectionsValueAuthClientId {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostRecordingLineVariant0ConnectionsValueAuthClientSecret`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostRecordingLineVariant0ConnectionsValueAuthClientSecret(::std::string::String);
+impl ::std::ops::Deref for HostRecordingLineVariant0ConnectionsValueAuthClientSecret {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostRecordingLineVariant0ConnectionsValueAuthClientSecret>
+    for ::std::string::String
+{
+    fn from(value: HostRecordingLineVariant0ConnectionsValueAuthClientSecret) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostRecordingLineVariant0ConnectionsValueAuthClientSecret {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 16384usize {
+            return Err("longer than 16384 characters".into());
+        }
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| ::regress::Regex::with_flags("^[ -~]+$", "u").unwrap());
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^[ -~]+$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostRecordingLineVariant0ConnectionsValueAuthClientSecret
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostRecordingLineVariant0ConnectionsValueAuthClientSecret {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostRecordingLineVariant0ConnectionsValueAuthClientSecret {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostRecordingLineVariant0ConnectionsValueAuthClientSecret {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostRecordingLineVariant0ConnectionsValueAuthName`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostRecordingLineVariant0ConnectionsValueAuthName(::std::string::String);
+impl ::std::ops::Deref for HostRecordingLineVariant0ConnectionsValueAuthName {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostRecordingLineVariant0ConnectionsValueAuthName>
+    for ::std::string::String
+{
+    fn from(value: HostRecordingLineVariant0ConnectionsValueAuthName) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostRecordingLineVariant0ConnectionsValueAuthName {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| {
+                ::regress::Regex::with_flags("^[A-Za-z0-9!#$%&'*+.^_|~-]{1,128}$", "u").unwrap()
+            });
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^[A-Za-z0-9!#$%&'*+.^_|~-]{1,128}$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostRecordingLineVariant0ConnectionsValueAuthName
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostRecordingLineVariant0ConnectionsValueAuthName {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostRecordingLineVariant0ConnectionsValueAuthName {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostRecordingLineVariant0ConnectionsValueAuthName {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostRecordingLineVariant0ConnectionsValueAuthPassword`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostRecordingLineVariant0ConnectionsValueAuthPassword(::std::string::String);
+impl ::std::ops::Deref for HostRecordingLineVariant0ConnectionsValueAuthPassword {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostRecordingLineVariant0ConnectionsValueAuthPassword>
+    for ::std::string::String
+{
+    fn from(value: HostRecordingLineVariant0ConnectionsValueAuthPassword) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostRecordingLineVariant0ConnectionsValueAuthPassword {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 4096usize {
+            return Err("longer than 4096 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostRecordingLineVariant0ConnectionsValueAuthPassword
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostRecordingLineVariant0ConnectionsValueAuthPassword {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostRecordingLineVariant0ConnectionsValueAuthPassword {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostRecordingLineVariant0ConnectionsValueAuthPassword {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostRecordingLineVariant0ConnectionsValueAuthToken`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostRecordingLineVariant0ConnectionsValueAuthToken(::std::string::String);
+impl ::std::ops::Deref for HostRecordingLineVariant0ConnectionsValueAuthToken {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostRecordingLineVariant0ConnectionsValueAuthToken>
+    for ::std::string::String
+{
+    fn from(value: HostRecordingLineVariant0ConnectionsValueAuthToken) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostRecordingLineVariant0ConnectionsValueAuthToken {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 16384usize {
+            return Err("longer than 16384 characters".into());
+        }
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| ::regress::Regex::with_flags("^[ -~]+$", "u").unwrap());
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^[ -~]+$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostRecordingLineVariant0ConnectionsValueAuthToken
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostRecordingLineVariant0ConnectionsValueAuthToken {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostRecordingLineVariant0ConnectionsValueAuthToken {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostRecordingLineVariant0ConnectionsValueAuthToken {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostRecordingLineVariant0ConnectionsValueAuthTokenUrl`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostRecordingLineVariant0ConnectionsValueAuthTokenUrl(::std::string::String);
+impl ::std::ops::Deref for HostRecordingLineVariant0ConnectionsValueAuthTokenUrl {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostRecordingLineVariant0ConnectionsValueAuthTokenUrl>
+    for ::std::string::String
+{
+    fn from(value: HostRecordingLineVariant0ConnectionsValueAuthTokenUrl) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostRecordingLineVariant0ConnectionsValueAuthTokenUrl {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 2048usize {
+            return Err("longer than 2048 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostRecordingLineVariant0ConnectionsValueAuthTokenUrl
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostRecordingLineVariant0ConnectionsValueAuthTokenUrl {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostRecordingLineVariant0ConnectionsValueAuthTokenUrl {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostRecordingLineVariant0ConnectionsValueAuthTokenUrl {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostRecordingLineVariant0ConnectionsValueAuthUsername`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostRecordingLineVariant0ConnectionsValueAuthUsername(::std::string::String);
+impl ::std::ops::Deref for HostRecordingLineVariant0ConnectionsValueAuthUsername {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostRecordingLineVariant0ConnectionsValueAuthUsername>
+    for ::std::string::String
+{
+    fn from(value: HostRecordingLineVariant0ConnectionsValueAuthUsername) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostRecordingLineVariant0ConnectionsValueAuthUsername {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 1024usize {
+            return Err("longer than 1024 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostRecordingLineVariant0ConnectionsValueAuthUsername
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostRecordingLineVariant0ConnectionsValueAuthUsername {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostRecordingLineVariant0ConnectionsValueAuthUsername {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostRecordingLineVariant0ConnectionsValueAuthUsername {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostRecordingLineVariant0ConnectionsValueAuthValue`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostRecordingLineVariant0ConnectionsValueAuthValue(::std::string::String);
+impl ::std::ops::Deref for HostRecordingLineVariant0ConnectionsValueAuthValue {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostRecordingLineVariant0ConnectionsValueAuthValue>
+    for ::std::string::String
+{
+    fn from(value: HostRecordingLineVariant0ConnectionsValueAuthValue) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostRecordingLineVariant0ConnectionsValueAuthValue {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 16384usize {
+            return Err("longer than 16384 characters".into());
+        }
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| ::regress::Regex::with_flags("^[ -~]+$", "u").unwrap());
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^[ -~]+$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostRecordingLineVariant0ConnectionsValueAuthValue
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostRecordingLineVariant0ConnectionsValueAuthValue {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostRecordingLineVariant0ConnectionsValueAuthValue {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostRecordingLineVariant0ConnectionsValueAuthValue {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostRecordingLineVariant0ConnectionsValueUrl`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostRecordingLineVariant0ConnectionsValueUrl(::std::string::String);
+impl ::std::ops::Deref for HostRecordingLineVariant0ConnectionsValueUrl {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostRecordingLineVariant0ConnectionsValueUrl> for ::std::string::String {
+    fn from(value: HostRecordingLineVariant0ConnectionsValueUrl) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostRecordingLineVariant0ConnectionsValueUrl {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 2048usize {
+            return Err("longer than 2048 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostRecordingLineVariant0ConnectionsValueUrl
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostRecordingLineVariant0ConnectionsValueUrl {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostRecordingLineVariant0ConnectionsValueUrl {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostRecordingLineVariant0ConnectionsValueUrl {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostRecordingLineVariant0EnclaveItem`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostRecordingLineVariant0EnclaveItem {
+    pub domain: ::std::string::String,
+    pub fields: ::std::vec::Vec<::std::string::String>,
+    pub mode: HostRecordingLineVariant0EnclaveItemMode,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub per_day: ::std::option::Option<::std::num::NonZeroU64>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub until: ::std::option::Option<::chrono::DateTime<::chrono::offset::Utc>>,
+}
+#[doc = "`HostRecordingLineVariant0EnclaveItemMode`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum HostRecordingLineVariant0EnclaveItemMode {
+    #[serde(rename = "read")]
+    Read,
+    #[serde(rename = "write")]
+    Write,
+}
+impl ::std::convert::TryFrom<&str> for HostRecordingLineVariant0EnclaveItemMode {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostRecordingLineVariant0EnclaveItemMode {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for HostRecordingLineVariant0EnclaveItemMode {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Read => f.write_str("read"),
+            Self::Write => f.write_str("write"),
+        }
+    }
+}
+impl ::std::str::FromStr for HostRecordingLineVariant0EnclaveItemMode {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "read" => Ok(Self::Read),
+            "write" => Ok(Self::Write),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
 #[doc = "`HostRecordingLineVariant0Integrity`"]
 #[derive(
     :: serde :: Deserialize,
@@ -1196,6 +2377,1007 @@ impl ::std::str::FromStr for HostRecordingLineVariant0PeopleValueKind {
         }
     }
 }
+#[doc = "`HostRecordingLineVariant0PersonConnectionsValueKey`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostRecordingLineVariant0PersonConnectionsValueKey(::std::string::String);
+impl ::std::ops::Deref for HostRecordingLineVariant0PersonConnectionsValueKey {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostRecordingLineVariant0PersonConnectionsValueKey>
+    for ::std::string::String
+{
+    fn from(value: HostRecordingLineVariant0PersonConnectionsValueKey) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostRecordingLineVariant0PersonConnectionsValueKey {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| {
+                ::regress::Regex::with_flags("^[a-z][a-z0-9_-]{0,62}$", "u").unwrap()
+            });
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^[a-z][a-z0-9_-]{0,62}$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostRecordingLineVariant0PersonConnectionsValueKey
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostRecordingLineVariant0PersonConnectionsValueKey {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostRecordingLineVariant0PersonConnectionsValueKey {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostRecordingLineVariant0PersonConnectionsValueKey {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostRecordingLineVariant0PersonConnectionsValueValue`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostRecordingLineVariant0PersonConnectionsValueValue {
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub account: ::std::option::Option<HostRecordingLineVariant0PersonConnectionsValueValueAccount>,
+    pub auth: HostRecordingLineVariant0PersonConnectionsValueValueAuth,
+    pub url: HostRecordingLineVariant0PersonConnectionsValueValueUrl,
+}
+#[doc = "`HostRecordingLineVariant0PersonConnectionsValueValueAccount`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostRecordingLineVariant0PersonConnectionsValueValueAccount {
+    pub hosts:
+        ::std::vec::Vec<HostRecordingLineVariant0PersonConnectionsValueValueAccountHostsItem>,
+    #[serde(deserialize_with = "::std::option::Option::deserialize")]
+    pub label:
+        ::std::option::Option<HostRecordingLineVariant0PersonConnectionsValueValueAccountLabel>,
+}
+#[doc = "`HostRecordingLineVariant0PersonConnectionsValueValueAccountHostsItem`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostRecordingLineVariant0PersonConnectionsValueValueAccountHostsItem(
+    ::std::string::String,
+);
+impl ::std::ops::Deref for HostRecordingLineVariant0PersonConnectionsValueValueAccountHostsItem {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostRecordingLineVariant0PersonConnectionsValueValueAccountHostsItem>
+    for ::std::string::String
+{
+    fn from(value: HostRecordingLineVariant0PersonConnectionsValueValueAccountHostsItem) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str>
+    for HostRecordingLineVariant0PersonConnectionsValueValueAccountHostsItem
+{
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 253usize {
+            return Err("longer than 253 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostRecordingLineVariant0PersonConnectionsValueValueAccountHostsItem
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostRecordingLineVariant0PersonConnectionsValueValueAccountHostsItem {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostRecordingLineVariant0PersonConnectionsValueValueAccountHostsItem {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de>
+    for HostRecordingLineVariant0PersonConnectionsValueValueAccountHostsItem
+{
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostRecordingLineVariant0PersonConnectionsValueValueAccountLabel`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostRecordingLineVariant0PersonConnectionsValueValueAccountLabel(::std::string::String);
+impl ::std::ops::Deref for HostRecordingLineVariant0PersonConnectionsValueValueAccountLabel {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostRecordingLineVariant0PersonConnectionsValueValueAccountLabel>
+    for ::std::string::String
+{
+    fn from(value: HostRecordingLineVariant0PersonConnectionsValueValueAccountLabel) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str>
+    for HostRecordingLineVariant0PersonConnectionsValueValueAccountLabel
+{
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 320usize {
+            return Err("longer than 320 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostRecordingLineVariant0PersonConnectionsValueValueAccountLabel
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostRecordingLineVariant0PersonConnectionsValueValueAccountLabel {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostRecordingLineVariant0PersonConnectionsValueValueAccountLabel {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de>
+    for HostRecordingLineVariant0PersonConnectionsValueValueAccountLabel
+{
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostRecordingLineVariant0PersonConnectionsValueValueAuth`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(tag = "kind", deny_unknown_fields)]
+pub enum HostRecordingLineVariant0PersonConnectionsValueValueAuth {
+    #[serde(rename = "none")]
+    None,
+    #[serde(rename = "bearer")]
+    Bearer {
+        token: HostRecordingLineVariant0PersonConnectionsValueValueAuthToken,
+    },
+    #[serde(rename = "basic")]
+    Basic {
+        password: HostRecordingLineVariant0PersonConnectionsValueValueAuthPassword,
+        username: HostRecordingLineVariant0PersonConnectionsValueValueAuthUsername,
+    },
+    #[serde(rename = "header")]
+    Header {
+        name: HostRecordingLineVariant0PersonConnectionsValueValueAuthName,
+        value: HostRecordingLineVariant0PersonConnectionsValueValueAuthValue,
+    },
+    #[serde(rename = "oauth2")]
+    Oauth2 {
+        authorize_url: HostRecordingLineVariant0PersonConnectionsValueValueAuthAuthorizeUrl,
+        #[serde(
+            default = "defaults::host_recording_line_variant0_person_connections_value_value_auth_oauth2_client_auth"
+        )]
+        client_auth: HostRecordingLineVariant0PersonConnectionsValueValueAuthClientAuth,
+        client_id: HostRecordingLineVariant0PersonConnectionsValueValueAuthClientId,
+        client_secret: HostRecordingLineVariant0PersonConnectionsValueValueAuthClientSecret,
+        token_url: HostRecordingLineVariant0PersonConnectionsValueValueAuthTokenUrl,
+    },
+}
+#[doc = "`HostRecordingLineVariant0PersonConnectionsValueValueAuthAuthorizeUrl`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostRecordingLineVariant0PersonConnectionsValueValueAuthAuthorizeUrl(
+    ::std::string::String,
+);
+impl ::std::ops::Deref for HostRecordingLineVariant0PersonConnectionsValueValueAuthAuthorizeUrl {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostRecordingLineVariant0PersonConnectionsValueValueAuthAuthorizeUrl>
+    for ::std::string::String
+{
+    fn from(value: HostRecordingLineVariant0PersonConnectionsValueValueAuthAuthorizeUrl) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str>
+    for HostRecordingLineVariant0PersonConnectionsValueValueAuthAuthorizeUrl
+{
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 2048usize {
+            return Err("longer than 2048 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostRecordingLineVariant0PersonConnectionsValueValueAuthAuthorizeUrl
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostRecordingLineVariant0PersonConnectionsValueValueAuthAuthorizeUrl {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostRecordingLineVariant0PersonConnectionsValueValueAuthAuthorizeUrl {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de>
+    for HostRecordingLineVariant0PersonConnectionsValueValueAuthAuthorizeUrl
+{
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostRecordingLineVariant0PersonConnectionsValueValueAuthClientAuth`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum HostRecordingLineVariant0PersonConnectionsValueValueAuthClientAuth {
+    #[serde(rename = "body")]
+    #[default]
+    Body,
+    #[serde(rename = "basic")]
+    Basic,
+}
+impl ::std::convert::TryFrom<&str>
+    for HostRecordingLineVariant0PersonConnectionsValueValueAuthClientAuth
+{
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostRecordingLineVariant0PersonConnectionsValueValueAuthClientAuth
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for HostRecordingLineVariant0PersonConnectionsValueValueAuthClientAuth {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Body => f.write_str("body"),
+            Self::Basic => f.write_str("basic"),
+        }
+    }
+}
+impl ::std::str::FromStr for HostRecordingLineVariant0PersonConnectionsValueValueAuthClientAuth {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "body" => Ok(Self::Body),
+            "basic" => Ok(Self::Basic),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+#[doc = "`HostRecordingLineVariant0PersonConnectionsValueValueAuthClientId`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostRecordingLineVariant0PersonConnectionsValueValueAuthClientId(::std::string::String);
+impl ::std::ops::Deref for HostRecordingLineVariant0PersonConnectionsValueValueAuthClientId {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostRecordingLineVariant0PersonConnectionsValueValueAuthClientId>
+    for ::std::string::String
+{
+    fn from(value: HostRecordingLineVariant0PersonConnectionsValueValueAuthClientId) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str>
+    for HostRecordingLineVariant0PersonConnectionsValueValueAuthClientId
+{
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 16384usize {
+            return Err("longer than 16384 characters".into());
+        }
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| ::regress::Regex::with_flags("^[ -~]+$", "u").unwrap());
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^[ -~]+$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostRecordingLineVariant0PersonConnectionsValueValueAuthClientId
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostRecordingLineVariant0PersonConnectionsValueValueAuthClientId {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostRecordingLineVariant0PersonConnectionsValueValueAuthClientId {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de>
+    for HostRecordingLineVariant0PersonConnectionsValueValueAuthClientId
+{
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostRecordingLineVariant0PersonConnectionsValueValueAuthClientSecret`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostRecordingLineVariant0PersonConnectionsValueValueAuthClientSecret(
+    ::std::string::String,
+);
+impl ::std::ops::Deref for HostRecordingLineVariant0PersonConnectionsValueValueAuthClientSecret {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostRecordingLineVariant0PersonConnectionsValueValueAuthClientSecret>
+    for ::std::string::String
+{
+    fn from(value: HostRecordingLineVariant0PersonConnectionsValueValueAuthClientSecret) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str>
+    for HostRecordingLineVariant0PersonConnectionsValueValueAuthClientSecret
+{
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 16384usize {
+            return Err("longer than 16384 characters".into());
+        }
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| ::regress::Regex::with_flags("^[ -~]+$", "u").unwrap());
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^[ -~]+$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostRecordingLineVariant0PersonConnectionsValueValueAuthClientSecret
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostRecordingLineVariant0PersonConnectionsValueValueAuthClientSecret {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostRecordingLineVariant0PersonConnectionsValueValueAuthClientSecret {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de>
+    for HostRecordingLineVariant0PersonConnectionsValueValueAuthClientSecret
+{
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostRecordingLineVariant0PersonConnectionsValueValueAuthName`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostRecordingLineVariant0PersonConnectionsValueValueAuthName(::std::string::String);
+impl ::std::ops::Deref for HostRecordingLineVariant0PersonConnectionsValueValueAuthName {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostRecordingLineVariant0PersonConnectionsValueValueAuthName>
+    for ::std::string::String
+{
+    fn from(value: HostRecordingLineVariant0PersonConnectionsValueValueAuthName) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str>
+    for HostRecordingLineVariant0PersonConnectionsValueValueAuthName
+{
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| {
+                ::regress::Regex::with_flags("^[A-Za-z0-9!#$%&'*+.^_|~-]{1,128}$", "u").unwrap()
+            });
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^[A-Za-z0-9!#$%&'*+.^_|~-]{1,128}$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostRecordingLineVariant0PersonConnectionsValueValueAuthName
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostRecordingLineVariant0PersonConnectionsValueValueAuthName {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostRecordingLineVariant0PersonConnectionsValueValueAuthName {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de>
+    for HostRecordingLineVariant0PersonConnectionsValueValueAuthName
+{
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostRecordingLineVariant0PersonConnectionsValueValueAuthPassword`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostRecordingLineVariant0PersonConnectionsValueValueAuthPassword(::std::string::String);
+impl ::std::ops::Deref for HostRecordingLineVariant0PersonConnectionsValueValueAuthPassword {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostRecordingLineVariant0PersonConnectionsValueValueAuthPassword>
+    for ::std::string::String
+{
+    fn from(value: HostRecordingLineVariant0PersonConnectionsValueValueAuthPassword) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str>
+    for HostRecordingLineVariant0PersonConnectionsValueValueAuthPassword
+{
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 4096usize {
+            return Err("longer than 4096 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostRecordingLineVariant0PersonConnectionsValueValueAuthPassword
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostRecordingLineVariant0PersonConnectionsValueValueAuthPassword {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostRecordingLineVariant0PersonConnectionsValueValueAuthPassword {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de>
+    for HostRecordingLineVariant0PersonConnectionsValueValueAuthPassword
+{
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostRecordingLineVariant0PersonConnectionsValueValueAuthToken`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostRecordingLineVariant0PersonConnectionsValueValueAuthToken(::std::string::String);
+impl ::std::ops::Deref for HostRecordingLineVariant0PersonConnectionsValueValueAuthToken {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostRecordingLineVariant0PersonConnectionsValueValueAuthToken>
+    for ::std::string::String
+{
+    fn from(value: HostRecordingLineVariant0PersonConnectionsValueValueAuthToken) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str>
+    for HostRecordingLineVariant0PersonConnectionsValueValueAuthToken
+{
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 16384usize {
+            return Err("longer than 16384 characters".into());
+        }
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| ::regress::Regex::with_flags("^[ -~]+$", "u").unwrap());
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^[ -~]+$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostRecordingLineVariant0PersonConnectionsValueValueAuthToken
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostRecordingLineVariant0PersonConnectionsValueValueAuthToken {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostRecordingLineVariant0PersonConnectionsValueValueAuthToken {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de>
+    for HostRecordingLineVariant0PersonConnectionsValueValueAuthToken
+{
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostRecordingLineVariant0PersonConnectionsValueValueAuthTokenUrl`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostRecordingLineVariant0PersonConnectionsValueValueAuthTokenUrl(::std::string::String);
+impl ::std::ops::Deref for HostRecordingLineVariant0PersonConnectionsValueValueAuthTokenUrl {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostRecordingLineVariant0PersonConnectionsValueValueAuthTokenUrl>
+    for ::std::string::String
+{
+    fn from(value: HostRecordingLineVariant0PersonConnectionsValueValueAuthTokenUrl) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str>
+    for HostRecordingLineVariant0PersonConnectionsValueValueAuthTokenUrl
+{
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 2048usize {
+            return Err("longer than 2048 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostRecordingLineVariant0PersonConnectionsValueValueAuthTokenUrl
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostRecordingLineVariant0PersonConnectionsValueValueAuthTokenUrl {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostRecordingLineVariant0PersonConnectionsValueValueAuthTokenUrl {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de>
+    for HostRecordingLineVariant0PersonConnectionsValueValueAuthTokenUrl
+{
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostRecordingLineVariant0PersonConnectionsValueValueAuthUsername`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostRecordingLineVariant0PersonConnectionsValueValueAuthUsername(::std::string::String);
+impl ::std::ops::Deref for HostRecordingLineVariant0PersonConnectionsValueValueAuthUsername {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostRecordingLineVariant0PersonConnectionsValueValueAuthUsername>
+    for ::std::string::String
+{
+    fn from(value: HostRecordingLineVariant0PersonConnectionsValueValueAuthUsername) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str>
+    for HostRecordingLineVariant0PersonConnectionsValueValueAuthUsername
+{
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 1024usize {
+            return Err("longer than 1024 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostRecordingLineVariant0PersonConnectionsValueValueAuthUsername
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostRecordingLineVariant0PersonConnectionsValueValueAuthUsername {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostRecordingLineVariant0PersonConnectionsValueValueAuthUsername {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de>
+    for HostRecordingLineVariant0PersonConnectionsValueValueAuthUsername
+{
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostRecordingLineVariant0PersonConnectionsValueValueAuthValue`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostRecordingLineVariant0PersonConnectionsValueValueAuthValue(::std::string::String);
+impl ::std::ops::Deref for HostRecordingLineVariant0PersonConnectionsValueValueAuthValue {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostRecordingLineVariant0PersonConnectionsValueValueAuthValue>
+    for ::std::string::String
+{
+    fn from(value: HostRecordingLineVariant0PersonConnectionsValueValueAuthValue) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str>
+    for HostRecordingLineVariant0PersonConnectionsValueValueAuthValue
+{
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 16384usize {
+            return Err("longer than 16384 characters".into());
+        }
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| ::regress::Regex::with_flags("^[ -~]+$", "u").unwrap());
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^[ -~]+$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostRecordingLineVariant0PersonConnectionsValueValueAuthValue
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostRecordingLineVariant0PersonConnectionsValueValueAuthValue {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostRecordingLineVariant0PersonConnectionsValueValueAuthValue {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de>
+    for HostRecordingLineVariant0PersonConnectionsValueValueAuthValue
+{
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "`HostRecordingLineVariant0PersonConnectionsValueValueUrl`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostRecordingLineVariant0PersonConnectionsValueValueUrl(::std::string::String);
+impl ::std::ops::Deref for HostRecordingLineVariant0PersonConnectionsValueValueUrl {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostRecordingLineVariant0PersonConnectionsValueValueUrl>
+    for ::std::string::String
+{
+    fn from(value: HostRecordingLineVariant0PersonConnectionsValueValueUrl) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostRecordingLineVariant0PersonConnectionsValueValueUrl {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 2048usize {
+            return Err("longer than 2048 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for HostRecordingLineVariant0PersonConnectionsValueValueUrl
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostRecordingLineVariant0PersonConnectionsValueValueUrl {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostRecordingLineVariant0PersonConnectionsValueValueUrl {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostRecordingLineVariant0PersonConnectionsValueValueUrl {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
 #[doc = "`HostRecordingLineVariant0PersonSecretsValueKey`"]
 #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
@@ -1313,12 +3495,16 @@ pub enum HostRecordingLineVariant0QuotasKey {
     RequestsPerPerson,
     #[serde(rename = "requests")]
     Requests,
+    #[serde(rename = "visits")]
+    Visits,
     #[serde(rename = "http_calls")]
     HttpCalls,
     #[serde(rename = "mail_recipients")]
     MailRecipients,
     #[serde(rename = "jobs")]
     Jobs,
+    #[serde(rename = "compute_seconds")]
+    ComputeSeconds,
     #[serde(rename = "database_bytes")]
     DatabaseBytes,
     #[serde(rename = "file_bytes")]
@@ -1343,9 +3529,11 @@ impl ::std::fmt::Display for HostRecordingLineVariant0QuotasKey {
         match *self {
             Self::RequestsPerPerson => f.write_str("requests_per_person"),
             Self::Requests => f.write_str("requests"),
+            Self::Visits => f.write_str("visits"),
             Self::HttpCalls => f.write_str("http_calls"),
             Self::MailRecipients => f.write_str("mail_recipients"),
             Self::Jobs => f.write_str("jobs"),
+            Self::ComputeSeconds => f.write_str("compute_seconds"),
             Self::DatabaseBytes => f.write_str("database_bytes"),
             Self::FileBytes => f.write_str("file_bytes"),
         }
@@ -1357,9 +3545,11 @@ impl ::std::str::FromStr for HostRecordingLineVariant0QuotasKey {
         match value {
             "requests_per_person" => Ok(Self::RequestsPerPerson),
             "requests" => Ok(Self::Requests),
+            "visits" => Ok(Self::Visits),
             "http_calls" => Ok(Self::HttpCalls),
             "mail_recipients" => Ok(Self::MailRecipients),
             "jobs" => Ok(Self::Jobs),
+            "compute_seconds" => Ok(Self::ComputeSeconds),
             "database_bytes" => Ok(Self::DatabaseBytes),
             "file_bytes" => Ok(Self::FileBytes),
             _ => Err("invalid value".into()),
@@ -1438,12 +3628,23 @@ pub struct HostRecordingLineVariant0ResourcesItem {
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub migrations: ::std::vec::Vec<::std::string::String>,
     pub name: ::std::string::String,
+    #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
+    pub retain: ::std::collections::HashMap<
+        ::std::string::String,
+        HostRecordingLineVariant0ResourcesItemRetainValue,
+    >,
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub scope: ::std::option::Option<HostRecordingLineVariant0ResourcesItemScope>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub write: ::std::option::Option<bool>,
 }
 #[doc = "`HostRecordingLineVariant0ResourcesItemDataMode`"]
 #[derive(
@@ -1546,6 +3747,8 @@ pub enum HostRecordingLineVariant0ResourcesItemKind {
     Job,
     #[serde(rename = "realtime")]
     Realtime,
+    #[serde(rename = "connector")]
+    Connector,
 }
 impl ::std::convert::TryFrom<&str> for HostRecordingLineVariant0ResourcesItemKind {
     type Error = self::error::ConversionError;
@@ -1572,6 +3775,7 @@ impl ::std::fmt::Display for HostRecordingLineVariant0ResourcesItemKind {
             Self::Secret => f.write_str("secret"),
             Self::Job => f.write_str("job"),
             Self::Realtime => f.write_str("realtime"),
+            Self::Connector => f.write_str("connector"),
         }
     }
 }
@@ -1587,9 +3791,32 @@ impl ::std::str::FromStr for HostRecordingLineVariant0ResourcesItemKind {
             "secret" => Ok(Self::Secret),
             "job" => Ok(Self::Job),
             "realtime" => Ok(Self::Realtime),
+            "connector" => Ok(Self::Connector),
             _ => Err("invalid value".into()),
         }
     }
+}
+#[doc = "`HostRecordingLineVariant0ResourcesItemRetainValue`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostRecordingLineVariant0ResourcesItemRetainValue {
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub after: ::std::option::Option<::std::string::String>,
+    pub days: ::std::num::NonZeroU64,
 }
 #[doc = "`HostRecordingLineVariant0ResourcesItemScope`"]
 #[derive(
@@ -1702,6 +3929,87 @@ impl<'de> ::serde::Deserialize<'de> for HostRecordingLineVariant0SecretsKey {
             })
     }
 }
+#[doc = "`HostRecordingLineVariant0SettingsItem`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HostRecordingLineVariant0SettingsItem {
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub locked: ::std::option::Option<bool>,
+    pub name: SettingName,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub percent: ::std::option::Option<i64>,
+    pub to: HostRecordingLineVariant0SettingsItemTo,
+    pub value: Schema1,
+}
+#[doc = "`HostRecordingLineVariant0SettingsItemTo`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HostRecordingLineVariant0SettingsItemTo(::std::string::String);
+impl ::std::ops::Deref for HostRecordingLineVariant0SettingsItemTo {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HostRecordingLineVariant0SettingsItemTo> for ::std::string::String {
+    fn from(value: HostRecordingLineVariant0SettingsItemTo) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HostRecordingLineVariant0SettingsItemTo {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 140usize {
+            return Err("longer than 140 characters".into());
+        }
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| {
+                ::regress::Regex::with_flags("^(everyone|team:.+|person:.+)$", "u").unwrap()
+            });
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^(everyone|team:.+|person:.+)$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostRecordingLineVariant0SettingsItemTo {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HostRecordingLineVariant0SettingsItemTo {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HostRecordingLineVariant0SettingsItemTo {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HostRecordingLineVariant0SettingsItemTo {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
 #[doc = "`HostRecordingLineVariant0TeamsValue`"]
 #[derive(
     :: serde :: Deserialize,
@@ -1785,6 +4093,24 @@ impl ::std::str::FromStr for HostRecordingLineVariant0TicketsValueKind {
             _ => Err("invalid value".into()),
         }
     }
+}
+#[doc = "`HostRecordingLineVariant0WebhooksOutValue`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostRecordingLineVariant0WebhooksOutValue {
+    pub events: ::std::vec::Vec<::std::string::String>,
+    pub secrets: ::std::vec::Vec<::std::string::String>,
+    pub url: ::std::string::String,
 }
 #[doc = "`HostRecordingLineVariant1AuditItem`"]
 #[derive(
@@ -2016,6 +4342,8 @@ pub enum HostRecordingLineVariant1ReplyVariant1ErrorKind {
     ModelRefused,
     #[serde(rename = "ai_not_configured")]
     AiNotConfigured,
+    #[serde(rename = "not_connected")]
+    NotConnected,
     #[serde(rename = "internal")]
     Internal,
 }
@@ -2058,6 +4386,7 @@ impl ::std::fmt::Display for HostRecordingLineVariant1ReplyVariant1ErrorKind {
             Self::BudgetExhausted => f.write_str("budget_exhausted"),
             Self::ModelRefused => f.write_str("model_refused"),
             Self::AiNotConfigured => f.write_str("ai_not_configured"),
+            Self::NotConnected => f.write_str("not_connected"),
             Self::Internal => f.write_str("internal"),
         }
     }
@@ -2086,6 +4415,7 @@ impl ::std::str::FromStr for HostRecordingLineVariant1ReplyVariant1ErrorKind {
             "budget_exhausted" => Ok(Self::BudgetExhausted),
             "model_refused" => Ok(Self::ModelRefused),
             "ai_not_configured" => Ok(Self::AiNotConfigured),
+            "not_connected" => Ok(Self::NotConnected),
             "internal" => Ok(Self::Internal),
             _ => Err("invalid value".into()),
         }
@@ -2122,6 +4452,104 @@ impl ::std::convert::From<::std::collections::HashMap<::std::string::String, Sch
         Self::Object(value)
     }
 }
+#[doc = "`Schema1`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(untagged)]
+pub enum Schema1 {
+    String(::std::string::String),
+    Number(f64),
+    Boolean(bool),
+    Null,
+    Array(::std::vec::Vec<Schema1>),
+    Object(::std::collections::HashMap<::std::string::String, Schema1>),
+}
+impl ::std::convert::From<f64> for Schema1 {
+    fn from(value: f64) -> Self {
+        Self::Number(value)
+    }
+}
+impl ::std::convert::From<bool> for Schema1 {
+    fn from(value: bool) -> Self {
+        Self::Boolean(value)
+    }
+}
+impl ::std::convert::From<::std::vec::Vec<Schema1>> for Schema1 {
+    fn from(value: ::std::vec::Vec<Schema1>) -> Self {
+        Self::Array(value)
+    }
+}
+impl ::std::convert::From<::std::collections::HashMap<::std::string::String, Schema1>> for Schema1 {
+    fn from(value: ::std::collections::HashMap<::std::string::String, Schema1>) -> Self {
+        Self::Object(value)
+    }
+}
+#[doc = "`SettingName`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct SettingName(::std::string::String);
+impl ::std::ops::Deref for SettingName {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<SettingName> for ::std::string::String {
+    fn from(value: SettingName) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for SettingName {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 80usize {
+            return Err("longer than 80 characters".into());
+        }
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| {
+                ::regress::Regex::with_flags(
+                    "^[a-z][a-zA-Z0-9-]*(\\.[a-z][a-zA-Z0-9-]*){0,2}$",
+                    "u",
+                )
+                .unwrap()
+            });
+        if PATTERN.find(value).is_none() {
+            return Err(
+                "doesn't match pattern \"^[a-z][a-zA-Z0-9-]*(\\.[a-z][a-zA-Z0-9-]*){0,2}$\"".into(),
+            );
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SettingName {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for SettingName {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for SettingName {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for SettingName {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
 #[doc = " Generation of default values for serde."]
 pub mod defaults {
     pub(super) fn default_u64<T, const V: u64>() -> T
@@ -2135,9 +4563,17 @@ pub mod defaults {
     -> super::HostRecordingLineVariant0Integrity {
         super::HostRecordingLineVariant0Integrity::Development
     }
+    pub(super) fn host_recording_line_variant0_connections_value_auth_oauth2_client_auth()
+    -> super::HostRecordingLineVariant0ConnectionsValueAuthClientAuth {
+        super::HostRecordingLineVariant0ConnectionsValueAuthClientAuth::Body
+    }
     pub(super) fn host_recording_line_variant0_people_value_kind()
     -> super::HostRecordingLineVariant0PeopleValueKind {
         super::HostRecordingLineVariant0PeopleValueKind::Member
+    }
+    pub(super) fn host_recording_line_variant0_person_connections_value_value_auth_oauth2_client_auth()
+    -> super::HostRecordingLineVariant0PersonConnectionsValueValueAuthClientAuth {
+        super::HostRecordingLineVariant0PersonConnectionsValueValueAuthClientAuth::Body
     }
 }
 #[doc = " Error types."]

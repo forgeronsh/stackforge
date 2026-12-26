@@ -45,7 +45,8 @@
         "kind": "job",
         "id": "purchase"
       }
-    }
+    },
+    "computes": ["reports.sum"]
   },
   "guarantees": [
     {
@@ -1322,6 +1323,605 @@
             "ok": false,
             "error": {
               "kind": "malformed_call"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-WORK-19",
+      "title": "An action taken with a key is done once, and its answer is given again",
+      "steps": [
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [],
+              "work": {
+                "once": {
+                  "do": "take",
+                  "key": "k",
+                  "attempt": "one",
+                  "digest": "d1"
+                }
+              }
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "results": "<any>",
+              "once": {
+                "state": "new",
+                "digest": "d1"
+              }
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [],
+              "work": {
+                "once": {
+                  "do": "take",
+                  "key": "k",
+                  "attempt": "two",
+                  "digest": "d2"
+                }
+              }
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "results": "<any>",
+              "once": {
+                "state": "running",
+                "digest": "d1"
+              }
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [
+                {
+                  "sql": "INSERT INTO tasks (title) VALUES (?)",
+                  "params": ["once"]
+                }
+              ],
+              "work": {
+                "once": {
+                  "do": "keep",
+                  "key": "k",
+                  "attempt": "one",
+                  "result": {
+                    "id": 1
+                  }
+                }
+              }
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "results": "<any>"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [],
+              "work": {
+                "once": {
+                  "do": "take",
+                  "key": "k",
+                  "attempt": "two",
+                  "digest": "d1"
+                }
+              }
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "results": "<any>",
+              "once": {
+                "state": "done",
+                "digest": "d1",
+                "result": {
+                  "id": 1
+                }
+              }
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [],
+              "work": {
+                "once": {
+                  "do": "drop",
+                  "key": "k",
+                  "attempt": "one"
+                }
+              }
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "results": "<any>"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [],
+              "work": {
+                "once": {
+                  "do": "take",
+                  "key": "k",
+                  "attempt": "three",
+                  "digest": "d1"
+                }
+              }
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "results": "<any>",
+              "once": {
+                "state": "done",
+                "digest": "d1",
+                "result": {
+                  "id": 1
+                }
+              }
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "SELECT title FROM tasks"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "rows": [["once"]]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-WORK-20",
+      "title": "An action given back is taken again; what its first attempt still writes is refused",
+      "steps": [
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [],
+              "work": {
+                "once": {
+                  "do": "take",
+                  "key": "k",
+                  "attempt": "one",
+                  "digest": "d1"
+                }
+              }
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "results": "<any>",
+              "once": {
+                "state": "new",
+                "digest": "d1"
+              }
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [],
+              "work": {
+                "once": {
+                  "do": "drop",
+                  "key": "k",
+                  "attempt": "one"
+                }
+              }
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "results": "<any>"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [],
+              "work": {
+                "once": {
+                  "do": "take",
+                  "key": "k",
+                  "attempt": "two",
+                  "digest": "d2"
+                }
+              }
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "results": "<any>",
+              "once": {
+                "state": "new",
+                "digest": "d2"
+              }
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [
+                {
+                  "sql": "INSERT INTO tasks (title) VALUES (?)",
+                  "params": ["late"]
+                }
+              ],
+              "work": {
+                "once": {
+                  "do": "keep",
+                  "key": "k",
+                  "attempt": "one",
+                  "result": 1
+                }
+              }
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "unavailable"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "SELECT title FROM tasks"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "rows": []
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [
+                {
+                  "sql": "INSERT INTO tasks (title) VALUES (?)",
+                  "params": ["good"]
+                }
+              ],
+              "work": {
+                "once": {
+                  "do": "keep",
+                  "key": "k",
+                  "attempt": "two"
+                }
+              }
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "results": "<any>"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [],
+              "work": {
+                "once": {
+                  "do": "take",
+                  "key": "k",
+                  "attempt": "three",
+                  "digest": "d2"
+                }
+              }
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "results": "<any>",
+              "once": {
+                "state": "done",
+                "digest": "d2"
+              }
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "SELECT title FROM tasks"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "rows": [["good"]]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-WORK-21",
+      "title": "A run waits only for a compute of the manifest, without a time, with files the app may keep",
+      "steps": [
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [],
+              "work": {
+                "run": {
+                  "id": "wf_1",
+                  "attempt": 1
+                },
+                "waits": [
+                  {
+                    "step": "sum",
+                    "compute": {
+                      "name": "reports.other",
+                      "input": {
+                        "n": 1
+                      },
+                      "files": {},
+                      "save": {}
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "resource_not_declared"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [],
+              "work": {
+                "run": {
+                  "id": "wf_1",
+                  "attempt": 1
+                },
+                "waits": [
+                  {
+                    "step": "sum",
+                    "compute": {
+                      "name": "reports.sum",
+                      "input": {
+                        "n": 1
+                      },
+                      "files": {
+                        "in.csv": "in.csv"
+                      },
+                      "save": {}
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "resource_not_declared"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [],
+              "work": {
+                "run": {
+                  "id": "wf_1",
+                  "attempt": 1
+                },
+                "waits": [
+                  {
+                    "step": "sum",
+                    "compute": {
+                      "name": "reports.sum",
+                      "input": {
+                        "n": 1
+                      },
+                      "files": {},
+                      "save": {}
+                    },
+                    "at": "2026-12-18T09:00:00Z"
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [],
+              "work": {
+                "run": {
+                  "id": "wf_1",
+                  "attempt": 1
+                },
+                "waits": [
+                  {
+                    "step": "sum",
+                    "compute": {
+                      "name": "reports.sum",
+                      "input": {
+                        "n": 1
+                      },
+                      "files": {},
+                      "save": {}
+                    },
+                    "event": {
+                      "name": "paid"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [],
+              "work": {
+                "run": {
+                  "id": "wf_1",
+                  "attempt": 1
+                },
+                "waits": [
+                  {
+                    "step": "sum",
+                    "compute": {
+                      "name": "reports.sum",
+                      "input": {
+                        "n": 1
+                      },
+                      "files": {},
+                      "save": {
+                        "../out.csv": "out.csv"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [],
+              "work": {
+                "run": {
+                  "id": "wf_1",
+                  "attempt": 1
+                },
+                "waits": [
+                  {
+                    "step": "sum",
+                    "compute": {
+                      "name": "reports.sum",
+                      "input": {
+                        "n": 1
+                      },
+                      "files": {},
+                      "save": {}
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "unavailable"
             }
           }
         }

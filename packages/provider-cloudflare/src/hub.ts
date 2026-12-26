@@ -10,10 +10,15 @@
  *   newest first, 50 a page, with the number of unread ones (`notification.send`).
  *   `POST /_sf/notifications/<id>/read`, `/<id>/unread` and `POST /_sf/notifications/read-all`
  *   mark them, with the same header as below.
- * - `GET /_sf/notifications/settings`: per app, whether the person is notified in the app and by
- *   mail, and until when they paused everything. A `POST` there changes it, with
- *   `{"app", "inApp", "email"}` (what is left out stays) or `{"pausedUntil"}` (seconds, or null).
- *   Paused, the mails are not sent; the inbox still fills, and pages show no count.
+ * - `GET /_sf/notifications/mail`: when the mails that go with the notifications leave, as the
+ *   person and the admins chose. `POST /_sf/notifications/mail/<wait|now|never|default>
+ *   [?app=<app>[&message=<message>]]` chooses it for them, for an app or one of its messages.
+ * - `GET /_sf/notifications/devices`: the browsers that show their pushes, added at the
+ *   Organization's address (`GET /_sf/notifications/add-device?return=<path>` leads there and
+ *   back). `POST /_sf/notifications/devices/<id>/<delete|hide|show>` removes one, or hides what
+ *   the pushes say on it. `GET /_sf/notifications/push` and `POST
+ *   /_sf/notifications/push/<on|off|default>[?app=…[&message=…]]` are for the pushes what `mail`
+ *   is for the mails.
  * - `GET /_sf/waiting`: the approvals of the apps they may open that wait for the person, the
  *   nearest deadline first, then the oldest. `POST /_sf/waiting/<app>` with
  *   `{"run", "step", "approved", "comment"}` answers one; the app's own host checks who answers.
@@ -24,6 +29,11 @@
  * - The person's own secrets (the Vault): `GET /_sf/account` lists the person secrets of the apps
  *   they may open, set or not (never a value); `POST /_sf/account/secrets/<app>/<NAME>` with
  *   `{"value": "…"}` sets one, `POST /_sf/account/secrets/<app>/<NAME>/delete` removes it.
+ * - The accounts they connected (`connectors`, `delegated`): `connections` of the same answer, and
+ *   `POST /_sf/account/connections/<app>/<name>/delete` takes one back.
+ * - The person's own phone, where the urgent messages reach them: `POST /_sf/account/phone` with
+ *   `{"phone": "+33…"}` sends a code there, `/_sf/account/phone/prove` with `{"code": "…"}` keeps
+ *   the number, `/_sf/account/phone/delete` forgets it.
  */
 import {
   limits,
@@ -32,26 +42,37 @@ import {
   type HostReply,
   type OpResult,
 } from "@stackforge/contracts/host-api";
+import { MAIL_CHOICES, PUSH_PATH } from "@stackforge/host-core";
 
 import { appOrigin, orgOrigin } from "./address.ts";
 import type { AssetReader } from "./assets.ts";
 import type { AppHostObject } from "./hosts.ts";
+import { NO_STORE, redirect, safeReturn } from "./http.ts";
+import type { PhoneRefusal } from "./org.ts";
 import type { InstalledApp, Launcher, OrgHostObject, ResolvedPerson } from "./org.ts";
 
 const LAUNCHER_PATH = "/_sf/launcher";
 const ACCOUNT_PATH = "/_sf/account";
 const NOTIFICATIONS_PATH = "/_sf/notifications";
-const SETTINGS_PATH = `${NOTIFICATIONS_PATH}/settings`;
 const READ_ALL_PATH = `${NOTIFICATIONS_PATH}/read-all`;
+const MAIL_PATH = `${NOTIFICATIONS_PATH}/mail`;
+const PUSH_CHOICE_PATH = `${NOTIFICATIONS_PATH}/push`;
+const DEVICES_PATH = `${NOTIFICATIONS_PATH}/devices`;
+const ADD_DEVICE_PATH = `${NOTIFICATIONS_PATH}/add-device`;
+const DEVICE = /^\/(dev_[0-9a-f]{32})\/(delete|hide|show)$/;
 const WAITING_PATH = "/_sf/waiting";
 const ICONS_PREFIX = "/_sf/icons/";
 const SESSIONS_PREFIX = "/_sf/account/sessions/";
 const SIGN_OUT_OTHERS_PATH = "/_sf/account/sign-out-others";
+const PHONE_PATH = "/_sf/account/phone";
+const PHONE = /^\+[1-9][0-9]{6,14}$/;
 const SECRETS_PREFIX = "/_sf/account/secrets/";
 /** The largest form a secret comes in: the value's bound (host-api/1) and room around it. */
 const SECRET_FORM_BYTES = limits.secret_bytes + 1024;
-/** The largest JSON a page sends here: the comment of an answer holds 2000 characters. */
-const FORM_BYTES = 16 * 1024;
+/** The name of a message, as its notifications carry it (`tag`). */
+export const MESSAGE_NAME = /^[a-z][a-z0-9_.-]{0,63}$/;
+/** The largest answer to an approval: its comment holds 2000 characters. */
+const ANSWER_FORM_BYTES = 16 * 1024;
 const REQUEST_HEADER = "x-stackforge-request";
 /** The largest icon the door serves. */
 const ICON_BYTES = 256 * 1024;
@@ -68,11 +89,13 @@ export const isHubPath = (path: string) =>
   path.startsWith(ICONS_PREFIX);
 
 /** Where an installed app opens: the Organization's address when cleared for it, else its own. */
-function addressOfApp(app: InstalledApp, org: string, domain: string): string {
+export function addressOfApp(app: InstalledApp, org: string, domain: string): string {
   if (app.paths.includes("/")) return `${orgOrigin(org, domain)}/`;
   const path = app.paths[0];
   if (path !== undefined) return `${orgOrigin(org, domain)}${path}/`;
-  return `${appOrigin(app.slug, org, domain)}/`;
+  return app.domain === undefined
+    ? `${appOrigin(app.slug, org, domain)}/`
+    : `https://${app.domain}/`;
 }
 
 const reply = (status: number, body: unknown) =>
@@ -154,34 +177,54 @@ export async function hubAnswer(request: Request, url: URL, c: HubContext): Prom
     const inbox = await c.host.inboxOf(c.person.id, before === null ? null : idOf(before));
     return reply(200, {
       unread: inbox.unread,
-      pausedUntil: inbox.pausedUntil,
       notifications: inbox.entries.map(({ app, link, ...n }) => ({
         ...n,
         app: app.slug,
         appName: app.name,
         icon: iconOf(app),
-        url: addressIn(app, link, c),
+        // An app gives a path of its own; only the host names another address.
+        url: link?.startsWith("https://") ? link : addressIn(app, link, c),
       })),
       next: inbox.next,
     });
   }
-  if (path === SETTINGS_PATH && read) {
-    const { pausedUntil, apps } = await c.host.notificationSettings(c.person.id);
-    return reply(200, {
-      pausedUntil,
-      apps: apps.map(({ app, inApp, email }) => ({
-        app: app.slug,
-        appName: app.name,
-        icon: iconOf(app),
-        inApp,
-        email,
-      })),
-    });
+  if (path === MAIL_PATH && read) return reply(200, await c.host.mailChoices(c.person.id));
+  if (path === PUSH_CHOICE_PATH && read) return reply(200, await c.host.pushChoices(c.person.id));
+  if (path === DEVICES_PATH && read)
+    return reply(200, { devices: await c.host.devicesOf(c.person.id) });
+  if (path === ADD_DEVICE_PATH && read) {
+    const to = new URL(`${orgOrigin(c.org, c.domain)}${PUSH_PATH}`);
+    to.searchParams.set("app", c.installed.slug);
+    to.searchParams.set("return", safeReturn(url.searchParams.get("return")));
+    return redirect(to.toString(), NO_STORE);
   }
-  if (path === SETTINGS_PATH) return chooseNotifications(request, c);
   if (path.startsWith(`${NOTIFICATIONS_PATH}/`)) {
     if (request.method !== "POST") return notFound();
     if (!request.headers.has(REQUEST_HEADER)) return notFromAPage();
+    const [, kind = "", word = ""] =
+      /^\/(mail|push)\/([a-z]+)$/.exec(path.slice(NOTIFICATIONS_PATH.length)) ?? [];
+    if (kind !== "") {
+      const [app, message] = [url.searchParams.get("app"), url.searchParams.get("message")];
+      if (message !== null && !MESSAGE_NAME.test(message)) return notFound();
+      const mail = MAIL_CHOICES.find((choice) => choice === word) ?? null;
+      const push = word === "on" || word === "off" ? word : null;
+      if (word !== "default" && (kind === "mail" ? mail : push) === null) return notFound();
+      const chosen =
+        kind === "mail"
+          ? await c.host.chooseMail(c.person.id, { app, message, mail })
+          : await c.host.choosePush(c.person.id, { app, message, push });
+      return chosen ? reply(200, { ok: true }) : notFound();
+    }
+    if (path.startsWith(`${DEVICES_PATH}/`)) {
+      const [, id = "", change] = DEVICE.exec(path.slice(DEVICES_PATH.length)) ?? [];
+      if (change === undefined) return notFound();
+      const changed = await c.host.changeDevice(
+        c.person.id,
+        id,
+        change as "delete" | "hide" | "show",
+      );
+      return changed ? reply(200, { ok: true }) : notFound();
+    }
     const [, one, how] =
       /^\/([0-9]{1,15})\/(read|unread)$/.exec(path.slice(NOTIFICATIONS_PATH.length)) ?? [];
     if (path !== READ_ALL_PATH && one === undefined) return notFound();
@@ -207,11 +250,19 @@ export async function hubAnswer(request: Request, url: URL, c: HubContext): Prom
       person: launcher.person,
       sessions: sessions.map((s) => ({ ...s, current: s.id === c.person.session })),
       secrets: await c.host.personSecretsOf(c.person.id),
+      connections: await c.host.accountsOf(c.person.id),
+      phone: await c.host.phoneShown(c.person.id),
     });
   }
   if (request.method !== "POST") return notFound();
   if (!request.headers.has(REQUEST_HEADER)) return notFromAPage();
   if (path.startsWith(SECRETS_PREFIX)) return ownSecret(request, path, c);
+  const own = /^\/_sf\/account\/connections\/([^/]+)\/([^/]+)\/delete$/.exec(path);
+  if (own?.[1] !== undefined && own[2] !== undefined)
+    return (await c.host.disconnectOwn(c.person.id, own[1], own[2]))
+      ? reply(200, { ok: true })
+      : notFound();
+  if (path === PHONE_PATH || path.startsWith(`${PHONE_PATH}/`)) return ownPhone(request, path, c);
   let which: { session: string } | "others" | null = null;
   if (path === SIGN_OUT_OTHERS_PATH) which = "others";
   else if (path.startsWith(SESSIONS_PREFIX) && path.endsWith("/sign-out"))
@@ -219,6 +270,48 @@ export async function hubAnswer(request: Request, url: URL, c: HubContext): Prom
   if (which === null) return notFound();
   const done = await c.host.endOwnSessions(c.person.id, c.person.session, which);
   return done ? reply(200, { ok: true }) : notFound();
+}
+
+const PHONE_REFUSED: Record<PhoneRefusal, string> = {
+  not_connected: "Your organization sends no text messages.",
+  country_closed: "Your organization does not send text messages to this country.",
+  too_many: "Too many codes were sent. Try again in an hour.",
+  not_sent: "The code could not be sent to this number.",
+  wrong_code: "This code is not the right one, or is too old.",
+};
+
+/** Gives, proves or removes the person's own number. */
+async function ownPhone(request: Request, path: string, c: HubContext): Promise<Response> {
+  const refused = (code: string, message: string) =>
+    reply(400, { ok: false, error: { code, message } });
+  if (path === `${PHONE_PATH}/delete`) {
+    await c.host.forgetPhone(c.person.id);
+    return reply(200, { ok: true });
+  }
+  const { phone, code } = (await shortForm(request, 256)) as { phone?: unknown; code?: unknown };
+  let refusal: PhoneRefusal | null;
+  if (path === PHONE_PATH) {
+    if (typeof phone !== "string" || !PHONE.test(phone))
+      return refused("BAD_REQUEST", "Give the number with its country, such as +33612345678.");
+    refusal = await c.host.givePhone(c.person.id, phone);
+  } else if (path === `${PHONE_PATH}/prove`) {
+    if (typeof code !== "string") return refused("BAD_REQUEST", "Give the code you received.");
+    refusal = await c.host.provePhone(c.person.id, code);
+  } else return notFound();
+  return refusal === null
+    ? reply(200, { ok: true })
+    : refused(refusal.toUpperCase(), PHONE_REFUSED[refusal]);
+}
+
+/** The JSON object of a small form; empty when it is none, or too long. */
+async function shortForm(request: Request, most: number): Promise<object> {
+  const text = await request.text();
+  try {
+    const body: unknown = text.length <= most ? JSON.parse(text) : null;
+    return body !== null && typeof body === "object" ? body : {};
+  } catch {
+    return {};
+  }
 }
 
 type OpenApp = Launcher["apps"][number];
@@ -257,75 +350,39 @@ async function waiting(c: HubContext): Promise<Response> {
     askers.length === 0 ? {} : await c.host.namesOf([...new Set(askers)]);
   return reply(200, {
     waiting: found
-      .map(({ app, approval: { answers, asked_at, asked_by, until, link, name, ...asked } }) => ({
-        app: app.slug,
-        appName: app.name,
-        icon: iconOf(app),
-        ...asked,
-        workflow: name,
-        url: addressIn(app, link, c),
-        by: asked_by === null ? null : { id: asked_by, name: names[asked_by] ?? null },
-        at: secondsOf(asked_at),
-        until: until === null ? null : secondsOf(until),
-        approved: answers.filter((a) => a.approved).length,
-      }))
+      .map(
+        ({
+          app,
+          approval: { answers, asked_at, asked_by, until, link, name, sign, sign_at, ...asked },
+        }) => ({
+          app: app.slug,
+          appName: app.name,
+          icon: iconOf(app),
+          ...asked,
+          workflow: name,
+          url: addressIn(app, link, c),
+          // A yes that is signed is given there; the list takes a no.
+          signAt: sign === true ? (sign_at ?? null) : null,
+          by: asked_by === null ? null : { id: asked_by, name: names[asked_by] ?? null },
+          at: secondsOf(asked_at),
+          until: until === null ? null : secondsOf(until),
+          approved: answers.filter((a) => a.approved).length,
+        }),
+      )
       .toSorted((a, b) => (a.until ?? Infinity) - (b.until ?? Infinity) || a.at - b.at),
   });
 }
 
-/** The JSON a page sends; null when it does not read, or is too long to be one of these. */
-async function formOf(request: Request): Promise<unknown> {
-  const text = await request.text();
-  try {
-    return text.length <= FORM_BYTES ? (JSON.parse(text) as unknown) : null;
-  } catch {
-    return null;
-  }
-}
-
-type NotificationChoice =
-  | { pausedUntil: number | null }
-  | { app: string; inApp?: boolean | undefined; email?: boolean | undefined };
-
-function choiceOf(body: unknown): NotificationChoice | null {
-  if (typeof body !== "object" || body === null) return null;
-  const { pausedUntil, app, inApp, email } = body as Record<string, unknown>;
-  if (app === undefined)
-    return pausedUntil === null || (Number.isSafeInteger(pausedUntil) && Number(pausedUntil) >= 0)
-      ? { pausedUntil: pausedUntil as number | null }
-      : null;
-  const said = (value: unknown): value is boolean | undefined =>
-    value === undefined || typeof value === "boolean";
-  return typeof app === "string" && said(inApp) && said(email) ? { app, inApp, email } : null;
-}
-
-/** Changes what the person is notified of. */
-async function chooseNotifications(request: Request, c: HubContext): Promise<Response> {
-  if (request.method !== "POST") return notFound();
-  if (!request.headers.has(REQUEST_HEADER)) return notFromAPage();
-  const choice = choiceOf(await formOf(request));
-  if (choice === null)
-    return reply(400, {
-      ok: false,
-      error: {
-        code: "BAD_REQUEST",
-        message: 'Send {"app": "...", "inApp": true, "email": false} or {"pausedUntil": null}.',
-      },
-    });
-  if ("pausedUntil" in choice) {
-    await c.host.pauseNotifications(c.person.id, choice.pausedUntil);
-    return reply(200, { ok: true });
-  }
-  const { app: slug, inApp, email } = choice;
-  const app = (await c.host.launcherOf(c.person.id)).apps.find((a) => a.slug === slug);
-  if (app === undefined) return notFound();
-  await c.host.chooseNotifications(c.person.id, app.app, { inApp, email });
-  return reply(200, { ok: true });
-}
-
 /** The person's answer to an approval of one of their apps. */
 async function answerWaiting(request: Request, slug: string, c: HubContext): Promise<Response> {
-  const args = operations["approval.answer"].args.safeParse(await formOf(request));
+  const text = await request.text();
+  let body: unknown = null;
+  try {
+    body = text.length <= ANSWER_FORM_BYTES ? JSON.parse(text) : null;
+  } catch {
+    body = null;
+  }
+  const args = operations["approval.answer"].args.safeParse(body);
   if (!args.success)
     return reply(400, {
       ok: false,
@@ -365,14 +422,7 @@ async function ownSecret(request: Request, path: string, c: HubContext): Promise
   if (slug === undefined || name === undefined || more.length > 0) return notFound();
   let value: string | null = null;
   if (!remove) {
-    const text = await request.text();
-    let body: unknown = null;
-    try {
-      body = text.length <= SECRET_FORM_BYTES ? JSON.parse(text) : null;
-    } catch {
-      body = null;
-    }
-    const given = (body as { value?: unknown } | null)?.value;
+    const { value: given } = (await shortForm(request, SECRET_FORM_BYTES)) as { value?: unknown };
     if (typeof given !== "string" || given.length === 0 || given.length > limits.secret_bytes)
       return reply(400, {
         ok: false,

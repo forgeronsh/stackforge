@@ -200,6 +200,181 @@ fn restores_a_backup(cloud: &Cloud, home: &Path, dir: &Path) {
     assert_eq!(backups[1]["key"], key.as_str());
 }
 
+/// The mails of the app: through the Organization's own server, then the platform's again.
+fn sends_its_mails(cloud: &Cloud, home: &Path, dir: &Path) {
+    let app = "lea.greeter";
+    let set = |smtp: &str| {
+        let mut child = Command::new(BIN)
+            .args(["mail", "sender", "set", "help@moreau.test", "--app", app])
+            .args(["--smtp", smtp, "--json"])
+            .current_dir(dir)
+            .env("STACKFORGE_ACCOUNT_URL", &cloud.url)
+            .env("STACKFORGE_HOME", home)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // It may refuse the server before it reads the password.
+        let _closed = child.stdin.take().unwrap().write_all(b"a password\n");
+        let output = child.wait_with_output().unwrap();
+        (
+            output.status.code().unwrap_or(-1),
+            String::from_utf8(output.stdout).unwrap(),
+        )
+    };
+    assert_ne!(set("smtp.moreau.test:25").0, 0);
+    let (code, said) = set("smtp.moreau.test:587");
+    assert_eq!(code, 0, "{said}");
+    assert!(!said.contains("a password"));
+
+    let sender = || {
+        let args = ["mail", "sender", "show", "--app", app];
+        let (code, events) = stackforge(cloud, home, dir, &args);
+        assert_eq!(code, 0);
+        end(&events)["sender"].clone()
+    };
+    assert_eq!(
+        sender(),
+        json!({ "email": "help@moreau.test", "host": "smtp.moreau.test", "port": 587,
+            "user": "help@moreau.test" })
+    );
+    // Nobody answers at that name.
+    let test = ["mail", "test", app, "--to", "lea@client.test"];
+    let (code, events) = stackforge(cloud, home, dir, &test);
+    assert_ne!(code, 0);
+    assert!(events.iter().any(|e| e["code"] == "SF0021"), "{events:?}");
+
+    let remove = ["mail", "sender", "remove", "--app", app];
+    assert_eq!(stackforge(cloud, home, dir, &remove).0, 0);
+    assert_eq!(sender(), Value::Null);
+    let (code, events) = stackforge(cloud, home, dir, &["mail", "list", app, "--cloud"]);
+    assert_eq!((code, &end(&events)["mails"]), (0, &json!(0)));
+    let (code, events) = stackforge(cloud, home, dir, &["mail", "blocked", "list", "--cloud"]);
+    assert_eq!((code, &end(&events)["addresses"]), (0, &json!(0)));
+    let unblock = ["mail", "blocked", "remove", "a@b.test", "--cloud"];
+    let (code, events) = stackforge(cloud, home, dir, &unblock);
+    assert_eq!((code, &end(&events)["unblocked"]), (0, &json!(false)));
+
+    // The owner imposes when the mails that go with the notifications leave.
+    let notices = |args: &[&str]| {
+        let (code, events) = stackforge(
+            cloud,
+            home,
+            dir,
+            &[&["mail", "notices"], args, &["--cloud"]].concat(),
+        );
+        (code, end(&events)["choices"].clone())
+    };
+    let app = ["--app", "lea.greeter", "--message", "greeting.late"];
+    assert_eq!(notices(&[&["now"][..], &app].concat()), (0, json!(1)));
+    assert_ne!(notices(&["now", "--app", "nowhere"]).0, 0);
+    assert_eq!(notices(&[&["default"][..], &app].concat()), (0, json!(0)));
+    assert_eq!(notices(&[]), (0, json!(0)));
+}
+
+/// The account of the text messages: connected, limited, never asked to send here.
+fn has_an_account_for_text_messages(cloud: &Cloud, home: &Path, dir: &Path) {
+    let run =
+        |args: &[&str]| stackforge(cloud, home, dir, &[&["sms"], args, &["--cloud"]].concat());
+    let (code, events) = run(&["test", "+33612345678"]);
+    assert_ne!(code, 0);
+    assert!(events.iter().any(|e| e["code"] == "SF0023"), "{events:?}");
+    let mut child = Command::new(BIN)
+        .args(["sms", "connect", "ovh", "--account", "sms-ab12345-1"])
+        .args(["--key", "app", "--consumer", "c", "--sender", "Moreau"])
+        .args(["--country", "+33", "--cloud", "--json"])
+        .current_dir(dir)
+        .env("STACKFORGE_ACCOUNT_URL", &cloud.url)
+        .env("STACKFORGE_HOME", home)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(b"not-a-secret").unwrap();
+    drop(stdin);
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(run(&["limit", "50", "--app", "lea.greeter"]).0, 0);
+    let (code, events) = run(&["list"]);
+    let listed = end(&events);
+    assert_eq!((code, &listed["connected"]), (0, &json!(true)));
+    assert_eq!(
+        (&listed["limit"], &listed["apps"]),
+        (&json!(500), &json!(1))
+    );
+    assert_eq!(run(&["disconnect"]).0, 0);
+    assert_eq!(end(&run(&["list"]).1)["connected"], json!(false));
+}
+
+/// A chat channel of the app: connected, listed, never posted in here.
+fn has_a_chat_channel(cloud: &Cloud, home: &Path, dir: &Path) {
+    let app = ["--app", "lea.greeter", "--cloud"];
+    let run = |args: &[&str]| stackforge(cloud, home, dir, &[&["chat"], args, &app].concat());
+    let connect = |address: &str| {
+        let mut child = Command::new(BIN)
+            .args(["chat", "connect", "sales", "--json"])
+            .args(app)
+            .current_dir(dir)
+            .env("STACKFORGE_ACCOUNT_URL", &cloud.url)
+            .env("STACKFORGE_HOME", home)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(address.as_bytes())
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        (
+            output.status.success(),
+            String::from_utf8(output.stdout).unwrap(),
+        )
+    };
+    let (code, events) = run(&["test", "sales"]);
+    assert_ne!(code, 0);
+    assert!(events.iter().any(|e| e["code"] == "SF0022"), "{events:?}");
+    assert!(!connect("https://example.com/services/T0/B0/x").0);
+    let (connected, said) = connect("https://hooks.slack.com/services/T0/B0/x\n");
+    assert!(connected, "{said}");
+    assert!(!said.contains("/services/"));
+    let (code, events) = run(&["list"]);
+    assert_eq!((code, &end(&events)["channels"]), (0, &json!(1)));
+    let slack = |e: &Value| e["name"] == "sales" && e["tool"] == "slack";
+    assert!(events.iter().any(slack), "{events:?}");
+    assert_eq!(run(&["disconnect", "sales"]).0, 0);
+    assert_eq!(end(&run(&["list"]).1)["channels"], 0);
+}
+
+/// A domain of its own for the app: the line to add to the DNS, and what still lacks.
+fn has_a_domain_of_its_own(cloud: &Cloud, home: &Path, dir: &Path, app: &str) {
+    let run = |args: &[&str]| {
+        let args = [&["domain"], args].concat();
+        let (code, events) = stackforge(cloud, home, dir, &args);
+        assert_eq!(code, 0, "{events:?}");
+        end(&events).clone()
+    };
+    let host = "support.moreau.test";
+    let added = &run(&["add", host, "--app", app])["domain"];
+    assert_eq!(
+        (&added["state"], &added["main"]),
+        (&json!("waiting"), &json!(true))
+    );
+    let line = &added["dns"][0];
+    assert_eq!(
+        (&line["type"], &line["name"]),
+        (&json!("CNAME"), &json!(host))
+    );
+    assert_eq!(run(&["list"])["domains"], 1);
+    assert_eq!(run(&["check", host])["domain"]["state"], "waiting");
+    assert_eq!(run(&["primary", host])["domain"]["main"], true);
+    run(&["remove", host]);
+    assert_eq!(run(&["list"])["domains"], 0);
+}
+
 /// A second instance: with two, a command asks which one; 0.2.0 goes from one to the other as it
 /// is sealed, and deleting the instance leaves the main one alone. 0.1.0 is live again after.
 fn uses_another_instance(cloud: &Cloud, home: &Path, dir: &Path) {
@@ -371,6 +546,10 @@ fn deploys_an_app_then_rolls_it_back() {
     assert_eq!(end(&events)["status"]["live"]["version"], "0.1.0");
 
     restores_a_backup(&cloud, home.path(), dir);
+    sends_its_mails(&cloud, home.path(), dir);
+    has_a_chat_channel(&cloud, home.path(), dir);
+    has_an_account_for_text_messages(&cloud, home.path(), dir);
+    has_a_domain_of_its_own(&cloud, home.path(), dir, "greeter");
 
     uses_another_instance(&cloud, home.path(), dir);
 
@@ -455,6 +634,57 @@ fn deploys_an_app_then_rolls_it_back() {
     let (code, events) = stackforge(&cloud, home.path(), dir, &args);
     assert_eq!(code, 0, "{events:?}");
     assert!(end(&events)["pause"]["paused"].is_null());
+    // Removed once confirmed, listed, then put back with its data.
+    let args = ["org", "remove", "lea.greeter"];
+    let (code, events) = stackforge(&cloud, home.path(), dir, &args);
+    assert_ne!(code, 0, "{events:?}");
+    let args = ["org", "remove", "lea.greeter", "--confirm", "lea.greeter"];
+    let (code, events) = stackforge(&cloud, home.path(), dir, &args);
+    assert_eq!(code, 0, "{events:?}");
+    assert!(end(&events)["removal"]["removed"]["until"].is_string());
+    let (code, events) = stackforge(&cloud, home.path(), dir, &["org", "removed"]);
+    assert_eq!(code, 0, "{events:?}");
+    assert_eq!(end(&events)["apps"][0]["app"], "lea.greeter");
+    let args = ["org", "put-back", "lea.greeter"];
+    let (code, events) = stackforge(&cloud, home.path(), dir, &args);
+    assert_eq!(code, 0, "{events:?}");
+    let (code, events) = stackforge(&cloud, home.path(), dir, &["org", "removed"]);
+    assert_eq!(code, 0, "{events:?}");
+    assert_eq!(end(&events)["apps"], serde_json::json!([]));
+    let args = ["org", "retention", "lea.greeter"];
+    let (code, events) = stackforge(&cloud, home.path(), dir, &args);
+    assert_eq!(code, 0, "{events:?}");
+    assert_eq!(end(&events)["tables"], serde_json::json!([]));
+    let (code, events) = stackforge(&cloud, home.path(), dir, &["org", "holds"]);
+    assert_eq!(code, 0, "{events:?}");
+    assert_eq!(end(&events)["rows"], serde_json::json!([]));
+    for (args, days) in [
+        (vec!["org", "audit-retention"], serde_json::json!(null)),
+        (
+            vec!["org", "audit-retention", "--days", "365"],
+            serde_json::json!(365),
+        ),
+        (
+            vec!["org", "audit-retention", "--forever"],
+            serde_json::json!(null),
+        ),
+    ] {
+        let (code, events) = stackforge(&cloud, home.path(), dir, &args);
+        assert_eq!(code, 0, "{events:?}");
+        assert_eq!(end(&events)["days"], days);
+    }
+    // Whoever joined nothing has nothing to copy, nor to erase.
+    let nobody = "claire@moreau.test";
+    for args in [
+        vec!["org", "export-person", nobody],
+        vec!["org", "erase-person", nobody],
+        vec!["org", "erase-person", nobody, "--confirm", nobody],
+    ] {
+        let (code, events) = stackforge(&cloud, home.path(), dir, &args);
+        assert_ne!(code, 0, "{events:?}");
+        let said = format!("{events:?}");
+        assert!(said.contains("There is no claire@moreau.test"), "{said}");
+    }
     // The Organization joins the Developer Program; Forgeron granted nothing in advance.
     let args = ["developer", "join", "--org", "moreau", "--name", "Moreau"];
     let (code, events) = stackforge(&cloud, home.path(), dir, &args);

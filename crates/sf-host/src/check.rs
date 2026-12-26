@@ -140,14 +140,16 @@ fn list(args: &Value) -> Result<(), ()> {
     ok(within(int(args, "limit"), 1, 1000))
 }
 
-/// What a wait asks for: a time, an event or an approval, and never the last two together.
+/// What a wait asks for: a time, an event, an approval or a compute, and never two of the last
+/// three together; a compute has no time.
 fn wait(wait: &Value) -> Result<(), ()> {
     let has = |key: &str| wait.get(key).is_some();
-    ok(has("at") || has("event") || has("approval"))?;
+    let one = ["event", "approval", "compute"].map(has);
+    let asked = one.iter().filter(|has| **has).count();
+    ok(asked < 2 && (asked == 1 || has("at")) && !(has("compute") && has("at")))?;
     let Some(approval) = wait.get("approval") else {
         return Ok(());
     };
-    ok(!has("event"))?;
     ok((1..=50).contains(&len(approval, "to")))?;
     ok(within(int(approval, "need"), 1, 50))
 }
@@ -233,6 +235,28 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
             }
         }
         "blob.put" => typed::<ops::HostOpsBlobPutArgs>(args),
+        "blob.resize" => {
+            typed::<ops::HostOpsBlobResizeArgs>(args)?;
+            let side = |name| within(int(args, name), 1, limits::IMAGE_SIDE);
+            ok(side("width") && side("height") && within(int(args, "quality"), 1, 100))
+        }
+        "blob.pdf" => {
+            typed::<ops::HostOpsBlobPdfArgs>(args)?;
+            let text = |name| {
+                let text = args.get(name).and_then(Value::as_str);
+                text.map_or(0, str::len)
+            };
+            let margin = args.get("margin").and_then(Value::as_f64).unwrap_or(15.0);
+            let attached = args.get("attachments").and_then(Value::as_array);
+            let attached = attached.map(Vec::as_slice).unwrap_or_default();
+            ok(text("html") <= limits::DOCUMENT_HTML_BYTES
+                && text("header") <= limits::DOCUMENT_BAND_BYTES
+                && text("footer") <= limits::DOCUMENT_BAND_BYTES
+                && (0.0..=100.0).contains(&margin)
+                && len(args, "images") <= limits::DOCUMENT_FILES
+                && len(args, "fonts") <= limits::DOCUMENT_FILES
+                && attached.len() <= limits::DOCUMENT_ATTACHMENTS)
+        }
         "blob.url" => {
             typed::<ops::HostOpsBlobUrlArgs>(args)?;
             match args.get("expires_seconds") {
@@ -299,10 +323,28 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
             let (to, cc, bcc) = (len(args, "to"), len(args, "cc"), len(args, "bcc"));
             ok(to >= 1 && to + cc + bcc <= limits::EMAIL_RECIPIENTS)?;
             ok(len(args, "attachments") <= limits::EMAIL_ATTACHMENTS)?;
+            // The mail of a message goes to one person.
+            let alone = to == 1
+                && args.pointer("/to/0/person").is_some()
+                && args.get("cc").is_none()
+                && args.get("bcc").is_none();
+            ok(alone || args.get("message").is_none())?;
             ok(args.get("text").is_some() || args.get("html").is_some())
         }
         "email.get" => typed::<ops::HostOpsEmailGetArgs>(args),
+        "email.address" => typed::<ops::HostOpsEmailAddressArgs>(args),
         "notification.send" => typed::<ops::HostOpsNotificationSendArgs>(args),
+        "chat.send" => {
+            typed::<ops::HostOpsChatSendArgs>(args)?;
+            ok(len(args, "fields") <= 10)?;
+            ok(args.get("title").is_some() || args.get("text").is_some())
+        }
+        "sms.send" => {
+            typed::<ops::HostOpsSmsSendArgs>(args)?;
+            // The text of a message goes to a person of the Organization.
+            ok(args.pointer("/to/person").is_some() || args.get("message").is_none())
+        }
+        "sms.get" => typed::<ops::HostOpsSmsGetArgs>(args),
         "http.fetch" => {
             typed::<ops::HostOpsHttpFetchArgs>(args)?;
             let text = |key: &str| args.get(key).and_then(Value::as_str);
@@ -310,6 +352,18 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
             ok(len(args, "headers") <= 100)?;
             ok(text("body").is_none() || !matches!(text("method"), None | Some("GET" | "HEAD")))
         }
+        "connector.fetch" => {
+            typed::<ops::HostOpsConnectorFetchArgs>(args)?;
+            let text = |key: &str| args.get(key).and_then(Value::as_str);
+            ok(len(args, "headers") <= 100)?;
+            ok(text("body").is_none() || !matches!(text("method"), None | Some("GET" | "HEAD")))
+        }
+        "webhook.send" => typed::<ops::HostOpsWebhookSendArgs>(args),
+        "connector.query" => {
+            typed::<ops::HostOpsConnectorQueryArgs>(args)?;
+            ok(len(args, "params") <= limits::CONNECTOR_PARAMS)
+        }
+        "connector.status" => typed::<ops::HostOpsConnectorStatusArgs>(args),
         "people.get" => {
             typed::<ops::HostOpsPeopleGetArgs>(args)?;
             ok((1..=limits::PEOPLE_IDS).contains(&len(args, "ids")))
@@ -323,6 +377,18 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
             ))
         }
         "teams.list" => typed::<ops::HostOpsTeamsListArgs>(args),
+        "guests.invite" => typed::<ops::HostOpsGuestsInviteArgs>(args),
+        "guests.get" => typed::<ops::HostOpsGuestsGetArgs>(args),
+        "guests.list" => {
+            typed::<ops::HostOpsGuestsListArgs>(args)?;
+            ok(within(int(args, "limit"), 1, 100))
+        }
+        "guests.remove" => typed::<ops::HostOpsGuestsRemoveArgs>(args),
+        "guests.link" => {
+            typed::<ops::HostOpsGuestsLinkArgs>(args)?;
+            ok(within(int(args, "seconds"), 60, 31_622_400))
+        }
+        "guests.unlink" => typed::<ops::HostOpsGuestsUnlinkArgs>(args),
         "bridge.call" => {
             typed::<ops::HostOpsBridgeCallArgs>(args)?;
             ok(args.get("input").is_some())
@@ -348,7 +414,21 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
         "admin.marketplace.dismiss" => typed::<ops::HostOpsAdminMarketplaceDismissArgs>(args),
         "admin.secrets.list" => typed::<ops::HostOpsAdminSecretsListArgs>(args),
         "admin.secrets.set" => typed::<ops::HostOpsAdminSecretsSetArgs>(args),
+        "admin.settings.list" => typed::<ops::HostOpsAdminSettingsListArgs>(args),
+        "admin.settings.set" => typed::<ops::HostOpsAdminSettingsSetArgs>(args),
+        "admin.settings.delete" => typed::<ops::HostOpsAdminSettingsDeleteArgs>(args),
+        "admin.settings.order" => typed::<ops::HostOpsAdminSettingsOrderArgs>(args),
         "admin.secrets.delete" => typed::<ops::HostOpsAdminSecretsDeleteArgs>(args),
+        "admin.connectors.list" => typed::<ops::HostOpsAdminConnectorsListArgs>(args),
+        "admin.connectors.set" => typed::<ops::HostOpsAdminConnectorsSetArgs>(args),
+        "admin.connectors.connect" => typed::<ops::HostOpsAdminConnectorsConnectArgs>(args),
+        "admin.connectors.delete" => typed::<ops::HostOpsAdminConnectorsDeleteArgs>(args),
+        "admin.oauth.list" => typed::<ops::HostOpsAdminOauthListArgs>(args),
+        "admin.oauth.set" => typed::<ops::HostOpsAdminOauthSetArgs>(args),
+        "admin.oauth.delete" => typed::<ops::HostOpsAdminOauthDeleteArgs>(args),
+        "admin.agents.list" => typed::<ops::HostOpsAdminAgentsListArgs>(args),
+        "admin.agents.create" => typed::<ops::HostOpsAdminAgentsCreateArgs>(args),
+        "admin.agents.delete" => typed::<ops::HostOpsAdminAgentsDeleteArgs>(args),
         "admin.audit.search" => typed::<ops::HostOpsAdminAuditSearchArgs>(args),
         "admin.logs.search" => {
             typed::<ops::HostOpsAdminLogsSearchArgs>(args)?;
@@ -380,6 +460,11 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
             typed::<ops::HostOpsAdminQuotasSetArgs>(args)?;
             ok(within(int(args, "limit"), 0, i64::MAX))
         }
+        "admin.embeds.get" => typed::<ops::HostOpsAdminEmbedsGetArgs>(args),
+        "admin.embeds.set" => {
+            typed::<ops::HostOpsAdminEmbedsSetArgs>(args)?;
+            ok(len(args, "sites") <= 50)
+        }
         "admin.mail.blocked" => {
             typed::<ops::HostOpsAdminMailBlockedArgs>(args)?;
             ok(within(int(args, "limit"), 1, 500))
@@ -394,6 +479,16 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
                 && spans.is_none_or(|spans| spans.iter().all(timed)))
         }
         "person.preferences.get" => typed::<ops::HostOpsPersonPreferencesGetArgs>(args),
+        "settings.read" => typed::<ops::HostOpsSettingsReadArgs>(args),
+        "enclave.seal" => {
+            typed::<ops::HostOpsEnclaveSealArgs>(args)?;
+            let values = args.get("values").and_then(Value::as_object);
+            ok(values.is_some_and(|values| (1..=20).contains(&values.len())))
+        }
+        "enclave.open" => {
+            typed::<ops::HostOpsEnclaveOpenArgs>(args)?;
+            ok((1..=20).contains(&len(args, "fields")))
+        }
         "audit.record" => typed::<ops::HostOpsAuditRecordArgs>(args),
         "rate.take" => {
             typed::<ops::HostOpsRateTakeArgs>(args)?;

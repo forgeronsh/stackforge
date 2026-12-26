@@ -5,6 +5,37 @@
 export { fromBase64, fromUtf8, toBase64, toBase64Url, utf8 } from "./bytes.ts";
 export { canonicalJson } from "./canonical.ts";
 export {
+  accountKey,
+  Accounts,
+  CONNECT_PATH,
+  CONNECTED_PATH,
+  isAccountsOp,
+  isOAuthProvider,
+  OAUTH_LABEL,
+  type AccountsDeps,
+  type Finished,
+  type Started,
+} from "./accounts.ts";
+export { AGENT_PATH, AGENT_PING, AGENT_PONG, readAgentAnswer, type AgentCall } from "./agents.ts";
+export { providerService } from "./oauth.ts";
+export {
+  connectionAddress,
+  connectionBase,
+  connectionKey,
+  readConnection,
+  refusedConnection,
+  isDatabase,
+  type ConnectorDeclaration,
+} from "./connectors.ts";
+export {
+  checkStatement,
+  Databases,
+  type DatabaseQuery,
+  type SqlAnswer,
+  type SqlChannel,
+  type SqlEngine,
+} from "./sql/index.ts";
+export {
   answerFile,
   attachment,
   parseRange,
@@ -18,12 +49,22 @@ export {
   fileLimits,
   parseSize,
   typeAccepted,
+  typeOfName,
   type FileInfo,
   type FileLimits,
   type FileStore,
   type SentPart,
 } from "./files.ts";
+export { checkFile } from "./file-ops.ts";
 export { Failure } from "./failure.ts";
+export {
+  GUEST_CODE,
+  GUEST_SIGN_IN_TABLES,
+  Guests,
+  type Guest,
+  type GuestLink,
+  invitationMail,
+} from "./guests.ts";
 export {
   AppDatabase,
   HOST_TABLES,
@@ -44,6 +85,16 @@ export {
   type MailChange,
   type MailNews,
 } from "./mail-states.ts";
+export {
+  readAddress,
+  receivedAddresses,
+  type IncomingMail,
+  type MailAnswer,
+  type MailAuth,
+  type Mailbox,
+  type ReceivedMail,
+} from "./mail-in.ts";
+export { replyOf, safeHtml, textOfHtml } from "./mail-text.ts";
 export { md5Hex, sha256 } from "./digest.ts";
 export {
   SqlFailure,
@@ -70,19 +121,77 @@ export {
   type Integrity,
   type DirectorySource,
   type ListedPerson,
-  type Mailbox,
   type OutgoingMail,
+  MAIL_CHOICES,
+  type MailChoice,
+  type MessageNotice,
   type OutgoingNotification,
+  type OutgoingPush,
   type Resource,
 } from "./host.ts";
 export {
+  chatAnswer,
+  chatBody,
+  chatTool,
+  type ChatAnswer,
+  type ChatTool,
+  type OutgoingChat,
+} from "./chat.ts";
+export {
+  PUSH_DEVICES_PATH,
+  PUSH_MANIFEST_PATH,
+  PUSH_PATH,
+  PUSH_SCRIPT,
+  PUSH_WORKER,
+  PUSH_WORKER_PATH,
+} from "./push-browser.ts";
+export {
+  deviceLabel,
+  isPushEndpoint,
+  isPushTarget,
+  newPushKey,
+  pushAnswer,
+  PUSH_SIGNED_SECONDS,
+  PUSH_TTL,
+  pushRequest,
+  pushSignature,
+  pushText,
+  pushTopic,
+  type PushAnswer,
+  type PushKey,
+  type PushNote,
+  type PushRequest,
+  type PushTarget,
+} from "./push.ts";
+export {
+  isPrefix,
+  maskedNumber,
+  smsAccount,
+  smsAnswer,
+  smsOutcome,
+  smsParts,
+  smsRequest,
+  smsStateRequest,
+  type OutgoingSms,
+  type SmsAccount,
+  type SmsRequest,
+  type SmsState,
+} from "./sms.ts";
+export {
   outsideFetch,
+  refusedHost,
   type HttpHeader,
   type Outside,
   type OutsideReply,
   type OutsideRequest,
 } from "./http.ts";
-export { recordedAi, recordedBridge, recordedOutside } from "./recorded.ts";
+export {
+  recordedAi,
+  recordedBridge,
+  recordedDatabase,
+  recordedOutside,
+  recordedWebhooks,
+} from "./recorded.ts";
 export { Cron, CronError } from "./cron.ts";
 export {
   isMarketplaceOp,
@@ -102,6 +211,7 @@ export {
   type CronJob,
   type DueMessage,
   type DueTimer,
+  type MailLogLine,
   type StateClock,
 } from "./state.ts";
 export {
@@ -113,7 +223,16 @@ export {
   type Profile,
   type Via,
 } from "./access/app.ts";
-export { isId, ulid } from "./access/ids.ts";
+export { isId, ulid, type IdPrefix } from "./access/ids.ts";
+export {
+  KEYS_PER_MACHINE,
+  MACHINES_MAX,
+  bearerKey,
+  isMachineKey,
+  isMachineName,
+  keyHint,
+  machineKey,
+} from "./access/machine.ts";
 export {
   ALL,
   BUILT_IN_TEAMS,
@@ -157,6 +276,7 @@ export {
   type RealtimePeers,
   type RealtimePerson,
 } from "./realtime.ts";
+export { EMBED_TABLE, embedSites, setEmbedSites } from "./embeds.ts";
 export { quotaText } from "./quota-text.ts";
 export {
   QUOTA_TABLE,
@@ -198,15 +318,111 @@ export {
   type WebhookAnswer,
 } from "./webhooks.ts";
 export {
+  COMPANY_PATH,
+  companyAddress,
+  companyName,
+  companyPerson,
+  discover,
+  refusedIssuer,
+  type CompanyClient,
+  type CompanyPerson,
+  type CompanyService,
+} from "./oidc.ts";
+export {
+  MACHINE_TOKEN_PATH,
+  PASS_BODY_MAX,
+  PASS_SECONDS,
+  TRUSTS_PER_MACHINE,
+  issuerKeys,
+  issuerOf,
+  machineKeys,
+  trustedBy,
+  type MachineTrust,
+} from "./trust.ts";
+export {
+  APPROVAL_GRANT,
+  APPROVAL_PROFILE,
+  companyApproval,
+  type Approval,
+  type Asks,
+} from "./approval.ts";
+export {
+  OLD_SECRET_SECONDS,
+  newWebhookSecret,
+  webhookRequest,
+  type WebhookTarget,
+  type WebhookTargets,
+  type WebhookTry,
+} from "./webhooks-out.ts";
+export {
   PARALLEL_RUNS,
   WorkStore,
   type Attempt,
   type DueRun,
   type Start,
+  type ComputeTry,
+  type LeasedCompute,
   type LeasedRun,
+  follows,
+  stepsAtRest,
   type Member,
   type RunOutcome,
   type Work,
 } from "./work.ts";
+export { AUDIT_DAYS, cutAudit } from "./audit-cut.ts";
+export { newestFirst } from "./audit-search.ts";
+export {
+  type Agreement,
+  enclaveKey,
+  type EnclaveRequest,
+  type EnclaveSource,
+  recordedAgreement,
+} from "./enclave.ts";
+export { eraseAgain, type Erased, erasedRows } from "./erased.ts";
 export { keepFields } from "./fields.ts";
+export {
+  keepRetention,
+  putRetention,
+  type RetainRules,
+  type Retention,
+  retentionOf,
+  type SavedRetention,
+  savedRetention,
+  setRetention,
+} from "./retention.ts";
+export {
+  dropHolds,
+  heldRows,
+  type HoldReason,
+  holdPeople,
+  holdRow,
+  keepHolds,
+  type PersonHold,
+  putHolds,
+  releaseRow,
+  type RowHold,
+  type SavedHolds,
+  savedHolds,
+} from "./holds.ts";
 export { dropHistory, historyTriggers, keepHistory, type HistoryRules } from "./history.ts";
+export {
+  SCIM_BODY_MAX,
+  SCIM_PATH,
+  ScimRefusal,
+  readScimBody,
+  scim,
+  type DirectoryPerson,
+  type PersonWrite,
+  type ScimPerson,
+  type ScimReply,
+  type ScimRequest,
+  type ScimStore,
+  type ScimTeam,
+} from "./scim.ts";
+export {
+  declaredSettings,
+  SETTING_SCHEMA,
+  SettingRefused,
+  SettingStore,
+  type DeclaredSettings,
+} from "./settings.ts";

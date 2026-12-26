@@ -199,6 +199,8 @@ struct FakeRuntime {
     fail_on: Option<String>,
     /// Called once migrations are applied, before resume returns: to stop the world there.
     after_migrate: Option<Box<dyn FnMut()>>,
+    in_use: Vec<String>,
+    lost_settings: Vec<String>,
 }
 
 impl FakeRuntime {
@@ -208,6 +210,8 @@ impl FakeRuntime {
             running: None,
             fail_on: None,
             after_migrate: None,
+            in_use: Vec::new(),
+            lost_settings: Vec::new(),
         }
     }
 
@@ -231,6 +235,14 @@ impl Runtime for FakeRuntime {
     fn pause(&mut self) -> Result<(), String> {
         self.running = None;
         Ok(())
+    }
+
+    fn lost_settings(&self, _next: &Value) -> Vec<String> {
+        self.lost_settings.clone()
+    }
+
+    fn in_use(&self) -> Vec<String> {
+        self.in_use.clone()
     }
 
     fn resume(&mut self, release: &Path, _version: &Release) -> Result<Vec<String>, String> {
@@ -1151,5 +1163,64 @@ fn a_version_breaking_a_promise_of_the_live_one_waits_for_an_admin() {
                 .unwrap()
         ),
         "1.2.0"
+    );
+}
+
+#[test]
+fn an_admin_decides_when_a_setting_they_gave_would_stop_counting() {
+    let s = server();
+    let mut inst = installer(&s);
+    let mut rt = FakeRuntime::new(&s.db_dir);
+    let lost = "setting approval.above: 800 given to everyone is no longer accepted";
+    // Nobody gave anything to an app that is not there yet.
+    rt.lost_settings = vec![lost.to_owned()];
+    let mut install = |version: &str, rt: &mut FakeRuntime| {
+        let next = Version { version, ..v1() };
+        let bundle = sealed(&s.bundles, &next);
+        inst.receive(&bundle, &Update::default(), &policy(false), rt, now())
+            .unwrap()
+    };
+    assert_eq!(live_version(&install("1.0.0", &mut rt)), "1.0.0");
+    let Outcome::WaitingApproval { added, .. } = install("1.1.0", &mut rt) else {
+        panic!("expected waiting");
+    };
+    assert_eq!(added, [lost]);
+    rt.lost_settings.clear();
+    assert_eq!(live_version(&install("1.2.0", &mut rt)), "1.2.0");
+}
+
+#[test]
+fn a_version_still_needed_is_not_cleared_away() {
+    let s = server();
+    let mut inst = installer(&s);
+    let mut rt = FakeRuntime::new(&s.db_dir);
+    for patch in 0..12 {
+        let next = Version {
+            version: &format!("1.0.{patch}"),
+            ..v1()
+        };
+        inst.receive(
+            &sealed(&s.bundles, &next),
+            &Update::default(),
+            &policy(false),
+            &mut rt,
+            now(),
+        )
+        .unwrap();
+        if patch == 0 {
+            // A workflow started now rests until the end.
+            rt.in_use = vec![inst.state().current.as_ref().unwrap().digest.clone()];
+        }
+    }
+    let kept: Vec<&str> = inst
+        .state()
+        .kept
+        .iter()
+        .map(|r| r.version.as_str())
+        .collect();
+    assert_eq!(kept.len(), sf_install::KEPT_RELEASES);
+    assert!(
+        kept.contains(&"1.0.0") && !kept.contains(&"1.0.1"),
+        "{kept:?}"
     );
 }

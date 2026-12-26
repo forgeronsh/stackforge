@@ -1,5 +1,6 @@
 import type { z } from "zod";
 
+import { canonicalJson } from "../canonical.ts";
 import { permissionLevel, permissionNeedsTargets } from "./permissions.ts";
 import { compareRoutePaths, routePathsMeet } from "./route-path.ts";
 import {
@@ -13,10 +14,55 @@ import {
 // them (build, runtime, Forgeron Cloud); a manifest that passes the JSON Schema but breaks one of
 // these is still refused.
 
+/**
+ * What a manifest opens to anyone, as the targets of `public.expose`: the names of its actions
+ * and routes, the paths of its pages (and `embed:<path>` for those another site may show), and what a visitor's code reaches in a table (`posts:add`,
+ * `posts.title`, `posts?<filter>`). The admin approves this list, and a version that opens
+ * something else asks again, as any permission that changes.
+ */
+export function openTargets(manifest: Openable): string[] {
+  const targets = [
+    ...openTo("public", manifest),
+    ...Object.entries(manifest.tables).flatMap(([name, { outside }]) => [
+      ...(outside?.public?.insert === true ? [`${name}:add`] : []),
+      ...(outside?.public?.read === undefined
+        ? []
+        : [`${name}?${canonicalJson(outside.public.read)}`]),
+      ...(outside?.public?.columns ?? []).map((column) => `${name}.${column}`),
+    ]),
+  ];
+  return [...new Set(targets)].sort();
+}
+
+/**
+ * What it opens to the guests of the app, as the targets of `guests.sign-in`: as above, and the
+ * tables where they have rows of their own (`orders:own`).
+ */
+export function guestTargets(manifest: Openable): string[] {
+  const owned = Object.entries(manifest.tables).flatMap(([name, { outside }]) =>
+    outside?.guests === undefined ? [] : [`${name}:own`],
+  );
+  return [...new Set([...openTo("guests", manifest), ...owned])].sort();
+}
+
+type Openable = Pick<Manifest, "actions" | "routes" | "pages" | "tables">;
+
+function openTo(audience: "public" | "guests", manifest: Openable): string[] {
+  const { actions, routes = {}, pages } = manifest;
+  const open = (all: Record<string, { audience?: string | undefined }>) =>
+    Object.entries(all).flatMap(([name, it]) => (it.audience === audience ? [name] : []));
+  const paths = open(pages).flatMap((name) => {
+    const { path, embed } = pages[name]!;
+    return embed === true ? [path, `embed:${path}`] : [path];
+  });
+  return [...open(actions), ...open(routes), ...paths];
+}
+
 type Issue = { path: (string | number)[]; message: string };
 
 const CHANNEL_PERMISSION: Record<z.infer<typeof MessageSchema>["channels"][number], string> = {
   "in-app": "notifications.in-app",
+  push: "notifications.push",
   email: "email.send",
   sms: "sms.send",
   chat: "chat.send",
@@ -141,6 +187,50 @@ export function manifestIssues(manifest: Manifest): Issue[] {
         );
   }
 
+  const open = [
+    ...Object.entries(manifest.actions).map(([name, a]) => ["actions", name, a] as const),
+    ...routes.map(([name, r]) => ["routes", name, r] as const),
+    ...Object.entries(manifest.pages).map(([name, p]) => ["pages", name, p] as const),
+  ];
+  for (const [permission, targetsOf] of [
+    ["public.expose", openTargets],
+    ["guests.sign-in", guestTargets],
+  ] as const) {
+    const asked = manifest.permissions[permission];
+    if (asked === undefined) continue;
+    const targets = targetsOf(manifest);
+    if (canonicalJson(asked.targets ?? []) !== canonicalJson(targets))
+      add(
+        ["permissions", permission, "targets"],
+        `"${permission}" lists what the app opens, no more and no less: ${targets.join(", ")}.`,
+      );
+  }
+  if ((manifest.guests === undefined) !== !("guests.sign-in" in manifest.permissions))
+    add(["guests"], `"guests" goes with the permission "guests.sign-in", never one alone.`);
+  for (const [kind, name, it] of open) {
+    const path = [kind, name];
+    if (it.audience === undefined) {
+      if ("asApp" in it && it.asApp !== undefined)
+        add([...path, "asApp"], `"${name}" is for members: "asApp" goes with an "audience".`);
+      if ("embed" in it && it.embed !== undefined)
+        add([...path, "embed"], `"${name}" is for members: "embed" goes with an "audience".`);
+      continue;
+    }
+    const [whom, permission] =
+      it.audience === "public" ? ["anyone", "public.expose"] : ["guests", "guests.sign-in"];
+    if (!(permission in manifest.permissions))
+      add(
+        [...path, "audience"],
+        `Opening "${name}" to ${whom} needs the permission "${permission}".`,
+      );
+    if (
+      it.audience === "public" &&
+      kind !== "pages" &&
+      !("rateLimit" in it && it.rateLimit !== undefined)
+    )
+      add([...path, "rateLimit"], `"${name}" is open to anyone: give it a "rateLimit".`);
+  }
+
   for (const [name, view] of Object.entries(manifest.views)) {
     const path = ["views", name];
     module([...path, "module"], view.module);
@@ -149,8 +239,16 @@ export function manifestIssues(manifest: Manifest): Issue[] {
   }
 
   for (const [name, table] of Object.entries(manifest.tables)) {
+    if (table.outside?.guests !== undefined && manifest.guests === undefined)
+      add(["tables", name, "outside"], `"${name}" has rows of guests, and the app has none.`);
     module(["tables", name, "module"], table.module);
     ref(["tables", name, "row"], table.row);
+    const open = table.outside?.public;
+    if (open !== undefined && (open.read === undefined) !== (open.columns === undefined))
+      add(
+        ["tables", name, "outside"],
+        `"read" and "columns" go together: which rows, which fields.`,
+      );
   }
   for (const [name, job] of Object.entries(manifest.jobs))
     module(["jobs", name, "module"], job.module);
@@ -161,6 +259,8 @@ export function manifestIssues(manifest: Manifest): Issue[] {
   if (background > 0 && !("jobs.background" in manifest.permissions)) {
     add(["jobs"], `Jobs, schedules and workflows need the permission "jobs.background".`);
   }
+  if (manifest.resources.computes !== undefined && !("compute.run" in manifest.permissions))
+    add(["resources", "computes"], `Computes need the permission "compute.run".`);
 
   for (const [name, webhook] of Object.entries(manifest.webhooks)) {
     const path = ["webhooks", name];
@@ -175,7 +275,16 @@ export function manifestIssues(manifest: Manifest): Issue[] {
 
   for (const [name, mail] of Object.entries(manifest.mail))
     module(["mail", name, "module"], mail.module);
-  if (Object.keys(manifest.mail).length > 0 && !("email.send" in manifest.permissions))
+  const received = new Set<string>();
+  for (const [name, mail] of Object.entries(manifest.mail)) {
+    if (mail.on === "status") continue;
+    if (received.has(mail.address))
+      add(["mail", name, "address"], `Two triggers receive the mails of "${mail.address}".`);
+    received.add(mail.address);
+  }
+  if (received.size > 0 && !("email.receive" in manifest.permissions))
+    add(["mail"], `To receive mails, an app needs the permission "email.receive".`);
+  if (received.size < Object.keys(manifest.mail).length && !("email.send" in manifest.permissions))
     add(["mail"], `To follow its mails, an app needs the permission "email.send".`);
 
   for (const [name, event] of Object.entries(manifest.events.emits)) {
@@ -198,6 +307,8 @@ export function manifestIssues(manifest: Manifest): Issue[] {
 
   for (const [name, message] of Object.entries(manifest.messages)) {
     ref(["messages", name, "payload"], message.payload);
+    if (message.channels.includes("push") && !message.channels.includes("in-app"))
+      add(["messages", name, "channels"], "The push channel needs the in-app channel beside it.");
     message.channels.forEach((channel, i) => {
       const needed = CHANNEL_PERMISSION[channel];
       if (!(needed in manifest.permissions)) {
@@ -207,6 +318,26 @@ export function manifestIssues(manifest: Manifest): Issue[] {
         );
       }
     });
+  }
+
+  // One name, one thing: an admin, the command line and the store name both by it alone.
+  const [settings, flags] = [manifest.settings ?? {}, manifest.flags ?? {}];
+  const now = new Set([...Object.keys(settings), ...Object.keys(flags)]);
+  const before = new Set<string>();
+  for (const [kind, declared] of [
+    ["settings", settings],
+    ["flags", flags],
+  ] as const)
+    for (const [name, { module: owner, was }] of Object.entries(declared)) {
+      module([kind, name, "module"], owner);
+      if (was === undefined) continue;
+      if (now.has(was) || before.has(was))
+        add([kind, name, "was"], `"${was}" is still the name of another setting or flag.`);
+      before.add(was);
+    }
+  for (const [name, { schema }] of Object.entries(settings)) {
+    ref(["settings", name, "schema"], schema);
+    if (name in flags) add(["flags", name], `"${name}" is both a setting and a flag.`);
   }
 
   for (const [name, channel] of Object.entries(manifest.resources.realtime)) {
@@ -241,6 +372,28 @@ export function manifestIssues(manifest: Manifest): Issue[] {
   }
   if (Object.keys(manifest.connectors).length > 0 && !("connectors.use" in manifest.permissions)) {
     add(["connectors"], `Connectors need the permission "connectors.use".`);
+  }
+
+  for (const [name, connector] of Object.entries(manifest.connectors)) {
+    const database = connector.type === "postgres" || connector.type === "mysql";
+    if (connector.write !== undefined && !database)
+      add(["connectors", name, "write"], `Only a database takes "write".`);
+    if (connector.type !== "http" && !database) {
+      // Some OAuth 2.0 services give the same rights to every client, and have no scopes.
+      if (connector.type !== "oauth2" && connector.scopes.length === 0)
+        add(["connectors", name, "scopes"], `"${connector.type}" needs scopes.`);
+      continue;
+    }
+    if (connector.scopes.length > 0)
+      add(
+        ["connectors", name, "scopes"],
+        `A connector of type "${connector.type}" takes no scopes.`,
+      );
+    if (connector.mode !== "application")
+      add(
+        ["connectors", name, "mode"],
+        `A connector of type "${connector.type}" is set once, by an admin.`,
+      );
   }
 
   const dataSeen = new Set<string>();

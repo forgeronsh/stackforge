@@ -19,7 +19,9 @@ use sha2::{Digest, Sha256};
 use crate::clock::{Clock, Started};
 use crate::fields::{self, FIELD_TABLES};
 use crate::history::{self, HISTORY_TABLES, HistoryRules};
+use crate::holds::{self, HOLD_TABLES};
 use crate::quotas;
+use crate::retention::{self, RETAIN_TABLE, RetainRules};
 use crate::search::{self, Search, Words};
 use crate::work::{self, Work};
 
@@ -45,6 +47,12 @@ const SAFE_INTEGER: i64 = 9_007_199_254_740_991;
 const SHARED_TABLES: &str =
     "CREATE TABLE IF NOT EXISTS _sf_sequence (name TEXT NOT NULL, per TEXT NOT NULL,
   n INTEGER NOT NULL, PRIMARY KEY (name, per)) WITHOUT ROWID";
+
+/// The rows the app erased, by id, written with the deletion itself: `sf-install` reads them when it
+/// puts an older copy back. The same as `ERASED_TABLES` of host-core.
+const ERASED_TABLE: &str =
+    "CREATE TABLE IF NOT EXISTS _sf_erased (\"table\" TEXT NOT NULL, row TEXT NOT NULL, at TEXT NOT NULL,
+  PRIMARY KEY (\"table\", row)) WITHOUT ROWID";
 
 /// The imports and exports of an app, as the SDK writes them (`TRANSFER_TABLES` of host-core).
 const TRANSFER_TABLES: &str =
@@ -112,6 +120,7 @@ impl Database {
         name: &str,
         migrations: &[Migration],
         history: &HistoryRules,
+        retain: &RetainRules,
         read_only: bool,
     ) -> Result<(Self, Vec<String>), MigrationError> {
         let open_error = |source| MigrationError::Open {
@@ -125,10 +134,13 @@ impl Database {
         .map_err(open_error)?;
         conn.execute_batch(&format!(
             "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;
+             PRAGMA secure_delete = ON;
              CREATE TABLE IF NOT EXISTS {MIGRATIONS_TABLE} (name TEXT PRIMARY KEY, digest TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')));
-             {SHARED_TABLES}; {FIELD_TABLES}; {HISTORY_TABLES}; {TRANSFER_TABLES}"
+             {SHARED_TABLES}; {FIELD_TABLES}; {HISTORY_TABLES}; {ERASED_TABLE}; {RETAIN_TABLE}; {HOLD_TABLES};
+             {TRANSFER_TABLES}"
         ))
         .and_then(|()| history::forget(&conn))
+        .and_then(|()| holds::drop_holds(&conn))
         .map_err(open_error)?;
         let mut applied = Vec::new();
         for migration in migrations {
@@ -174,6 +186,8 @@ impl Database {
         }
         history::keep(&conn, history)
             .and_then(|()| fields::keep(&conn))
+            .and_then(|()| retention::keep(&conn, retain))
+            .and_then(|()| holds::keep(&conn))
             .map_err(open_error)?;
         if read_only {
             conn.execute_batch("PRAGMA query_only = ON")
@@ -424,10 +438,14 @@ impl Database {
         }
         self.within(room, |db| {
             let results = db.write(args, clock, started)?;
+            let mut answer = json!({ "results": results });
             if let Some(work) = work {
-                db.internally(|| Work(&db.conn).apply(work, now_of(clock), by))?;
+                let once = db.internally(|| Work(&db.conn).apply(work, now_of(clock), by))?;
+                if let (Some(once), Some(answer)) = (once, answer.as_object_mut()) {
+                    answer.insert("once".to_owned(), once);
+                }
             }
-            Ok(json!({ "results": results }))
+            Ok(answer)
         })
     }
 
@@ -468,6 +486,11 @@ impl Database {
             let kept = fields::keep(&self.conn);
             self.internal.store(false, Ordering::SeqCst);
             kept.map_err(|e| sql_failure(&e, statements.len()))?;
+        }
+        let sql = |s: &Value| s.get("sql").and_then(Value::as_str).map(str::to_owned);
+        if (statements.iter().filter_map(sql)).any(|sql| sql.contains("_sf_erased")) {
+            self.internally(|| search::settle(&self.conn))
+                .map_err(|e| sql_failure(&e, statements.len()))?;
         }
         Ok(results)
     }
@@ -763,9 +786,16 @@ mod tests {
             name: "0001_init".into(),
             sql: "CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT UNIQUE)".into(),
         }];
-        Database::open(None, "main", &migrations, &HistoryRules::new(), read_only)
-            .unwrap()
-            .0
+        Database::open(
+            None,
+            "main",
+            &migrations,
+            &HistoryRules::new(),
+            &RetainRules::new(),
+            read_only,
+        )
+        .unwrap()
+        .0
     }
 
     fn query(db: &mut Database, sql: &str) -> OpResult {
@@ -1087,9 +1117,16 @@ mod tests {
                 .into(),
         }];
         let history = HistoryRules::from([("child".to_owned(), Vec::new())]);
-        let mut db = Database::open(None, "main", &migrations, &history, false)
-            .unwrap()
-            .0;
+        let mut db = Database::open(
+            None,
+            "main",
+            &migrations,
+            &history,
+            &RetainRules::new(),
+            false,
+        )
+        .unwrap()
+        .0;
         let run = |db: &mut Database, sql: &str| query(db, sql).map(|r| r["rows"].clone());
         let kind = |r: Result<Value, HostError>| r.unwrap_err().kind;
         run(&mut db, "INSERT INTO parent VALUES ('p1', 'a', NULL)").unwrap();
@@ -1142,7 +1179,8 @@ mod tests {
             Some(&path),
             "main",
             &migrations,
-            &std::collections::BTreeMap::new(),
+            &HistoryRules::new(),
+            &RetainRules::new(),
             false,
         )
         .unwrap()
@@ -1158,7 +1196,8 @@ mod tests {
             Some(&path),
             "main",
             &migrations,
-            &std::collections::BTreeMap::new(),
+            &HistoryRules::new(),
+            &RetainRules::new(),
             false,
         )
         .unwrap()
@@ -1174,9 +1213,16 @@ mod tests {
             sql: "CREATE TABLE co (id TEXT PRIMARY KEY, custom TEXT NOT NULL DEFAULT '{}', createdAt TEXT)"
                 .into(),
         }];
-        let mut db = Database::open(None, "main", &migrations, &HistoryRules::new(), false)
-            .unwrap()
-            .0;
+        let mut db = Database::open(
+            None,
+            "main",
+            &migrations,
+            &HistoryRules::new(),
+            &RetainRules::new(),
+            false,
+        )
+        .unwrap()
+        .0;
         let define = |id: &str| {
             format!(
                 "INSERT INTO _sf_field (id, \"table\", label, type, fast, position, createdAt) \
@@ -1208,18 +1254,39 @@ mod tests {
             name: "0001".into(),
             sql: "CREATE TABLE a (x)".into(),
         }];
-        let (_, applied) =
-            Database::open(Some(&path), "main", &first, &HistoryRules::new(), false).unwrap();
+        let (_, applied) = Database::open(
+            Some(&path),
+            "main",
+            &first,
+            &HistoryRules::new(),
+            &RetainRules::new(),
+            false,
+        )
+        .unwrap();
         assert_eq!(applied, vec!["0001".to_owned()]);
-        let (_, again) =
-            Database::open(Some(&path), "main", &first, &HistoryRules::new(), false).unwrap();
+        let (_, again) = Database::open(
+            Some(&path),
+            "main",
+            &first,
+            &HistoryRules::new(),
+            &RetainRules::new(),
+            false,
+        )
+        .unwrap();
         assert!(again.is_empty());
         let changed = vec![Migration {
             name: "0001".into(),
             sql: "CREATE TABLE b (x)".into(),
         }];
         assert!(matches!(
-            Database::open(Some(&path), "main", &changed, &HistoryRules::new(), false),
+            Database::open(
+                Some(&path),
+                "main",
+                &changed,
+                &HistoryRules::new(),
+                &RetainRules::new(),
+                false
+            ),
             Err(MigrationError::Changed { .. })
         ));
         std::fs::remove_dir_all(&dir).unwrap();

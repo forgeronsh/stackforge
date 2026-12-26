@@ -7,20 +7,10 @@ pub use sf_contract::permissions::{PERMISSIONS, level, needs_targets};
 pub fn channel_permission(channel: &str) -> Option<&'static str> {
     match channel {
         "in-app" => Some("notifications.in-app"),
+        "push" => Some("notifications.push"),
         "email" => Some("email.send"),
         "sms" => Some("sms.send"),
         "chat" => Some("chat.send"),
-        _ => None,
-    }
-}
-
-/// What a permission is for, when no host serves it yet: asking for it would promise the admin
-/// something the app cannot do. A line goes when its feature comes.
-pub fn not_ready(permission: &str) -> Option<&'static str> {
-    match permission {
-        "sms.send" => Some("sending SMS"),
-        "chat.send" => Some("posting in a chat"),
-        "connectors.use" => Some("using a connector"),
         _ => None,
     }
 }
@@ -30,8 +20,8 @@ pub fn context_permission(name: &str) -> Option<&'static str> {
     match name {
         "email" | "mail" => Some("email.send"),
         "sms" => Some("sms.send"),
-        "chat" => Some("chat.send"),
         "http" => Some("network.fetch"),
+        "connectors" => Some("connectors.use"),
         "ai" => Some("ai.tokens"),
         "timers" | "workflows" => Some("jobs.background"),
         "directory" => Some("directory.members.read"),

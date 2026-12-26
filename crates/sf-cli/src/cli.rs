@@ -54,6 +54,8 @@ pub enum Command {
     Simulate(SimulateCommand),
     /// Build a .sfb bundle, not sealed
     Build(BuildArgs),
+    /// Open a private network to an Organization in the cloud: its databases, its APIs
+    Agent(AgentArgs),
     /// Run an Organization on this computer: several apps, members who sign in
     Serve(ServeArgs),
     /// Your Organization's own server: make it, run it, install apps on it
@@ -69,6 +71,20 @@ pub enum Command {
     Errors(ErrorsArgs),
     /// What an app may use (requests, mails, calls outside, storage), and what it used
     Quotas(QuotasArgs),
+    /// The sites that may show the `embed` pages of an app in a frame
+    Embeds(EmbedsArgs),
+    /// The mails of an app, and the addresses the apps no longer write to
+    #[command(subcommand)]
+    Mail(MailCommand),
+    /// The chat channels an app posts in, connected to those of Slack or Teams
+    #[command(subcommand)]
+    Chat(ChatCommand),
+    /// The text messages of the apps, through your own account at OVHcloud or Twilio
+    #[command(subcommand)]
+    Sms(SmsCommand),
+    /// The domains of your own where people open your apps, on Forgeron Cloud
+    #[command(subcommand)]
+    Domain(DomainCommand),
     /// Export the audit log, or check an export offline
     #[command(subcommand)]
     Audit(AuditCommand),
@@ -78,6 +94,21 @@ pub enum Command {
     /// The Organization's AI: who serves its models, on whose key, what they may cost and did
     #[command(args_conflicts_with_subcommands = true)]
     Ai(AiArgs),
+    /// The Organization's machines: programs that call its apps with a key of their own
+    #[command(args_conflicts_with_subcommands = true)]
+    Machines(MachinesArgs),
+
+    /// The addresses the events of the Organization's apps are sent to
+    #[command(args_conflicts_with_subcommands = true)]
+    Webhooks(WebhooksArgs),
+
+    /// How the Organization's members sign in: with their company's own accounts (OpenID Connect)
+    #[command(args_conflicts_with_subcommands = true)]
+    SignIn(SignInArgs),
+    /// The settings of an app: what may be chosen, what was, for whom
+    Settings(SettingsArgs),
+    /// The flags of an app: new code, open to all, to some or to nobody
+    Flags(FlagsArgs),
     /// Sign this computer in to your Forgeron Cloud account
     Login(LoginArgs),
     /// Show the Identity of this computer, renewed when it is due
@@ -240,6 +271,329 @@ pub struct QuotasArgs {
 }
 
 #[derive(Debug, Args)]
+pub struct EmbedsArgs {
+    #[command(flatten)]
+    pub at: WhereArgs,
+
+    /// Lets a site show them: `https://www.example.com` (may be repeated)
+    #[arg(long, value_name = "SITE")]
+    pub add: Vec<String>,
+
+    /// No longer lets it (may be repeated)
+    #[arg(long, value_name = "SITE")]
+    pub remove: Vec<String>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum MailCommand {
+    /// What the app sent and received in the last 30 days, with what became of each
+    List(MailListArgs),
+    /// The addresses no app writes to any more: they do not exist, or their owner complained
+    #[command(subcommand)]
+    Blocked(BlockedCommand),
+    /// Have an app write from an address of your own domain, through your mail server
+    /// (Forgeron Cloud)
+    #[command(subcommand)]
+    Sender(SenderCommand),
+    /// Send one real mail from an app now, and say what stops it (Forgeron Cloud)
+    Test(MailTestArgs),
+    /// When the mails that say the same as a notification leave: see it, or impose it on everyone
+    Notices(NoticesArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct NoticesArgs {
+    /// `wait`: if the notification is still unread after 5 minutes; `now`; `never`; `default`:
+    /// each person chooses again. Absent, shows what is imposed
+    #[arg(value_parser = ["wait", "now", "never", "default"])]
+    pub mail: Option<String>,
+
+    /// One app only: its name in its address, or its id
+    #[arg(long, value_name = "APP")]
+    pub app: Option<String>,
+
+    /// One message of the app only, as its code names it (`payment.late`)
+    #[arg(long, value_name = "NAME", requires = "app")]
+    pub message: Option<String>,
+
+    #[command(flatten)]
+    pub at: ServerArgs,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ChatCommand {
+    /// Post what an app says in a channel to a real one: the address Slack or Teams gave is read
+    /// on stdin
+    Connect(ChatArgs),
+    /// The channels of an app, and what it posted in the last 30 days
+    List(ChatListArgs),
+    /// Post one real message in a channel now, and say what stops it
+    Test(ChatArgs),
+    /// Post there no more, and erase the address
+    Disconnect(ChatArgs),
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SmsCommand {
+    /// Send the text messages of the apps through your account: its secret is read on stdin
+    Connect(SmsConnectArgs),
+    /// The account, and what each app sent this month
+    List(SmsListArgs),
+    /// How many messages each app may send in a month, or one app alone
+    Limit(SmsLimitArgs),
+    /// Send one real text message now, and say what stops it
+    Test(SmsTestArgs),
+    /// Send no text message any more, and erase the account
+    Disconnect(SmsListArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct SmsListArgs {
+    #[command(flatten)]
+    pub at: ServerArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct SmsConnectArgs {
+    #[arg(value_parser = ["ovh", "twilio"])]
+    pub provider: String,
+
+    /// The account: `sms-ab12345-1` at OVHcloud, `AC…` at Twilio
+    #[arg(long, value_name = "ID")]
+    pub account: String,
+
+    /// The application key at OVHcloud, the API key (`SK…`) at Twilio
+    #[arg(long, value_name = "KEY")]
+    pub key: String,
+
+    /// The consumer key, at OVHcloud
+    #[arg(long, value_name = "KEY", required_if_eq("provider", "ovh"))]
+    pub consumer: Option<String>,
+
+    /// What people see as the sender: a name of 3 to 11 letters and digits, or at Twilio a number
+    /// or a messaging service (`MG…`)
+    #[arg(long, value_name = "NAME")]
+    pub sender: String,
+
+    /// A country the apps may write to, as its numbers start (`+33`); several are allowed
+    #[arg(
+        long = "country",
+        value_name = "PREFIX",
+        required = true,
+        value_delimiter = ','
+    )]
+    pub countries: Vec<String>,
+
+    #[command(flatten)]
+    pub at: ServerArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct SmsLimitArgs {
+    /// Messages a month, as the provider bills them, or `default`
+    pub limit: String,
+
+    /// One app only: its name in its address, or its id
+    #[arg(long, value_name = "APP")]
+    pub app: Option<String>,
+
+    #[command(flatten)]
+    pub at: ServerArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct SmsTestArgs {
+    /// The number to write to, with its country: `+33612345678`
+    pub to: String,
+
+    #[command(flatten)]
+    pub at: ServerArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct ChatListArgs {
+    /// The app: its name in its address, or its id
+    #[arg(long, value_name = "APP")]
+    pub app: String,
+
+    #[command(flatten)]
+    pub at: ServerArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct ChatArgs {
+    /// The channel, as the app names it (`sales`)
+    pub channel: String,
+
+    #[command(flatten)]
+    pub of: ChatListArgs,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum DomainCommand {
+    /// Open an app at a domain of yours, and say which line to add to your DNS
+    Add(DomainAddArgs),
+    /// Your domains, and what each one still lacks
+    List(DomainListArgs),
+    /// Look at the DNS and the certificate of a domain now
+    Check(DomainArgs),
+    /// Send people to this domain from the app's other addresses
+    Primary(DomainArgs),
+    /// Take a domain away from its app, which goes on at its first address
+    Remove(DomainArgs),
+}
+
+/// Which Organization of Forgeron Cloud.
+#[derive(Debug, Args)]
+pub struct DomainListArgs {
+    /// The Organization (default: your account's only one)
+    #[arg(long, value_name = "HANDLE")]
+    pub org: Option<String>,
+
+    #[command(flatten)]
+    pub instance: InstanceArg,
+}
+
+#[derive(Debug, Args)]
+pub struct DomainArgs {
+    /// The domain (`support.example.com`)
+    pub host: String,
+
+    #[command(flatten)]
+    pub at: DomainListArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct DomainAddArgs {
+    /// The domain (`support.example.com`)
+    pub host: String,
+
+    /// The app: its name in its address, or its id
+    #[arg(long, value_name = "APP")]
+    pub app: String,
+
+    #[command(flatten)]
+    pub at: DomainListArgs,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SenderCommand {
+    /// Write from this address; the password of the mail account is read on stdin
+    Set(SenderSetArgs),
+    /// The address and the server an app writes through
+    Show(SenderArgs),
+    /// Write from the platform's address again, and erase the password
+    Remove(SenderArgs),
+}
+
+/// Which app, in which Organization of Forgeron Cloud.
+#[derive(Debug, Args)]
+pub struct SenderArgs {
+    /// The app: its name in its address, or its id
+    #[arg(long, value_name = "APP")]
+    pub app: String,
+
+    /// The Organization (default: your account's only one)
+    #[arg(long, value_name = "HANDLE")]
+    pub org: Option<String>,
+
+    #[command(flatten)]
+    pub instance: InstanceArg,
+}
+
+#[derive(Debug, Args)]
+pub struct SenderSetArgs {
+    /// The address the mails come from (`support@example.com`)
+    pub email: String,
+
+    #[command(flatten)]
+    pub at: SenderArgs,
+
+    /// Your mail server, on port 465 or 587 (`smtp.example.com:587`)
+    #[arg(long, value_name = "HOST[:PORT]")]
+    pub smtp: String,
+
+    /// The mail account (default: the address)
+    #[arg(long, value_name = "NAME")]
+    pub user: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct MailTestArgs {
+    /// The app: its name in its address, or its id
+    pub app: String,
+
+    /// Who gets the mail: from the platform's address, someone of the Organization
+    #[arg(long, value_name = "EMAIL")]
+    pub to: String,
+
+    /// The Organization (default: your account's only one)
+    #[arg(long, value_name = "HANDLE")]
+    pub org: Option<String>,
+
+    #[command(flatten)]
+    pub instance: InstanceArg,
+}
+
+#[derive(Debug, Args)]
+pub struct MailListArgs {
+    #[command(flatten)]
+    pub at: WhereArgs,
+
+    /// How many, the latest first
+    #[arg(long, short = 'n', default_value_t = 50, value_parser = clap::value_parser!(u32).range(1..=500))]
+    pub limit: u32,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum BlockedCommand {
+    /// The addresses, the latest first, and why
+    List(BlockedListArgs),
+    /// Let the apps write to an address again
+    Remove(BlockedRemoveArgs),
+}
+
+/// Which server: one on this computer, or an Organization's on Forgeron Cloud.
+#[derive(Debug, Args)]
+pub struct ServerArgs {
+    /// The state folder of the server (default: .stackforge/serve; `stackforge host` keeps its
+    /// own in /var/lib/stackforge)
+    #[arg(long, value_name = "DIR", conflicts_with_all = ["cloud", "org", "instance"])]
+    pub state: Option<PathBuf>,
+
+    /// Your Organization on Forgeron Cloud
+    #[arg(long)]
+    pub cloud: bool,
+
+    /// The Organization on Forgeron Cloud (default: your account's only one)
+    #[arg(long, value_name = "HANDLE")]
+    pub org: Option<String>,
+
+    /// The instance of that Organization (default: STACKFORGE_INSTANCE, or the only one)
+    #[arg(long, value_name = "NAME")]
+    pub instance: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct BlockedListArgs {
+    #[command(flatten)]
+    pub at: ServerArgs,
+
+    /// Only the addresses that hold this text (`@client.fr`)
+    #[arg(long, value_name = "TEXT")]
+    pub search: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct BlockedRemoveArgs {
+    /// The address
+    pub email: String,
+
+    #[command(flatten)]
+    pub at: ServerArgs,
+}
+
+#[derive(Debug, Args)]
 pub struct SandboxArgs {
     /// A folder or file the program may read
     #[arg(long, value_name = "PATH")]
@@ -253,6 +607,23 @@ pub struct SandboxArgs {
     /// The program and its arguments
     #[arg(last = true, required = true)]
     pub command: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct AgentArgs {
+    /// The agent's file: where the Organization is, and what the agent may reach
+    #[arg(long, global = true, env = "STACKFORGE_AGENT_CONFIG", value_name = "FILE", default_value = crate::agent::DEFAULT_PATH)]
+    pub config: PathBuf,
+    #[command(subcommand)]
+    pub command: AgentCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum AgentCommand {
+    /// Run the agent until it is told to stop; it connects again by itself
+    Start,
+    /// Whether each target of the file answers from this machine
+    Check,
 }
 
 #[derive(Debug, Args)]
@@ -286,8 +657,32 @@ pub enum HostCommand {
     Resume(HostPauseArgs),
     /// The mails an app wrote before Forgeron stopped it: how many wait, send them or drop them
     HeldMails(HostHeldMailsArgs),
-    /// Take an app off the server; its data is set aside, not erased
-    Remove(HostAppArgs),
+    /// Take an app off the server: its data waits 30 days, then is erased for good
+    Remove(HostRemoveArgs),
+    /// The apps taken off the server that can still be put back
+    Removed,
+    /// Put a removed app back, with its data
+    PutBack(HostAppArgs),
+    /// How long an app keeps its rows, or set it for one of its tables
+    Retention(HostRetentionArgs),
+    /// How long the audit log of the apps is kept, or set it
+    AuditRetention(KeepAudit),
+    /// The protected fields the apps ask for, and what was agreed to
+    Agreements,
+    /// Let an app open the protected fields it asks for in a data domain
+    Agree(AgreeArgs),
+    /// Close them again, at once
+    EndAgreement(AgreementOf),
+    /// What nothing erases for now: people, and rows of the apps
+    Holds,
+    /// Hold a person or a row, for a dispute say: nothing erases them until you end it
+    Hold(HoldArgs),
+    /// End a hold
+    EndHold(HoldTarget),
+    /// The copy of all that is held of a person, in every app, in a file
+    ExportPerson(ExportPerson),
+    /// Erase a person for good, from every app and from the server
+    ErasePerson(ErasePerson),
     /// Invite a person, and show the link
     Invite(HostInviteArgs),
     /// Make a backup now, encrypted with the recovery key
@@ -378,6 +773,18 @@ pub struct HostInstallArgs {
 pub struct HostAppArgs {
     /// The app, by the first label of its address (`notes`)
     pub app: String,
+}
+
+#[derive(Debug, Args)]
+pub struct HostRemoveArgs {
+    #[command(flatten)]
+    pub app: HostAppArgs,
+    /// How many days its data waits before it is erased; 0 erases it now
+    #[arg(long, value_name = "DAYS", default_value_t = 30)]
+    pub keep_days: u16,
+    /// The app again, to erase it now
+    #[arg(long, value_name = "APP")]
+    pub confirm: Option<String>,
 }
 
 #[derive(Debug, Args)]
@@ -489,6 +896,32 @@ pub enum OrgCommand {
     Resume(OrgPauseArgs),
     /// The mails an app wrote before Forgeron stopped it: how many wait, send them or drop them
     HeldMails(OrgHeldMailsArgs),
+    /// Remove an app: its address closes and its data waits 30 days, then is erased for good
+    Remove(OrgRemoveArgs),
+    /// The apps removed from an Organization that can still be put back
+    Removed(OrgPlaceArgs),
+    /// Put a removed app back, with its data
+    PutBack(OrgAppArgs),
+    /// How long an app keeps its rows, or set it for one of its tables
+    Retention(OrgRetentionArgs),
+    /// How long the audit log of the apps is kept, or set it
+    AuditRetention(OrgAuditRetentionArgs),
+    /// The protected fields the apps ask for, and what was agreed to
+    Agreements(OrgPlaceArgs),
+    /// Let an app open the protected fields it asks for in a data domain
+    Agree(OrgAgreeArgs),
+    /// Close them again, at once
+    EndAgreement(OrgEndAgreementArgs),
+    /// What nothing erases for now: people, and rows of the apps
+    Holds(OrgPlaceArgs),
+    /// Hold a person or a row, for a dispute say: nothing erases them until you end it
+    Hold(OrgHoldArgs),
+    /// End a hold
+    EndHold(OrgEndHoldArgs),
+    /// The copy of all that is held of a person, in every app, in a file
+    ExportPerson(OrgExportPersonArgs),
+    /// Erase a person for good, from every app and from the Organization
+    ErasePerson(OrgErasePersonArgs),
     /// The backups Forgeron Cloud keeps of an Organization: one a night, for 30 days
     Backups(OrgHandleArgs),
     /// Back up an Organization now
@@ -640,6 +1073,205 @@ pub struct OrgPauseArgs {
     /// Why, for the people of the app and its history; needed to run a version Forgeron stopped
     #[arg(long, short, value_name = "TEXT")]
     pub message: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct OrgRemoveArgs {
+    #[command(flatten)]
+    pub app: OrgAppArgs,
+    /// How many days its data waits before it is erased; 0 erases it now
+    #[arg(long, value_name = "DAYS", default_value_t = 30, value_parser = clap::value_parser!(u16).range(0..=365))]
+    pub keep_days: u16,
+    /// Remove it although other apps call it
+    #[arg(long)]
+    pub force: bool,
+    /// The app's id again; without it, only say what would go
+    #[arg(long, value_name = "APP")]
+    pub confirm: Option<String>,
+}
+
+/// An Organization, and which instance of it.
+#[derive(Debug, Args)]
+pub struct OrgPlaceArgs {
+    #[command(flatten)]
+    pub org: OrgArgs,
+    #[command(flatten)]
+    pub instance: InstanceArg,
+}
+
+#[derive(Debug, Args)]
+pub struct KeepArgs {
+    /// The table to set it for
+    #[arg(long, requires = "time")]
+    pub table: Option<String>,
+    #[command(flatten)]
+    pub time: KeepTime,
+    /// The table again, when rows would be erased the next night
+    #[arg(long, value_name = "TABLE")]
+    pub confirm: Option<String>,
+}
+
+#[derive(Debug, Args)]
+#[group(id = "time", multiple = false, requires = "table")]
+pub struct KeepTime {
+    /// How many days a row is kept
+    #[arg(long, value_parser = clap::value_parser!(u16).range(1..=36_500))]
+    pub days: Option<u16>,
+    /// Never erase a row for its age
+    #[arg(long)]
+    pub forever: bool,
+    /// What the app asks for
+    #[arg(long)]
+    pub declared: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct HostRetentionArgs {
+    #[command(flatten)]
+    pub app: HostAppArgs,
+    #[command(flatten)]
+    pub keep: KeepArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct OrgRetentionArgs {
+    #[command(flatten)]
+    pub app: OrgAppArgs,
+    #[command(flatten)]
+    pub keep: KeepArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct KeepAudit {
+    /// How many days an event is kept, 30 at least
+    #[arg(long, value_parser = clap::value_parser!(u16).range(30..=36_500))]
+    pub days: Option<u16>,
+    /// Never erase an event
+    #[arg(long, conflicts_with = "days")]
+    pub forever: bool,
+    /// Go on although events would be erased the next night
+    #[arg(long)]
+    pub confirm: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct OrgAuditRetentionArgs {
+    #[command(flatten)]
+    pub keep: KeepAudit,
+    #[command(flatten)]
+    pub at: OrgPlaceArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct AgreementOf {
+    /// The app
+    pub app: String,
+    /// The data domain, as `agreements` shows it (`acme.payroll`)
+    #[arg(long)]
+    pub domain: String,
+}
+
+#[derive(Debug, Args)]
+pub struct AgreeArgs {
+    #[command(flatten)]
+    pub of: AgreementOf,
+    /// For how many days; without it, until you end it
+    #[arg(long, value_parser = clap::value_parser!(u16).range(1..=36_500))]
+    pub days: Option<u16>,
+    /// How many rows may be opened in a day, by everybody
+    #[arg(long, value_name = "ROWS", value_parser = clap::value_parser!(u32).range(1..=1_000_000))]
+    pub per_day: Option<u32>,
+}
+
+#[derive(Debug, Args)]
+pub struct OrgAgreeArgs {
+    #[command(flatten)]
+    pub agree: AgreeArgs,
+    #[command(flatten)]
+    pub at: OrgPlaceArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct OrgEndAgreementArgs {
+    #[command(flatten)]
+    pub of: AgreementOf,
+    #[command(flatten)]
+    pub at: OrgPlaceArgs,
+}
+
+#[derive(Debug, Args)]
+#[command(group = clap::ArgGroup::new("what").required(true).args(["person", "row"]))]
+pub struct HoldTarget {
+    /// Who, by address or id (`per_…`): every row that names them, in every app
+    pub person: Option<String>,
+    /// Or one row: its table and its id (`employees/emp_1`), with --app
+    #[arg(long, value_name = "TABLE/ID", value_parser = crate::holds::row, requires = "app")]
+    pub row: Option<(String, String)>,
+    /// The app of the row
+    #[arg(long, requires = "row")]
+    pub app: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct HoldArgs {
+    #[command(flatten)]
+    pub of: HoldTarget,
+    /// Why, for whoever finds it later
+    #[arg(long)]
+    pub why: String,
+}
+
+#[derive(Debug, Args)]
+pub struct OrgHoldArgs {
+    #[command(flatten)]
+    pub hold: HoldArgs,
+    #[command(flatten)]
+    pub at: OrgPlaceArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct OrgEndHoldArgs {
+    #[command(flatten)]
+    pub of: HoldTarget,
+    #[command(flatten)]
+    pub at: OrgPlaceArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct ExportPerson {
+    /// Who, by address or id (`per_…`)
+    pub person: String,
+    /// The file to write (default: person.json)
+    #[arg(long, short, value_name = "FILE")]
+    pub out: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+pub struct ErasePerson {
+    /// Who, by address or id (`per_…`)
+    pub person: String,
+    /// Go on without the apps that cannot
+    #[arg(long)]
+    pub force: bool,
+    /// Who again; without it, only say what would go
+    #[arg(long, value_name = "PERSON")]
+    pub confirm: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct OrgExportPersonArgs {
+    #[command(flatten)]
+    pub of: ExportPerson,
+    #[command(flatten)]
+    pub at: OrgPlaceArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct OrgErasePersonArgs {
+    #[command(flatten)]
+    pub of: ErasePerson,
+    #[command(flatten)]
+    pub at: OrgPlaceArgs,
 }
 
 #[derive(Debug, Args)]
@@ -962,6 +1594,373 @@ pub enum AiCommand {
 }
 
 #[derive(Debug, Args)]
+pub struct MachinesArgs {
+    #[command(subcommand)]
+    pub change: Option<MachinesCommand>,
+
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum MachinesCommand {
+    /// Make a machine and its first key, shown once; or without a key, with `--github`
+    Create(MachineCreateArgs),
+    /// Change what it may do in the apps named; the others stay as they are
+    Access(MachineAccessArgs),
+    /// Refuse it everywhere at once, its keys kept
+    Stop(MachineArgs),
+    /// Let a stopped one in again
+    Start(MachineArgs),
+    /// Remove it and its keys, for good
+    Remove(MachineArgs),
+    /// Make it another key, shown once, beside those it has
+    AddKey(MachineKeyArgs),
+    /// End one of its keys at once
+    EndKey(MachineEndKeyArgs),
+    /// Let a service it runs on (GitHub Actions, GitLab, Microsoft Entra) speak for it: no key
+    Trust(MachineTrustArgs),
+    /// Stop trusting a service at once, and end the keys given for it
+    EndTrust(MachineEndTrustArgs),
+}
+
+/// What a machine trusts in place of a key.
+#[derive(Debug, Args)]
+pub struct TrustWords {
+    /// The GitHub repository whose workflows are the machine: `acme/site`
+    #[arg(long, value_name = "OWNER/REPO", conflicts_with = "issuer")]
+    pub github: Option<String>,
+
+    /// Only the workflows of this branch
+    #[arg(long, requires = "github")]
+    pub branch: Option<String>,
+
+    /// Only the jobs of this GitHub environment
+    #[arg(long, requires = "github")]
+    pub environment: Option<String>,
+
+    /// The address of another service that signs tokens (OpenID Connect): `https://gitlab.com`
+    #[arg(long, value_name = "URL", requires = "claim")]
+    pub issuer: Option<String>,
+
+    /// What the token has to say, word for word, several times: `project_path=acme/site`
+    #[arg(long, value_name = "NAME=VALUE")]
+    pub claim: Vec<String>,
+
+    /// Whom the token is made for, unless it is the address of the Organization
+    #[arg(long)]
+    pub audience: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct MachineTrustArgs {
+    /// Its name
+    pub name: String,
+
+    #[command(flatten)]
+    pub trust: TrustWords,
+
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Args)]
+pub struct MachineEndTrustArgs {
+    /// Its name
+    pub name: String,
+
+    /// The id of what it trusts, as the list shows it (`trs_…`)
+    pub id: String,
+
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Args)]
+pub struct MachineArgs {
+    /// Its name
+    pub name: String,
+
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Args)]
+pub struct MachineCreateArgs {
+    /// Its name (`nightly-export`)
+    pub name: String,
+
+    /// An app, by the first label of its address, and the levels it gets there: `notes=read,write`
+    #[arg(value_name = "APP=LEVELS")]
+    pub access: Vec<String>,
+
+    /// How long its key works (1095 at most)
+    #[arg(long, default_value_t = sf_core::access::machine::KEY_DAYS)]
+    pub days: u32,
+
+    #[command(flatten)]
+    pub trust: TrustWords,
+
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Args)]
+pub struct MachineAccessArgs {
+    /// Its name
+    pub name: String,
+
+    /// An app and the levels it gets there, in place of those it had: `notes=read,write`; `notes=`
+    /// takes the app back
+    #[arg(value_name = "APP=LEVELS", required = true)]
+    pub access: Vec<String>,
+
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Args)]
+pub struct MachineKeyArgs {
+    /// Its name
+    pub name: String,
+
+    /// How long the key works (1095 at most)
+    #[arg(long, default_value_t = sf_core::access::machine::KEY_DAYS)]
+    pub days: u32,
+
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Args)]
+pub struct MachineEndKeyArgs {
+    /// Its name
+    pub name: String,
+
+    /// The key's id, as the list shows it (`key_…`)
+    pub key: String,
+
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+/// Whom a value is for; without one, everyone.
+#[derive(Debug, Args)]
+#[group(multiple = false)]
+pub struct ForArgs {
+    /// Only for this team, by id (`finance`)
+    #[arg(long)]
+    pub team: Option<String>,
+
+    /// Only for this person, by id (`per_…`)
+    #[arg(long)]
+    pub person: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct SettingsArgs {
+    /// The app, by the first label of its address (`purchases`)
+    pub app: String,
+
+    /// Give a setting this value (`approval.above=1000`; JSON for a list or an object)
+    #[arg(long, value_name = "NAME=VALUE", conflicts_with_all = ["unset", "order"])]
+    pub set: Option<String>,
+
+    /// Nobody may have another value: no team, no person
+    #[arg(long, requires = "set", conflicts_with_all = ["team", "person"])]
+    pub lock: bool,
+
+    /// Take the value away: the next one that counts does, or the default of the app
+    #[arg(long, value_name = "NAME", conflicts_with = "order")]
+    pub unset: Option<String>,
+
+    /// Which team counts first for somebody in several (`approval.above=finance,sales`)
+    #[arg(long, value_name = "NAME=TEAMS", conflicts_with_all = ["team", "person"])]
+    pub order: Option<String>,
+
+    #[command(flatten)]
+    pub whom: ForArgs,
+
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Args)]
+pub struct FlagsArgs {
+    /// The app, by the first label of its address (`purchases`)
+    pub app: String,
+
+    /// Turn a flag on, for everyone unless you say whom
+    #[arg(long, value_name = "NAME", conflicts_with_all = ["off", "unset"])]
+    pub on: Option<String>,
+
+    /// Turn a flag off; for everyone, whatever a team or a person was given
+    #[arg(long, value_name = "NAME", conflicts_with = "unset")]
+    pub off: Option<String>,
+
+    /// Take away what was given: the default of the app counts again
+    #[arg(long, value_name = "NAME")]
+    pub unset: Option<String>,
+
+    /// Open it to this part of the people: 0 to 100, always the same ones
+    #[arg(long, requires = "on", conflicts_with_all = ["team", "person"], value_parser = clap::value_parser!(u8).range(0..=100))]
+    pub percent: Option<u8>,
+
+    #[command(flatten)]
+    pub whom: ForArgs,
+
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Args)]
+pub struct SignInArgs {
+    #[command(subcommand)]
+    pub change: Option<SignInCommand>,
+
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SignInCommand {
+    /// Sign members in with the company's accounts; the client secret is read on stdin
+    Company(SignInCompanyArgs),
+    /// Leave only the company's accounts, admins aside (`off`: the other ways come back)
+    Require(SignInRequireArgs),
+    /// Let an assistant the company approves, such as Claude, connect without asking each member
+    Assistants(SignInAssistantsArgs),
+    /// Let the company's directory add and remove members (SCIM): gives its token, once
+    Directory(SignInDirectoryArgs),
+    /// Stop signing in with the company's accounts; the members stay
+    Remove(SignInRemoveArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct SignInCompanyArgs {
+    /// Who vouches for the people: `https://login.microsoftonline.com/<tenant id>/v2.0`,
+    /// `https://accounts.google.com`, `https://example.okta.com`
+    pub issuer: String,
+
+    /// The client id of the application you declared there
+    #[arg(long, value_name = "ID")]
+    pub client_id: String,
+
+    /// Google: the main domain of your Workspace, whose accounts alone sign in
+    #[arg(long, value_name = "NAME")]
+    pub domain: Option<String>,
+
+    /// What the button says after "Continue with" (default: Microsoft or Google, by the issuer)
+    #[arg(long, value_name = "TEXT")]
+    pub name: Option<String>,
+
+    /// Never recognize a member by their address: only invitations bring people in
+    #[arg(long)]
+    pub not_by_address: bool,
+
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Args)]
+pub struct SignInAssistantsArgs {
+    /// `off` ends the connections made this way
+    #[arg(value_enum)]
+    pub set: OnOff,
+
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Args)]
+pub struct SignInDirectoryArgs {
+    /// `on` makes a new token, `off` ends it; without either, a new token too
+    #[arg(value_enum, default_value = "on")]
+    pub set: OnOff,
+
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Args)]
+pub struct SignInRequireArgs {
+    #[arg(value_enum)]
+    pub set: OnOff,
+
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Args)]
+pub struct SignInRemoveArgs {
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Args)]
+pub struct WebhooksArgs {
+    #[command(subcommand)]
+    pub change: Option<WebhooksCommand>,
+
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum WebhooksCommand {
+    /// Send events of an app to an address; its secret is shown once
+    Add(WebhookAddArgs),
+    /// Change the events sent to it
+    Events(WebhookEventsArgs),
+    /// Send nothing there for now
+    Stop(WebhookArgs),
+    /// Send there again, from the next event on
+    Start(WebhookArgs),
+    /// Make it another secret, shown once; the one before still signs for a day
+    NewSecret(WebhookArgs),
+    /// Remove it, for good
+    Remove(WebhookArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct WebhookArgs {
+    /// Its id, as the list shows it (`whk_…`)
+    pub id: String,
+
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Args)]
+pub struct WebhookAddArgs {
+    /// The app, by the first label of its address (`crm`)
+    pub app: String,
+
+    /// Where to send them (`https://hooks.example.com/crm`)
+    pub url: String,
+
+    /// The events, by name (`deal.won`): those the app marks `webhook: true`
+    #[arg(required = true)]
+    pub events: Vec<String>,
+
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Args)]
+pub struct WebhookEventsArgs {
+    /// Its id, as the list shows it (`whk_…`)
+    pub id: String,
+
+    /// The events, in place of those it had
+    #[arg(required = true)]
+    pub events: Vec<String>,
+
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Args)]
 pub struct AiEuropeArgs {
     #[arg(value_enum)]
     pub set: OnOff,
@@ -1134,7 +2133,8 @@ pub struct DevArgs {
     #[arg(long, short = 'C')]
     pub dir: Option<PathBuf>,
 
-    /// Act as a person of .stackforge/people.json, with the levels of their teams
+    /// Act as a person of .stackforge/people.json, with the levels of their teams, or as a
+    /// machine with these levels: `machine:read,write`
     #[arg(long = "as", value_name = "PERSON")]
     pub as_person: Option<String>,
 
@@ -1175,6 +2175,73 @@ pub enum SimulateCommand {
     Fail(SimulateFailArgs),
     /// Hand the app a webhook, as if its service had sent it; without a name, list its webhooks
     Webhook(SimulateWebhookArgs),
+    /// Hand the app a mail, as if someone had written to it; without an address, list its own
+    Mail(SimulateMailArgs),
+    /// Send back a mail of the app, as the server of its recipient would
+    Bounce(SimulateBounceArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct SimulateMailArgs {
+    /// Where it is written to: `support`, `support+paris`, or a whole address the app gave
+    #[arg(conflicts_with = "reply")]
+    pub to: Option<String>,
+
+    /// Who writes
+    #[arg(long, value_name = "ADDRESS")]
+    pub from: Option<String>,
+
+    #[arg(long, conflicts_with = "file")]
+    pub subject: Option<String>,
+
+    #[arg(long, conflicts_with = "file")]
+    pub text: Option<String>,
+
+    /// A file joined to it (again for more)
+    #[arg(long, value_name = "FILE", conflicts_with = "file")]
+    pub attach: Vec<PathBuf>,
+
+    /// A real mail, saved as .eml
+    #[arg(long, value_name = "FILE", requires = "to")]
+    pub file: Option<PathBuf>,
+
+    /// Answer a mail the app sent: its id, or `last`
+    #[arg(long, value_name = "MAIL")]
+    pub reply: Option<String>,
+
+    /// The domain of the sender does not prove the mail
+    #[arg(long)]
+    pub unverified: bool,
+
+    /// Nobody wrote it: an absence message
+    #[arg(long, conflicts_with = "file")]
+    pub automatic: bool,
+
+    /// The project folder, if not the current one
+    #[arg(long, short = 'C')]
+    pub dir: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+pub struct SimulateBounceArgs {
+    /// The mail: its id, or `last`
+    pub mail: String,
+
+    /// The recipient whose server refuses it (without it: all of them)
+    #[arg(long, value_name = "ADDRESS")]
+    pub to: Option<String>,
+
+    /// What the server says
+    #[arg(long)]
+    pub reason: Option<String>,
+
+    /// It arrived, and the recipient called it spam
+    #[arg(long)]
+    pub complaint: bool,
+
+    /// The project folder, if not the current one
+    #[arg(long, short = 'C')]
+    pub dir: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]
