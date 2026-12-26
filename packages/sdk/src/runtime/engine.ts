@@ -1412,17 +1412,36 @@ export class Engine {
               call("admin.members.invite", { email, teams: [...teams] }),
             setDisabled: (person: string, disabled: boolean) =>
               call("admin.members.set_disabled", { person, disabled }),
+            cancelInvitation: (invitation: string) =>
+              call("admin.members.cancel_invitation", { invitation }),
+            renewInvitation: (invitation: string) =>
+              call("admin.members.renew_invitation", { invitation }),
+            signOut: (person: string) => call("admin.members.sign_out", { person }),
+          },
+          signIn: {
+            get: () => call("admin.sign_in.get"),
+            set: ({ forgeron }: { forgeron: boolean }) => call("admin.sign_in.set", { forgeron }),
+          },
+          assistants: {
+            list: () => call("admin.assistants.list"),
+            disconnect: (connection: string) => call("admin.assistants.disconnect", { connection }),
           },
           teams: {
             list: () => call("admin.teams.list"),
             put: (id: string, name: string) => call("admin.teams.put", { id, name }),
+            delete: (id: string) => call("admin.teams.delete", { id }),
             setMember: (team: string, person: string, member: boolean) =>
               call("admin.teams.set_member", { team, person, member }),
           },
           apps: {
             list: () => call("admin.apps.list"),
-            setAccess: (app: string, subject: string, grant: unknown) =>
-              call("admin.apps.set_access", { app, subject, grant }),
+            setAccess: (app: string, subject: string, grant: unknown, until?: string) =>
+              call("admin.apps.set_access", {
+                app,
+                subject,
+                grant,
+                ...(until === undefined ? {} : { until }),
+              }),
             versions: (app: string) => call("admin.apps.versions", { app }),
             trust: () => call("admin.trust.get"),
             setTrust: (

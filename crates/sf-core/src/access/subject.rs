@@ -11,20 +11,25 @@ pub const DEVELOPER_TEAM: &str = "developer";
 
 const EVERYONE: &str = "everyone";
 const TEAM_PREFIX: &str = "team:";
+const PERSON_PREFIX: &str = "person:";
 
-/// Everyone of the Organization, or one team.
+/// Everyone of the Organization, one team, or one person.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Subject {
     Everyone,
     Team(String),
+    Person(String),
 }
 
 impl Subject {
-    /// Reads `everyone` or `team:<id>`; anything else is not a subject.
+    /// Reads `everyone`, `team:<id>` or `person:<id>`; anything else is not a subject.
     #[must_use]
     pub fn parse(text: &str) -> Option<Self> {
         if text == EVERYONE {
             return Some(Self::Everyone);
+        }
+        if let Some(id) = text.strip_prefix(PERSON_PREFIX) {
+            return is_person_id(id).then(|| Self::Person(id.to_owned()));
         }
         let id = text.strip_prefix(TEAM_PREFIX)?;
         is_team_id(id).then(|| Self::Team(id.to_owned()))
@@ -42,6 +47,7 @@ impl fmt::Display for Subject {
         match self {
             Self::Everyone => f.write_str(EVERYONE),
             Self::Team(id) => write!(f, "{TEAM_PREFIX}{id}"),
+            Self::Person(id) => write!(f, "{PERSON_PREFIX}{id}"),
         }
     }
 }
@@ -55,6 +61,25 @@ pub fn is_team_id(id: &str) -> bool {
         && (2..=34).contains(&id.len())
         && chars.all(|c| matches!(c, 'a'..='z' | '0'..='9' | '-'))
         && id != EVERYONE
+}
+
+/// The id of a person as a grant names it: 1 to 128 letters, digits, `_`, `-`, `.` or `@`.
+fn is_person_id(id: &str) -> bool {
+    (1..=128).contains(&id.len())
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '@'))
+}
+
+/// The subjects of `person` in these teams: those of the teams, then the person.
+#[must_use]
+pub fn subjects_of_person<'a>(
+    person: &str,
+    teams: impl IntoIterator<Item = &'a str>,
+) -> Vec<Subject> {
+    let mut subjects = subjects_of(teams);
+    subjects.extend(is_person_id(person).then(|| Subject::Person(person.to_owned())));
+    subjects
 }
 
 /// The subjects of a person in these teams: `everyone` first, then one per team, sorted, each
@@ -80,10 +105,36 @@ mod tests {
             Subject::parse("team:sales"),
             Some(Subject::Team("sales".into()))
         );
-        for bad in ["team:everyone", "team:S", "team:a", "sales", "team:-x", ""] {
+        assert_eq!(
+            Subject::parse("person:per_1"),
+            Some(Subject::Person("per_1".into()))
+        );
+        assert_eq!(Subject::Person("per_1".into()).to_string(), "person:per_1");
+        for bad in [
+            "person:",
+            "person:a b",
+            "team:everyone",
+            "team:S",
+            "team:a",
+            "sales",
+            "team:-x",
+            "",
+        ] {
             assert_eq!(Subject::parse(bad), None, "{bad}");
         }
         assert_eq!(Subject::Team("ops".into()).to_string(), "team:ops");
+    }
+
+    #[test]
+    fn a_person_is_their_own_last_subject() {
+        assert_eq!(
+            subjects_of_person("per_1", ["sales"]),
+            [
+                Subject::Everyone,
+                Subject::Team("sales".into()),
+                Subject::Person("per_1".into())
+            ]
+        );
     }
 
     #[test]
