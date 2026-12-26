@@ -11,7 +11,7 @@
  */
 import { spawnSync } from "node:child_process";
 
-const APPS = ["hub", "admin", "tasks"] as const;
+const APPS = ["hub", "admin", "tasks", "people"] as const;
 /** What is not the app's code: its tests and documentation never reach a release. */
 const NOT_CODE = /(\.test\.tsx?|\.md)$/;
 
