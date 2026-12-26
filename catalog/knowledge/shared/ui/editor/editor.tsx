@@ -3,13 +3,12 @@
 import { Comment01Icon } from "@forgeron/icons";
 import { Button } from "@stackforge/ui/button";
 import { Icon } from "@stackforge/ui/icon";
-import type { Node as Doc } from "@tiptap/pm/model";
 import { EditorContent, useEditor, type Editor, type JSONContent } from "@tiptap/react";
 import { BubbleMenu } from "@tiptap/react/menus";
 import { useEffect, useMemo, useState } from "react";
 
 import { useWiki } from "../wiki.tsx";
-import { writing } from "./extensions.ts";
+import { writing, type OpenBody } from "./extensions.ts";
 import { Handle } from "./handle.tsx";
 import { waiting } from "./nodes.tsx";
 import { FormatBar, LinkBox, PhoneKeys } from "./toolbar.tsx";
@@ -17,10 +16,10 @@ import { book, TypedMenu } from "./typed.tsx";
 
 export interface PageEditorProps {
   page: string;
-  content: unknown;
+  body: OpenBody;
   editable: boolean;
   canComment: boolean;
-  onChange: (doc: Doc) => void;
+  onChange: () => void;
   onReady: (editor: Editor) => void;
   onComment: () => void;
 }
@@ -32,13 +31,12 @@ const asBlocks = (files: readonly File[]): JSONContent[] =>
   });
 
 export function PageEditor(props: PageEditorProps) {
-  const { page, editable, canComment, onComment } = props;
+  const { page, body, editable, canComment, onComment } = props;
   const wiki = useWiki();
   book.pages = wiki.pages;
-  const extensions = useMemo(() => writing(page), [page]);
+  const extensions = useMemo(() => writing(page, body), [page, body.doc]);
   const editor: Editor = useEditor({
     extensions,
-    content: props.content as JSONContent,
     editable,
     immediatelyRender: true,
     shouldRerenderOnTransaction: false,
@@ -52,7 +50,7 @@ export function PageEditor(props: PageEditorProps) {
           view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos,
         ),
     },
-    onUpdate: ({ editor: now }) => props.onChange(now.state.doc),
+    onUpdate: () => props.onChange(),
   });
   function take(files: File[], at = editor.state.selection.to): boolean {
     if (files.length === 0 || !editor.isEditable) return false;

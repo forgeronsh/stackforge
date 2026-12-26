@@ -69,6 +69,7 @@ export const createPage = action(
       pageId: page.id,
       number: 1,
       authorId: person.id,
+      withIds: [],
       startedAt: now,
       savedAt: now,
       summary: "Created the page",

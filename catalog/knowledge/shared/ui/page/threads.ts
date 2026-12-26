@@ -1,7 +1,6 @@
 // The comments of the page on screen: what was said, where its words are in the text, and the one
 // being written.
-import { action, useAction, useQuery, type ResultOf } from "@stackforge/sdk/pages";
-import type { Node as Doc } from "@tiptap/pm/model";
+import { useAction, useQuery, type ResultOf } from "@stackforge/sdk/pages";
 import type { Editor } from "@tiptap/react";
 import { useEffect, useRef, useState } from "react";
 
@@ -9,10 +8,10 @@ import type {
   addComment,
   deleteComment,
   listComments,
-  placeComments,
   settleComment,
 } from "../../../modules/comments/index.ts";
 import {
+  anchorOf,
   placeOf,
   placesIn,
   setFocused,
@@ -21,7 +20,6 @@ import {
   type Place,
 } from "../editor/anchors.ts";
 import { useWiki } from "../wiki.tsx";
-import type { Saver } from "./saving.ts";
 
 export type Thread = ResultOf<typeof listComments>[number];
 export const DRAFT = "draft";
@@ -41,13 +39,9 @@ export interface Threads {
   remove: (comment: string) => void;
   /** Whether its words are still in the text. */
   placed: (id: string) => boolean;
-  /** Finds the words again in a text that was just loaded. */
-  place: () => void;
-  /** Says where the words are, once their text is saved. */
-  saved: (revision: number, doc: Doc) => void;
 }
 
-export function useThreads(page: string, editor: Editor | null, saver: Saver): Threads {
+export function useThreads(page: string, editor: Editor | null): Threads {
   const wiki = useWiki();
   const list = useQuery<typeof listComments>(
     "comments.list",
@@ -72,7 +66,7 @@ export function useThreads(page: string, editor: Editor | null, saver: Saver): T
     const kept = before.get(DRAFT);
     if (kept) next.set(DRAFT, kept);
     for (const said of latest.current) {
-      const at = before.get(said.id) ?? placeOf(editor.state.doc, said, saver.revision);
+      const at = before.get(said.id) ?? placeOf(editor, said);
       if (at) next.set(said.id, at);
     }
     setPlaces(editor, next);
@@ -115,10 +109,8 @@ export function useThreads(page: string, editor: Editor | null, saver: Saver): T
     async send(to, body) {
       const sent = await wiki.attempt(async () => {
         if (to !== DRAFT) return add.run({ page, body, ...(to ? { thread: to } : {}) });
-        await saver.flush();
-        const at = editor ? placesIn(editor).get(DRAFT) : undefined;
-        const anchor = at ? { ...at, revision: saver.revision } : null;
-        return add.run({ page, body, quote: draft, anchor });
+        const letters = editor && placesIn(editor).has(DRAFT) ? anchorOf(editor, DRAFT) : null;
+        return add.run({ page, body, quote: draft, letters });
       });
       if (sent && to === DRAFT) {
         drop();
@@ -136,19 +128,5 @@ export function useThreads(page: string, editor: Editor | null, saver: Saver): T
     },
     remove: (comment) => void wiki.attempt(() => remove.run({ comment }), "Comment deleted"),
     placed: (id) => editor !== null && placesIn(editor).has(id),
-    place,
-    saved(revision, doc) {
-      // Written further since: the next save says it.
-      if (!editor || editor.isDestroyed || editor.state.doc !== doc) return;
-      const now = placesIn(editor);
-      const places = latest.current
-        .filter((t) => t.quote !== null)
-        .map(({ id }) => {
-          const at = now.get(id);
-          return { comment: id, anchor: at ? { ...at, revision } : null };
-        });
-      if (places.length > 0)
-        action<typeof placeComments>("comments.place", { page, places }).catch(() => {});
-    },
   };
 }

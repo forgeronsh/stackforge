@@ -1,41 +1,33 @@
-// The text of the page on screen: written here, saved, and replaced by what others wrote.
+// The text of the page on screen, written with the others who have it open: it goes to them and to
+// the server by itself.
+import { useSharedText } from "@stackforge/sdk/pages";
 import type { OutlineHeading } from "@stackforge/ui/outline-rail";
-import type { Editor, JSONContent } from "@tiptap/react";
+import type { Editor } from "@tiptap/react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import type { OpenBody } from "../editor/extensions.ts";
 import { useWiki } from "../wiki.tsx";
-import { sameText, Saver, type Saving } from "./saving.ts";
 import type { PageData } from "./share.tsx";
 import { useThreads } from "./threads.ts";
 
-type Doc = Editor["state"]["doc"];
+/** How long to wait for the last words before doing without them. */
+const PATIENCE = 3000;
 
 /** `compared`: a version is shown in place of the text. */
 export function usePageText(data: PageData, compared: boolean) {
   const { page } = data;
+  const body = useSharedText("pages.body", page.id);
+  const { status, error } = body;
   const wiki = useWiki();
   const [editor, setEditor] = useState<Editor | null>(null);
   const [heads, setHeads] = useState<OutlineHeading[]>([]);
   const [blank, setBlank] = useState(false);
-  const [saving, setSaving] = useState<Saving>("saved");
-  const saved = useRef<ReturnType<typeof useThreads>["saved"]>(() => {});
-  const [first] = useState(data.content);
-  const [saver] = useState(
-    () =>
-      new Saver({
-        page: page.id,
-        revision: data.revision,
-        onState: (state, why) => {
-          setSaving(state);
-          if (state === "refused") wiki.say(why ?? "This page could not be saved.");
-        },
-        onSaved: (revision, doc) => saved.current(revision, doc),
-      }),
-  );
-  const threads = useThreads(page.id, editor, saver);
-  saved.current = threads.saved;
-  /** The text as it was last given to the saver, or read from it. */
-  const shown = useRef<Doc>(null);
+  const threads = useThreads(page.id, editor);
+  const state = useRef(status);
+  state.current = status;
+  useEffect(() => {
+    if (status === "refused") wiki.say(error?.message ?? "This page could not be saved.");
+  }, [status]);
 
   const readText = useCallback((now: Editor) => {
     const found: OutlineHeading[] = [];
@@ -57,57 +49,43 @@ export function usePageText(data: PageData, compared: boolean) {
     if (editor) readText(editor);
   }, [editor, compared, readText]);
 
-  const load = useCallback(
-    (content: unknown, revision: number) => {
-      if (!editor || editor.isDestroyed) return;
-      const { from } = editor.state.selection;
-      const focused = editor.isFocused;
-      editor.commands.setContent(content as JSONContent, { emitUpdate: false });
-      if (focused) editor.commands.setTextSelection(Math.min(from, editor.state.doc.content.size));
-      shown.current = editor.state.doc;
-      saver.replaced(revision);
-      threads.place();
-      readText(editor);
-    },
-    [editor, saver, threads, readText],
-  );
-  // What others saved shows at once, unless words wait here: the saver then asks.
-  useEffect(() => {
-    if (data.revision > saver.revision && !saver.busy) load(data.content, data.revision);
-  }, [data.revision, editor, saving]);
+  /** Done when the words written here are saved. */
+  const settle = useCallback(async () => {
+    const until = Date.now() + PATIENCE;
+    while (state.current === "saving" && Date.now() < until)
+      await new Promise((done) => setTimeout(done, 50));
+  }, []);
 
-  // Nothing written is lost when the person leaves.
-  useEffect(() => {
-    const leave = (event: BeforeUnloadEvent) => {
-      if (!saver.busy) return;
-      void saver.flush();
-      event.preventDefault();
-    };
-    window.addEventListener("beforeunload", leave);
-    return () => {
-      window.removeEventListener("beforeunload", leave);
-      void saver.flush();
-    };
-  }, [saver]);
+  /** The person left the title before the text was there. */
+  const awaited = useRef(false);
+  const enter = (now: Editor) => {
+    // At once: the editor's own command waits for the next frame, and what is typed meanwhile
+    // would go to the title.
+    now.commands.setTextSelection(1);
+    now.view.focus();
+  };
 
   return {
-    first,
+    /** Null until the text was read: what the page said last is shown meanwhile. */
+    body: body.doc && body.provider ? (body as OpenBody) : null,
+    status,
     editor,
     heads,
     blank,
-    saving,
-    saver,
     threads,
-    load,
+    settle,
     ready: (now: Editor) => {
-      shown.current = now.state.doc;
       setEditor(now);
+      if (awaited.current) enter(now);
+      awaited.current = false;
     },
-    changed: (doc: Doc) => {
+    focus: () => {
+      if (editor) return enter(editor);
+      awaited.current = true;
+      (document.activeElement as HTMLElement | null)?.blur();
+    },
+    changed: () => {
       if (editor) readText(editor);
-      if (shown.current && sameText(shown.current, doc)) return;
-      shown.current = doc;
-      saver.changed(doc);
     },
   };
 }

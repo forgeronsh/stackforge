@@ -15,7 +15,7 @@ test("comments and their answers, and each hears of what concerns them", async (
     page: id,
     body: "Where on Saturdays, [Cy](person:p_cy)?",
     quote: "the grey rack",
-    anchor: { from: 4, to: 17, revision: 1 },
+    letters: { start: "{}", end: "{}" },
   });
   app.clock.jump("1 minute");
   const answer = await cy.run(addComment, { page: id, body: "Rack 4.", thread: first.id });

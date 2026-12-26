@@ -78,7 +78,8 @@ export function HistoryPanel(props: {
                   <span>
                     <b>{v.summary}</b>
                     <span className="fg-faint">
-                      {names.name(v.authorId)}, {clock(v.savedAt)}
+                      {[v.authorId, ...v.withIds].map((id) => names.name(id)).join(", ")},{" "}
+                      {clock(v.savedAt)}
                     </span>
                   </span>
                 </button>

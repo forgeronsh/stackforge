@@ -101,3 +101,18 @@ export function refs(doc: DocNode, kind: "person" | "page"): string[] {
   });
   return [...found];
 }
+
+/** One way to write a node, whatever the order of its fields and of its marks. */
+const written = (value: unknown): string =>
+  JSON.stringify(value, (key, v: unknown) => {
+    if (v === null || typeof v !== "object") return v;
+    if (Array.isArray(v))
+      return key === "marks" ? v.toSorted((a, b) => (written(a) < written(b) ? -1 : 1)) : v;
+    const told = Object.entries(v).filter(
+      ([, one]) => one !== null && (typeof one !== "object" || Object.keys(one).length > 0),
+    );
+    return Object.fromEntries(told.toSorted(([a], [b]) => (a < b ? -1 : 1)));
+  });
+
+/** Whether two texts say the same: an attribute that is not there and one that is null do. */
+export const sameText = (a: DocNode, b: DocNode): boolean => written(a) === written(b);

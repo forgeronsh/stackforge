@@ -84,12 +84,14 @@
     },
     "catalog/knowledge": {
       "name": "knowledge",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@forgeron/icons": "https://github.com/forgeronsh/icons/releases/download/v0.2.1/forgeron-icons-0.2.1.tgz",
         "@stackforge/sdk": "workspace:*",
         "@stackforge/ui": "workspace:*",
         "@tiptap/core": "3.35.3",
+        "@tiptap/extension-collaboration": "3.35.3",
+        "@tiptap/extension-collaboration-caret": "3.35.3",
         "@tiptap/extension-details": "3.35.3",
         "@tiptap/extension-drag-handle-react": "3.35.3",
         "@tiptap/extension-list": "3.35.3",
@@ -99,9 +101,11 @@
         "@tiptap/react": "3.35.3",
         "@tiptap/starter-kit": "3.35.3",
         "@tiptap/suggestion": "3.35.3",
+        "@tiptap/y-tiptap": "3.3.3",
         "marked": "18.4.4",
         "react": "19.3.1",
         "react-dom": "19.3.1",
+        "yjs": "13.6.33",
       },
       "devDependencies": {
         "@stackforge/build": "workspace:*",
@@ -750,6 +754,8 @@
     "@tiptap/extension-code-block": ["@tiptap/extension-code-block@3.35.3", "", { "peerDependencies": { "@tiptap/core": "3.35.3", "@tiptap/pm": "3.35.3" } }, "sha512-jRv53z5KjR9OvQSLMhBWGmYcSasAU2DIGCH3B0mAl/YR7dfvooo2djrbbsaV5w2X2uQGge61sXMYsVgseBgP8w=="],
 
     "@tiptap/extension-collaboration": ["@tiptap/extension-collaboration@3.35.3", "", { "peerDependencies": { "@tiptap/core": "3.35.3", "@tiptap/pm": "3.35.3", "@tiptap/y-tiptap": "^3.0.7", "yjs": "^13" } }, "sha512-DjRGttpt7ALjV2Nee/7YNniRWcqe4884uE9G9mzeZIok3Sc2jzAxpcxwJTjkDsfr5dH89UsHO3uP7lorPRRKXQ=="],
+
+    "@tiptap/extension-collaboration-caret": ["@tiptap/extension-collaboration-caret@3.35.3", "", { "peerDependencies": { "@tiptap/core": "3.35.3", "@tiptap/pm": "3.35.3", "@tiptap/y-tiptap": "^3.0.7" } }, "sha512-MLdHCBUCvzZC4GtSJPdK6iWu4v2X4GeN/ImYJmznj0E15qGT6YL0kDxI0xFGjzIEJuA56u7P3MKcAAifJHVJzQ=="],
 
     "@tiptap/extension-details": ["@tiptap/extension-details@3.35.3", "", { "peerDependencies": { "@tiptap/core": "3.35.3", "@tiptap/extension-text-style": "3.35.3", "@tiptap/pm": "3.35.3" } }, "sha512-FwMMYLQyV2+pMk+pfGvwWx4CYza+zmfjGCULfpVDL2fEH0TqMSdKgF0ZPX4CdDDvV5gjMWttgLXIU2hsD0l21A=="],
 
