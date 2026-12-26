@@ -49,11 +49,13 @@ export {
   fileLimits,
   parseSize,
   typeAccepted,
+  typeOfName,
   type FileInfo,
   type FileLimits,
   type FileStore,
   type SentPart,
 } from "./files.ts";
+export { checkFile } from "./file-ops.ts";
 export { Failure } from "./failure.ts";
 export {
   GUEST_CODE,
@@ -124,6 +126,7 @@ export {
   type MailChoice,
   type MessageNotice,
   type OutgoingNotification,
+  type OutgoingPush,
   type Resource,
 } from "./host.ts";
 export {
@@ -134,6 +137,32 @@ export {
   type ChatTool,
   type OutgoingChat,
 } from "./chat.ts";
+export {
+  PUSH_DEVICES_PATH,
+  PUSH_MANIFEST_PATH,
+  PUSH_PATH,
+  PUSH_SCRIPT,
+  PUSH_WORKER,
+  PUSH_WORKER_PATH,
+} from "./push-browser.ts";
+export {
+  deviceLabel,
+  isPushEndpoint,
+  isPushTarget,
+  newPushKey,
+  pushAnswer,
+  PUSH_SIGNED_SECONDS,
+  PUSH_TTL,
+  pushRequest,
+  pushSignature,
+  pushText,
+  pushTopic,
+  type PushAnswer,
+  type PushKey,
+  type PushNote,
+  type PushRequest,
+  type PushTarget,
+} from "./push.ts";
 export {
   isPrefix,
   maskedNumber,
@@ -289,6 +318,35 @@ export {
   type WebhookAnswer,
 } from "./webhooks.ts";
 export {
+  COMPANY_PATH,
+  companyAddress,
+  companyName,
+  companyPerson,
+  discover,
+  refusedIssuer,
+  type CompanyClient,
+  type CompanyPerson,
+  type CompanyService,
+} from "./oidc.ts";
+export {
+  MACHINE_TOKEN_PATH,
+  PASS_BODY_MAX,
+  PASS_SECONDS,
+  TRUSTS_PER_MACHINE,
+  issuerKeys,
+  issuerOf,
+  machineKeys,
+  trustedBy,
+  type MachineTrust,
+} from "./trust.ts";
+export {
+  APPROVAL_GRANT,
+  APPROVAL_PROFILE,
+  companyApproval,
+  type Approval,
+  type Asks,
+} from "./approval.ts";
+export {
   OLD_SECRET_SECONDS,
   newWebhookSecret,
   webhookRequest,
@@ -302,6 +360,8 @@ export {
   type Attempt,
   type DueRun,
   type Start,
+  type ComputeTry,
+  type LeasedCompute,
   type LeasedRun,
   follows,
   stepsAtRest,
@@ -309,9 +369,56 @@ export {
   type RunOutcome,
   type Work,
 } from "./work.ts";
+export { AUDIT_DAYS, cutAudit } from "./audit-cut.ts";
+export { newestFirst } from "./audit-search.ts";
+export {
+  type Agreement,
+  enclaveKey,
+  type EnclaveRequest,
+  type EnclaveSource,
+  recordedAgreement,
+} from "./enclave.ts";
 export { eraseAgain, type Erased, erasedRows } from "./erased.ts";
 export { keepFields } from "./fields.ts";
+export {
+  keepRetention,
+  putRetention,
+  type RetainRules,
+  type Retention,
+  retentionOf,
+  type SavedRetention,
+  savedRetention,
+  setRetention,
+} from "./retention.ts";
+export {
+  dropHolds,
+  heldRows,
+  type HoldReason,
+  holdPeople,
+  holdRow,
+  keepHolds,
+  type PersonHold,
+  putHolds,
+  releaseRow,
+  type RowHold,
+  type SavedHolds,
+  savedHolds,
+} from "./holds.ts";
 export { dropHistory, historyTriggers, keepHistory, type HistoryRules } from "./history.ts";
+export {
+  SCIM_BODY_MAX,
+  SCIM_PATH,
+  ScimRefusal,
+  readScimBody,
+  scim,
+  type DirectoryPerson,
+  type PersonWrite,
+  type ScimPerson,
+  type ScimReply,
+  type ScimRequest,
+  type ScimStore,
+  type ScimTeam,
+} from "./scim.ts";
 export {
   declaredSettings,
   SETTING_SCHEMA,

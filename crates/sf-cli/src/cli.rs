@@ -101,6 +101,10 @@ pub enum Command {
     /// The addresses the events of the Organization's apps are sent to
     #[command(args_conflicts_with_subcommands = true)]
     Webhooks(WebhooksArgs),
+
+    /// How the Organization's members sign in: with their company's own accounts (OpenID Connect)
+    #[command(args_conflicts_with_subcommands = true)]
+    SignIn(SignInArgs),
     /// The settings of an app: what may be chosen, what was, for whom
     Settings(SettingsArgs),
     /// The flags of an app: new code, open to all, to some or to nobody
@@ -659,6 +663,22 @@ pub enum HostCommand {
     Removed,
     /// Put a removed app back, with its data
     PutBack(HostAppArgs),
+    /// How long an app keeps its rows, or set it for one of its tables
+    Retention(HostRetentionArgs),
+    /// How long the audit log of the apps is kept, or set it
+    AuditRetention(KeepAudit),
+    /// The protected fields the apps ask for, and what was agreed to
+    Agreements,
+    /// Let an app open the protected fields it asks for in a data domain
+    Agree(AgreeArgs),
+    /// Close them again, at once
+    EndAgreement(AgreementOf),
+    /// What nothing erases for now: people, and rows of the apps
+    Holds,
+    /// Hold a person or a row, for a dispute say: nothing erases them until you end it
+    Hold(HoldArgs),
+    /// End a hold
+    EndHold(HoldTarget),
     /// The copy of all that is held of a person, in every app, in a file
     ExportPerson(ExportPerson),
     /// Erase a person for good, from every app and from the server
@@ -882,6 +902,22 @@ pub enum OrgCommand {
     Removed(OrgPlaceArgs),
     /// Put a removed app back, with its data
     PutBack(OrgAppArgs),
+    /// How long an app keeps its rows, or set it for one of its tables
+    Retention(OrgRetentionArgs),
+    /// How long the audit log of the apps is kept, or set it
+    AuditRetention(OrgAuditRetentionArgs),
+    /// The protected fields the apps ask for, and what was agreed to
+    Agreements(OrgPlaceArgs),
+    /// Let an app open the protected fields it asks for in a data domain
+    Agree(OrgAgreeArgs),
+    /// Close them again, at once
+    EndAgreement(OrgEndAgreementArgs),
+    /// What nothing erases for now: people, and rows of the apps
+    Holds(OrgPlaceArgs),
+    /// Hold a person or a row, for a dispute say: nothing erases them until you end it
+    Hold(OrgHoldArgs),
+    /// End a hold
+    EndHold(OrgEndHoldArgs),
     /// The copy of all that is held of a person, in every app, in a file
     ExportPerson(OrgExportPersonArgs),
     /// Erase a person for good, from every app and from the Organization
@@ -1061,6 +1097,144 @@ pub struct OrgPlaceArgs {
     pub org: OrgArgs,
     #[command(flatten)]
     pub instance: InstanceArg,
+}
+
+#[derive(Debug, Args)]
+pub struct KeepArgs {
+    /// The table to set it for
+    #[arg(long, requires = "time")]
+    pub table: Option<String>,
+    #[command(flatten)]
+    pub time: KeepTime,
+    /// The table again, when rows would be erased the next night
+    #[arg(long, value_name = "TABLE")]
+    pub confirm: Option<String>,
+}
+
+#[derive(Debug, Args)]
+#[group(id = "time", multiple = false, requires = "table")]
+pub struct KeepTime {
+    /// How many days a row is kept
+    #[arg(long, value_parser = clap::value_parser!(u16).range(1..=36_500))]
+    pub days: Option<u16>,
+    /// Never erase a row for its age
+    #[arg(long)]
+    pub forever: bool,
+    /// What the app asks for
+    #[arg(long)]
+    pub declared: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct HostRetentionArgs {
+    #[command(flatten)]
+    pub app: HostAppArgs,
+    #[command(flatten)]
+    pub keep: KeepArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct OrgRetentionArgs {
+    #[command(flatten)]
+    pub app: OrgAppArgs,
+    #[command(flatten)]
+    pub keep: KeepArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct KeepAudit {
+    /// How many days an event is kept, 30 at least
+    #[arg(long, value_parser = clap::value_parser!(u16).range(30..=36_500))]
+    pub days: Option<u16>,
+    /// Never erase an event
+    #[arg(long, conflicts_with = "days")]
+    pub forever: bool,
+    /// Go on although events would be erased the next night
+    #[arg(long)]
+    pub confirm: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct OrgAuditRetentionArgs {
+    #[command(flatten)]
+    pub keep: KeepAudit,
+    #[command(flatten)]
+    pub at: OrgPlaceArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct AgreementOf {
+    /// The app
+    pub app: String,
+    /// The data domain, as `agreements` shows it (`acme.payroll`)
+    #[arg(long)]
+    pub domain: String,
+}
+
+#[derive(Debug, Args)]
+pub struct AgreeArgs {
+    #[command(flatten)]
+    pub of: AgreementOf,
+    /// For how many days; without it, until you end it
+    #[arg(long, value_parser = clap::value_parser!(u16).range(1..=36_500))]
+    pub days: Option<u16>,
+    /// How many rows may be opened in a day, by everybody
+    #[arg(long, value_name = "ROWS", value_parser = clap::value_parser!(u32).range(1..=1_000_000))]
+    pub per_day: Option<u32>,
+}
+
+#[derive(Debug, Args)]
+pub struct OrgAgreeArgs {
+    #[command(flatten)]
+    pub agree: AgreeArgs,
+    #[command(flatten)]
+    pub at: OrgPlaceArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct OrgEndAgreementArgs {
+    #[command(flatten)]
+    pub of: AgreementOf,
+    #[command(flatten)]
+    pub at: OrgPlaceArgs,
+}
+
+#[derive(Debug, Args)]
+#[command(group = clap::ArgGroup::new("what").required(true).args(["person", "row"]))]
+pub struct HoldTarget {
+    /// Who, by address or id (`per_…`): every row that names them, in every app
+    pub person: Option<String>,
+    /// Or one row: its table and its id (`employees/emp_1`), with --app
+    #[arg(long, value_name = "TABLE/ID", value_parser = crate::holds::row, requires = "app")]
+    pub row: Option<(String, String)>,
+    /// The app of the row
+    #[arg(long, requires = "row")]
+    pub app: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct HoldArgs {
+    #[command(flatten)]
+    pub of: HoldTarget,
+    /// Why, for whoever finds it later
+    #[arg(long)]
+    pub why: String,
+}
+
+#[derive(Debug, Args)]
+pub struct OrgHoldArgs {
+    #[command(flatten)]
+    pub hold: HoldArgs,
+    #[command(flatten)]
+    pub at: OrgPlaceArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct OrgEndHoldArgs {
+    #[command(flatten)]
+    pub of: HoldTarget,
+    #[command(flatten)]
+    pub at: OrgPlaceArgs,
 }
 
 #[derive(Debug, Args)]
@@ -1430,7 +1604,7 @@ pub struct MachinesArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum MachinesCommand {
-    /// Make a machine and its first key, shown once
+    /// Make a machine and its first key, shown once; or without a key, with `--github`
     Create(MachineCreateArgs),
     /// Change what it may do in the apps named; the others stay as they are
     Access(MachineAccessArgs),
@@ -1444,6 +1618,62 @@ pub enum MachinesCommand {
     AddKey(MachineKeyArgs),
     /// End one of its keys at once
     EndKey(MachineEndKeyArgs),
+    /// Let a service it runs on (GitHub Actions, GitLab, Microsoft Entra) speak for it: no key
+    Trust(MachineTrustArgs),
+    /// Stop trusting a service at once, and end the keys given for it
+    EndTrust(MachineEndTrustArgs),
+}
+
+/// What a machine trusts in place of a key.
+#[derive(Debug, Args)]
+pub struct TrustWords {
+    /// The GitHub repository whose workflows are the machine: `acme/site`
+    #[arg(long, value_name = "OWNER/REPO", conflicts_with = "issuer")]
+    pub github: Option<String>,
+
+    /// Only the workflows of this branch
+    #[arg(long, requires = "github")]
+    pub branch: Option<String>,
+
+    /// Only the jobs of this GitHub environment
+    #[arg(long, requires = "github")]
+    pub environment: Option<String>,
+
+    /// The address of another service that signs tokens (OpenID Connect): `https://gitlab.com`
+    #[arg(long, value_name = "URL", requires = "claim")]
+    pub issuer: Option<String>,
+
+    /// What the token has to say, word for word, several times: `project_path=acme/site`
+    #[arg(long, value_name = "NAME=VALUE")]
+    pub claim: Vec<String>,
+
+    /// Whom the token is made for, unless it is the address of the Organization
+    #[arg(long)]
+    pub audience: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct MachineTrustArgs {
+    /// Its name
+    pub name: String,
+
+    #[command(flatten)]
+    pub trust: TrustWords,
+
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Args)]
+pub struct MachineEndTrustArgs {
+    /// Its name
+    pub name: String,
+
+    /// The id of what it trusts, as the list shows it (`trs_…`)
+    pub id: String,
+
+    #[command(flatten)]
+    pub at: AiWhere,
 }
 
 #[derive(Debug, Args)]
@@ -1467,6 +1697,9 @@ pub struct MachineCreateArgs {
     /// How long its key works (1095 at most)
     #[arg(long, default_value_t = sf_core::access::machine::KEY_DAYS)]
     pub days: u32,
+
+    #[command(flatten)]
+    pub trust: TrustWords,
 
     #[command(flatten)]
     pub at: AiWhere,
@@ -1576,6 +1809,90 @@ pub struct FlagsArgs {
     #[command(flatten)]
     pub whom: ForArgs,
 
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Args)]
+pub struct SignInArgs {
+    #[command(subcommand)]
+    pub change: Option<SignInCommand>,
+
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SignInCommand {
+    /// Sign members in with the company's accounts; the client secret is read on stdin
+    Company(SignInCompanyArgs),
+    /// Leave only the company's accounts, admins aside (`off`: the other ways come back)
+    Require(SignInRequireArgs),
+    /// Let an assistant the company approves, such as Claude, connect without asking each member
+    Assistants(SignInAssistantsArgs),
+    /// Let the company's directory add and remove members (SCIM): gives its token, once
+    Directory(SignInDirectoryArgs),
+    /// Stop signing in with the company's accounts; the members stay
+    Remove(SignInRemoveArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct SignInCompanyArgs {
+    /// Who vouches for the people: `https://login.microsoftonline.com/<tenant id>/v2.0`,
+    /// `https://accounts.google.com`, `https://example.okta.com`
+    pub issuer: String,
+
+    /// The client id of the application you declared there
+    #[arg(long, value_name = "ID")]
+    pub client_id: String,
+
+    /// Google: the main domain of your Workspace, whose accounts alone sign in
+    #[arg(long, value_name = "NAME")]
+    pub domain: Option<String>,
+
+    /// What the button says after "Continue with" (default: Microsoft or Google, by the issuer)
+    #[arg(long, value_name = "TEXT")]
+    pub name: Option<String>,
+
+    /// Never recognize a member by their address: only invitations bring people in
+    #[arg(long)]
+    pub not_by_address: bool,
+
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Args)]
+pub struct SignInAssistantsArgs {
+    /// `off` ends the connections made this way
+    #[arg(value_enum)]
+    pub set: OnOff,
+
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Args)]
+pub struct SignInDirectoryArgs {
+    /// `on` makes a new token, `off` ends it; without either, a new token too
+    #[arg(value_enum, default_value = "on")]
+    pub set: OnOff,
+
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Args)]
+pub struct SignInRequireArgs {
+    #[arg(value_enum)]
+    pub set: OnOff,
+
+    #[command(flatten)]
+    pub at: AiWhere,
+}
+
+#[derive(Debug, Args)]
+pub struct SignInRemoveArgs {
     #[command(flatten)]
     pub at: AiWhere,
 }

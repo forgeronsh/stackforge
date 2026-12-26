@@ -12,7 +12,7 @@ import { fromBase64, toBase64 } from "./base64.ts";
 import { select } from "./database.ts";
 import { DOCUMENT_EVENTS, channelOf, topicKey } from "./document-channel.ts";
 import { richTextOf, wordsOf, writeRichText, type RichText } from "./document-text.ts";
-import { DOCUMENT_CARRIED } from "./documents.ts";
+import { DOCUMENT_CARRIED } from "./shared-documents.ts";
 import { insideOf } from "./inside.ts";
 
 /*

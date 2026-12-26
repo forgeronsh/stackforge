@@ -880,6 +880,21 @@ fn live_version(outcome: &sf_install::Outcome, installer: &sf_install::Installer
     }
 }
 
+/// The events before `before`, the newest first. Times are compared as times: one without
+/// milliseconds (`09:00:05Z`) comes after `09:00:05.900Z` as text. `newestFirst` of host-core.
+fn newest_first(events: Vec<Value>, before: Option<&str>) -> Vec<Value> {
+    let read = |at: &str| chrono::DateTime::parse_from_rfc3339(at).ok();
+    let until = before.and_then(read);
+    let mut timed: Vec<_> = events
+        .into_iter()
+        .map(|e| (e.get("at").and_then(Value::as_str).and_then(read), e))
+        .filter(|(at, _)| before.is_none() || (at.is_some() && *at < until))
+        .collect();
+    let seq = |e: &Value| e.get("seq").and_then(Value::as_u64).unwrap_or_default();
+    timed.sort_by_key(|(at, e)| std::cmp::Reverse((*at, seq(e))));
+    timed.into_iter().map(|(_, e)| e).collect()
+}
+
 fn audit_search(admin: &OrgAdmin, args: &Value) -> OpResult {
     let app = args.get("app").and_then(Value::as_str);
     if let Some(label) = app {
@@ -887,7 +902,7 @@ fn audit_search(admin: &OrgAdmin, args: &Value) -> OpResult {
     }
     let person = args.get("person").and_then(Value::as_str);
     let decision = args.get("decision").and_then(Value::as_str);
-    let before = args.get("before").and_then(Value::as_str).map(instant);
+    let before = args.get("before").and_then(Value::as_str);
     let limit = args
         .get("limit")
         .and_then(Value::as_u64)
@@ -909,35 +924,12 @@ fn audit_search(admin: &OrgAdmin, args: &Value) -> OpResult {
         events.extend(found.into_iter().map(|e| e.0).filter(|e| {
             person.is_none_or(|p| e.pointer("/actor/id").and_then(Value::as_str) == Some(p))
                 && decision.is_none_or(|d| e.get("decision").and_then(Value::as_str) == Some(d))
-                && before.is_none_or(|b| {
-                    e.get("at")
-                        .and_then(Value::as_str)
-                        .is_some_and(|at| instant(at) < b)
-                })
         }));
     }
-    newest_first(&mut events);
+    let mut events = newest_first(events, before);
     let more = events.len() > limit;
     events.truncate(limit);
     Ok(json!({ "events": events, "more": more }))
-}
-
-/// When `at` is; a day alone is its first moment. As text, `09:00:00Z` (a whole second, written without its milliseconds) would come
-/// after `09:00:00.250Z`.
-fn instant(at: &str) -> Option<chrono::DateTime<chrono::Utc>> {
-    chrono::DateTime::parse_from_rfc3339(at)
-        .or_else(|_| chrono::DateTime::parse_from_rfc3339(&format!("{at}T00:00:00Z")))
-        .ok()
-        .map(|at| at.to_utc())
-}
-
-fn newest_first(events: &mut [Value]) {
-    events.sort_by_cached_key(|e| {
-        std::cmp::Reverse((
-            e.get("at").and_then(Value::as_str).and_then(instant),
-            e.get("seq").and_then(Value::as_u64).unwrap_or_default(),
-        ))
-    });
 }
 
 #[cfg(test)]
@@ -945,19 +937,6 @@ mod tests {
     use super::*;
 
     use crate::sign_in::SignInConfig;
-
-    #[test]
-    fn an_event_on_a_whole_second_comes_before_the_later_ones_of_that_second() {
-        let mut events = vec![
-            json!({ "seq": 1, "at": "2026-12-25T09:00:00.250Z" }),
-            json!({ "seq": 0, "at": "2026-12-25T09:00:00Z" }),
-            json!({ "seq": 2, "at": "2026-12-25T09:00:01Z" }),
-        ];
-        newest_first(&mut events);
-        let order: Vec<u64> = events.iter().map(|e| e["seq"].as_u64().unwrap()).collect();
-        assert_eq!(order, [2, 1, 0]);
-        assert_eq!(instant("2026-12-25"), instant("2026-12-25T00:00:00Z"));
-    }
 
     struct Fixture {
         dir: PathBuf,
@@ -1312,6 +1291,21 @@ mod tests {
             )
             .unwrap_err();
         assert_eq!(error.kind, ErrorKind::PreconditionFailed);
+    }
+
+    #[test]
+    fn a_time_without_milliseconds_is_where_it_belongs() {
+        let events: Vec<Value> = ["05Z", "05.400Z", "05.400Z", "06Z"]
+            .iter()
+            .zip(1..)
+            .map(|(s, seq)| json!({ "seq": seq, "at": format!("2026-12-25T08:23:{s}") }))
+            .collect();
+        let seqs = |before| -> Vec<u64> {
+            let found = newest_first(events.clone(), before);
+            found.iter().map(|e| e["seq"].as_u64().unwrap()).collect()
+        };
+        assert_eq!(seqs(None), [4, 3, 2, 1]);
+        assert_eq!(seqs(Some("2026-12-25T08:23:05.400Z")), [1]);
     }
 
     #[test]

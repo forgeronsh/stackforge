@@ -49,6 +49,12 @@ export type {
   FileInfo,
   FileRange,
   Files,
+  ImageInfo,
+  Images,
+  Documents,
+  PdfAttachment,
+  PdfOptions,
+  ResizeOptions,
   FileUpload,
   Http,
   Ids,
@@ -87,6 +93,7 @@ export type {
   SentSms,
   Sms,
   SmsClient,
+  EnclaveClient,
   Notify,
   OrderBy,
   PendingApproval,
@@ -123,6 +130,7 @@ export {
   type TableOptions,
   type TableRights,
 } from "./data.ts";
+export { sealed, type Sealed } from "./sealed.ts";
 export {
   flag,
   setting,
@@ -174,6 +182,7 @@ export {
   definitionsIn,
   type DefinitionInfo,
   type DefinitionKind,
+  type Duration,
 } from "./definition.ts";
 export {
   on,
@@ -226,13 +235,15 @@ export {
   type ExporterDefinition,
   type ImporterDefinition,
 } from "./importer.ts";
+export { readSheet, sheetNames, writeSheet } from "./sheet.ts";
+export type { Sheet, SheetCell, SheetColumn, SheetRow } from "./sheets.ts";
 export type { ExporterOptions, ImportedRow, ImporterOptions } from "./transfers.ts";
+export { compute, type ComputeDefinition, type ComputeOptions, type Computed } from "./compute.ts";
 export {
   workflow,
   type Approved,
   type ApprovalOptions,
   type Approver,
-  type Duration,
   type Saved,
   type Step,
   type StepInfo,

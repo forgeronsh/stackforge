@@ -955,6 +955,11 @@ impl Server {
         }
         beside.push(tokio::spawn(Arc::clone(&chat).run()));
         beside.push(tokio::spawn(Arc::clone(&sms).run()));
+        if let Some(org) = &org {
+            let push_sink = Arc::clone(&sink);
+            let warn = move |text| push_sink(ServeEvent::Server(ServerEvent::Warning(text)));
+            beside.push(tokio::spawn(crate::push::run(Arc::clone(org), warn)));
+        }
         if let Some((listener, receive)) = mail_listener {
             let (names, hosts) = (known.mcp.clone(), known.mcp.clone());
             let mail_sink = Arc::clone(&sink);
@@ -1244,6 +1249,22 @@ fn boot_app(
         source: std::io::Error::other(e.to_string()),
     })?;
     setup.vault = Some(vault.for_app(&spec.name));
+    let agreements: Arc<dyn sf_host::Agreements> = if config.server.is_some() {
+        Arc::new(crate::agreements::OfApp {
+            state: config.state_dir.clone(),
+            app: spec.name.clone(),
+        })
+    } else {
+        Arc::new(crate::agreements::AllAsked(sf_host::EnclaveUse::list(
+            &bundle.data,
+        )))
+    };
+    let enclave = crate::agreements::Keeper {
+        key: vault
+            .enclave_key(&spec.name)
+            .map_err(|e| DevError::Enclave(Box::new(e)))?,
+        agreements,
+    };
     let book = crate::ai::shared(&config.state_dir).map_err(|e| DevError::State {
         path: config.state_dir.clone(),
         source: std::io::Error::other(e.to_string()),
@@ -1272,6 +1293,7 @@ fn boot_app(
             chat: Some(chat(chats, org, &spec.name)),
             sms: Some(sms(texts, org, &spec.name)),
             webhooks: bundle.webhooks.clone(),
+            computes: bundle.computes.clone(),
             leaving: bundle.leaving.clone(),
             webhooks_out: org.map(|org| crate::webhooks_out::for_app(org, &spec.name)),
             open: bundle.open.clone(),
@@ -1285,6 +1307,7 @@ fn boot_app(
                     .map(|r| &r.domain),
                 &spec.name,
             ),
+            enclave: Some((bundle.data.clone(), enclave)),
             faults: None,
         },
     )?;

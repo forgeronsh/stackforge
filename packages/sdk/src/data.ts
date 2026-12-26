@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import type { CustomValues, FieldFilter, Person, RowPage, Where } from "./context.ts";
 import { brand, type Branded } from "./definition.ts";
-import { elementOf, shapeOf, storageOf, typeOf, unwrap } from "./runtime/codec.ts";
+import { elementOf, isDate, shapeOf, storageOf, typeOf, unwrap } from "./runtime/codec.ts";
 
 /*
  * A table: its name, the schema of a row and its indexes. The framework adds `createdAt`,
@@ -169,6 +169,13 @@ export interface TableOptions<
    */
   trash?: T;
   /**
+   * Erases each row for good this many days after the date in its field `after` (`createdAt`
+   * without one), the night after, trash and history included: `{ days: 5 * 365, after: "leftAt" }`.
+   * A row where the date is null stays. The admin of an Organization may choose another time. A
+   * version that would so empty a part of a table waits for the admin to agree.
+   */
+  retain?: { days: number; after?: (keyof z.output<S> | "createdAt" | "updatedAt") & string };
+  /**
    * The fields `search` looks in, and what a word found in each weighs: `{ title: 5, body: 1 }`.
    * The host keeps their index: no migration, and changing them needs none.
    */
@@ -237,6 +244,7 @@ export type TableDefinition<
   readonly unique: readonly (readonly string[])[];
   readonly relations: Readonly<Rel>;
   readonly trash: T;
+  readonly retain: { readonly days: number; readonly after?: string } | undefined;
   readonly search: Readonly<Record<string, number>>;
   readonly customFields: boolean;
   readonly outside: Outside | undefined;
@@ -308,6 +316,8 @@ export function table(
   }
   if (history !== undefined && !(Number.isInteger(history.days) && history.days >= 1))
     throw new TypeError(`The history of \`${name}\` is kept a whole number of days, 1 or more.`);
+  const retain = options.retain as { days: number; after?: string } | undefined;
+  if (retain !== undefined) checkRetain(name, row, retain);
   const outside = options.outside as Outside | undefined;
   if ((outside?.public?.read === undefined) !== (outside?.public?.columns === undefined))
     throw new TypeError(
@@ -344,6 +354,7 @@ export function table(
       unique,
       relations,
       trash,
+      retain,
       search,
       customFields,
       outside,
@@ -359,6 +370,21 @@ export function table(
       schemas: { row },
     },
   );
+}
+
+function checkRetain(
+  name: string,
+  row: RowSchema,
+  { days, after = "createdAt" }: { days: number; after?: string },
+): void {
+  if (!(Number.isInteger(days) && days >= 1 && days <= 36_500))
+    throw new TypeError(`\`${name}\` retains its rows a whole number of days, 1 to 36,500.`);
+  if (after === "createdAt" || after === "updatedAt") return;
+  const schema = shapeOf(row)?.[after];
+  if (schema === undefined || !isDate(schema))
+    throw new TypeError(
+      `\`${name}\` retains its rows after \`${after}\`, which is not one of its dates (\`z.date()\`, \`z.iso.date()\` or \`z.iso.datetime()\`).`,
+    );
 }
 
 function checkRights(

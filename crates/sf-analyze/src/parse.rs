@@ -35,6 +35,7 @@ pub const SDK_FUNCTIONS: &[&str] = &[
     "job",
     "schedule",
     "workflow",
+    "compute",
     "handler",
     "trigger",
     "message",

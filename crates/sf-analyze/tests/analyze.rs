@@ -180,6 +180,8 @@ fn the_manifest_reads_the_literals_and_resolves_the_defaults() {
     assert_eq!(m["actions"]["deals.list"]["output"], "deals.list.output");
     assert_eq!(m["tables"]["deals"]["row"], "Deal");
     assert_eq!(m["tables"]["deals"]["trash"], json!({ "days": 30 }));
+    let retain = json!({ "days": 3650, "after": "updatedAt" });
+    assert_eq!(m["tables"]["deals"]["retain"], retain);
     assert_eq!(m["tables"]["companies"]["row"], "Company");
     assert_eq!(m["tables"]["invoices"]["row"], "invoices.row");
     assert_eq!(
@@ -409,7 +411,6 @@ export default app({
   id: "a.b", name: "A", modules: ["deals"],
   permissions: { "connectors.use": { level: "sensitive", why: "Reads the CRM." } },
   connectors: { crm: { type: "salesforce" } },
-  data: [{ domain: "a.customers", mode: "read", fields: ["name"], why: "Names." }],
 });
 "#,
         ),
@@ -427,14 +428,14 @@ export const paid = trigger({ name: "paid", on: on.event("invoice.paid", { mode:
         ),
     ];
     let found = messages(&files, "SF1039");
-    for what in ["(`crm`)", "`data`", "(`moved`)", "(`from`)"] {
+    for what in ["(`crm`)", "(`moved`)", "(`from`)"] {
         assert_eq!(
             found.iter().filter(|m| m.contains(what)).count(),
             1,
             "{what}: {found:#?}"
         );
     }
-    assert_eq!(found.len(), 4, "{found:#?}");
+    assert_eq!(found.len(), 3, "{found:#?}");
     // Asking for the permission would not help.
     assert_eq!(messages(&files, "SF1020"), Vec::<String>::new());
 }
@@ -464,6 +465,73 @@ fn a_rate_limit_the_host_would_refuse_is_told_at_build() {
         assert!(
             found.len() == 1 && found[0].contains(what),
             "{bad}: {found:?}"
+        );
+    }
+}
+
+#[test]
+fn a_compute_is_in_the_manifest_or_told_why_it_cannot_run() {
+    let file = |fields: &str| {
+        let text = format!(
+            "import {{ compute, z }} from \"@stackforge/sdk\";\nexport const forecast = compute({{ name: \"deals.forecast\", input: z.object({{}}), files: () => ({{}}), {fields} }});\n"
+        );
+        vec![
+            SourceFile {
+                path: "app.ts".to_owned(),
+                text: "import { app } from \"@stackforge/sdk\";\nexport default app({ id: \"a.b\", name: \"A\", modules: [\"deals\"] });\n".to_owned(),
+            },
+            SourceFile {
+                path: "modules/deals/computes/forecast.compute.ts".to_owned(),
+                text,
+            },
+        ]
+    };
+    let read = |fields: &str| analyze_sources(&file(fields)).unwrap();
+    let good = read(
+        r#"tools: "python", script: "compute/forecast.py", size: "large", timeout: "1.5h", outputs: ["next.csv"]"#,
+    );
+    assert_eq!(
+        good.manifest["resources"]["computes"]["deals.forecast"],
+        json!({
+            "tools": "python", "script": "worker/compute/forecast.py", "size": "large",
+            "timeoutSeconds": 5400, "outputs": ["next.csv"],
+        })
+    );
+    let told = serde_json::to_string(&good.diagnostics).unwrap();
+    assert!(told.contains("compute.run"), "{told}");
+    let plain = read(r#"tools: "python", script: "compute/forecast.py""#);
+    let plain = &plain.manifest["resources"]["computes"]["deals.forecast"];
+    assert_eq!(
+        (&plain["size"], &plain["timeoutSeconds"]),
+        (&json!("small"), &json!(600))
+    );
+    let script = r#"script: "compute/forecast.py""#;
+    let python = r#"tools: "python""#;
+    for (bad, what) in [
+        (format!(r#"tools: "media", {script}"#), "`tools`"),
+        (format!(r#"{python}, script: "forecast.py""#), "`script`"),
+        (
+            format!(r#"{python}, script: "compute/../app.py""#),
+            "`script`",
+        ),
+        (format!(r#"{python}, {script}, size: "huge""#), "`size`"),
+        (format!(r#"{python}, {script}, timeout: "7h""#), "`timeout`"),
+        (
+            format!(r#"{python}, {script}, outputs: ["a/b.csv"]"#),
+            "`outputs`",
+        ),
+    ] {
+        let found = read(&bad);
+        let found: Vec<_> = found
+            .diagnostics
+            .iter()
+            .map(|d| serde_json::to_value(d).unwrap())
+            .filter(|d| d["code"] == "SF1042")
+            .collect();
+        assert_eq!(found.len(), 1, "{bad}");
+        assert!(
+            found[0]["message"].as_str().unwrap().contains(what),
+            "{bad}"
         );
     }
 }
@@ -913,4 +981,35 @@ export default app({
             "{computed}"
         );
     }
+}
+
+#[test]
+fn a_message_shown_on_devices_asks_for_its_permission() {
+    let app = |permissions: &str| {
+        format!(
+            r#"import {{ app }} from "@stackforge/sdk";
+export default app({{ id: "a.b", name: "A", modules: ["deals"], permissions: {{ {permissions} }} }});
+"#
+        )
+    };
+    let late = r#"import { message } from "@stackforge/sdk";
+import { z } from "zod";
+export const late = message({ name: "deal.late", payload: z.object({}) }, {
+  "in-app": () => ({ title: "Late" }),
+  push: true,
+});
+"#;
+    let in_app = r#""notifications.in-app": { level: "standard" }"#;
+    let both = format!(r#"{in_app}, "notifications.push": {{ level: "standard" }}"#);
+    let asked = |permissions: &str| {
+        let files = [
+            ("app.ts", &*app(permissions)),
+            ("modules/deals/messages/late.message.ts", late),
+        ];
+        messages(&files, "SF1020")
+    };
+    let missing = asked(in_app);
+    assert_eq!(missing.len(), 1, "{missing:#?}");
+    assert!(missing[0].contains("notifications.push"), "{missing:#?}");
+    assert_eq!(asked(&both), Vec::<String>::new());
 }

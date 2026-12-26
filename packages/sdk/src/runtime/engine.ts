@@ -28,6 +28,7 @@ import type {
   PendingApproval,
   ReceivedMail,
   RunState,
+  TableRepo,
 } from "../context.ts";
 
 /** A person as host-api/1 writes them (people.get, people.search). */
@@ -56,9 +57,12 @@ import { toBase64 } from "./base64.ts";
 import { decode, toJson } from "./codec.ts";
 import { aiOf } from "./ai.ts";
 import { WriteConflict, Writes, kyselyFor, select, type Progress } from "./database.ts";
-import { afterDeletes } from "./documents.ts";
+import { enclaveClient } from "./enclave.ts";
 import { filesOf } from "./files.ts";
+import { documentsOf } from "./documents.ts";
+import { imagesOf } from "./images.ts";
 import { HostSession, MAIN, fromHostError, type HostTransport } from "./host.ts";
+import { afterDeletes } from "./shared-documents.ts";
 import { connectorsOf } from "./connectors.ts";
 import { hostFetch } from "./http.ts";
 import { finished, inputOf, readRequest, routeFor } from "./routes.ts";
@@ -76,6 +80,7 @@ import { giveInside } from "./inside.ts";
 import { eraseRows, keptSince, rowsOf } from "./guests.ts";
 import { linkTo, openedBy, type HeldLink } from "./links.ts";
 import { copyOf, erasePerson, type PersonCopy, type PersonReport } from "./people.ts";
+import { eraseOver } from "./retain.ts";
 import { NIGHTLY_JOB, purge } from "./trash.ts";
 import type { LogEntry, RunRecorder, RunSink } from "./telemetry.ts";
 import { Course, answerOf, isFinal, type Replayed } from "./workflow.ts";
@@ -593,7 +598,11 @@ export class Engine {
             await this.#commit(open(), { step: { name: key, value: why, failed: true } });
             saved();
           }),
-        wait: (waits, stop) => this.#commit(open(), { waits, ...(stop ? { park: true } : {}) }),
+        wait: async (waits, stop) => {
+          if (waits.some(({ compute }) => compute !== undefined))
+            this.#require("compute.run", `workflow.${name}`, caller);
+          await this.#commit(open(), { waits, ...(stop ? { park: true } : {}) });
+        },
       },
       id,
       options.waitsFor ?? [],
@@ -616,9 +625,22 @@ export class Engine {
     caller.recorder?.fail(outcome.error);
   }
 
-  /** Deletes what was kept long enough: trash, history, custom fields removed, guests gone. */
+  /** Deletes what was kept long enough: rows, trash, history, custom fields removed, guests gone. */
   async nightly(run: { scheduledAt: Date }, caller: Caller, own?: OwnRun): Promise<void> {
     const scope = this.#scope(NIGHTLY_JOB, caller, "batch", undefined, own);
+    await eraseOver(this.registry.tables, scope.writes, run.scheduledAt, (table, what) => {
+      if ("erased" in what)
+        this.#log(scope, "info", `Erased the rows of \`${table}\` kept long enough.`, {
+          rows: what.erased,
+        });
+      else
+        this.#log(
+          scope,
+          "warn",
+          `\`${table}\` asks to keep its rows a shorter time, which would erase some at once: an admin has to agree.`,
+          { rows: what.waiting },
+        );
+    });
     await purge(this.registry.tables, scope.writes, run.scheduledAt, (table, rows) =>
       this.#log(scope, "info", `Emptied the trash of \`${table}\`.`, { rows }),
     );
@@ -1301,6 +1323,7 @@ export class Engine {
           },
         };
       },
+      enclave: () => enclaveClient(scope.session, (name) => resolve(name) as TableRepo<any>),
       directory: () => {
         this.#require("directory.members.read", "people.get", scope.caller);
         const person = (p: WirePerson): DirectoryPerson => ({
@@ -1630,6 +1653,8 @@ export class Engine {
           ).keys.map((k) => k.key),
       }),
       files: () => filesOf(scope.session),
+      images: () => imagesOf(scope.session),
+      documents: () => documentsOf(scope.session),
       ai: () => {
         this.#require("ai.tokens", "ai.generate", scope.caller);
         return aiOf(scope.session, () => ctx.files);
@@ -1912,12 +1937,26 @@ export class Engine {
         });
         continue;
       }
+      // It goes with the notification it opens.
+      if (channel === "push") continue;
       if (channel === "in-app") {
+        const text = render(value) as { title: string; body?: string; link?: string };
+        const { push } = message.renders;
+        const device =
+          push === undefined || !this.granted(CHANNEL_PERMISSIONS.push)
+            ? undefined
+            : push === true
+              ? // A device shows less than the inbox, which keeps it whole.
+                { title: text.title.slice(0, 100), body: text.body?.slice(0, 300) }
+              : push(value);
         this.#notifyInApp(scope, {
           person: to,
-          ...(render(value) as { title: string; body?: string; link?: string }),
+          ...text,
           tag: tagOf(message.name),
           message: said.id,
+          ...(device && {
+            push: { ...device, urgent: definitionOf(message)?.options["urgent"] === true },
+          }),
         });
         continue;
       }

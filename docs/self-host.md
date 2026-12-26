@@ -144,6 +144,18 @@ stackforge mail notices default --app news --state /var/lib/stackforge
 `now` sends these mails at once, `never` keeps them from leaving, `wait` holds everyone to the 5 minutes,
 and `default` lets each person choose again. Without a word, the command shows what you decided.
 
+## Notifications on a device
+
+A person adds the browser they are in once, at `https://sign-in.<your domain>/_sf/push`, and it then
+shows the notifications of every app they may open. On an iPhone, they add that page to the home
+screen first. Signing out of the browser stops them.
+
+There is nothing to set up and no account to open. The server writes to the service of each browser,
+so it must reach `fcm.googleapis.com`, `*.push.services.mozilla.com`, `*.notify.windows.com` and
+`*.push.apple.com` on port 443. These services carry the message encrypted: only the browser reads it.
+A notification seen in the app within a minute is not shown again on the devices, unless the app
+marks it urgent. After a restore, people add their browsers again.
+
 ## Chat channels of the apps
 
 An app can post in Slack or Teams. It names a channel in its own words (`sales`), and you connect that
@@ -240,7 +252,8 @@ there is set aside in the data folder.
 run `stackforge host restore <file> --key-file <key>`. The server's file, its identity, its apps
 and its data come back at the same paths.
 
-After a restore, everyone signs in again, each [machine](machines.md) needs a new key and each
+After a restore, everyone signs in again, each [machine](machines.md) needs a new key, the
+[directory of your company](sign-in.md#let-your-directory-add-and-remove-members) a new token, and each
 [webhook](webhooks.md) is given again. A person disabled after the backup was made must be disabled
 again. Mails that waited are not sent. An app removed after the backup was made stays removed, and
 one that was erased does not come back; a new machine cannot know, so remove it there again. See
@@ -272,6 +285,57 @@ written under `[server]`: run then only apps you trust as much as the server its
 The apps run under the same account as the server, and an app can open the Unix sockets that this
 account can open: do not add it to a group such as `docker`. An app that found a hole in the Linux kernel
 would reach the rest: keep the system up to date, and give the server a machine of its own.
+
+## Heavy work
+
+An app with a [compute](compute.md) needs two more things on the server: Docker, and
+[gVisor](https://gvisor.dev/docs/user_guide/install/) (`runsc install`, then restart Docker), so that
+a script never talks to the kernel of the machine. Without them the server refuses to install the app and says
+what is missing. It does not work yet when the server itself runs in a container.
+
+Whoever can speak to Docker is root on the machine, and an app could open Docker's socket as soon as the
+server can. So the server does not take the socket, nor the group `docker`: it speaks to Docker at an
+address of this machine, with a certificate. An app can open no such address, nor read the certificate.
+
+Make the certificates, as root, in a folder that only root reads:
+
+```bash
+umask 077 && mkdir -p /etc/docker/stackforge && cd /etc/docker/stackforge
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650 \
+  -subj "/CN=docker of this server" -keyout ca-key.pem -out ca.pem
+for who in server client; do
+  openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+    -subj "/CN=$who" -keyout $who-key.pem -out $who.csr
+  printf "subjectAltName=IP:127.0.0.1\nextendedKeyUsage=${who}Auth\n" > $who.ext
+  openssl x509 -req -in $who.csr -CA ca.pem -CAkey ca-key.pem -days 3650 \
+    -extfile $who.ext -out $who.pem
+done
+install -d -o stackforge -g stackforge -m 0700 /etc/stackforge/docker
+install -o stackforge -g stackforge -m 0400 ca.pem /etc/stackforge/docker/ca.pem
+install -o stackforge -g stackforge -m 0400 client.pem /etc/stackforge/docker/cert.pem
+install -o stackforge -g stackforge -m 0400 client-key.pem /etc/stackforge/docker/key.pem
+```
+
+Have Docker listen there (`sudo systemctl edit docker.service`):
+
+```ini
+[Service]
+ExecStart=
+ExecStart=/usr/bin/dockerd -H fd:// -H tcp://127.0.0.1:2376 --tlsverify \
+  --tlscacert=/etc/docker/stackforge/ca.pem \
+  --tlscert=/etc/docker/stackforge/server.pem --tlskey=/etc/docker/stackforge/server-key.pem
+```
+
+Tell the server (`sudo systemctl edit stackforge.service`), then restart both:
+
+```ini
+[Service]
+Environment=DOCKER_HOST=tcp://127.0.0.1:2376 DOCKER_TLS_VERIFY=1
+Environment=DOCKER_CERT_PATH=/etc/stackforge/docker
+```
+
+Always with `--tlsverify`: without it, any account of the machine could speak to Docker. With
+`isolate_apps = false`, an app reads what the server reads, this certificate included.
 
 ## Update Stackforge
 

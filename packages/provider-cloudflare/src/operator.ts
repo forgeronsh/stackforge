@@ -240,6 +240,12 @@ export async function operatorApi(
       });
     case "/v1/operator/smoke-files":
       return reply(await control.smokeFiles());
+    case "/v1/operator/smoke-compute": {
+      const { size } = body;
+      if (size !== "small" && size !== "medium" && size !== "large")
+        return json(400, "BAD_REQUEST", "size is small, medium or large.");
+      return reply(await control.smokeCompute(size));
+    }
     case "/v1/operator/smoke-sessions":
       return reply(
         await control.smokeSessions(
@@ -281,6 +287,8 @@ export async function operatorApi(
       if (email === null)
         return json(409, "CONFLICT", "The owner's account has no mail address: give adminEmail.");
       const removed = await control.remove(handle, found.owner);
+      if (removed.held === true)
+        return json(409, "CONFLICT", "Something in it is held: end that hold first.");
       if (!removed.ok) return json(500, "FAILED", "The Organization was not deleted.");
       const created = await control.create({
         handle,

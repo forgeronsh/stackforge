@@ -6,7 +6,7 @@ import { MAIN, type HostSession } from "./host.ts";
 /** What one call reads or writes: under the limits of host-api/1 (`blob_json_bytes`). */
 const PIECE = 8 * 1024 ** 2;
 
-interface HostFile {
+export interface HostFile {
   key: string;
   size: number;
   etag: string;
@@ -27,7 +27,7 @@ interface HostUpload {
   url: string | null;
 }
 
-const infoOf = (file: HostFile): FileInfo => ({
+export const infoOf = (file: HostFile): FileInfo => ({
   key: file.key,
   size: file.size,
   etag: file.etag,
