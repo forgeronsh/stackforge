@@ -35,6 +35,18 @@ export function workName(name: string): string {
 export const newTransferId = (kind: "imp" | "exp"): string =>
   `${kind}_${crypto.randomUUID().replaceAll("-", "")}`;
 
+/** Text as it is made, for `files.put`. */
+export function textStream(parts: AsyncIterator<string>): ReadableStream<Uint8Array> {
+  const encoder = new TextEncoder();
+  return new ReadableStream({
+    async pull(controller) {
+      const { done, value } = await parts.next();
+      if (done) controller.close();
+      else controller.enqueue(encoder.encode(value));
+    },
+  });
+}
+
 export function addTransfer(ctx: Context, name: string, id: string, state: string, data: object) {
   insideOf(ctx).writes.add({
     sql: "INSERT INTO _sf_transfer (id, name, by, at, state, data) VALUES (?, ?, ?, ?, ?, ?)",

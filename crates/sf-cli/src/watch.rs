@@ -87,7 +87,9 @@ pub fn relevant(root: &Path, path: &Path) -> Option<String> {
     if first == "public" {
         return Some(text);
     }
-    let wanted = [".ts", ".tsx", ".js", ".json", ".sql", ".css", ".html"];
+    let wanted = [
+        ".ts", ".tsx", ".js", ".json", ".sql", ".css", ".html", ".py",
+    ];
     wanted.iter().any(|ext| text.ends_with(ext)).then_some(text)
 }
 

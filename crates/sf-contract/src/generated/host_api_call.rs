@@ -195,6 +195,10 @@ pub enum HostCallOp {
     BlobGet,
     #[serde(rename = "blob.put")]
     BlobPut,
+    #[serde(rename = "blob.resize")]
+    BlobResize,
+    #[serde(rename = "blob.pdf")]
+    BlobPdf,
     #[serde(rename = "blob.url")]
     BlobUrl,
     #[serde(rename = "blob.upload")]
@@ -275,6 +279,10 @@ pub enum HostCallOp {
     PersonPreferencesPut,
     #[serde(rename = "audit.record")]
     AuditRecord,
+    #[serde(rename = "enclave.seal")]
+    EnclaveSeal,
+    #[serde(rename = "enclave.open")]
+    EnclaveOpen,
     #[serde(rename = "webhook.send")]
     WebhookSend,
     #[serde(rename = "rate.take")]
@@ -419,6 +427,8 @@ impl ::std::fmt::Display for HostCallOp {
             Self::BlobHead => f.write_str("blob.head"),
             Self::BlobGet => f.write_str("blob.get"),
             Self::BlobPut => f.write_str("blob.put"),
+            Self::BlobResize => f.write_str("blob.resize"),
+            Self::BlobPdf => f.write_str("blob.pdf"),
             Self::BlobUrl => f.write_str("blob.url"),
             Self::BlobUpload => f.write_str("blob.upload"),
             Self::BlobUploadStatus => f.write_str("blob.upload_status"),
@@ -459,6 +469,8 @@ impl ::std::fmt::Display for HostCallOp {
             Self::PersonPreferencesGet => f.write_str("person.preferences.get"),
             Self::PersonPreferencesPut => f.write_str("person.preferences.put"),
             Self::AuditRecord => f.write_str("audit.record"),
+            Self::EnclaveSeal => f.write_str("enclave.seal"),
+            Self::EnclaveOpen => f.write_str("enclave.open"),
             Self::WebhookSend => f.write_str("webhook.send"),
             Self::RateTake => f.write_str("rate.take"),
             Self::SettingsRead => f.write_str("settings.read"),
@@ -536,6 +548,8 @@ impl ::std::str::FromStr for HostCallOp {
             "blob.head" => Ok(Self::BlobHead),
             "blob.get" => Ok(Self::BlobGet),
             "blob.put" => Ok(Self::BlobPut),
+            "blob.resize" => Ok(Self::BlobResize),
+            "blob.pdf" => Ok(Self::BlobPdf),
             "blob.url" => Ok(Self::BlobUrl),
             "blob.upload" => Ok(Self::BlobUpload),
             "blob.upload_status" => Ok(Self::BlobUploadStatus),
@@ -576,6 +590,8 @@ impl ::std::str::FromStr for HostCallOp {
             "person.preferences.get" => Ok(Self::PersonPreferencesGet),
             "person.preferences.put" => Ok(Self::PersonPreferencesPut),
             "audit.record" => Ok(Self::AuditRecord),
+            "enclave.seal" => Ok(Self::EnclaveSeal),
+            "enclave.open" => Ok(Self::EnclaveOpen),
             "webhook.send" => Ok(Self::WebhookSend),
             "rate.take" => Ok(Self::RateTake),
             "settings.read" => Ok(Self::SettingsRead),

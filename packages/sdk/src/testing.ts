@@ -57,6 +57,7 @@ import {
   type Grants,
   type IncomingMail,
   type MailAnswer,
+  type Retention,
   recordedWebhooks,
 } from "@stackforge/host-core";
 import { hostError } from "@stackforge/contracts/host-api";
@@ -83,6 +84,18 @@ export interface TestConnection {
 }
 
 export type { TestDatabase };
+
+/** What stands for the script of a `compute()` in a test. */
+export type TestCompute = (
+  input: any,
+  files: Readonly<Record<string, Uint8Array>>,
+) => ComputeLeft | Promise<ComputeLeft>;
+export interface ComputeLeft {
+  /** What it would write in `output.json`. */
+  output?: unknown;
+  /** The files it would leave, by name. */
+  files?: Readonly<Record<string, Uint8Array | string>>;
+}
 
 export interface TestAppOptions {
   /** The default export of app.ts. */
@@ -169,6 +182,12 @@ export interface TestAppOptions {
   webhooks?: Record<string, readonly string[]>;
   /** What the models answer (`script`); without it the Organization has no AI set up. */
   ai?: AiScript;
+  /**
+   * What each `compute()` leaves, by its name, as no script runs in a test:
+   * `{ "sales.forecast": ({ month }, files) => ({ output: { next: 5 }, files: { "next.csv": "a,b" } }) }`.
+   * `files` are those it starts with, by name. Throw for a script that fails.
+   */
+  compute?: Record<string, TestCompute>;
   /**
    * What the app may use, to see what it does at the limit (`{ http_calls: 2 }`): past it, a call
    * is refused as the platform refuses it. Absent, nothing is limited.
@@ -316,10 +335,21 @@ export interface TestApp {
   ): Promise<Row>;
   rows(table: string | TableDefinition): Promise<Record<string, unknown>[]>;
   /**
-   * What the host does each night, now: it empties the trash, forgets the old history and
+   * What the host does each night, now: it erases what is over (`retain`), empties the trash, forgets the old history and
    * erases the guests who no longer come. `clock.advance` does it too.
    */
   nightly(): Promise<void>;
+  /** How long the tables that say so (`retain`) keep their rows, as an admin sees and sets it. */
+  retention: {
+    list(): Retention[];
+    /** Some days, null for no end, or `declared` for what the table asks. */
+    set(table: string | TableDefinition, days: number | null | "declared"): void;
+  };
+  /**
+   * Holds a row, or the rows that name a person, as an admin does for a dispute: nothing erases them
+   * (`CONFLICT`) until the function it gives is called.
+   */
+  hold(what: { table: string | TableDefinition; id: string } | { person: string }): () => void;
   /** What the host does when a person asks for what is held of them, or leaves for good. */
   people: {
     /** What `erase` would do. Nothing changes. */
@@ -392,12 +422,15 @@ export interface TestApp {
    * the email of `notify`, which waits 5 minutes for the notification to be read): `to` is the first address, `message` the tag, `content` the mail.
    * `t.outbox.email[0].bounce({ reason })` plays what comes back, as `deliver` and `complain` do.
    * `in-app` holds the notifications it delivered: `content` is `{ title, body, link }`.
+   * `push` holds what the devices of the people show, as if each person had one: `at` once
+   * `clock.advance("1m")` let the notification stay unread, or at once for an urgent message.
    * `sms` holds the text messages: `to` is the number, or the id of the person; that of an urgent
    * message is there once `clock.advance("15m")` let its notification stay unread.
    * `chat` holds what it posted: `channel` is the app's name of the channel, as `to`.
    */
   readonly outbox: {
     readonly "in-app": Delivery[];
+    readonly push: Delivery[];
     readonly email: MailDelivery[];
     readonly sms: SmsDelivery[];
     readonly chat: ChatDelivery[];
@@ -411,6 +444,8 @@ export interface TestApp {
      * unread after 5 minutes, `now`, or `never`; for one `message` of the app, or for all.
      */
     mail(person: string, choice: MailChoice, message?: { name: string }): void;
+    /** Whether their devices show the pushes of one `message` of the app, or of all. */
+    push(person: string, choice: "on" | "off", message?: { name: string }): void;
   };
   /** The mails the app receives (`on.mail`): `app.inbox.receive({ to: "support", text })`. */
   readonly inbox: TestInbox;
@@ -634,7 +669,8 @@ export function testApp(options: TestAppOptions): TestApp {
   };
   const pages = new TestPages(registry.app.realtime ?? {}, async (person, action, where) => {
     const caller: Caller = {
-      person: { kind: "user", ...person },
+      // As on a real host: the action is asked with the teams of the person too.
+      person: { kind: "user", ...person, teams: options.people?.[person.id]?.teams ?? [] },
       requestId: requestOf("req"),
       ticket: host.ticket({ kind: "user", id: person.id }),
       ...where,
@@ -702,6 +738,11 @@ export function testApp(options: TestAppOptions): TestApp {
               .filter((t) => t.history !== undefined)
               .map((t) => [t.name, { except: [...t.history!.except] }]),
           ),
+          retain: Object.fromEntries(
+            [...registry.tables.values()]
+              .filter((t) => t.retain !== undefined)
+              .map((t) => [t.name, { ...t.retain! }]),
+          ),
         },
         { kind: "kv", name: MAIN },
         { kind: "blob", name: MAIN },
@@ -733,6 +774,11 @@ export function testApp(options: TestAppOptions): TestApp {
         ...registry.channels.map((name) => ({ kind: "realtime" as const, name })),
       ],
       agreements: options.agreements ?? (registry.app.data ?? []).map((d) => d.domain),
+      enclave: (registry.app.data ?? []).map(({ domain, mode, fields }) => ({
+        domain,
+        mode,
+        fields,
+      })),
       grants,
       people: options.people ?? {},
       teams: options.teams ?? {},
@@ -755,6 +801,7 @@ export function testApp(options: TestAppOptions): TestApp {
       ...(options.ai === undefined ? {} : { ai: options.ai.service }),
       outside: world.outside,
       leaving: [...registry.events.values()].filter((e) => e.webhook).map((e) => e.name),
+      computes: [...registry.computes.keys()],
       webhooks: recordedWebhooks(addressesOf(options.webhooks ?? {})),
       database: testDatabases(databases),
       realtime: pages.publish,
@@ -842,6 +889,17 @@ export function testApp(options: TestAppOptions): TestApp {
         at,
       })),
   });
+  Object.defineProperty(outbox, "push", {
+    enumerable: true,
+    get: (): Delivery[] =>
+      host.pushes.map(({ person, message, title, body, tag, urgent, link, at }) => ({
+        channel: "push",
+        to: person,
+        message: message ?? "",
+        content: { title, body, tag, urgent, link },
+        at,
+      })),
+  });
   Object.defineProperty(outbox, "sms", {
     enumerable: true,
     get: (): SmsDelivery[] =>
@@ -883,13 +941,34 @@ export function testApp(options: TestAppOptions): TestApp {
         cron,
         timezone,
       })),
-      // As at install: the host empties the trash, forgets the old history and the guests gone.
+      // As at install: the host erases what is over, and the guests gone.
       ...(registry.app.guests !== undefined ||
-      [...registry.tables.values()].some((t) => (t.trash ?? t.history) !== undefined)
+      [...registry.tables.values()].some((t) => (t.trash ?? t.retain ?? t.history) !== undefined)
         ? [NIGHTLY_CRON]
         : []),
     ],
     runs: () => host.runs,
+    compute: () =>
+      host.compute(async ({ name, input }, files) => {
+        const stands = options.compute?.[name];
+        if (stands === undefined)
+          throw new Error(
+            `no script runs in a test: say what \`${name}\` leaves in testApp({ compute })`,
+          );
+        const { output, files: left = {} } = await stands(input, files);
+        const missing = registry.computes.get(name)?.options.outputs?.find((f) => !(f in left));
+        if (missing !== undefined) throw new Error(`it left no \`${missing}\``);
+        const text = new TextEncoder();
+        return {
+          output: JSON.parse(JSON.stringify(output ?? null)) as never,
+          files: Object.fromEntries(
+            Object.entries(left).map(([file, body]) => [
+              file,
+              typeof body === "string" ? text.encode(body) : body,
+            ]),
+          ),
+        };
+      }),
     advance: (leased) =>
       clock.stoppable(leased.run.name, transport, (reached) =>
         engine.advance(leased, {
@@ -1084,6 +1163,19 @@ export function testApp(options: TestAppOptions): TestApp {
             },
           ),
         ),
+      retention: {
+        list: () => host.retention.list(),
+        set: (table, days) => {
+          const { name } = tableOf(table);
+          if (host.retention.set(name, days) === null)
+            throw new TypeError(`\`${name}\` has no \`retain\`.`);
+        },
+      },
+      hold: (what) =>
+        host.hold(
+          "person" in what ? what : { table: tableOf(what.table).name, row: what.id },
+          "a test holds it",
+        ),
       people: {
         plan: (person) => engine.erasePerson(person, forPerson(), { plan: true }),
         erase: (person) => settled(engine.erasePerson(person, forPerson())),
@@ -1155,6 +1247,10 @@ export function testApp(options: TestAppOptions): TestApp {
         mail: (person, choice, message) => {
           const key = message === undefined ? person : `${person} ${tagOf(message.name)}`;
           host.mailChoices.set(key, choice);
+        },
+        push: (person, choice, message) => {
+          const key = message === undefined ? person : `${person} ${tagOf(message.name)}`;
+          host.pushChoices.set(key, choice);
         },
       },
       outbox: outbox as TestApp["outbox"],

@@ -747,6 +747,365 @@
           }
         }
       ]
+    },
+    {
+      "id": "HA-BLOB-12",
+      "title": "A picture is made smaller beside the one it comes from, the same bytes everywhere",
+      "steps": [
+        {
+          "call": {
+            "op": "blob.put",
+            "resource": "files",
+            "args": {
+              "key": "logo.png",
+              "body": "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",
+              "content_type": "image/png"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        },
+        {
+          "call": {
+            "op": "blob.resize",
+            "resource": "files",
+            "args": {
+              "key": "logo.png",
+              "to": "small/logo.webp",
+              "width": 40,
+              "format": "webp",
+              "metadata": {
+                "of": "logo.png"
+              }
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "width": 40,
+              "height": 30,
+              "object": {
+                "key": "small/logo.webp",
+                "size": 2278,
+                "etag": "dae23fa9cdb8afecc78f78a83fd0451d",
+                "content_type": "image/webp",
+                "metadata": {
+                  "of": "logo.png"
+                }
+              }
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "blob.head",
+            "resource": "files",
+            "args": {
+              "key": "logo.png"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "object": {
+                "size": 1592
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-BLOB-13",
+      "title": "What is not a picture, has too many pixels or is not there is refused, and nothing is written",
+      "steps": [
+        {
+          "call": {
+            "op": "blob.put",
+            "resource": "files",
+            "args": {
+              "key": "text.jpg",
+              "body": "bm90IGEgcGljdHVyZQo=",
+              "content_type": "image/jpeg"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        },
+        {
+          "call": {
+            "op": "blob.put",
+            "resource": "files",
+            "args": {
+              "key": "huge.png",
+              "body": "iVBORw0KGgoAAAANSUhEUgAA6mAAAOpgCAIAAAAPsOIVAAAADElEQVR4nGNgoD0AAABkAAGGZDw1AAAAAElFTkSuQmCC",
+              "content_type": "image/png"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        },
+        {
+          "call": {
+            "op": "blob.resize",
+            "resource": "files",
+            "args": {
+              "key": "text.jpg",
+              "to": "out.jpg",
+              "width": 40
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "constraint_failed"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "blob.resize",
+            "resource": "files",
+            "args": {
+              "key": "huge.png",
+              "to": "out.jpg",
+              "width": 40
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "too_large"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "blob.resize",
+            "resource": "files",
+            "args": {
+              "key": "missing.jpg",
+              "to": "out.jpg",
+              "width": 40
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "precondition_failed"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "blob.resize",
+            "resource": "files",
+            "args": {
+              "key": "huge.png",
+              "to": "out.jpg",
+              "width": 4097
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "blob.head",
+            "resource": "files",
+            "args": {
+              "key": "out.jpg"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "object": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-BLOB-14",
+      "title": "A document is written as a PDF among the files, with the images of the app",
+      "steps": [
+        {
+          "call": {
+            "op": "blob.put",
+            "resource": "files",
+            "args": {
+              "key": "logo.svg",
+              "body": "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxIDEiPjxyZWN0IHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48L3N2Zz4=",
+              "content_type": "image/svg+xml"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {}
+          }
+        },
+        {
+          "call": {
+            "op": "blob.pdf",
+            "resource": "files",
+            "args": {
+              "to": "invoice.pdf",
+              "html": "<img src=\"logo.svg\" alt=\"\" width=\"40\"/><h1>Facture 1</h1>",
+              "footer": "<p><span class=\"pageNumber\"></span> / <span class=\"totalPages\"></span></p>",
+              "title": "Facture 1",
+              "language": "fr",
+              "images": ["logo.svg"],
+              "metadata": {
+                "of": "1"
+              }
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "object": {
+                "key": "invoice.pdf",
+                "content_type": "application/pdf",
+                "metadata": {
+                  "of": "1"
+                }
+              }
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "blob.head",
+            "resource": "files",
+            "args": {
+              "key": "invoice.pdf"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "object": {
+                "content_type": "application/pdf"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-BLOB-15",
+      "title": "A document that cannot be written as it is asked is refused, and nothing is written",
+      "steps": [
+        {
+          "call": {
+            "op": "blob.pdf",
+            "resource": "files",
+            "args": {
+              "to": "out.pdf",
+              "html": "<img src=\"https://example.com/a.png\"/>"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "constraint_failed"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "blob.pdf",
+            "resource": "files",
+            "args": {
+              "to": "out.pdf",
+              "html": "<p>漢字</p>"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "constraint_failed"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "blob.pdf",
+            "resource": "files",
+            "args": {
+              "to": "out.pdf",
+              "html": "<p>a</p>",
+              "images": ["missing.png"]
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "precondition_failed"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "blob.pdf",
+            "resource": "files",
+            "args": {
+              "to": "out.pdf",
+              "html": "<p>a</p>",
+              "size": "A6"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "blob.pdf",
+            "resource": "files",
+            "args": {
+              "to": "out.pdf",
+              "html": "<p>a</p>",
+              "margin": 101
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "blob.head",
+            "resource": "files",
+            "args": {
+              "key": "out.pdf"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "object": null
+            }
+          }
+        }
+      ]
     }
   ]
 }
