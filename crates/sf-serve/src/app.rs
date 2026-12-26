@@ -71,6 +71,8 @@ pub(crate) struct Extras {
     pub mailer: Option<Arc<dyn sf_host::Mailer>>,
     /// What other services may post to it (`webhooks` of the manifest).
     pub webhooks: std::collections::BTreeMap<String, sf_host::Webhook>,
+    /// The heavy work it may ask for (`resources.computes` of the manifest).
+    pub computes: std::collections::BTreeMap<String, sf_host::Compute>,
     /// Its events that leave it, and who knows where to; `None`: nobody gave an address.
     pub leaving: Vec<String>,
     pub webhooks_out: Option<Arc<dyn sf_host::WebhookTargets>>,
@@ -86,6 +88,8 @@ pub(crate) struct Extras {
     pub chat: Option<Arc<dyn sf_host::Chat>>,
     /// Who sends its text messages; `None`: they are shown, never sent.
     pub sms: Option<Arc<dyn sf_host::Sms>>,
+    /// The Enclave fields it asks for (`data` of the manifest), and who keeps them.
+    pub enclave: Option<(Value, crate::agreements::Keeper)>,
     /// The failures a developer asks for; `None` but in `stackforge dev`.
     pub faults: Option<Arc<sf_host::Faults>>,
 }
@@ -151,6 +155,7 @@ pub(crate) fn open_host(
         host.serve_admin(admin);
     }
     host.serve_webhooks(extras.webhooks);
+    host.serve_computes(extras.computes, data);
     host.serve_webhooks_out(extras.leaving, extras.webhooks_out);
     host.expose(extras.open);
     if let Some(guests) = extras.guests {
@@ -165,6 +170,10 @@ pub(crate) fn open_host(
     }
     if let Some(settings) = extras.settings {
         host.serve_settings(settings);
+    }
+    if let Some((data, keeper)) = extras.enclave {
+        let uses = sf_host::EnclaveUse::list(&data);
+        host.serve_enclave(uses, &keeper.key, keeper.agreements);
     }
     if let Some(connections) = extras.connections {
         host.serve_connections(connections);
@@ -407,6 +416,7 @@ pub(crate) async fn jobs_loop(
     sink: Sink,
     older: Option<Arc<Older>>,
 ) {
+    let computes = crate::compute::computes_loop(Arc::clone(&host), Arc::clone(&sink));
     let app = App {
         host,
         tickets,
@@ -416,6 +426,7 @@ pub(crate) async fn jobs_loop(
     tokio::join!(
         runs_loop(&app, &jobs, &crons, &upstream),
         older_jobs_loop(&app, &jobs, &upstream),
+        computes,
     );
 }
 

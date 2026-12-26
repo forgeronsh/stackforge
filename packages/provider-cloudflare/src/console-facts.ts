@@ -230,6 +230,14 @@ export function eventsOf(org: HostingOrg, facts: HostingFactsView): HostingEvent
     removed: ["was removed", "Nothing of it runs. It can be put back until its data is erased."],
     "put-back": ["was put back", "It runs again, with its data."],
     erased: ["was erased", "Its data is gone, and no backup brings it back."],
+    retention: [
+      "keeps its data another time",
+      "The rows whose time is over are erased each night.",
+    ],
+    hold: ["holds a row", "Nothing erases it meanwhile."],
+    "hold-ended": ["no longer holds a row", "It goes when its time is over."],
+    agreement: ["may open protected fields", "The app opens them row by row."],
+    "agreement-ended": ["no longer opens protected fields", "They stay closed."],
   };
   const events: HostingEvent[] = [];
   for (const h of facts.history) {

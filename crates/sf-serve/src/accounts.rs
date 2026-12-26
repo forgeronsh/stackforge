@@ -111,8 +111,13 @@ impl Default for Running {
 }
 
 impl Running {
+    #[cfg(test)]
+    pub(crate) fn set_outside(&self, outside: Box<dyn Outside>) {
+        let _set = self.outside.set(outside);
+    }
+
     /// The way outside, opened at the first call.
-    fn outside(&self) -> &dyn Outside {
+    pub(crate) fn outside(&self) -> &dyn Outside {
         &**self.outside.get_or_init(|| Box::new(Network::new()))
     }
 }
@@ -658,7 +663,7 @@ fn sealed(value: &impl Serialize) -> Result<String, HostError> {
 }
 
 /// 32 random bytes, as an address carries them.
-fn random() -> Result<String, String> {
+pub(crate) fn random() -> Result<String, String> {
     let mut bytes = [0_u8; 32];
     getrandom::fill(&mut bytes).map_err(|e| e.to_string())?;
     Ok(URL_SAFE_NO_PAD.encode(bytes))

@@ -1,0 +1,78 @@
+[
+  {
+    "name": "invoice",
+    "ask": {
+      "html": "<style>td,th{padding:8px;border-bottom:1px solid #ddd;text-align:left}.n{text-align:right}table{width:100%;border-collapse:collapse}</style><div style=\"display:flex;justify-content:space-between\"><img src=\"logo.svg\" alt=\"Logo\" style=\"width:53px;height:53px\"/><div style=\"text-align:right\"><b>Atelier Moreau</b><p style=\"margin:0\">12 rue des Lilas, 69003 Lyon</p></div></div><h1>Facture 2026-0042</h1><p>Œuvre « à façon », l’été : 1 234,50 €. <a href=\"https://example.org\">Conditions</a></p><table><thead><tr><th>Poste</th><th class=\"n\">Montant</th></tr></thead><tbody><tr><td>Poste 1</td><td class=\"n\">1 250,00 €</td></tr><tr><td>Poste 2</td><td class=\"n\">2 250,00 €</td></tr><tr><td>Poste 3</td><td class=\"n\">3 250,00 €</td></tr><tr><td>Poste 4</td><td class=\"n\">4 250,00 €</td></tr><tr><td>Poste 5</td><td class=\"n\">5 250,00 €</td></tr><tr><td>Poste 6</td><td class=\"n\">6 250,00 €</td></tr><tr><td>Poste 7</td><td class=\"n\">7 250,00 €</td></tr><tr><td>Poste 8</td><td class=\"n\">8 250,00 €</td></tr><tr><td>Poste 9</td><td class=\"n\">9 250,00 €</td></tr><tr><td>Poste 10</td><td class=\"n\">10 250,00 €</td></tr><tr><td>Poste 11</td><td class=\"n\">11 250,00 €</td></tr><tr><td>Poste 12</td><td class=\"n\">12 250,00 €</td></tr><tr><td>Poste 13</td><td class=\"n\">13 250,00 €</td></tr><tr><td>Poste 14</td><td class=\"n\">14 250,00 €</td></tr><tr><td>Poste 15</td><td class=\"n\">15 250,00 €</td></tr><tr><td>Poste 16</td><td class=\"n\">16 250,00 €</td></tr><tr><td>Poste 17</td><td class=\"n\">17 250,00 €</td></tr><tr><td>Poste 18</td><td class=\"n\">18 250,00 €</td></tr><tr><td>Poste 19</td><td class=\"n\">19 250,00 €</td></tr><tr><td>Poste 20</td><td class=\"n\">20 250,00 €</td></tr><tr><td>Poste 21</td><td class=\"n\">21 250,00 €</td></tr><tr><td>Poste 22</td><td class=\"n\">22 250,00 €</td></tr><tr><td>Poste 23</td><td class=\"n\">23 250,00 €</td></tr><tr><td>Poste 24</td><td class=\"n\">24 250,00 €</td></tr><tr><td>Poste 25</td><td class=\"n\">25 250,00 €</td></tr><tr><td>Poste 26</td><td class=\"n\">26 250,00 €</td></tr><tr><td>Poste 27</td><td class=\"n\">27 250,00 €</td></tr><tr><td>Poste 28</td><td class=\"n\">28 250,00 €</td></tr><tr><td>Poste 29</td><td class=\"n\">29 250,00 €</td></tr><tr><td>Poste 30</td><td class=\"n\">30 250,00 €</td></tr><tr><td>Poste 31</td><td class=\"n\">31 250,00 €</td></tr><tr><td>Poste 32</td><td class=\"n\">32 250,00 €</td></tr><tr><td>Poste 33</td><td class=\"n\">33 250,00 €</td></tr><tr><td>Poste 34</td><td class=\"n\">34 250,00 €</td></tr><tr><td>Poste 35</td><td class=\"n\">35 250,00 €</td></tr><tr><td>Poste 36</td><td class=\"n\">36 250,00 €</td></tr><tr><td>Poste 37</td><td class=\"n\">37 250,00 €</td></tr><tr><td>Poste 38</td><td class=\"n\">38 250,00 €</td></tr><tr><td>Poste 39</td><td class=\"n\">39 250,00 €</td></tr><tr><td>Poste 40</td><td class=\"n\">40 250,00 €</td></tr><tr><td>Poste 41</td><td class=\"n\">41 250,00 €</td></tr><tr><td>Poste 42</td><td class=\"n\">42 250,00 €</td></tr><tr><td>Poste 43</td><td class=\"n\">43 250,00 €</td></tr><tr><td>Poste 44</td><td class=\"n\">44 250,00 €</td></tr><tr><td>Poste 45</td><td class=\"n\">45 250,00 €</td></tr><tr><td>Poste 46</td><td class=\"n\">46 250,00 €</td></tr><tr><td>Poste 47</td><td class=\"n\">47 250,00 €</td></tr><tr><td>Poste 48</td><td class=\"n\">48 250,00 €</td></tr><tr><td>Poste 49</td><td class=\"n\">49 250,00 €</td></tr><tr><td>Poste 50</td><td class=\"n\">50 250,00 €</td></tr><tr><td>Poste 51</td><td class=\"n\">51 250,00 €</td></tr><tr><td>Poste 52</td><td class=\"n\">52 250,00 €</td></tr><tr><td>Poste 53</td><td class=\"n\">53 250,00 €</td></tr><tr><td>Poste 54</td><td class=\"n\">54 250,00 €</td></tr><tr><td>Poste 55</td><td class=\"n\">55 250,00 €</td></tr><tr><td>Poste 56</td><td class=\"n\">56 250,00 €</td></tr><tr><td>Poste 57</td><td class=\"n\">57 250,00 €</td></tr><tr><td>Poste 58</td><td class=\"n\">58 250,00 €</td></tr><tr><td>Poste 59</td><td class=\"n\">59 250,00 €</td></tr><tr><td>Poste 60</td><td class=\"n\">60 250,00 €</td></tr></tbody></table><p style=\"text-align:right\"><b>Total : 12 345,60 €</b></p>",
+      "footer": "<div style=\"width:100%;text-align:center;font-size:10px;color:gray\">Facture 2026-0042, page <span class=\"pageNumber\"></span> / <span class=\"totalPages\"></span></div>",
+      "margin": 18,
+      "title": "Facture 2026-0042",
+      "author": "Atelier Moreau",
+      "language": "fr",
+      "at": 1798200000
+    },
+    "images": [
+      "logo.svg"
+    ],
+    "sha256": "d5a5a9451264eff74b5af4375800122e05fb555f841d62d665fc42ad4ae0f0f6"
+  },
+  {
+    "name": "archive",
+    "ask": {
+      "html": "<h1>Facture</h1><p>Total : 12 €</p>",
+      "archive": true,
+      "title": "Facture",
+      "language": "fr",
+      "at": 1798200000,
+      "attachments": [
+        {
+          "name": "facture.xml",
+          "content_type": "application/xml",
+          "content": "<Facture/>",
+          "relationship": "alternative"
+        }
+      ]
+    },
+    "sha256": "ae9eb8f1561bbf0cfb06f040ea2f12d12ff8d28538d9524964238bca53946b26"
+  },
+  {
+    "name": "landscape",
+    "ask": {
+      "html": "<p style=\"font-weight:700\">Letter</p>",
+      "header": "<p>Top</p>",
+      "size": "Letter",
+      "landscape": true,
+      "at": 1798200000
+    },
+    "sha256": "a6e00ae567b36e0d853fb6a2ada02dfaf0038072b6b6a52f36b9a6ff1c3cc1d8"
+  },
+  {
+    "name": "missing-image",
+    "ask": {
+      "html": "<img src=\"https://example.org/a.png\">"
+    },
+    "refused": "reaches no address"
+  },
+  {
+    "name": "missing-glyph",
+    "ask": {
+      "html": "<p>日本</p>"
+    },
+    "refused": "No font of the document draws"
+  },
+  {
+    "name": "bad-language",
+    "ask": {
+      "html": "<p>a</p>",
+      "language": "?"
+    },
+    "refused": "is not a language"
+  },
+  {
+    "name": "archive-without-language",
+    "ask": {
+      "html": "<p>a</p>",
+      "archive": true
+    },
+    "refused": "says the `language`"
+  }
+]

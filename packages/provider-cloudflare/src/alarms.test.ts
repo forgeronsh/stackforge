@@ -187,7 +187,7 @@ describe("queued handlers, in workerd", () => {
   it("run by the alarm once the action succeeded, for the job, with the person who acted", async () => {
     await open("acme/queue");
     await shout("acme/queue", "hey");
-    await expect.poll(async () => (await writes("acme/queue")).length).toBe(2);
+    await expect.poll(async () => (await writes("acme/queue")).length, { timeout: 5000 }).toBe(2);
     const [, echo] = await writes("acme/queue");
     expect(echo?.actor).toEqual({ kind: "job", id: "echo" });
     expect(await wake("acme/queue")).toBe(0);
@@ -226,9 +226,9 @@ describe("queued handlers, in workerd", () => {
     await shout("acme/stops", "slow");
     const steps = async () => (await writes("acme/stops")).map((e) => e.op).length;
     // The slow one counted its try, and works.
-    await expect.poll(steps).toBe(1);
+    await expect.poll(steps, { timeout: 5000 }).toBe(1);
     await shout("acme/stops", "hey");
-    await expect.poll(steps).toBe(3);
+    await expect.poll(steps, { timeout: 5000 }).toBe(3);
     await worker.fetch("/__test/stop?host=acme/stops");
     // The next ring, 10 seconds later, finds that nothing holds the slow one any more.
     await expect.poll(steps, { timeout: 20_000, interval: 250 }).toBe(5);

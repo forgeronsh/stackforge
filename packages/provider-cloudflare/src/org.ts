@@ -21,6 +21,7 @@ import type {
   QuotaView,
 } from "@stackforge/contracts/host-api";
 import type { MachineChange } from "@stackforge/contracts/machines";
+import type { CompanyChange } from "@stackforge/contracts/company";
 import type { SettingChange } from "@stackforge/contracts/settings";
 import type { WebhookChange } from "@stackforge/contracts/webhooks-out";
 import {
@@ -93,6 +94,7 @@ import {
   type Consent,
   type McpConnection,
   type OAuthClient,
+  type Refused,
   type Result,
   type Tokens,
   OAUTH_SCHEMA,
@@ -104,10 +106,13 @@ import {
   MACHINE_SCHEMA,
   MachineError,
   MachineStore,
+  trustedKeys,
   type MachineView,
   type NewKey,
 } from "./machines.ts";
 import { openSecret, sealSecret, vaultKey } from "./vault.ts";
+import { DIRECTORY_SCHEMA, DirectoryStore, type DirectoryView } from "./directory.ts";
+import { COMPANY_SCHEMA, CompanyError, CompanyStore, type CompanyView } from "./company.ts";
 import { WEBHOOK_SCHEMA, WebhookError, WebhookStore, type WebhookView } from "./webhooks-out.ts";
 import { dumpRows, dumpTables, insertRows, loadTables, type TableDump } from "./dump.ts";
 import { ErasureRegister, registerPrefix } from "./erasures.ts";
@@ -134,6 +139,15 @@ import type {
   RestorePoint,
 } from "./hosts.ts";
 import { chatSecret, type ChatLogLine } from "./chat-queue.ts";
+import {
+  postPush,
+  PUSH_SCHEMA,
+  PushQueue,
+  type Device,
+  type PushPost,
+  type PushSender,
+} from "./push-queue.ts";
+import { CLOUD_QUOTAS } from "./quotas.ts";
 import { askProvider, sendSms, type SmsAsk, type SmsLogLine, type SmsRoute } from "./sms-queue.ts";
 import { durableSql } from "./sql.ts";
 import type {
@@ -153,7 +167,12 @@ import type {
   Started,
   WebhookTarget,
   WebhookTry,
+  PersonHold,
+  RowHold,
+  Agreement,
+  EnclaveRequest,
   MailLogLine,
+  Retention,
 } from "@stackforge/host-core";
 import {
   ALGORITHMS,
@@ -164,6 +183,7 @@ import {
   type PasskeyRefusal,
   type RegistrationResponse,
   type StoredPasskey,
+  type AgreementProof,
 } from "./passkey.ts";
 import {
   ADMIN_TEAM,
@@ -189,6 +209,21 @@ import {
   CONNECTED_PATH,
   Failure,
   outsideFetch,
+  type DeclaredSettings,
+  COMPANY_PATH,
+  SCIM_PATH,
+  ScimRefusal,
+  readScimBody,
+  scim,
+  type ScimReply,
+  companyAddress,
+  companyApproval,
+  type Asks,
+  type CompanyPerson as CompanyAccount,
+  companyPerson,
+  issuerOf,
+  machineKeys,
+  trustedBy,
   SETTING_SCHEMA,
   SettingRefused,
   SettingStore,
@@ -204,6 +239,9 @@ import {
   type Subject,
   chatTool,
   maskedNumber,
+  newPushKey,
+  type PushKey,
+  type PushTarget,
   smsAccount,
   type SmsAccount,
   type ChatTool,
@@ -291,6 +329,10 @@ const SCHEMA = [
   // for what an admin imposes, `app` for every app, `message` for every message of the app.
   `CREATE TABLE IF NOT EXISTS message_mail (person TEXT NOT NULL, app TEXT NOT NULL,
     message TEXT NOT NULL, mail TEXT NOT NULL, PRIMARY KEY (person, app, message))`,
+  // Whether the devices of a person show the pushes of a message: `on` or `off`, chosen alike.
+  `CREATE TABLE IF NOT EXISTS message_push (person TEXT NOT NULL, app TEXT NOT NULL,
+    message TEXT NOT NULL, push TEXT NOT NULL, PRIMARY KEY (person, app, message))`,
+  ...PUSH_SCHEMA,
   // The Marketplace: the Forgeron apps a member asked an admin to install.
   `CREATE TABLE IF NOT EXISTS sf_app_request (app TEXT NOT NULL, person TEXT NOT NULL
     REFERENCES person(id) ON DELETE CASCADE, note TEXT NOT NULL, requested INTEGER NOT NULL,
@@ -299,6 +341,8 @@ const SCHEMA = [
   ...OAUTH_SCHEMA,
   ...MACHINE_SCHEMA,
   ...WEBHOOK_SCHEMA,
+  ...COMPANY_SCHEMA,
+  ...DIRECTORY_SCHEMA,
   // What was given to the settings and flags of the apps (`SettingStore`).
   SETTING_SCHEMA,
   // The Vault: each value sealed under the Organization's key (vault.ts); `person` is empty for
@@ -312,6 +356,14 @@ const SCHEMA = [
   // The addresses its apps no longer write to. Not in a backup: a restore must not forget one.
   `CREATE TABLE IF NOT EXISTS sf_mail_blocked (email TEXT PRIMARY KEY, why TEXT NOT NULL,
     reason TEXT, app TEXT NOT NULL, at INTEGER NOT NULL)`,
+  // The people an admin holds: neither they nor what names them is erased meanwhile. Not in a backup:
+  // a restore must not end a hold.
+  `CREATE TABLE IF NOT EXISTS sf_hold (person TEXT PRIMARY KEY, why TEXT NOT NULL, at TEXT NOT NULL,
+    by TEXT NOT NULL)`,
+  // What the Organization agreed to for the Enclave fields of its apps. Not in a backup: a restore
+  // must not bring back an agreement that ended.
+  `CREATE TABLE IF NOT EXISTS sf_agreement (app TEXT NOT NULL, domain TEXT NOT NULL,
+    agreement TEXT NOT NULL, PRIMARY KEY (app, domain))`,
   // The mail servers of the Organization its apps write through; their passwords are in the Vault.
   `CREATE TABLE IF NOT EXISTS sf_mail_sender (app TEXT PRIMARY KEY, sender TEXT NOT NULL,
     updated INTEGER NOT NULL, updated_by TEXT NOT NULL)`,
@@ -325,6 +377,8 @@ const SCHEMA = [
     detail TEXT NOT NULL)`,
 ];
 
+/** Of an app that declares none. */
+const NO_SETTINGS: DeclaredSettings = { settings: {}, flags: {} };
 /** What this host holds of one app, by its id: what leaves with it when it is removed. */
 const APP_TABLES = [
   "sf_app",
@@ -339,9 +393,11 @@ const APP_TABLES = [
 const APP_LEFTOVERS = [
   "notification",
   "message_mail",
+  "message_push",
   "sf_app_request",
   "sf_app_pause",
   "machine_access",
+  "sf_agreement",
 ] as const;
 /** How long a removed app can be put back, unless its owner says otherwise, and at most. */
 export const REMOVED_DAYS = { default: 30, max: 365 } as const;
@@ -349,7 +405,7 @@ const DAY_MS = 86_400_000;
 
 /** How soon a host that did not hear of its pause is told again. */
 const PAUSE_RETRY_MS = 60_000;
-/** Where the time of the next backup waits while the alarm rings for a pause. */
+/** Where the time of the next backup waits while the alarm rings for a pause or a push. */
 const BACKUP_DUE = "backup_due";
 
 /** A handshake code lives 30 seconds and is used once (C10). */
@@ -414,13 +470,18 @@ export interface PersonRow {
 /** The ways in an Organization allows besides passkey and code by mail. */
 export interface SignInMethods {
   forgeron: boolean;
+  /** The company's own accounts, by the name of its button. `only`: for everyone but admins. */
+  company: { name: string; only: boolean } | null;
 }
 
 /** Why Sign in with Forgeron did not open a session. */
 export type ForgeronRefusal = "method_off" | "not_member" | "linked_elsewhere" | "person_disabled";
 
+/** Why a company account did not open a session. `identity`: what the company answered. */
+export type CompanyRefusal = ForgeronRefusal | "unreachable" | "refused" | "identity";
+
 /** Why a sign-in did not open a session. */
-export type SignInRefusal = "wrong_code" | "unknown_passkey" | PasskeyRefusal;
+export type SignInRefusal = "wrong_code" | "unknown_passkey" | "company_only" | PasskeyRefusal;
 
 /** A session the sign-in opened: the token goes once into the Organization's cookie. */
 export interface Opened {
@@ -617,6 +678,8 @@ export interface OrganizationConfig {
    */
   developerMode?: boolean;
   developerModeSet?: { by: string; at: string };
+  /** Set by the owner: the days the audit log of the apps is kept. Absent: without end. */
+  auditDays?: number;
   /** Set by an admin: only Official and Partner versions install (SF6020). */
   onlyTrusted?: boolean;
   /** Set by an admin: only versions Forgeron Cloud built install (SF6033). */
@@ -677,14 +740,20 @@ export type PhoneRefusal =
   | "not_sent"
   | "wrong_code";
 
-/** What was chosen for the mails of the messages, and the messages known here. */
-interface MailChoices {
+/** What a person or an admin chooses for the messages of the apps. */
+interface ChoiceKinds {
+  mail: MailChoice;
+  push: "on" | "off";
+}
+
+/** What was chosen for the mails or the pushes of the messages, and the messages known here. */
+interface MessageChoices<Kind extends keyof ChoiceKinds> {
   choices: {
     /** Null for every app. */
     app: string | null;
     /** Null for every message of the app. */
     message: string | null;
-    mail: MailChoice;
+    choice: ChoiceKinds[Kind];
     /** By an admin, over what the person chose. */
     imposed: boolean;
   }[];
@@ -744,6 +813,9 @@ const DIRECTORY = new Set([
   "sf_install_history",
   "sf_app_code",
   "sf_account_link",
+  "sf_company_link",
+  "sf_directory_person",
+  "sf_directory_team",
   "sf_app_request",
   "sf_vault",
   // What was spent is not here: like the audit, a restore never rewinds it.
@@ -751,14 +823,40 @@ const DIRECTORY = new Set([
   "sf_mail_sender",
   "notification",
   "message_mail",
+  // The devices are not here: like the sessions they were added in, a restore ends them.
+  "message_push",
 ]);
 /** The keys of the AI sources in the Vault: an app's id has no colon. */
 const AI_LABEL = "sf:ai";
+/** The Vault's label of the key that signs the pushes. */
+const PUSH_LABEL = "sf:push";
 /** The Vault's label of the secrets that sign the webhooks sent, by id. */
 const WEBHOOK_LABEL = "sf:webhooks";
+/** Why an approval of the company opens nothing, for who set it up. */
+const NOT_APPROVED = {
+  method_off: "this Organization does not take approvals",
+  not_member: "nobody here is this account: its person signs in here once, or is invited",
+  linked_elsewhere: "the member with this address signs in with another account",
+  person_disabled: "this member is turned off",
+};
+/** The Vault's label of the secret of the company's sign-in. */
+const COMPANY_LABEL = "sf:sign-in";
 const backedUp = (table: string) => DIRECTORY.has(table);
 /** A restore keeps the install history as it is: like the audit, it is never rewound. */
 const restored = (table: string) => DIRECTORY.has(table) && table !== "sf_install_history";
+
+/** What an admin holds in an Organization. */
+export interface Holds {
+  people: (PersonHold & { email: string | null })[];
+  rows: (RowHold & { app: string })[];
+}
+
+/** What an app asks for in a data domain, and what the Organization agreed to. */
+export interface AgreementView extends EnclaveRequest {
+  app: string;
+  /** `null`: nothing opens. */
+  agreement: (Agreement & { by: string; at: string }) | null;
+}
 
 /** One backup, as sealed. */
 interface OrganizationBackup {
@@ -860,10 +958,12 @@ export interface AppFacts {
 
 export class OrgHostObject extends DurableObject<OrgBindings> {
   readonly #agents: AgentSockets;
+  readonly #pushes: PushQueue;
 
   constructor(ctx: DurableObjectState, env: OrgBindings) {
     super(ctx, env);
     this.#agents = new AgentSockets(ctx);
+    this.#pushes = new PushQueue(ctx.storage.sql);
     this.#init();
   }
 
@@ -886,6 +986,8 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     }
     if (!this.#rows("PRAGMA table_info(notification)").some((column) => column[1] === "message"))
       ctx.storage.sql.exec("ALTER TABLE notification ADD COLUMN message TEXT");
+    if (!this.#rows("PRAGMA table_info(notification)").some((column) => column[1] === "pushed"))
+      ctx.storage.sql.exec("ALTER TABLE notification ADD COLUMN pushed INTEGER");
     if (!this.#rows("PRAGMA table_info(person)").some((column) => column[1] === "phone"))
       ctx.storage.sql.exec("ALTER TABLE person ADD COLUMN phone TEXT");
     for (const team of BUILT_IN_TEAMS) {
@@ -1178,7 +1280,8 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     token: string,
     email: string,
     name: string | null,
-  ): Opened | { ok: false; reason: InvitationRefusal | "unknown_invitation" } {
+  ): Opened | { ok: false; reason: InvitationRefusal | "unknown_invitation" | "company_only" } {
+    if (this.#company().declared()?.required) return { ok: false, reason: "company_only" };
     const found = this.#invitation(token);
     if (!found) return { ok: false, reason: "unknown_invitation" };
     const now = nowSeconds();
@@ -1209,7 +1312,18 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
   /** The ways in this Organization allows besides passkey and code: Forgeron is on by default. */
   signInMethods(): SignInMethods {
     const row = this.#rows("SELECT v FROM sf_org_config WHERE k = 'sign_in_forgeron'")[0];
-    return { forgeron: row === undefined || String(row[0]) !== "off" };
+    const company = this.#company().declared();
+    return {
+      forgeron: row === undefined || String(row[0]) !== "off",
+      company: company && { name: company.name, only: company.required },
+    };
+  }
+
+  /** Whether this person signs in with the company's account and no other way. */
+  #companyOnly(person: string): boolean {
+    if (!this.#company().declared()?.required) return false;
+    const admin = "SELECT 1 FROM team_member WHERE person = ? AND team = ?";
+    return this.#rows(admin, person, ADMIN_TEAM).length === 0;
   }
 
   /** An admin turns Sign in with Forgeron on or off. Off, the links made stay for later. */
@@ -1256,8 +1370,11 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
      * of a Durable Object's stub cannot follow a JSON value, which holds itself.
      */
     settings: string;
+    agreements?: Record<string, Agreement>;
   } {
+    const agreements = app === undefined ? {} : this.#agreementsOf(app);
     return {
+      ...(Object.keys(agreements).length === 0 ? {} : { agreements }),
       settings: JSON.stringify(app === undefined ? [] : this.#settings().given(app)),
       people: Object.fromEntries(
         this.people().map((p) => [
@@ -1313,22 +1430,9 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         if (taken.length > 0) return { ok: false, reason: "linked_elsewhere" };
         person = member.id;
       } else {
-        const invited = this.#rows(
-          `SELECT id, email, teams FROM invitation WHERE email = ? AND accepted IS NULL
-           AND revoked = 0 AND expires > ? ORDER BY created DESC LIMIT 1`,
-          address,
-          now,
-        )[0];
-        if (invited === undefined) return { ok: false, reason: "not_member" };
-        person = this.#accept(
-          {
-            id: String(invited[0]),
-            email: String(invited[1]),
-            teams: JSON.parse(String(invited[2])) as string[],
-          },
-          who.name.trim().slice(0, 100) || null,
-          now,
-        );
+        const invited = this.#invited(address, now);
+        if (invited === null) return { ok: false, reason: "not_member" };
+        person = this.#accept(invited, who.name.trim().slice(0, 100) || null, now);
       }
       this.ctx.storage.sql.exec(
         "INSERT INTO sf_account_link (account, person, created) VALUES (?, ?, ?)",
@@ -1340,8 +1444,222 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     }
     const row = this.#rows("SELECT disabled FROM person WHERE id = ?", person)[0];
     if (!row || Number(row[0]) === 1) return { ok: false, reason: "person_disabled" };
+    if (this.#companyOnly(person)) return { ok: false, reason: "method_off" };
     const opened = this.#open(person, "passkey", who.authenticated);
     return { ok: true, token: opened.token, expires: opened.expires, linked };
+  }
+
+  /** The invitation that waits for an address. */
+  #invited(address: string, now: number) {
+    const row = this.#rows(
+      `SELECT id, email, teams FROM invitation WHERE email = ? AND accepted IS NULL
+       AND revoked = 0 AND expires > ? ORDER BY created DESC LIMIT 1`,
+      address,
+      now,
+    )[0];
+    if (row === undefined) return null;
+    const teams = JSON.parse(String(row[2])) as string[];
+    return { id: String(row[0]), email: String(row[1]), teams };
+  }
+
+  // --- sign-in with the company's own accounts (company.ts) ---
+
+  #company(): CompanyStore {
+    return new CompanyStore(this.ctx.storage.sql);
+  }
+
+  /** The company's sign-in, for its owner, and the address to give its service. */
+  companySignIn(): {
+    company: CompanyView | null;
+    redirect: string;
+    directory: DirectoryView | null;
+    directory_address: string;
+    assistant_address: string;
+  } {
+    const domains = domainsOf(this.env);
+    const origin = domains === null ? "" : orgOrigin(this.#place().address, domains.domain);
+    return {
+      company: this.#company().view(),
+      redirect: `${origin}${COMPANY_PATH}`,
+      directory: this.#directory().view(),
+      directory_address: `${origin}${SCIM_PATH}`,
+      assistant_address: origin,
+    };
+  }
+
+  /** Makes a change to it; the secret is kept sealed. A token is given back once. */
+  async changeCompany(
+    change: CompanyChange,
+    by: string,
+  ): Promise<{ refused: string } | { directory_token: string } | null> {
+    if (change.do === "directory") {
+      const directory = this.#directory();
+      if (!change.on) {
+        directory.endTokens();
+        return null;
+      }
+      const token = `sfd_${randomToken()}`;
+      directory.addToken(token, by, nowSeconds());
+      return { directory_token: token };
+    }
+    const secret = async (value: string | null) =>
+      value === null
+        ? this.deleteSecret(COMPANY_LABEL, "", "secret")
+        : this.setSecret(COMPANY_LABEL, "", "secret", value, by);
+    try {
+      await this.#company().change(change, this.outside(), ownDomainsOf(this.env), secret);
+      if (!this.#company().declared()?.assistants) this.#oauth().endApproved();
+      return null;
+    } catch (error) {
+      if (error instanceof CompanyError) return { refused: error.message };
+      throw error;
+    }
+  }
+
+  // --- the company's directory (directory.ts) ---
+
+  #directory(): DirectoryStore {
+    return new DirectoryStore(this.ctx.storage.sql, {
+      join: (email, name) => {
+        const now = nowSeconds();
+        const invited = this.#invited(email, now);
+        return invited === null
+          ? this.addPerson({ email, name })
+          : this.#accept(invited, name, now);
+      },
+      setActive: (person, active) => this.setActive(person, active),
+      putTeam: (id, name) => this.putTeam(id, name),
+    });
+  }
+
+  /** Answers the company's directory; `null` when the token is not its own. */
+  directoryAsks(
+    token: string,
+    asked: { method: string; path: string; search: string; body: string; base: string },
+  ): { status: number; body: string | null } | null {
+    const directory = this.#directory();
+    if (!directory.opens(token, nowSeconds())) return null;
+    const { method, path, search, base } = asked;
+    const answer = ({ status, body }: ScimReply) => ({
+      status,
+      body: body === null ? null : JSON.stringify(body),
+    });
+    try {
+      const body = asked.body === "" ? undefined : readScimBody(asked.body);
+      const request = { method, path, query: new URLSearchParams(search), body, base };
+      return answer(this.ctx.storage.transactionSync(() => scim(directory, request)));
+    } catch (error) {
+      if (error instanceof ScimRefusal) return answer(error.reply());
+      throw error;
+    }
+  }
+
+  /** Where a person signs in at their company; null when it is not offered. */
+  companyStart(ask: Parameters<typeof companyAddress>[1]): string | null {
+    const declared = this.#company().declared();
+    return declared && companyAddress(declared.client, ask);
+  }
+
+  /**
+   * Signs in a person who comes back from their company. The account is the one linked to a
+   * member, or it is linked now, once: to the person whose invitation it came with, or where the
+   * owner allowed it to the member, or the person invited, with the address the company proved.
+   */
+  async signInWithCompany(
+    given: { code: string; verifier: string; nonce: string; redirect: string },
+    invitation: string | null,
+  ): Promise<Opened | { ok: false; reason: CompanyRefusal }> {
+    const company = this.#company();
+    const declared = company.declared();
+    const secret = await this.secretValue(COMPANY_LABEL, "secret", null);
+    if (declared === null || secret === undefined) return { ok: false, reason: "method_off" };
+    const now = nowSeconds();
+    const answer = await companyPerson(this.outside(), declared.client, secret, given, now);
+    if (!answer.ok) {
+      company.note({ at: now, why: answer.why.slice(0, 200) });
+      return { ok: false, reason: answer.reason };
+    }
+    company.note(null);
+    const found = this.#companyMember(answer.person, invitation, now);
+    if (typeof found === "string") return { ok: false, reason: found };
+    const opened = this.#open(found.person, "company", answer.person.at);
+    return { ok: true, token: opened.token, expires: opened.expires };
+  }
+
+  /** The active member an account of the company is, linked for good the first time. */
+  #companyMember(
+    { subject, email, name }: CompanyAccount,
+    invitation: string | null,
+    now: number,
+  ): { person: string } | "method_off" | "not_member" | "linked_elsewhere" | "person_disabled" {
+    const company = this.#company();
+    const declared = company.declared();
+    if (declared === null) return "method_off";
+    const { issuer } = declared.client.service;
+    let person = company.personOf(issuer, subject);
+    // The company's directory may have said who this account is, whatever its address.
+    const listed = person === null ? this.#directory().personOf(subject) : null;
+    if (listed !== null) {
+      person = listed;
+      company.link(issuer, subject, person, now);
+    }
+    if (person === null) {
+      // The link of an invitation was only ever sent to the address it is for.
+      const held = invitation === null ? null : this.#invitation(invitation);
+      const asked = held && invitationRefusal(held, held.email, now) === null ? held : null;
+      const address = asked?.email ?? (declared.byAddress && email ? normalizeEmail(email) : null);
+      if (address === null) return "not_member";
+      const member = this.#personByEmail(address);
+      if (member !== null) {
+        if (company.taken(issuer, member.id)) return "linked_elsewhere";
+        person = member.id;
+      } else {
+        const invited = asked ?? this.#invited(address, now);
+        if (invited === null) return "not_member";
+        person = this.#accept(invited, name, now);
+      }
+      company.link(issuer, subject, person, now);
+    }
+    const row = this.#rows("SELECT disabled FROM person WHERE id = ?", person)[0];
+    if (!row || Number(row[0]) === 1) return "person_disabled";
+    return { person };
+  }
+
+  /** Whether an assistant that the company approves connects without a consent screen. */
+  companyApproves(): boolean {
+    return this.#company().declared()?.assistants === true;
+  }
+
+  /** An assistant presents what the company approved: a token of the MCP address. */
+  async oauthApproved(assertion: string, asks: Asks, scope: string): Promise<Result<Tokens>> {
+    const no = (error: Refused["error"], description: string): Refused => ({
+      ok: false,
+      error,
+      description,
+    });
+    const off = no("unsupported_grant_type", "this Organization does not take approvals");
+    const company = this.#company();
+    const declared = company.declared();
+    if (!declared?.assistants) return off;
+    const now = nowSeconds();
+    const approval = await companyApproval(this.outside(), assertion, declared.client, asks, now);
+    if (approval === null)
+      return no("temporarily_unavailable", "the company's service does not give its keys now");
+    if (typeof approval === "string")
+      return no("invalid_grant", `this approval is not taken: ${approval}`);
+    // Read again: the owner may have changed it while the service answered.
+    if (company.declared()?.client.service.issuer !== declared.client.service.issuer) return off;
+    if (!this.companyApproves()) return off;
+    return this.ctx.storage.transactionSync(() => {
+      if (!this.#oauth().takeApproval(approval.id, approval.until, now))
+        return no("invalid_grant", "this approval was used already");
+      const found = this.#companyMember(approval.person, null, now);
+      if (typeof found === "string") return no("invalid_grant", NOT_APPROVED[found]);
+      const { person } = found;
+      const assurance = { method: "company", at: approval.person.at } as const;
+      const { client, resource } = asks;
+      return this.#oauth().approved({ client, person, resource, scope, assurance }, now);
+    });
   }
 
   // --- apps and grants ---
@@ -1536,7 +1854,10 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
   }
 
   /** Makes a change to them, all of it or nothing; `key` is told here and never again. */
-  changeMachine(change: MachineChange, by: string): { key: NewKey | null } | { refused: string } {
+  async changeMachine(
+    change: MachineChange,
+    by: string,
+  ): Promise<{ key: NewKey | null } | { refused: string }> {
     const known = (name: string, levels: string[]) => {
       const app = this.apps().find((a) => a.slug === name || a.app === name)?.app;
       const found = app === undefined ? null : this.#app(app);
@@ -1548,13 +1869,44 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       return app;
     };
     try {
+      const trust = "trust" in change ? change.trust : undefined;
+      const keys =
+        trust && (await trustedKeys(this.outside(), trust.issuer, ownDomainsOf(this.env)));
       return this.ctx.storage.transactionSync(() => ({
-        key: this.#machines().change(change, by, nowSeconds(), known),
+        key: this.#machines().change(change, by, nowSeconds(), known, keys),
       }));
     } catch (error) {
       if (error instanceof MachineError) return { refused: error.message };
       throw error;
     }
+  }
+
+  /**
+   * A key of one hour for the token of a service that a machine trusts; or why not, in a sentence
+   * for whoever wrote the program. `home`: whom the token is made for, unless the trust says.
+   */
+  async machinePass(
+    machine: string,
+    token: string,
+    home: string,
+  ): Promise<{ key: string } | { refused: string; later?: true }> {
+    const machines = this.#machines();
+    const issuer = issuerOf(token);
+    const trusts = issuer === null ? [] : machines.trusts(machine, issuer);
+    const nobody = { refused: "No machine of this name trusts the service of this token." };
+    if (trusts[0] === undefined) return nobody;
+    const keys = await machineKeys(this.outside(), trusts[0].keys);
+    if (keys === null)
+      return { refused: "The service of this token does not give its keys now.", later: true };
+    const taken = await trustedBy(token, trusts, home, keys, nowSeconds());
+    if (typeof taken === "string")
+      return { refused: `This token is not one the machine trusts: ${taken}.` };
+    // Read again: the machine may have been stopped while the service answered.
+    const trust = machines
+      .trusts(machine, trusts[0].issuer)
+      .find((t) => t.id === trusts[taken.at]?.id);
+    const key = trust === undefined ? null : machines.pass(trust.id, taken.pinned, nowSeconds());
+    return key === null ? nobody : { key };
   }
 
   #webhooksOut(): WebhookStore {
@@ -1614,9 +1966,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
   settings(name: string): OpResult<"admin.settings.list"> | null {
     const app = this.apps().find((a) => a.slug === name || a.app === name)?.app;
     const declared = app === undefined ? undefined : this.installState(app)?.current?.settings;
-    return app === undefined
-      ? null
-      : this.#settings().view(app, declared ?? { settings: {}, flags: {} });
+    return app === undefined ? null : this.#settings().view(app, declared ?? NO_SETTINGS);
   }
 
   /** Makes a change to them; its host reads it at the next request. */
@@ -1630,7 +1980,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     let changed: boolean;
     try {
       changed = this.#settings().change(app, change, {
-        declared: this.installState(app)?.current?.settings ?? { settings: {}, flags: {} },
+        declared: this.installState(app)?.current?.settings ?? NO_SETTINGS,
         known: (kind, id) =>
           kind === "team" ? this.teams().some((t) => t.id === id) : this.person(id) !== null,
         called: name,
@@ -1816,20 +2166,20 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
           next === null ? null : JSON.stringify(next),
         );
       }
-      if (failed) await this.#pauseAgainSoon();
+      if (failed) await this.#ringBy(Date.now() + PAUSE_RETRY_MS);
     });
     this.#pausing = run.catch(() => undefined);
     return run;
   }
 
-  /** Rings in a minute for {@link #syncPauses}, and keeps the time of the backup it moves. */
-  async #pauseAgainSoon(): Promise<void> {
+  /** Rings at `time` or before, for a pause or a push, and keeps the time of the backup it moves. */
+  async #ringBy(time: number): Promise<void> {
     const { storage } = this.ctx;
-    const soon = Date.now() + PAUSE_RETRY_MS;
     const at = await storage.getAlarm();
-    if (at !== null && at <= soon) return;
-    await storage.put(BACKUP_DUE, at);
-    await storage.setAlarm(soon);
+    if (at !== null && at <= time) return;
+    // It may have been moved already: the alarm it finds is not the backup's then.
+    if ((await storage.get(BACKUP_DUE)) === undefined) await storage.put(BACKUP_DUE, at);
+    await storage.setAlarm(time);
   }
 
   /** The pause of an app; `null` when there is no such app. */
@@ -1956,6 +2306,8 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       const plan = await this.removalPlan(app);
       if (plan === null) return null;
       if (neverPaused(app)) return { refused: `${app} is part of every Organization: it stays.` };
+      const held = given.days === 0 ? await this.#holdsApp(app) : null;
+      if (held !== null) return { refused: held };
       if (plan.removed === null) {
         if (plan.usedBy.length > 0 && !given.force)
           return { refused: `${plan.usedBy.join(", ")} would stop working without ${app}.` };
@@ -2045,10 +2397,200 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     return this.#alone(async () => {
       for (const { app, until } of this.removedApps())
         if (Date.parse(until) <= Date.now())
-          await this.#eraseApp(app, null).catch((error: unknown) =>
-            console.error(JSON.stringify({ erase: app, error: String(error) })),
-          );
+          // What is held waits, for as long as it is.
+          await this.#holdsApp(app)
+            .then((held) => (held === null ? this.#eraseApp(app, null) : undefined))
+            .catch((error: unknown) =>
+              console.error(JSON.stringify({ erase: app, error: String(error) })),
+            );
     });
+  }
+
+  #heldPeople(): PersonHold[] {
+    return this.#rows("SELECT person, why, at, by FROM sf_hold ORDER BY at, person").map(
+      ([person, why, at, by]) => ({
+        person: String(person),
+        why: String(why),
+        at: String(at),
+        by: String(by),
+      }),
+    );
+  }
+
+  /** Why the data of an app cannot be erased now; `null` when nothing of it is held. */
+  async #holdsApp(app: string): Promise<string | null> {
+    if (this.#heldPeople().length > 0) return `${app} may hold data of a person who is held.`;
+    const rows = await this.#appHost(this.#place().storage, app).holds();
+    return rows.length > 0 ? `${rows.length} of its rows are held.` : null;
+  }
+
+  /** What an admin holds here: people, and rows of the apps, those removed included. */
+  async holds(): Promise<Holds> {
+    if (!this.configured()) return { people: [], rows: [] };
+    const { storage } = this.#place();
+    const rows = await Promise.all(
+      this.#appsWithData().map(async (app) =>
+        (await this.#appHost(storage, app).holds()).map((row) => ({ app, ...row })),
+      ),
+    );
+    const people = this.#heldPeople().map((held) => ({
+      ...held,
+      email: this.person(held.person)?.email ?? null,
+    }));
+    return { people, rows: rows.flat() };
+  }
+
+  #appsWithData(): string[] {
+    return [...this.#hostedApps(), ...this.removedApps().map((r) => r.app)];
+  }
+
+  /**
+   * Holds a person, or a row of an app: nothing erases them until `why` is null, which ends the
+   * hold. `null` when there is no such person, app or row.
+   */
+  async setHold(
+    what: { person: string } | { app: string; table: string; row: string },
+    why: string | null,
+    by: string,
+  ): Promise<Holds | null> {
+    const { storage } = this.#place();
+    const at = rfc3339(Date.now());
+    if ("person" in what) {
+      const id = this.#whoIs(what.person);
+      if (id === null) return null;
+      if (why === null) this.ctx.storage.sql.exec("DELETE FROM sf_hold WHERE person = ?", id);
+      else
+        this.ctx.storage.sql.exec(
+          "INSERT OR REPLACE INTO sf_hold (person, why, at, by) VALUES (?, ?, ?, ?)",
+          id,
+          why,
+          at,
+          by,
+        );
+      const people = this.#heldPeople();
+      for (const app of this.#appsWithData()) await this.#appHost(storage, app).holdPeople(people);
+      return this.holds();
+    }
+    const app = this.#appsWithData().find((a) => a === what.app || this.#addressOf(a) === what.app);
+    if (app === undefined) return null;
+    const { table, row } = what;
+    const host = this.#appHost(storage, app);
+    const done =
+      why === null
+        ? await host.releaseRow(table, row)
+        : await host.holdRow({ table, row, why, at, by });
+    if (!done) return null;
+    this.#history(app, [
+      { at, action: why === null ? "hold-ended" : "hold", version: "", table, row, by },
+    ]);
+    return this.holds();
+  }
+
+  #agreementsOf(app: string): Record<string, NonNullable<AgreementView["agreement"]>> {
+    const rows = this.#rows("SELECT domain, agreement FROM sf_agreement WHERE app = ?", app);
+    return Object.fromEntries(
+      rows.map(([domain, given]) => [String(domain), JSON.parse(String(given))]),
+    );
+  }
+
+  /** What the live versions of the apps ask for of their Enclave fields, and what was agreed. */
+  agreements(): AgreementView[] {
+    return this.#hostedApps().flatMap((app) => {
+      const given = this.#agreementsOf(app);
+      const asked = this.installState(app)?.current?.enclave ?? [];
+      return asked.map((one) => ({ ...one, app, agreement: given[one.domain] ?? null }));
+    });
+  }
+
+  /** What an app, by its name or its address, asks for in a data domain. */
+  agreementAsked(name: string, domain: string): AgreementView | null {
+    const of = (one: AgreementView) => one.app === name || this.#addressOf(one.app) === name;
+    return this.agreements().find((one) => of(one) && one.domain === domain) ?? null;
+  }
+
+  /**
+   * Agrees to what the live version of an app asks for in a data domain, or no more when `terms` is
+   * null. A field that a later version adds waits for another agreement, one added since the owner
+   * read them (`signed`) too. `null`: it asks nothing there. The history keeps what was signed.
+   */
+  async setAgreement(
+    name: string,
+    domain: string,
+    terms: { days: number | null; perDay: number | null } | null,
+    by: string,
+    signed?: { mode: "read" | "write"; fields: string[]; proof: AgreementProof },
+  ): Promise<AgreementView[] | null> {
+    const asked = this.agreementAsked(name, domain);
+    if (asked === null) return null;
+    const { app } = asked;
+    const { mode, fields } = signed ?? asked;
+    const now = Date.now();
+    const at = rfc3339(now);
+    const { sql } = this.ctx.storage;
+    if (terms === null)
+      sql.exec("DELETE FROM sf_agreement WHERE app = ? AND domain = ?", app, domain);
+    else {
+      const { days, perDay } = terms;
+      const agreement = {
+        ...{ mode, fields, by, at },
+        ...(days === null ? {} : { until: rfc3339(now + days * DAY_MS) }),
+        ...(perDay === null ? {} : { per_day: perDay }),
+      };
+      sql.exec(
+        "INSERT OR REPLACE INTO sf_agreement (app, domain, agreement) VALUES (?, ?, ?)",
+        ...[app, domain, JSON.stringify(agreement)],
+      );
+    }
+    this.#history(app, [
+      {
+        ...{
+          at,
+          action: terms === null ? "agreement-ended" : "agreement",
+          version: "",
+          domain,
+          by,
+        },
+        ...(signed === undefined ? {} : { proof: signed.proof }),
+      },
+    ]);
+    // An end counts at once: it is not said before the app's host knows it.
+    await this.#appHost(this.#place().storage, app).directoryChanged();
+    return this.agreements();
+  }
+
+  /** How many days the audit log of the apps is kept; `null`: without end. */
+  auditDays(): number | null {
+    return this.#organization().auditDays ?? null;
+  }
+
+  /**
+   * Sets it. `gone` events are older than that: they go the next night, and nothing is set when
+   * there are some and the owner is not `sure`.
+   */
+  async setAuditDays(
+    days: number | null,
+    sure: boolean,
+  ): Promise<{ days: number | null; gone: number }> {
+    const gone = days === null ? 0 : await this.#cutAudits(days, true);
+    if (gone === 0 || sure) this.#configure({ auditDays: days ?? undefined });
+    return { days: this.auditDays(), gone };
+  }
+
+  /** Takes from the audit log of every app what is older than `days`, or counts it. */
+  async #cutAudits(days: number, count: boolean): Promise<number> {
+    const { storage } = this.#place();
+    const cut = this.#appsWithData().map((app) =>
+      this.#appHost(storage, app).cutAudit(days, count),
+    );
+    return (await Promise.all(cut)).reduce((all, one) => all + one, 0);
+  }
+
+  /** Each night. While something is held, the log that may tell of it stays whole. */
+  async #cutOldAudits(): Promise<void> {
+    const days = this.auditDays();
+    if (days === null) return;
+    const { people, rows } = await this.holds();
+    if (people.length + rows.length === 0) await this.#cutAudits(days, false);
   }
 
   /** The id of a person, by it or by their address; `null` when unknown. */
@@ -2117,6 +2659,9 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       const admins = this.people().filter((p) => !p.disabled && p.teams.includes(ADMIN_TEAM));
       if (admins.length === 1 && admins[0]?.id === id)
         return { refused: `${person.email} is the only admin: name another one first.` };
+      const held = this.#heldPeople().find((h) => h.person === id);
+      if (held !== undefined)
+        return { refused: `${person.email} is held (${held.why}): end that hold first.` };
       if (!plan) this.setActive(id, false);
       const at = Date.now();
       const { answers, removed } = await this.#askApps(id, plan ? "plan" : "erase");
@@ -2356,6 +2901,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     if (id === undefined) return;
     this.ctx.storage.sql.exec("UPDATE org_session SET revoked = 1 WHERE id = ?", id);
     this.ctx.storage.sql.exec("DELETE FROM app_session WHERE org_session = ?", id);
+    this.#pushes.signedOut(String(id));
   }
 
   /** Ends every session of a person: removed, disabled, or "sign out everywhere". */
@@ -2366,6 +2912,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       person,
     );
     this.ctx.storage.sql.exec("UPDATE org_session SET revoked = 1 WHERE person = ?", person);
+    this.ctx.storage.sql.exec("DELETE FROM device WHERE person = ?", person);
   }
 
   /** The Organization session of a token, checked and touched; or why it does not hold. */
@@ -2656,8 +3203,11 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       "INSERT OR REPLACE INTO sf_org_config (k, v) VALUES ('organization', ?)",
       JSON.stringify(config),
     );
-    if (this.backupStore() !== null && (await this.ctx.storage.getAlarm()) === null)
-      await this.ctx.storage.setAlarm(nextBackupAt(placeOf(config).storage, Date.now()));
+    if (this.backupStore() === null) return;
+    const { storage } = this.ctx;
+    const next = nextBackupAt(placeOf(config).storage, Date.now());
+    if ((await storage.getAlarm()) === null) await storage.setAlarm(next);
+    else if ((await storage.get(BACKUP_DUE)) === null) await storage.put(BACKUP_DUE, next);
   }
 
   /** Whether only Official and Partner versions install here. */
@@ -3266,7 +3816,13 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         JSON.stringify(settings),
       );
       this.#flagRestored(live);
-      for (const table of ["app_session", "handshake_code", "org_session", "sf_challenge"])
+      for (const table of [
+        "app_session",
+        "handshake_code",
+        "org_session",
+        "sf_challenge",
+        "device",
+      ])
         this.ctx.storage.sql.exec(`DELETE FROM ${table}`);
     });
     for (const [app, data] of apps)
@@ -3360,8 +3916,21 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     });
   }
 
-  /** The nightly backup; on failure, another try in an hour. */
+  /** The pushes that wait, then the nightly backup. */
   override async alarm(): Promise<void> {
+    await this.#sendPushes();
+    await this.#nightly();
+    await this.#ringForPushes();
+  }
+
+  /** Rings when the next push is due. */
+  async #ringForPushes(): Promise<void> {
+    const due = this.#pushes.nextDue();
+    if (due !== null) await this.#ringBy(due);
+  }
+
+  /** The nightly backup; on failure, another try in an hour. */
+  async #nightly(): Promise<void> {
     const { storage } = this.ctx;
     const due = await storage.get<number | null>(BACKUP_DUE);
     if (due !== undefined) await storage.delete(BACKUP_DUE);
@@ -3374,12 +3943,17 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     try {
       const { org } = this.#backups();
       await this.#eraseRemoved();
+      await this.#cutOldAudits().catch((error: unknown) =>
+        console.error(JSON.stringify({ event: "audit.cut", error: String(error) })),
+      );
       await this.backup();
       next = nextBackupAt(org, Date.now());
     } catch (error) {
       console.error("backup failed", error instanceof Error ? error.message : error);
       next = Date.now() + 3_600_000;
     }
+    // A push that came meanwhile rings after this, with this time kept.
+    await storage.delete(BACKUP_DUE);
     await storage.setAlarm(next);
     await this.#syncPauses();
   }
@@ -3497,6 +4071,9 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     const databases = (release: Release) =>
       release.resources.filter((r) => r.kind === "database").map((r) => r.name);
     return {
+      ...(this.env.SF_COMPUTE_SMALL === undefined
+        ? {}
+        : { computes: { seconds: CLOUD_QUOTAS.compute_seconds ?? 0 } }),
       // An app has one database at most, named `main` (C2).
       restorePoint: async () => host().restorePoint(["main"]),
       restore: async (point) => host().restore(point as Record<string, RestorePoint>),
@@ -3511,6 +4088,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
               r.kind === "database" ? { ...r, migrations: sqls } : r,
             ),
             agreements: [],
+            ...(release.enclave === undefined ? {} : { enclave: release.enclave }),
             grants: Object.keys(release.permissions),
             // What an admin approved: a version that names more hosts waits for an approval.
             network: networkTargets(release.permissions),
@@ -3518,10 +4096,15 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
             integrity: "official",
             ...(release.files === undefined ? {} : { files: release.files }),
             ...bridgesOf(release),
+            computes: Object.keys(release.computes ?? {}),
           },
+          computes: release.computes ?? {},
           migrations: Object.fromEntries(databases(release).map((name) => [name, sqls])),
           history: Object.fromEntries(
             databases(release).map((name) => [name, release.history ?? {}]),
+          ),
+          retain: Object.fromEntries(
+            databases(release).map((name) => [name, release.retain ?? {}]),
           ),
           name: `${storage}/${app}`,
           address,
@@ -3535,10 +4118,14 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
           digest: release.digest,
           realtime: release.realtime,
         });
+        const held = this.#heldPeople();
+        if (held.length > 0) await host().holdPeople(held);
         const ran = Math.max(0, ...Object.values(migrated));
         return ran === 0 ? [] : release.migrations.slice(-ran).map((m) => m.name);
       },
       consumers: () => this.#consumers(app),
+      lostSettings: (from, next) =>
+        this.#settings().lost(app, from.settings ?? NO_SETTINGS, next.settings ?? NO_SETTINGS),
     };
   }
 
@@ -4182,6 +4769,29 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     return { quotas: await host.quotas() };
   }
 
+  /**
+   * How long the tables of an app keep their rows, first set for one of them. When that would erase
+   * rows the next night, `gone` says how many, and nothing is set unless `sure`.
+   */
+  async retention(
+    app: string,
+    set?: { table: string; days: number | null | "declared"; sure: boolean; by: string },
+  ): Promise<{ tables: Retention[]; gone?: number } | { refused: string } | null> {
+    const row = this.apps().find((a) => a.app === app || a.slug === app);
+    if (row === undefined) return null;
+    const host = this.#appHost(this.#place().storage, row.app);
+    if (set === undefined) return { tables: await host.retention() };
+    const { table, days, sure, by } = set;
+    const gone = await host.setRetention(table, days, sure);
+    if (gone === null)
+      return { refused: `${row.app} says of no table \`${table}\` how long it keeps its rows.` };
+    if (gone === 0 || sure)
+      this.#history(row.app, [
+        { at: rfc3339(Date.now()), action: "retention", version: "", table, days, by },
+      ]);
+    return { tables: await host.retention(), gone };
+  }
+
   /** Those of `emails` (in lower case) that no app here writes to any more. */
   blockedMail(emails: string[]): string[] {
     const marks = emails.map(() => "?").join(", ");
@@ -4235,7 +4845,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     const from = this.apps().some((a) => a.app === "forgeron.admin") ? "forgeron.admin" : app;
     for (const person of this.people())
       if (!person.disabled && person.teams.includes(ADMIN_TEAM))
-        this.notify(from, {
+        void this.notify(from, {
           person: person.id,
           title: `The app ${row.slug} is close to its limit`,
           body: `${quotaText(name, used)} so far, and it may use ${quotaText(name, limit)}.`,
@@ -4581,10 +5191,10 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
   }
 
   /** Leaves a notification of `app` in a person's inbox, and forgets the oldest past the bound. */
-  notify(app: string, n: OutgoingNotification): string {
+  async notify(app: string, n: OutgoingNotification): Promise<string> {
     const id = this.#rows(
-      `INSERT INTO notification (person, app, tag, title, body, link, created, message)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+      `INSERT INTO notification (person, app, tag, title, body, link, created, message, pushed)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
       n.person,
       app,
       n.tag,
@@ -4593,13 +5203,117 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       n.link,
       nowSeconds(),
       n.message ?? null,
+      n.push === undefined ? null : 1,
     )[0]?.[0];
     this.#rows(
       `DELETE FROM notification WHERE person = ?1 AND id <= (SELECT id FROM notification
        WHERE person = ?1 ORDER BY id DESC LIMIT 1 OFFSET ${INBOX_KEPT})`,
       n.person,
     );
+    if (n.push !== undefined) {
+      this.#pushes.queue(n.person, Number(id), n.push);
+      await this.#ringForPushes();
+    }
     return String(id);
+  }
+
+  /** The way to the push services of the browsers. */
+  protected pushPost(): PushPost {
+    return postPush;
+  }
+
+  async #pushKey(): Promise<PushKey> {
+    const read = () => this.secretValue(PUSH_LABEL, "key", null);
+    let kept = await read();
+    if (kept === undefined)
+      // Two pages may ask at once: a browser is bound to the key it was given.
+      await this.ctx.blockConcurrencyWhile(async () => {
+        kept = await read();
+        if (kept !== undefined) return;
+        kept = JSON.stringify(await newPushKey());
+        await this.setSecret(PUSH_LABEL, "", "key", kept, "");
+      });
+    return JSON.parse(kept!) as PushKey;
+  }
+
+  /** The key a browser subscribes with (`applicationServerKey`), made the first time. */
+  async pushPublicKey(): Promise<string> {
+    return (await this.#pushKey()).public;
+  }
+
+  /** Sends the pushes that are due; nothing here stops the backup. */
+  async #sendPushes(): Promise<void> {
+    const due = this.#pushes.nextDue();
+    if (due === null || due > Date.now()) return;
+    try {
+      await this.#pushes.sendDue(await this.#pushSender());
+    } catch (error) {
+      console.error(JSON.stringify({ push: "stopped", error: String(error) }));
+      this.#pushes.postpone();
+    }
+  }
+
+  async #pushSender(): Promise<PushSender> {
+    const domains = domainsOf(this.env);
+    if (domains === null) throw new Error("The Organizations have no domain here.");
+    const names = new Map<string, Map<string, string>>();
+    return {
+      post: this.pushPost(),
+      key: await this.#pushKey(),
+      origin: orgOrigin(this.#place().address, domains.domain),
+      appName: (person, app) => {
+        let opens = names.get(person);
+        if (opens === undefined) {
+          const active = this.person(person)?.disabled === false;
+          const apps = active ? this.launcherOf(person).apps : [];
+          opens = new Map(apps.map((a) => [a.app, a.name]));
+          names.set(person, opens);
+        }
+        return opens.get(app) ?? null;
+      },
+      off: (person, app, message) => this.#chosen("push", person, app, message) === "off",
+    };
+  }
+
+  /** Adds the browser of this session, for its person; null when nobody is signed in. */
+  addDevice(orgToken: string, label: string, target: PushTarget): string | null {
+    const org = this.#orgSession("token_sha256", sha256(orgToken));
+    return typeof org === "string" ? null : this.#pushes.add(org.person, org.id, label, target);
+  }
+
+  /** A browser that was added signs in anew: it is this session's, or nobody's. */
+  deviceSignedIn(id: string, orgToken: string): void {
+    const org = this.#orgSession("token_sha256", sha256(orgToken));
+    if (typeof org !== "string") this.#pushes.signedIn(id, org.person, org.id);
+  }
+
+  devicesOf(person: string): Device[] {
+    return this.#pushes.list(person);
+  }
+
+  /** Removes a device of the person, or hides what the pushes say on it; false when not theirs. */
+  changeDevice(person: string, id: string, change: "delete" | "hide" | "show"): boolean {
+    return change === "delete"
+      ? this.#pushes.remove(person, id)
+      : this.#pushes.hide(person, id, change === "hide");
+  }
+
+  /**
+   * What a push opens: the app and the link of its notification, which is read then. Null when it
+   * is gone, or not for the person of this session.
+   */
+  openPush(orgToken: string, id: number): { app: InstalledApp; link: string | null } | null {
+    const org = this.#orgSession("token_sha256", sha256(orgToken));
+    if (typeof org === "string") return null;
+    const row = this.#rows(
+      "SELECT app, link FROM notification WHERE id = ? AND person = ?",
+      id,
+      org.person,
+    )[0];
+    const app = this.launcherOf(org.person).apps.find((a) => a.app === row?.[0]);
+    if (row === undefined || app === undefined) return null;
+    this.markRead(org.person, id);
+    return { app, link: row[1] as string | null };
   }
 
   /** What was chosen for the mail of a message, and whether the person saw its notification. */
@@ -4608,14 +5322,6 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     person: string,
     { id, tag }: { id: string; tag: string | null },
   ): MessageNotice {
-    // What an admin imposes comes first, then the closest choice of the person.
-    const chosen = this.#rows(
-      `SELECT mail FROM message_mail WHERE person IN ('', ?1) AND app IN ('', ?2)
-       AND message IN ('', ?3) ORDER BY person <> '', message = '', app = '' LIMIT 1`,
-      person,
-      app,
-      tag ?? "",
-    )[0]?.[0];
     const read = this.#rows(
       `SELECT 1 FROM notification WHERE person = ? AND app = ? AND message = ?
        AND read IS NOT NULL`,
@@ -4623,37 +5329,68 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       app,
       id,
     );
-    return { mail: (chosen as MailChoice | undefined) ?? "wait", read: read.length > 0 };
+    return { mail: this.#chosen("mail", person, app, tag) ?? "wait", read: read.length > 0 };
+  }
+
+  /** What an admin imposes comes first, then the closest choice of the person. */
+  #chosen<Kind extends keyof ChoiceKinds>(
+    kind: Kind,
+    person: string,
+    app: string,
+    message: string | null,
+  ): ChoiceKinds[Kind] | undefined {
+    return this.#rows(
+      `SELECT ${kind} FROM message_${kind} WHERE person IN ('', ?1) AND app IN ('', ?2)
+       AND message IN ('', ?3) ORDER BY person <> '', message = '', app = '' LIMIT 1`,
+      person,
+      app,
+      message ?? "",
+    )[0]?.[0] as ChoiceKinds[Kind] | undefined;
   }
 
   /**
-   * What was chosen for the mails of the messages: by the admins alone (`null`), or by them and
-   * by this person, with the messages this person had lately.
+   * What was chosen for the mails or the pushes of the messages: by the admins alone (`null`), or
+   * by them and by this person, with the messages this person had lately.
    */
-  mailChoices(person: string | null): MailChoices {
+  #choices<Kind extends keyof ChoiceKinds>(
+    kind: Kind,
+    person: string | null,
+  ): MessageChoices<Kind> {
     const slugs = new Map(this.apps().map((a) => [a.app, a.slug]));
     const opens =
       person === null ? null : new Set(this.launcherOf(person).apps.map(({ app }) => app));
     const shown = (app: string) => app === "" || (slugs.has(app) && opens?.has(app) !== false);
     const choices = this.#rows(
-      "SELECT person, app, message, mail FROM message_mail WHERE person IN ('', ?) ORDER BY 1, 2, 3",
+      `SELECT person, app, message, ${kind} FROM message_${kind} WHERE person IN ('', ?)
+       ORDER BY 1, 2, 3`,
       person ?? "",
     )
       .filter(([, app]) => shown(String(app)))
-      .map(([who, app, message, mail]) => ({
+      .map(([who, app, message, choice]) => ({
         app: slugs.get(String(app)) ?? null,
         message: message === "" ? null : String(message),
-        mail: mail as MailChoice,
+        choice: choice as ChoiceKinds[Kind],
         imposed: who === "",
       }));
     const messages = this.#rows(
-      `SELECT DISTINCT app, tag FROM notification WHERE tag IS NOT NULL AND message IS NOT NULL
+      `SELECT DISTINCT app, tag FROM notification
+       WHERE tag IS NOT NULL AND ${kind === "mail" ? "message" : "pushed"} IS NOT NULL
        AND (?1 IS NULL OR person = ?1) ORDER BY 1, 2`,
       person,
     )
       .filter(([app]) => shown(String(app)))
       .map(([app, message]) => ({ app: slugs.get(String(app))!, message: String(message) }));
     return { choices, messages };
+  }
+
+  mailChoices(person: string | null) {
+    const { choices, messages } = this.#choices("mail", person);
+    return { choices: choices.map(({ choice: mail, ...rest }) => ({ ...rest, mail })), messages };
+  }
+
+  pushChoices(person: string | null) {
+    const { choices, messages } = this.#choices("push", person);
+    return { choices: choices.map(({ choice: push, ...rest }) => ({ ...rest, push })), messages };
   }
 
   /**
@@ -4663,19 +5400,39 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
    */
   chooseMail(
     person: string | null,
-    { app, message, mail }: { app: string | null; message: string | null; mail: MailChoice | null },
+    { mail, ...of }: { app: string | null; message: string | null; mail: MailChoice | null },
+  ): boolean {
+    return this.#choose("mail", person, of, mail);
+  }
+
+  /** The same, for whether the devices show the pushes of a message. */
+  choosePush(
+    person: string | null,
+    { push, ...of }: { app: string | null; message: string | null; push: "on" | "off" | null },
+  ): boolean {
+    return this.#choose("push", person, of, push);
+  }
+
+  #choose<Kind extends keyof ChoiceKinds>(
+    kind: Kind,
+    person: string | null,
+    { app, message }: { app: string | null; message: string | null },
+    choice: ChoiceKinds[Kind] | null,
   ): boolean {
     const apps = person === null ? this.apps() : this.launcherOf(person).apps;
     const id = app === null ? "" : apps.find((a) => a.app === app || a.slug === app)?.app;
     if (id === undefined || (app === null && message !== null)) return false;
     const key = [person ?? "", id, message ?? ""];
-    if (mail === null)
-      this.#rows("DELETE FROM message_mail WHERE person = ? AND app = ? AND message = ?", ...key);
+    if (choice === null)
+      this.#rows(
+        `DELETE FROM message_${kind} WHERE person = ? AND app = ? AND message = ?`,
+        ...key,
+      );
     else
       this.#rows(
-        "INSERT OR REPLACE INTO message_mail (person, app, message, mail) VALUES (?, ?, ?, ?)",
+        `INSERT OR REPLACE INTO message_${kind} (person, app, message, ${kind}) VALUES (?, ?, ?, ?)`,
         ...key,
-        mail,
+        choice,
       );
     return true;
   }
@@ -4850,6 +5607,8 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
   requestCode(email: string): { to: string; name: string; code: string } | null {
     const person = this.#personByEmail(normalizeEmail(email));
     if (!person || person.disabled) return null;
+    // Where the company's account is required, an admin's other way in is a passkey.
+    if (this.#company().declared()?.required) return null;
     const address = normalizeEmail(email);
     const now = nowSeconds();
     if (!this.#maySendCode(address)) return null;
@@ -4886,7 +5645,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     // Used up: the code is gone; the hourly count stays in sign_in_rate.
     this.ctx.storage.sql.exec("DELETE FROM sign_in_code WHERE email = ?", address);
     const person = this.#personByEmail(address);
-    if (!person || person.disabled) return wrong;
+    if (!person || person.disabled || this.#company().declared()?.required) return wrong;
     const opened = this.#open(person.id, "email_code");
     return { ok: true, token: opened.token, expires: opened.expires };
   }
@@ -5006,6 +5765,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       challenge: taken.challenge,
     });
     if (!checked.ok) return checked;
+    if (this.#companyOnly(String(row[0]))) return { ok: false, reason: "company_only" };
     const opened = this.#open(String(row[0]), "passkey");
     return { ok: true, token: opened.token, expires: opened.expires };
   }

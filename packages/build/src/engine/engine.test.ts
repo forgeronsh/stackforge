@@ -1,7 +1,15 @@
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative, sep } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { BundleSchema, bundleContentProblems } from "@stackforge/contracts/bundle";
@@ -174,6 +182,52 @@ describe("the real engine", () => {
       "tasks.create",
       "tasks.list",
     ]);
+  });
+
+  it("puts the scripts of the computes in the Bundle, and refuses one that is not there", async () => {
+    const root = project();
+    const file = join(root, "modules/tasks/computes/forecast.compute.ts");
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(
+      file,
+      `export const forecast = { [Symbol.for("stackforge.definition")]: {
+        kind: "compute", name: "tasks.forecast", schemas: {},
+        options: { tools: "python", script: "compute/forecast.py", timeout: "90s", outputs: ["a.csv"] },
+      } };`,
+    );
+    const app = join(root, "app.ts");
+    writeFileSync(
+      app,
+      readFileSync(app, "utf8").replace(
+        "permissions: {}",
+        'permissions: { "compute.run": { level: "sensitive", why: "Forecasts" } }',
+      ),
+    );
+    const { hello, request } = start(root);
+    await hello();
+    const all = [
+      ...defs(),
+      { kind: "compute" as const, module: "tasks", name: "tasks.forecast", location: at("x") },
+    ];
+    await request("load", { entry: "app.ts", skeleton: skeleton(all) });
+    const bundle = () => request("bundle", { out_dir: "out/bundle", mode: "development" });
+    expect(JSON.stringify((await bundle()).reply)).toContain("SF1042");
+
+    mkdirSync(join(root, "compute"));
+    writeFileSync(join(root, "compute/forecast.py"), "print(1)\n");
+    expect((await bundle()).reply).toMatchObject({ type: "result" });
+    const files = readBundle(join(root, "out/bundle"));
+    expect(new TextDecoder().decode(files.get("worker/compute/forecast.py"))).toBe("print(1)\n");
+    const { resources } = JSON.parse(new TextDecoder().decode(files.get("manifest.json")));
+    expect(resources.computes).toEqual({
+      "tasks.forecast": {
+        tools: "python",
+        script: "worker/compute/forecast.py",
+        size: "small",
+        timeoutSeconds: 90,
+        outputs: ["a.csv"],
+      },
+    });
   });
 
   it("gives the same digest for the same source", async () => {

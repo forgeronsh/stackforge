@@ -706,6 +706,7 @@ const QUOTAS: Record<QuotaView["name"], string> = {
   mail_recipients: "Mail recipients, 24 h",
   visits: "Visits without an account, 24 h",
   jobs: "Jobs, 24 h",
+  compute_seconds: "Seconds of heavy compute, 24 h",
   database_bytes: "Database",
   file_bytes: "Files",
 };

@@ -40,6 +40,9 @@ import type {
 import type SealService from "./seal-worker.ts";
 import { addSeal } from "./seal.ts";
 import { blobKey, r2BlobStore, type BlobStore } from "./deploys.ts";
+import { tryCompute } from "./compute-smoke.ts";
+import { tryDocument } from "./documents.ts";
+import type { Loader } from "./loader.ts";
 import { tryFiles } from "./files.ts";
 import {
   DECISIONS,
@@ -113,6 +116,7 @@ export interface ControlBindings extends OrgBindings, Partial<AccountBindings> {
   SF_SEAL?: Service<SealService>;
   /** Where the system apps' sealed files are kept, and the files deploys send. */
   SF_BLOB_BUCKET?: R2Bucket;
+  SF_LOADER?: Loader;
   /** The platform's domains, as the hosts have them (`domainsOf`). */
   SF_DOMAIN?: string;
   SF_CONSOLE_DOMAIN?: string;
@@ -2070,11 +2074,22 @@ export class ControlObject extends DurableObject<ControlBindings> {
       .map((r) => String(r.address));
   }
 
-  /** Tries the bucket of the apps' files, for the smoke test after a deploy. */
+  /** Tries the bucket of the apps' files and the engine of their PDFs, for the smoke test after a deploy. */
   async smokeFiles(): Promise<{ ok: boolean; message?: string }> {
     const bucket = this.env.SF_BLOB_BUCKET;
-    const message = bucket === undefined ? "No bucket keeps the files." : await tryFiles(bucket);
+    const message =
+      (bucket === undefined ? "No bucket keeps the files." : await tryFiles(bucket)) ??
+      (await tryDocument(this.env.SF_LOADER));
     return message === null ? { ok: true } : { ok: false, message };
+  }
+
+  /** Runs a small script in a real box of `compute()`, for the smoke test after their deploy. */
+  async smokeCompute(
+    size: "small" | "medium" | "large",
+  ): Promise<{ ok: boolean; bound: boolean; message?: string; seconds?: number }> {
+    if (this.env.SF_COMPUTE_SMALL === undefined) return { ok: false, bound: false };
+    const { message, seconds } = await tryCompute(this.env, size);
+    return { ok: message === null, bound: true, seconds, ...(message === null ? {} : { message }) };
   }
 
   /**
@@ -2528,11 +2543,12 @@ export class ControlObject extends DurableObject<ControlBindings> {
   }
 
   /** Erases one instance beside the main one: its apps, data and backups, and nothing else. */
-  async removeInstance(address: string): Promise<boolean> {
+  async removeInstance(address: string): Promise<boolean | "held"> {
     if (readPlace(address)?.instance == null) return false;
     const { sql } = this.ctx.storage;
     if (sql.exec("SELECT 1 FROM instance WHERE address = ?", address).toArray().length === 0)
       return false;
+    if (await this.#holds(address)) return "held";
     // As an Organization: it stops answering first, and its row stays until all is erased.
     sql.exec("UPDATE instance SET deleting = 1 WHERE address = ?", address);
     await this.#domains().forget(address);
@@ -2542,18 +2558,26 @@ export class ControlObject extends DurableObject<ControlBindings> {
     return true;
   }
 
+  /** Whether something there is held (`setHold` of its Org Host): it cannot go meanwhile. */
+  async #holds(address: string): Promise<boolean> {
+    const { people, rows } = await this.#org(address).holds();
+    return people.length + rows.length > 0;
+  }
+
   /**
    * Deletes an Organization its owner names: it stops answering first, then everything it holds
    * is erased (apps, data, backups), in every instance. The handle is free again afterwards.
    */
-  async remove(handle: string, owner: string): Promise<{ ok: boolean }> {
+  async remove(handle: string, owner: string): Promise<{ ok: boolean; held?: true }> {
     const found = this.#find(handle);
     if (found === null || found.owner !== owner) return { ok: false };
-    // It stops answering now; if the erasing fails, the row stays, marked, for another try.
-    this.ctx.storage.sql.exec("UPDATE organization SET deleting = 1 WHERE handle = ?", handle);
     const others = this.ctx.storage.sql
       .exec("SELECT address FROM instance WHERE organization = ?", handle)
       .toArray();
+    for (const address of [handle, ...others.map((one) => String(one["address"]))])
+      if (await this.#holds(address)) return { ok: false, held: true };
+    // It stops answering now; if the erasing fails, the row stays, marked, for another try.
+    this.ctx.storage.sql.exec("UPDATE organization SET deleting = 1 WHERE handle = ?", handle);
     for (const { address } of others) await this.removeInstance(String(address));
     await this.#domains().forget(handle);
     await this.#org(handle).destroy();

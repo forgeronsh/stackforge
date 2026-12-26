@@ -22,6 +22,8 @@ import { backupCall, operatorApi } from "./operator.ts";
 import {
   authorizePage,
   deviceCodePage,
+  agreedPage,
+  agreementPage,
   deviceConfirmPage,
   deviceDonePage,
   signUpPage,
@@ -152,7 +154,8 @@ async function organizationsApi(
       if (removed.ok)
         for (const countersign of await door.accounts().dissolve(organization))
           await endCountersign(control, countersign);
-      return answer(removed.ok ? { ok: true } : { ok: false, reason: "unknown_organization" });
+      if (removed.ok) return answer({ ok: true });
+      return answer({ ok: false, reason: removed.held === true ? "held" : "unknown_organization" });
     }
     case "/v1/organizations/backups":
     case "/v1/organizations/backup":
@@ -409,6 +412,14 @@ export async function accountService(
         );
       return page(deviceCodePage(nonce, typed), nonce);
     }
+    if (path === "/agree") {
+      // `stackforge org agree` leads here: the terms, and the passkey that signs them.
+      if (who === null || token === undefined)
+        return page(welcomePage(nonce, safeReturn(`${path}${url.search}`)), nonce);
+      if (url.searchParams.has("done")) return page(agreedPage(nonce), nonce);
+      const id = url.searchParams.get("request") ?? "";
+      return page(agreementPage(id, await accounts.askedAgreement(token, id), nonce), nonce);
+    }
     if (path === "/authorize") {
       // Sign in with Forgeron (OAuth 2.0 with PKCE): an Organization asks who this person is.
       const org = url.searchParams.get("org") ?? "";
@@ -499,6 +510,36 @@ export async function accountService(
         { ok: true },
         { headers: { ...NO_STORE, "set-cookie": sessionCookie(opened.token, opened.expires) } },
       );
+    }
+    case "/agree/options": {
+      const body = await readJson(request);
+      const options =
+        token === undefined ? null : await accounts.agreementOptions(token, text(body.request));
+      if (options === null) return answer({ ok: false, reason: "wrong_challenge" });
+      return Response.json({ ...options, rpId: party.rpId }, { headers: NO_STORE });
+    }
+    case "/agree/sign": {
+      const body = await readJson(request);
+      if (token === undefined || control === undefined || door.orgHost === undefined)
+        return answer({ ok: false, reason: "wrong_challenge" });
+      const given = await accounts.signAgreement(
+        token,
+        body.credential as AssertionResponse,
+        party,
+      );
+      if (!given.ok) return answer(given);
+      const { org, app, domain: of, mode, fields, days, perDay } = given.asked;
+      // Still theirs: an Organization may have left the account since.
+      const place = await control.place(org);
+      const mine = await control.organizations(given.account);
+      if (place === null || !mine.some((o) => o.handle === place.organization))
+        return answer({ ok: false, reason: "unknown_organization" });
+      const { account, proof } = given;
+      const signed = { mode, fields, proof };
+      const terms = { days, perDay };
+      const host = door.orgHost(place.storage);
+      const agreed = await host.setAgreement(app, of, terms, account, signed);
+      return answer(agreed === null ? { ok: false, reason: "not_asked" } : { ok: true });
     }
     case "/device": {
       if (who === null || token === undefined) return redirect("/device", NO_STORE, 303);
