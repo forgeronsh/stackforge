@@ -9,7 +9,8 @@ import { Empty } from "../../../../shared/ui/patterns.tsx";
 import { Administration, Page, useHere } from "../../../../shared/ui/shell.tsx";
 import { isSystem } from "../../../../shared/ui/org.ts";
 import type { listSecrets } from "../../queries/list-secrets.query.ts";
-import { Access, GiveAccess } from "../app-access.tsx";
+import { GiveAccess } from "../../../../shared/ui/give-access.tsx";
+import { Access } from "../app-access.tsx";
 import { Secrets } from "../app-secrets.tsx";
 import { Versions } from "../app-versions.tsx";
 

@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { mount } from "../../../test-app.ts";
+import { JULES, mount } from "../../../test-app.ts";
 import { putTeam } from "../../people/actions/put-team.action.ts";
 import { listApps } from "../queries/list-apps.query.ts";
 import { setAccess } from "./set-access.action.ts";
@@ -30,4 +30,19 @@ test("a role Notes does not declare is refused", async () => {
       grant: { kind: "profile", profile: "owner" },
     }),
   ).rejects.toThrow(/no role `owner`/);
+});
+
+test("a person gets a role for themselves, until a date", async () => {
+  const { camille } = mount();
+  const subject = `person:${JULES}`;
+  const grant = { kind: "profile" as const, profile: "manager" };
+  const access = async () => (await camille.run(listApps, {}))[0]?.access;
+  const until = "2027-02-01T00:00:00Z";
+  await camille.run(setAccess, { app: "notes", subject, grant, until });
+  expect(await access()).toContainEqual({ subject, grant, until });
+  await camille.run(setAccess, { app: "notes", subject, grant });
+  expect(await access()).toContainEqual({ subject, grant });
+  await expect(
+    camille.run(setAccess, { app: "notes", subject, grant, until: "2020-01-01T00:00:00Z" }),
+  ).rejects.toThrow(/in the past/);
 });

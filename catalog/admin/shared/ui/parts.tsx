@@ -358,9 +358,20 @@ export function Panel({
     </aside>
   );
 }
-export const Part = ({ title, children }: { title: string; children: ReactNode }) => (
+export const Part = ({
+  title,
+  end,
+  children,
+}: {
+  title: string;
+  end?: ReactNode;
+  children: ReactNode;
+}) => (
   <section className="ad-part">
-    <h3>{title}</h3>
+    <header>
+      <h3>{title}</h3>
+      {end}
+    </header>
     {children}
   </section>
 );

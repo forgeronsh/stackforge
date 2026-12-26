@@ -1,5 +1,11 @@
 // One team: the role it has in each app, and who is in it.
-import { Add01Icon, Cancel01Icon, Edit02Icon, MoreHorizontalIcon } from "@forgeron/icons";
+import {
+  Add01Icon,
+  Cancel01Icon,
+  Delete02Icon,
+  Edit02Icon,
+  MoreHorizontalIcon,
+} from "@forgeron/icons";
 import { page } from "@stackforge/sdk";
 import { navigate, useAction, useParams } from "@stackforge/sdk/pages";
 import { ActionMenu } from "@stackforge/ui/action-menu";
@@ -19,13 +25,15 @@ import {
   grantOf,
   inTeam,
   nameOf,
+  people,
   personName,
   roleName,
 } from "../../../../shared/ui/org.ts";
-import { Block, Mark, RolePick, Row } from "../../../../shared/ui/parts.tsx";
+import { Block, Confirm, Mark, RolePick, Row } from "../../../../shared/ui/parts.tsx";
 import { Empty } from "../../../../shared/ui/patterns.tsx";
 import { Administration, Page, useChange, useHere } from "../../../../shared/ui/shell.tsx";
 import { useSetAccess } from "../../../../shared/ui/access.ts";
+import type { deleteTeam } from "../../actions/delete-team.action.ts";
 import type { setTeamMember } from "../../actions/set-team-member.action.ts";
 import { TeamName } from "../team-name.tsx";
 
@@ -36,6 +44,8 @@ function Team() {
   const setAccess = useSetAccess();
   const setTeam = useAction<typeof setTeamMember>("people.setTeamMember");
   const [renaming, setRenaming] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const remove = useAction<typeof deleteTeam>("people.deleteTeam");
   const team = org.teams.find((t) => t.id === id);
   const up = { label: "Teams", to: "/teams" };
   if (!team)
@@ -63,8 +73,11 @@ function Team() {
             trigger={<IconButton icon={MoreHorizontalIcon} label="More" />}
             label="More"
             align="end"
-            items={[{ id: "rename", label: "Rename", icon: Edit02Icon }]}
-            onSelect={() => setRenaming(true)}
+            items={[
+              { id: "rename", label: "Rename", icon: Edit02Icon },
+              { id: "delete", label: "Delete team", icon: Delete02Icon, danger: true },
+            ]}
+            onSelect={(what) => (what === "delete" ? setDeleting(true) : setRenaming(true))}
           />
         )
       }
@@ -163,6 +176,24 @@ function Team() {
           />
         )}
       </Block>
+      {deleting ? (
+        <Confirm
+          title={`Delete ${team.name}?`}
+          text={
+            members.length
+              ? `${people(members.length)} ${members.length === 1 ? "loses" : "lose"} the apps they open through this team. Their accounts stay.`
+              : "Nobody is in it. This can't be undone."
+          }
+          action="Delete team"
+          onClose={() => setDeleting(false)}
+          onDone={() => {
+            setDeleting(false);
+            void change(() => remove.run({ team: id }), `${team.name} is deleted`).then(
+              (done) => done && navigate("/teams"),
+            );
+          }}
+        />
+      ) : null}
       {renaming ? <TeamName team={team} onClose={() => setRenaming(false)} /> : null}
     </Page>
   );
