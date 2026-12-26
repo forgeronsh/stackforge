@@ -848,6 +848,113 @@ describe("the Administration ops of an Organization", () => {
     expect(await org("person", plain)).toMatchObject({ disabled: true });
   });
 
+  it("takes back an invitation, deletes a team, and signs a person out everywhere", async () => {
+    const root = (await org("addPerson", { name: "Uma", email: "uma@admin.test" })) as string;
+    await org("addToTeam", root, "admin");
+    const plain = (await org("addPerson", { name: "Tim", email: "tim@admin.test" })) as string;
+    type Members = {
+      value: {
+        people: { id: string; last_seen_at: string | null; linked: boolean; passkeys: number }[];
+        invitations: { id: string; email: string; teams: string[] }[];
+      };
+    };
+    const members = async () => ((await admin("admin.members.list", {}, root)) as Members).value;
+    const waiting = async () =>
+      (await members()).invitations.find((i) => i.email === "wil@admin.test");
+    await admin("admin.teams.put", { id: "field", name: "Field" }, root);
+    await admin("admin.teams.set_member", { team: "field", person: plain, member: true }, root);
+    await admin("admin.members.invite", { email: "wil@admin.test", teams: ["field"] }, root);
+
+    // Deleted, the team is left out of a renewed invitation; its people stay.
+    expect(await admin("admin.teams.delete", { id: "admin" }, root)).toMatchObject({ ok: false });
+    expect(await admin("admin.teams.delete", { id: "field" }, root)).toEqual({
+      ok: true,
+      value: {},
+    });
+    expect(await admin("admin.teams.delete", { id: "field" }, root)).toMatchObject({ ok: false });
+    expect(await org("person", plain)).toMatchObject({ teams: [], disabled: false });
+    const first = await waiting();
+    const renewed = await admin("admin.members.renew_invitation", { invitation: first?.id }, root);
+    expect(renewed).toMatchObject({ ok: true, value: { invitation: { teams: [] } } });
+    const second = await waiting();
+    expect(second?.id).not.toBe(first?.id);
+    // The first is gone, and so is the second once taken back.
+    const cancel = (invitation?: string) =>
+      admin("admin.members.cancel_invitation", { invitation }, root);
+    expect(await cancel(first?.id)).toMatchObject({ ok: false, kind: "precondition_failed" });
+    expect(await cancel(second?.id)).toEqual({ ok: true, value: {} });
+    expect(await waiting()).toBeUndefined();
+
+    const tim = async () => (await members()).people.find((p) => p.id === plain);
+    expect(await tim()).toMatchObject({ last_seen_at: null, linked: false, passkeys: 0 });
+    const { token } = (await org("startSession", plain, "email_code")) as { token: string };
+    expect((await tim())?.last_seen_at).toMatch(/^20/);
+    expect(await org("orgSessionOf", token)).toMatchObject({ person: plain });
+    expect(await admin("admin.members.sign_out", { person: plain }, plain)).toMatchObject({
+      kind: "permission_denied",
+    });
+    expect(await admin("admin.members.sign_out", { person: plain }, root)).toMatchObject({
+      ok: true,
+    });
+    expect(await org("orgSessionOf", token)).toBeNull();
+  });
+
+  it("gives one person a role in an app, for a time", async () => {
+    const root = (await org("addPerson", { name: "Eli", email: "eli@admin.test" })) as string;
+    await org("addToTeam", root, "admin");
+    const plain = (await org("addPerson", { name: "Noa", email: "noa@admin.test" })) as string;
+    await org("installApp", "local.stock", {
+      profiles: { editor: { grants: ["read", "write"] }, none: { grants: [], default: true } },
+    });
+    const grant = { kind: "profile", profile: "editor" };
+    const set = (more: Record<string, unknown>) =>
+      admin(
+        "admin.apps.set_access",
+        { app: "stock", subject: `person:${plain}`, grant, ...more },
+        root,
+      );
+    const mayWrite = async () =>
+      ((await org("decide", plain, "local.stock", "write")) as { decision: string }).decision;
+
+    expect(await mayWrite()).toBe("deny");
+    const until = new Date(Math.ceil(Date.now() / 1000) * 1000 + 3_600_000).toISOString();
+    expect(await set({ until })).toEqual({ ok: true, value: {} });
+    expect(await mayWrite()).toBe("allow");
+    const listed = (await admin("admin.apps.list", {}, root)) as {
+      value: { apps: { id: string; access: unknown[] }[] };
+    };
+    expect(listed.value.apps.find((a) => a.id === "stock")?.access).toContainEqual({
+      subject: `person:${plain}`,
+      grant,
+      until,
+    });
+    // Past its time it gives nothing, and it is no longer listed.
+    await org("setGrant", "local.stock", `person:${plain}`, grant, 1);
+    expect(await mayWrite()).toBe("deny");
+    expect((await org("appAccess", "local.stock")) as object).toMatchObject({ until: {} });
+
+    expect(await set({ until: "2020-01-01T00:00:00Z" })).toMatchObject({ ok: false });
+    expect(await set({ subject: "person:per_nobody" })).toMatchObject({ ok: false });
+  });
+
+  it("turns Sign in with Forgeron off, and reads the assistants people connected", async () => {
+    const root = (await org("addPerson", { name: "Ivo", email: "ivo@admin.test" })) as string;
+    await org("addToTeam", root, "admin");
+    const on = { ok: true, value: { forgeron: true, company: null } };
+    expect(await admin("admin.sign_in.get", {}, root)).toEqual(on);
+    expect(await admin("admin.sign_in.set", { forgeron: false }, root)).toEqual({
+      ok: true,
+      value: { forgeron: false, company: null },
+    });
+    expect(await org("signInMethods")).toEqual({ forgeron: false, company: null });
+    expect(await admin("admin.sign_in.set", { forgeron: true }, root)).toEqual(on);
+    expect(await admin("admin.assistants.list", {}, root)).toMatchObject({ ok: true });
+    expect(await admin("admin.assistants.disconnect", { connection: "gone" }, root)).toMatchObject({
+      ok: false,
+      kind: "precondition_failed",
+    });
+  });
+
   it("lists the Marketplace for anyone, takes requests, and lets only an admin install", async () => {
     const root = (await org("addPerson", { name: "Mia", email: "mia@market.test" })) as string;
     await org("addToTeam", root, "admin");

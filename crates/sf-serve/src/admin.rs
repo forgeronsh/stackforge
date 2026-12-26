@@ -153,7 +153,48 @@ impl sf_host::Admin for AdminFor {
                     .map_err(member)?;
                 Ok(json!({}))
             }
+            "admin.members.cancel_invitation" => {
+                let waiting = waiting_invitation(admin, text("invitation"))?;
+                let members = admin.org.members();
+                members.revoke_invitation(&waiting.id).map_err(store)?;
+                Ok(json!({}))
+            }
+            "admin.members.renew_invitation" => renew_invitation(admin, text("invitation"), by),
+            "admin.members.sign_out" => {
+                let person = text("person");
+                let members = admin.org.members();
+                if members.person(person).map_err(store)?.is_none() {
+                    return Err(refused(format!("No person {person}.")));
+                }
+                members.revoke_sessions_of(person).map_err(store)?;
+                Ok(json!({}))
+            }
+            "admin.sign_in.get" => sign_in(admin),
+            "admin.sign_in.set" => {
+                if args.get("forgeron").and_then(Value::as_bool) == Some(true) {
+                    return Err(refused(
+                        "Sign in with Forgeron opens an Organization on Forgeron Cloud: a local server has none.",
+                    ));
+                }
+                sign_in(admin)
+            }
+            "admin.assistants.list" => assistants(admin),
+            "admin.assistants.disconnect" => {
+                let id = text("connection");
+                let members = admin.org.members();
+                let open = members.mcp_connections(None).map_err(store)?;
+                if !open.iter().any(|c| c.id == id) {
+                    return Err(refused("This assistant is no longer connected."));
+                }
+                members.revoke_mcp_connection(id).map_err(store)?;
+                Ok(json!({}))
+            }
             "admin.teams.list" => teams_list(admin),
+            "admin.teams.delete" => {
+                let members = admin.org.members();
+                members.delete_team(text("id")).map_err(member)?;
+                Ok(json!({}))
+            }
             "admin.teams.put" => {
                 admin
                     .org
@@ -520,6 +561,7 @@ fn invitation_json(i: &sf_members::PendingInvitation) -> Value {
 
 fn members_list(admin: &OrgAdmin) -> OpResult {
     let members = admin.org.members();
+    let seen = members.last_seen().map_err(store)?;
     let people: Vec<Value> = members
         .people()
         .map_err(store)?
@@ -534,6 +576,9 @@ fn members_list(admin: &OrgAdmin) -> OpResult {
                 "kind": if p.kind == "guest" { "guest" } else { "member" },
                 "teams": teams,
                 "disabled": p.disabled,
+                "last_seen_at": seen.get(&p.id).copied().map(rfc3339),
+                "linked": false,
+                "passkeys": 0,
             })
         })
         .collect();
@@ -544,6 +589,61 @@ fn members_list(admin: &OrgAdmin) -> OpResult {
         .map(invitation_json)
         .collect();
     Ok(json!({ "people": people, "invitations": invitations }))
+}
+
+fn waiting_invitation(
+    admin: &OrgAdmin,
+    id: &str,
+) -> Result<sf_members::PendingInvitation, HostError> {
+    let waiting = admin
+        .org
+        .members()
+        .invitations(epoch_now())
+        .map_err(store)?;
+    waiting
+        .into_iter()
+        .find(|i| i.id == id)
+        .ok_or_else(|| refused("This invitation no longer waits for an answer."))
+}
+
+/// Mails a new link in place of a waiting invitation's; a team deleted since is left out.
+fn renew_invitation(admin: &OrgAdmin, id: &str, by: &str) -> OpResult {
+    let waiting = waiting_invitation(admin, id)?;
+    let known = admin.org.members().teams().map_err(store)?;
+    let teams: Vec<&String> = waiting
+        .teams
+        .iter()
+        .filter(|t| known.iter().any(|(id, _)| id == *t))
+        .collect();
+    invite(
+        admin,
+        &json!({ "email": waiting.email, "teams": teams }),
+        by,
+    )
+}
+
+/// The ways to sign in besides a passkey and a mailed code: a server has no Forgeron account.
+fn sign_in(admin: &OrgAdmin) -> OpResult {
+    let company = admin.org.members().company().map_err(store)?;
+    let company = company.map(|c| json!({ "name": c.name, "required": c.required }));
+    Ok(json!({ "forgeron": null, "company": company }))
+}
+
+fn assistants(admin: &OrgAdmin) -> OpResult {
+    let open = admin.org.members().mcp_connections(None).map_err(store)?;
+    let connections: Vec<Value> = open
+        .into_iter()
+        .map(|c| {
+            json!({
+                "id": c.id,
+                "person": c.person,
+                "client": c.client_name,
+                "created_at": rfc3339(c.created),
+                "last_used_at": rfc3339(c.used),
+            })
+        })
+        .collect();
+    Ok(json!({ "connections": connections }))
 }
 
 fn invite(admin: &OrgAdmin, args: &Value, by: &str) -> OpResult {
@@ -621,9 +721,21 @@ fn apps_list(admin: &OrgAdmin) -> OpResult {
             .app_grants(&app.label)
             .map_err(store)?
             .unwrap_or_else(|| access.default_grants());
+        let ends = admin
+            .org
+            .members()
+            .app_grant_ends(&app.label)
+            .map_err(store)?;
         let lines: Vec<Value> = grants
             .iter()
-            .map(|(subject, grant)| json!({ "subject": subject.to_string(), "grant": grant.to_json() }))
+            .map(|(subject, grant)| {
+                let subject = subject.to_string();
+                let mut line = json!({ "subject": subject, "grant": grant.to_json() });
+                if let (Some(end), Some(fields)) = (ends.get(&subject), line.as_object_mut()) {
+                    fields.insert("until".to_owned(), Value::from(rfc3339(*end)));
+                }
+                line
+            })
             .collect();
         let live = admin.installed(&app.label);
         let waiting = live
@@ -654,8 +766,11 @@ fn set_access(admin: &OrgAdmin, args: &Value) -> OpResult {
         .get("subject")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    let subject = Subject::parse(text)
-        .ok_or_else(|| refused(format!("`{text}` is not `everyone` nor `team:<id>`.")))?;
+    let subject = Subject::parse(text).ok_or_else(|| {
+        refused(format!(
+            "`{text}` is not `everyone`, `team:<id>` nor `person:<id>`."
+        ))
+    })?;
     let grant = args
         .get("grant")
         .and_then(Grant::from_json)
@@ -684,13 +799,27 @@ fn set_access(admin: &OrgAdmin, args: &Value) -> OpResult {
             return Err(refused(format!("No team `{team}`.")));
         }
     }
+    if let Subject::Person(person) = &subject {
+        let known = admin.org.members().person(person).map_err(store)?;
+        if known.is_none() {
+            return Err(refused(format!("No person {person}.")));
+        }
+    }
+    let until = args
+        .get("until")
+        .and_then(Value::as_str)
+        .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+        .map(|t| t.timestamp());
+    if until.is_some_and(|end| end <= epoch_now()) {
+        return Err(refused("The access would end in the past."));
+    }
     let members = admin.org.members();
     // The grants of an app are written at its first install; before, the defaults stand.
     if members.app_grants(label).map_err(store)?.is_none() {
         members.install_app(label, &access).map_err(store)?;
     }
     members
-        .set_app_grant(label, &subject, &grant)
+        .set_app_grant_until(label, &subject, &grant, until)
         .map_err(store)?;
     Ok(json!({}))
 }
@@ -1228,6 +1357,72 @@ mod tests {
                 .contains(&json!({ "subject": "team:sales", "grant": { "kind": "profile", "profile": "manager" } })),
             "the sales team holds the manager profile of Notes"
         );
+    }
+
+    #[test]
+    fn an_admin_takes_back_an_invitation_and_deletes_a_team() {
+        let f = fixture("take-back");
+        let call = |op: &str, args: Value| f.admin.call(op, &args, &f.camille);
+        call("admin.teams.put", json!({ "id": "sales", "name": "Sales" })).unwrap();
+        call(
+            "admin.apps.set_access",
+            json!({ "app": "notes", "subject": "team:sales", "grant": { "kind": "all" } }),
+        )
+        .unwrap();
+        let invited = call(
+            "admin.members.invite",
+            json!({ "email": "lea@moreau.fr", "teams": ["sales"] }),
+        )
+        .unwrap();
+        for built_in in ["admin", "developer"] {
+            assert!(call("admin.teams.delete", json!({ "id": built_in })).is_err());
+        }
+        call("admin.teams.delete", json!({ "id": "sales" })).unwrap();
+        let apps = call("admin.apps.list", json!({})).unwrap();
+        assert!(
+            !apps.to_string().contains("team:sales"),
+            "the deleted team opens nothing"
+        );
+
+        // The renewed invitation leaves the deleted team out, and the first one is gone.
+        let first = json!({ "invitation": invited["invitation"]["id"] });
+        let renewed = call("admin.members.renew_invitation", first.clone()).unwrap();
+        assert_eq!(renewed["invitation"]["teams"], json!([]));
+        assert!(call("admin.members.cancel_invitation", first).is_err());
+        let second = json!({ "invitation": renewed["invitation"]["id"] });
+        call("admin.members.cancel_invitation", second).unwrap();
+        let listed = call("admin.members.list", json!({})).unwrap();
+        assert_eq!(listed["invitations"], json!([]));
+        assert_eq!(listed["people"][0]["last_seen_at"], Value::Null);
+    }
+
+    #[test]
+    fn one_person_gets_a_role_until_a_time() {
+        let f = fixture("one-person");
+        let subject = format!("person:{}", f.jules);
+        let give = |subject: &str, until: &str| {
+            f.admin.call(
+                "admin.apps.set_access",
+                &json!({ "app": "notes", "subject": subject, "until": until, "grant": { "kind": "profile", "profile": "manager" } }),
+                &f.camille,
+            )
+        };
+        give(&subject, "2999-01-01T00:00:00Z").unwrap();
+        let apps = f
+            .admin
+            .call("admin.apps.list", &json!({}), &f.camille)
+            .unwrap();
+        assert!(
+            apps["apps"][0]["access"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|line| line["subject"] == subject.as_str()
+                    && line["until"] == "2999-01-01T00:00:00Z"),
+            "Jules has the role until the time it was given for"
+        );
+        assert!(give(&subject, "2020-01-01T00:00:00Z").is_err());
+        assert!(give("person:per_nobody", "2999-01-01T00:00:00Z").is_err());
     }
 
     #[test]

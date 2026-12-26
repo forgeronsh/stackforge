@@ -136,20 +136,43 @@ export interface Administration {
     /** Mails the address a link valid 7 days; the admin never sees it. */
     invite(email: string, teams?: readonly string[]): Admin<"admin.members.invite">;
     setDisabled(person: string, disabled: boolean): Admin<"admin.members.set_disabled">;
+    /** Withdraws a waiting invitation: its link stops working. */
+    cancelInvitation(invitation: string): Admin<"admin.members.cancel_invitation">;
+    /** Mails a new link, valid 7 days, in place of the first one. */
+    renewInvitation(invitation: string): Admin<"admin.members.renew_invitation">;
+    /** Ends every session of a person, on every device. */
+    signOut(person: string): Admin<"admin.members.sign_out">;
   };
   readonly teams: {
     list(): Admin<"admin.teams.list">;
     /** Creates the team, or renames it. */
     put(id: string, name: string): Admin<"admin.teams.put">;
+    /** Deletes the team: its people stay, what it opened closes. */
+    delete(id: string): Admin<"admin.teams.delete">;
     setMember(team: string, person: string, member: boolean): Admin<"admin.teams.set_member">;
+  };
+  /** The ways to sign in besides a passkey and a mailed code, which always work. */
+  readonly signIn: {
+    get(): Admin<"admin.sign_in.get">;
+    set(methods: { forgeron: boolean }): Admin<"admin.sign_in.set">;
+  };
+  /** The assistants people connected to the Organization's MCP address. */
+  readonly assistants: {
+    list(): Admin<"admin.assistants.list">;
+    /** Ends one: it stops working at once. */
+    disconnect(connection: string): Admin<"admin.assistants.disconnect">;
   };
   readonly apps: {
     list(): Admin<"admin.apps.list">;
-    /** Gives `team:<id>` or `everyone` a role (`{ kind: "profile", profile }`), levels, all or none. */
+    /**
+     * Gives `everyone`, `team:<id>` or `person:<id>` a role (`{ kind: "profile", profile }`),
+     * levels, all or none; `until` (an ISO time) ends it by itself.
+     */
     setAccess(
       app: string,
       subject: string,
       grant: OpArgs<"admin.apps.set_access">["grant"],
+      until?: string,
     ): Admin<"admin.apps.set_access">;
     versions(app: string): Admin<"admin.apps.versions">;
     /** What the admins ask of every version that installs here. */

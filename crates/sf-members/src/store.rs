@@ -1,5 +1,6 @@
 //! The store of the members: one SQLite file, the rules of `sf-core::access` applied on read.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
@@ -9,7 +10,7 @@ use sf_core::access::platform::{self, BUILT_IN_TEAMS};
 use sf_core::access::subject::is_team_id;
 use sf_core::access::{
     AppAccess, Assurance, Decision, Grant, Grants, Invitation, InvitationRefusal, Method,
-    OrgSession, SessionPolicy, SessionRefusal, Subject, app_session_expiry, subjects_of,
+    OrgSession, SessionPolicy, SessionRefusal, Subject, app_session_expiry, subjects_of_person,
 };
 
 use crate::token::{fingerprint, new_code, new_id, new_token};
@@ -71,6 +72,8 @@ pub enum MemberError {
     UnknownTeam(String),
     #[error("`{0}` is not a valid team id")]
     BadTeamId(String),
+    #[error("the team `{0}` is built in: it stays")]
+    BuiltInTeam(String),
     #[error("no person `{0}`")]
     UnknownPerson(String),
     #[error("a person already has the address {0}")]
@@ -380,6 +383,26 @@ impl Members {
         Ok(())
     }
 
+    /// Deletes a team: its people stay in the Organization, and what it opened closes.
+    ///
+    /// # Errors
+    /// `UnknownTeam`, `BuiltInTeam`.
+    pub fn delete_team(&self, id: &str) -> Result<(), MemberError> {
+        self.require_team(id)?;
+        if BUILT_IN_TEAMS.iter().any(|t| t.id == id) {
+            return Err(MemberError::BuiltInTeam(id.to_owned()));
+        }
+        let change = self.conn.unchecked_transaction()?;
+        change.execute(
+            "DELETE FROM app_access WHERE subject = ?1",
+            params![format!("team:{id}")],
+        )?;
+        // Its people and its permissions go with it (ON DELETE CASCADE).
+        change.execute("DELETE FROM team WHERE id = ?1", params![id])?;
+        change.commit()?;
+        Ok(())
+    }
+
     /// Every team by id, with its name.
     ///
     /// # Errors
@@ -529,6 +552,21 @@ impl Members {
         subject: &Subject,
         grant: &Grant,
     ) -> Result<(), MemberError> {
+        self.set_app_grant_until(app, subject, grant, None)
+    }
+
+    /// The same, for good (`None`) or until a time (seconds): it is kept beside the grant, and
+    /// past it the grant gives nothing.
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub fn set_app_grant_until(
+        &self,
+        app: &str,
+        subject: &Subject,
+        grant: &Grant,
+        until: Option<i64>,
+    ) -> Result<(), MemberError> {
         if *grant == Grant::None {
             self.conn.execute(
                 "DELETE FROM app_access WHERE app = ?1 AND subject = ?2",
@@ -536,11 +574,27 @@ impl Members {
             )?;
             return Ok(());
         }
+        let mut kept = grant.to_json();
+        if let (Some(end), Some(fields)) = (until, kept.as_object_mut()) {
+            fields.insert("until".to_owned(), Value::from(end));
+        }
         self.conn.execute(
             "INSERT INTO app_access (app, subject, grant_json) VALUES (?1, ?2, ?3) ON CONFLICT (app, subject) DO UPDATE SET grant_json = excluded.grant_json",
-            params![app, subject.to_string(), grant.to_json().to_string()],
+            params![app, subject.to_string(), kept.to_string()],
         )?;
         Ok(())
+    }
+
+    /// When the grants of an app that end by themselves do (seconds), by subject.
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub fn app_grant_ends(&self, app: &str) -> Result<BTreeMap<String, i64>, MemberError> {
+        let mut statement = self.conn.prepare(
+            "SELECT subject, json_extract(grant_json, '$.until') FROM app_access WHERE app = ?1 AND json_extract(grant_json, '$.until') IS NOT NULL",
+        )?;
+        let rows = statement.query_map(params![app], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     /// Forgets who had access to an app that is erased, its settings, what it told them, and its
@@ -562,23 +616,28 @@ impl Members {
         self.forget_app_of_machines(app)
     }
 
-    /// The grants of an app; `None` before it is installed.
+    /// The grants of an app that hold now; `None` before it is installed.
     ///
     /// # Errors
     /// When the store fails.
     pub fn app_grants(&self, app: &str) -> Result<Option<Grants>, MemberError> {
-        let mut statement = self
-            .conn
-            .prepare("SELECT subject, grant_json FROM app_access WHERE app = ?1")?;
-        let rows: Vec<(String, String)> = statement
-            .query_map(params![app], |row| Ok((row.get(0)?, row.get(1)?)))?
+        // An ended grant is still a line: without it, an app whose grants all ended would read as
+        // one not installed yet, and open to everyone.
+        let mut statement = self.conn.prepare(
+            "SELECT subject, grant_json, COALESCE(json_extract(grant_json, '$.until') <= CAST(strftime('%s', 'now') AS INTEGER), 0) FROM app_access WHERE app = ?1",
+        )?;
+        let rows: Vec<(String, String, bool)> = statement
+            .query_map(params![app], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })?
             .collect::<Result<_, _>>()?;
         if rows.is_empty() {
             return Ok(None);
         }
         Ok(Some(
             rows.into_iter()
-                .filter_map(|(subject, grant)| {
+                .filter(|(_, _, ended)| !ended)
+                .filter_map(|(subject, grant, _)| {
                     let grant = serde_json::from_str::<Value>(&grant).ok()?;
                     Some((Subject::parse(&subject)?, Grant::from_json(&grant)?))
                 })
@@ -590,7 +649,7 @@ impl Members {
         Ok(self
             .person(person)?
             .filter(|p| !p.disabled)
-            .map(|p| subjects_of(p.teams.iter().map(String::as_str))))
+            .map(|p| subjects_of_person(person, p.teams.iter().map(String::as_str))))
     }
 
     /// The levels a person holds in an app; none when disabled or unknown.
@@ -670,6 +729,30 @@ impl Members {
             ],
         )?;
         Ok((id, token))
+    }
+
+    /// Withdraws a waiting invitation: its link stops working.
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub fn revoke_invitation(&self, id: &str) -> Result<(), MemberError> {
+        self.conn.execute(
+            "UPDATE invitation SET revoked = 1 WHERE id = ?1 AND accepted IS NULL",
+            params![id],
+        )?;
+        Ok(())
+    }
+
+    /// When each person last used a session (seconds), those who ever signed in.
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub fn last_seen(&self) -> Result<BTreeMap<String, i64>, MemberError> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT person, MAX(touched) FROM org_session GROUP BY person")?;
+        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     /// The invitations not accepted, revoked nor expired at `now`, oldest first.
@@ -1380,6 +1463,28 @@ mod tests {
             m.start_session(&person, Method::Passkey, T0 + 3),
             Err(MemberError::UnknownPerson(_))
         ));
+    }
+
+    #[test]
+    fn a_grant_to_one_person_ends_by_itself() {
+        let m = members();
+        let ada = m.add_person("ada@b.c", None, false, T0).unwrap();
+        let bob = m.add_person("bob@b.c", None, false, T0).unwrap();
+        let editor = Grant::Profile("editor".into());
+        let give = |until| {
+            m.set_app_grant_until("notes", &Subject::Person(ada.clone()), &editor, until)
+                .unwrap();
+        };
+        give(Some(i64::from(u32::MAX)));
+        assert_eq!(
+            m.levels(&ada, "notes", &notes()).unwrap(),
+            ["read", "write"]
+        );
+        assert!(m.levels(&bob, "notes", &notes()).unwrap().is_empty());
+        // Ended, it gives nothing, and does not bring back the grants of a new app.
+        give(Some(1));
+        assert!(m.levels(&ada, "notes", &notes()).unwrap().is_empty());
+        assert_eq!(m.app_grants("notes").unwrap(), Some(Grants::new()));
     }
 
     #[test]

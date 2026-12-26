@@ -181,4 +181,47 @@ describe("an Organization in memory", () => {
       ),
     ).toMatchObject([{ change: "widened" }]);
   });
+
+  it("takes back an invitation, deletes a team, and keeps one admin", async () => {
+    const { call } = setup();
+    await call("admin.teams.put", { id: "sales", name: "Sales" });
+    await call("admin.teams.set_member", { team: "sales", person: "jules", member: true });
+    const grant = { kind: "profile", profile: "reader" };
+    await call("admin.apps.set_access", { app: "notes", subject: "team:sales", grant });
+    await call("admin.members.invite", { email: "lea@moreau.fr", teams: ["sales"] });
+    expect(await call("admin.teams.delete", { id: "admin" })).toMatchObject({ ok: false });
+    expect(await call("admin.teams.delete", { id: "sales" })).toMatchObject({ ok: true });
+    expect(await call("admin.apps.list", {})).toMatchObject({
+      result: { apps: [{ access: [] }] },
+    });
+    expect(await call("admin.members.renew_invitation", { invitation: "inv_1" })).toMatchObject({
+      result: { invitation: { id: "inv_2", teams: [] } },
+    });
+    const cancel = { invitation: "inv_2" };
+    expect(await call("admin.members.cancel_invitation", cancel)).toMatchObject({ ok: true });
+    expect(await call("admin.members.cancel_invitation", cancel)).toMatchObject({ ok: false });
+    const last = { team: "admin", person: "camille", member: false };
+    expect(await call("admin.teams.set_member", last)).toMatchObject({
+      ok: false,
+      error: { message: "The Organization needs at least one admin." },
+    });
+  });
+
+  it("gives one person a role until a time", async () => {
+    const { call } = setup();
+    const access = (until?: string) => ({
+      app: "notes",
+      subject: "person:jules",
+      grant: { kind: "profile", profile: "reader" },
+      ...(until === undefined ? {} : { until }),
+    });
+    const until = "2027-02-01T00:00:00Z";
+    expect(await call("admin.apps.set_access", access(until))).toMatchObject({ ok: true });
+    expect(await call("admin.apps.list", {})).toMatchObject({
+      result: { apps: [{ access: [{ subject: "person:jules", until }] }] },
+    });
+    expect(await call("admin.apps.set_access", access("2026-01-01T00:00:00Z"))).toMatchObject({
+      ok: false,
+    });
+  });
 });
