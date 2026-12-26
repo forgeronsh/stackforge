@@ -552,7 +552,13 @@
   text-decoration: none;
 }
 .c-person:hover,
-.c-dealline:hover {
+a.c-dealline {
+  text-decoration: none;
+}
+.c-dealline-still {
+  cursor: default;
+}
+.c-dealline:hover:not(.c-dealline-still) {
   background: var(--fill-1);
 }
 .c-person b,
@@ -883,6 +889,7 @@
   font: 700 18px/32px var(--px);
 }
 .c-new-s {
+  resize: none;
   font: 14px/28px var(--ui);
 }
 .c-new-t::placeholder,

@@ -1,7 +1,8 @@
 // The app mounted in memory for the tests: every declaration of every module, on HostFake.
-import { testApp } from "@stackforge/sdk/testing";
+import { testApp, type TestAppOptions } from "@stackforge/sdk/testing";
 
 import crm from "./app.ts";
+import { fileIssue, issueStates, listTeams } from "./bridges/tasks.consume.ts";
 import { addToList } from "./modules/lists/actions/add-to-list.action.ts";
 import { moveListed } from "./modules/lists/actions/move-listed.action.ts";
 import { noteListed } from "./modules/lists/actions/note-listed.action.ts";
@@ -28,6 +29,7 @@ import { board } from "./modules/pipeline/services/board.service.ts";
 import { addStep } from "./modules/records/actions/add-step.action.ts";
 import { createCompany } from "./modules/records/actions/create-company.action.ts";
 import { createDeal } from "./modules/records/actions/create-deal.action.ts";
+import { createIssue } from "./modules/records/actions/create-issue.action.ts";
 import { createPerson } from "./modules/records/actions/create-person.action.ts";
 import { defineField } from "./modules/records/actions/define-field.action.ts";
 import { editCompanies } from "./modules/records/actions/edit-companies.action.ts";
@@ -48,6 +50,7 @@ import { writeEntry } from "./modules/records/actions/write-entry.action.ts";
 import { activity } from "./modules/records/data/tables/activity.table.ts";
 import { companies } from "./modules/records/data/tables/companies.table.ts";
 import { deals } from "./modules/records/data/tables/deals.table.ts";
+import { issues } from "./modules/records/data/tables/issues.table.ts";
 import { people } from "./modules/records/data/tables/people.table.ts";
 import { steps } from "./modules/records/data/tables/steps.table.ts";
 import { answerReceived } from "./modules/records/messages/answer-received.message.tsx";
@@ -60,12 +63,14 @@ import { getToday } from "./modules/records/queries/get-today.query.ts";
 import { listCompanies } from "./modules/records/queries/list-companies.query.ts";
 import { listDeals } from "./modules/records/queries/list-deals.query.ts";
 import { listFields } from "./modules/records/queries/list-fields.query.ts";
+import { listIssues } from "./modules/records/queries/list-issues.query.ts";
 import { listPeople } from "./modules/records/queries/list-people.query.ts";
 import { listTeam } from "./modules/records/queries/list-team.query.ts";
 import { matchCompanies } from "./modules/records/queries/match-companies.query.ts";
 import { exportCompanies } from "./modules/records/routes/export-companies.route.ts";
 import { ledger } from "./modules/records/services/ledger.service.ts";
 import { reader } from "./modules/records/services/reader.service.ts";
+import { tasksApp } from "./modules/records/services/tasks.service.ts";
 import { mailReceived } from "./modules/records/triggers/mail-received.trigger.ts";
 import { mailReturned } from "./modules/records/triggers/mail-returned.trigger.ts";
 
@@ -134,13 +139,21 @@ const definitions = [
   ledger,
   reader,
   answerReceived,
+  fileIssue,
+  issueStates,
+  listTeams,
+  createIssue,
+  issues,
+  listIssues,
+  tasksApp,
   mailReceived,
   mailReturned,
 ];
 
 /** Ada manages the CRM; Bob is a member. `.as({ profile, id })` switches person. */
-export const mount = () =>
+export const mount = (options: Pick<TestAppOptions, "providers"> = {}) =>
   testApp({
+    ...options,
     app: crm,
     definitions,
     people: {
@@ -152,8 +165,8 @@ export const mount = () =>
 export const bob = { profile: "member", id: "p_bob" } as const;
 
 /** Transalp, with Nadia who works there, and a deal in the first stage. */
-export async function withDeal() {
-  const app = mount();
+export async function withDeal(options: Parameters<typeof mount>[0] = {}) {
+  const app = mount(options);
   const company = await app.run(createCompany, { name: "Transalp", website: "transalp.eu" });
   const person = await app.run(createPerson, {
     name: "Nadia Roche",

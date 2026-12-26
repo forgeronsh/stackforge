@@ -23,6 +23,7 @@ export interface Actions {
   "records.addStep": typeof Records.addStep;
   "records.createCompany": typeof Records.createCompany;
   "records.createDeal": typeof Records.createDeal;
+  "records.createIssue": typeof Records.createIssue;
   "records.createPerson": typeof Records.createPerson;
   "records.defineField": typeof Records.defineField;
   "records.editCompanies": typeof Records.editCompanies;
@@ -63,6 +64,7 @@ const NAMES = [
   "records.addStep",
   "records.createCompany",
   "records.createDeal",
+  "records.createIssue",
   "records.createPerson",
   "records.defineField",
   "records.editCompanies",

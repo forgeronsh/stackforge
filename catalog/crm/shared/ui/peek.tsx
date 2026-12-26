@@ -7,6 +7,7 @@ import type { ReactNode } from "react";
 import { Activity } from "./activity.tsx";
 import type { Kind } from "./api.ts";
 import { Nothing, Wait } from "./parts.tsx";
+import { IssuesOf } from "./issues.tsx";
 import { RecordMenu } from "./record-menu.tsx";
 import { Chips, DealsOf, Head, nameOf, PeopleOf } from "./record-parts.tsx";
 import { NextSteps } from "./steps.tsx";
@@ -49,6 +50,7 @@ export function PeekPanel(props: {
         <NextSteps on={on} steps={data.steps} />
         <DealsOf on={on} data={data} />
         <PeopleOf on={on} data={data} />
+        <IssuesOf on={on} />
         <Activity entries={data.entries} />
       </div>
     );

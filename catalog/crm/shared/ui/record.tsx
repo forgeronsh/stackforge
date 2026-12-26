@@ -10,6 +10,7 @@ import { useChanges } from "./changes.ts";
 import { Composer } from "./composer.tsx";
 import { MoneyPick } from "./fields.tsx";
 import { inText, plural } from "./format.ts";
+import { IssuesOf } from "./issues.tsx";
 import { Page } from "./page.tsx";
 import { Go, ic, Nothing, Wait } from "./parts.tsx";
 import { Properties } from "./properties.tsx";
@@ -210,6 +211,7 @@ function Body(props: {
         <Properties data={data} locked={locked} />
         <DealsOf on={on} data={data} />
         <PeopleOf on={on} data={data} />
+        <IssuesOf on={on} />
       </aside>
     </div>
   );

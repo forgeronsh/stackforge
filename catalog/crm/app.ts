@@ -36,6 +36,10 @@ export default app({
       level: "sensitive",
       why: "Show the answers of customers on the record they are about.",
     },
+    "bridges.consume": {
+      level: "sensitive",
+      why: "Create an issue in Tasks from a record, and show how it is doing, with the rights the member has there.",
+    },
     "notifications.in-app": { level: "standard" },
     "directory.members.read": {
       level: "sensitive",

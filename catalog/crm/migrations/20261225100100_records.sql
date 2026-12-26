@@ -160,3 +160,30 @@ CREATE INDEX "activity_mailId" ON "activity" ("mailId");
 CREATE INDEX "activity_deletedAt" ON "activity" ("deletedAt") WHERE "deletedAt" IS NOT NULL;
 
 CREATE INDEX "activity_deletedWith" ON "activity" ("deletedWith") WHERE "deletedWith" IS NOT NULL;
+
+CREATE TABLE "issues" (
+  "id" TEXT PRIMARY KEY NOT NULL,
+  "key" TEXT NOT NULL,
+  "title" TEXT NOT NULL,
+  "companyId" TEXT NOT NULL REFERENCES "companies" ("id") ON DELETE CASCADE,
+  "dealId" TEXT REFERENCES "deals" ("id") ON DELETE CASCADE,
+  "personId" TEXT REFERENCES "people" ("id") ON DELETE CASCADE,
+  "authorId" TEXT NOT NULL,
+  "at" TEXT NOT NULL,
+  "createdAt" TEXT NOT NULL,
+  "updatedAt" TEXT NOT NULL,
+  "createdBy" TEXT,
+  "deletedAt" TEXT,
+  "deletedBy" TEXT,
+  "deletedWith" TEXT
+);
+
+CREATE INDEX "issues_companyId" ON "issues" ("companyId");
+
+CREATE INDEX "issues_dealId" ON "issues" ("dealId");
+
+CREATE INDEX "issues_personId" ON "issues" ("personId");
+
+CREATE INDEX "issues_deletedAt" ON "issues" ("deletedAt") WHERE "deletedAt" IS NOT NULL;
+
+CREATE INDEX "issues_deletedWith" ON "issues" ("deletedWith") WHERE "deletedWith" IS NOT NULL;

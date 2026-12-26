@@ -6,6 +6,7 @@ declare module "@stackforge/sdk" {
     activity: typeof import("./modules/records/data/tables/activity.table.ts").activity;
     companies: typeof import("./modules/records/data/tables/companies.table.ts").companies;
     deals: typeof import("./modules/records/data/tables/deals.table.ts").deals;
+    issues: typeof import("./modules/records/data/tables/issues.table.ts").issues;
     listed: typeof import("./modules/lists/data/tables/listed.table.ts").listed;
     lists: typeof import("./modules/lists/data/tables/lists.table.ts").lists;
     people: typeof import("./modules/records/data/tables/people.table.ts").people;
