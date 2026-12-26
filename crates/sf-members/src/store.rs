@@ -215,6 +215,9 @@ impl Members {
         if !conn.column_exists(None, "person", "phone")? {
             conn.execute_batch("ALTER TABLE person ADD COLUMN phone TEXT")?;
         }
+        if !conn.column_exists(None, "notification", "actor")? {
+            conn.execute_batch("ALTER TABLE notification ADD COLUMN actor TEXT")?;
+        }
         for team in BUILT_IN_TEAMS {
             conn.execute(
                 "INSERT OR IGNORE INTO team (id, name, built_in) VALUES (?1, ?2, 1)",
@@ -463,6 +466,26 @@ impl Members {
             .map(|p| p.name)
             .filter(|n| held.contains(n))
             .collect())
+    }
+
+    /// Whether `by` may put someone in `teams`: they must hold every platform permission those
+    /// give (no escalation).
+    ///
+    /// # Errors
+    /// `Escalation` with what `by` lacks.
+    pub fn may_give_teams(&self, by: &str, teams: &[&str]) -> Result<(), MemberError> {
+        let mut given = Vec::new();
+        for team in teams {
+            given.extend(self.team_permissions(team)?);
+        }
+        let held = self.platform_permissions(by)?;
+        let missing = platform::catalog()
+            .missing_to_grant(held.iter().copied(), given.iter().map(String::as_str));
+        if missing.is_empty() {
+            Ok(())
+        } else {
+            Err(MemberError::Escalation(missing))
+        }
     }
 
     /// Gives a team platform permissions, as `by` (who must hold them all: no escalation).
