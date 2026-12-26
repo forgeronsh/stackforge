@@ -1,0 +1,184 @@
+{
+  "format": "stackforge.manifest/4",
+  "app": {
+    "id": "moreau.invoices",
+    "version": "0.3.0",
+    "name": "Invoices",
+    "summary": "Turn won deals into invoices."
+  },
+  "interfaces": {
+    "web": true,
+    "api": true,
+    "mcp": false,
+    "cli": false
+  },
+  "modules": {
+    "invoice": {}
+  },
+  "access": {
+    "levels": {},
+    "profiles": {
+      "accounting": {
+        "label": "Accounting",
+        "grants": [
+          "read",
+          "write",
+          "admin"
+        ],
+        "default": false
+      },
+      "everyone": {
+        "label": "Everyone",
+        "grants": [
+          "read"
+        ],
+        "default": true
+      }
+    }
+  },
+  "actions": {
+    "invoice.issue": {
+      "module": "invoice",
+      "description": "Issue the invoice of a won deal",
+      "effect": "write",
+      "access": "write",
+      "input": "invoice.issue.input",
+      "output": "Invoice",
+      "confirm": true,
+      "interfaces": [
+        "web",
+        "api"
+      ],
+      "cliArgs": [],
+      "emits": []
+    }
+  },
+  "pages": {
+    "invoices": {
+      "module": "invoice",
+      "title": "Invoices",
+      "path": "/",
+      "access": "read"
+    }
+  },
+  "tables": {
+    "invoices": {
+      "module": "invoice",
+      "row": "Invoice"
+    }
+  },
+  "jobs": {},
+  "events": {
+    "emits": {},
+    "handlers": {}
+  },
+  "messages": {},
+  "resources": {
+    "database": {},
+    "schedules": {},
+    "secrets": {},
+    "personSecrets": {},
+    "realtime": {}
+  },
+  "permissions": {
+    "bridges.consume": {
+      "level": "sensitive",
+      "why": "Reads the won deal from the CRM to fill the invoice."
+    },
+    "connectors.use": {
+      "level": "sensitive",
+      "why": "Saves each invoice PDF in the accounting Google Drive."
+    }
+  },
+  "connectors": {
+    "drive": {
+      "type": "google-workspace",
+      "mode": "delegated",
+      "scopes": [
+        "https://www.googleapis.com/auth/drive.file"
+      ],
+      "why": "Saves each invoice PDF in the accounting Google Drive."
+    }
+  },
+  "data": [
+    {
+      "domain": "moreau.finance",
+      "mode": "read",
+      "fields": [
+        "customer.iban",
+        "customer.vatNumber"
+      ],
+      "why": "Prints the bank details and VAT number on the invoice."
+    }
+  ],
+  "bridges": {
+    "provides": {},
+    "consumes": {
+      "crm": {
+        "app": "moreau.crm",
+        "operation": "deal-get",
+        "major": 1,
+        "hash": "sha256:477b2071ce9f3f5abf405c9465b68c067a4fdcee55f9191d19c2037114bdc060",
+        "unattended": true
+      },
+      "deal-moved": {
+        "app": "moreau.crm",
+        "operation": "deal-moved",
+        "major": 1,
+        "hash": "sha256:f8a4a891ff28158034d2a903677349d9c4857d231c9241314f4d1c90f8100d18",
+        "event": true
+      }
+    },
+    "handlers": {
+      "draft-on-won": {
+        "module": "invoice",
+        "description": "Draft the invoice of a won deal",
+        "on": "deal-moved"
+      }
+    }
+  },
+  "schemas": {
+    "Invoice": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "number": {
+          "type": "string",
+          "pattern": "^F-[0-9]{4}-[0-9]{4}$"
+        },
+        "dealId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "total": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "number",
+        "dealId",
+        "total"
+      ],
+      "additionalProperties": false
+    },
+    "invoice.issue.input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "dealId": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "dealId"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

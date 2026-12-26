@@ -57,7 +57,8 @@ export interface AppTelemetry {
 
 /** Who the call acts for, as the host's front door said (never what the app claims). */
 export interface Person {
-  readonly kind: "user" | "job" | "none";
+  /** `app`: another app that calls an operation by itself; `id` is its id, and nobody is behind it. */
+  readonly kind: "user" | "job" | "app" | "none";
   readonly id: string;
   /** The name to show; null for a job or a request without a person. */
   readonly name: string | null;
@@ -1221,11 +1222,12 @@ export interface SmsClient {
   get(id: string): Promise<SentSms | null>;
 }
 
-/** The operations of other apps this app consumes (Bridges v1); needs `bridges.consume` in app.ts. */
+/** The operations of other apps this app consumes; needs `bridges.consume` in app.ts. */
 export interface Bridges {
   /**
    * Calls an operation another app publishes, declared with `consume()` in bridges/: the
-   * provider runs it with the person's own access there. Throws UNAVAILABLE when the provider
+   * provider runs it with the person's own access there. From a job, a trigger or a workflow, the
+   * app calls by itself: only an operation both apps declare `unattended`. Throws UNAVAILABLE when the provider
    * is not installed, PRECONDITION_FAILED when its contract changed, and the provider's own
    * error otherwise. It runs at once: an action that fails afterwards does not undo it.
    */

@@ -229,7 +229,10 @@ pub trait Runs: Send + Sync {
 
 /// Marks a request (its extensions) that another app makes through a bridge.
 #[derive(Debug, Clone, Copy)]
-pub struct ByBridge;
+pub struct ByBridge {
+    /// How many apps led each other to it, this call included: its ticket says so.
+    pub hops: u32,
+}
 
 /// Tells the ending of a request, even when whoever asked leaves before the answer.
 struct Following(Option<OnEnding>);
@@ -736,6 +739,7 @@ async fn forward_while(
     for name in names {
         parts.headers.remove(name);
     }
+    let by_bridge = parts.extensions.get::<ByBridge>().copied();
     if matches!(actor, Actor::Machine { .. }) {
         // The app gets the machine's name and levels, never its key.
         parts.headers.remove(header::AUTHORIZATION);
@@ -749,7 +753,10 @@ async fn forward_while(
     let ticket = match &actor {
         Actor::None => None,
         actor => {
-            let Some(ticket) = front.tickets.issue(actor.clone()) else {
+            let Some(ticket) = front
+                .tickets
+                .issue_after(actor.clone(), by_bridge.map_or(0, |b| b.hops))
+            else {
                 return status_page(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "No ticket could be issued.",
@@ -773,7 +780,7 @@ async fn forward_while(
             id: &id,
             path: parts.uri.path(),
             actor: &actor,
-            by_bridge: parts.extensions.get::<ByBridge>().is_some(),
+            by_bridge: by_bridge.is_some(),
         })
     }));
     if let Some(actor) = actor_header.and_then(|json| HeaderValue::from_str(&json).ok()) {
@@ -926,7 +933,7 @@ mod tests {
 
     struct NoTickets;
     impl TicketIssuer for NoTickets {
-        fn issue(&self, _actor: Actor) -> Option<String> {
+        fn issue_after(&self, _actor: Actor, _hops: u32) -> Option<String> {
             None
         }
         fn revoke(&self, _ticket: &str) {}

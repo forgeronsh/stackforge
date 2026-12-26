@@ -49,6 +49,7 @@ use crate::install::{self, Ground, InstallConfig, LiveApp};
 use crate::mail_server::{Apps, MailServer};
 use crate::manifest::AppBundle;
 use crate::mcp::{MCP_LABEL, McpApp, McpSite};
+use crate::peers::{Peers, Side};
 use crate::revoke::Revoker;
 use crate::server::{Gauges, ServerConfig, ServerEvent, StateLock, Traffic};
 use crate::sign_in::{AppGate, AppInfo, Org, SIGN_IN_LABEL, SentMail, SignInConfig, SignInSite};
@@ -728,8 +729,16 @@ impl Server {
                 known.installed.clone(),
             )
         });
-        // The apps reach each other's published operations through it (Bridges v1).
-        let bridges = Arc::new(ServerBridges::new(org.clone()));
+        // The apps reach each other through it.
+        let peers = config.state_dir.join("bridge-peers.json");
+        let peers = Peers::open(peers.clone()).map_err(|source| ServeError::App {
+            app: "bridges".into(),
+            source: Box::new(DevError::State {
+                path: peers,
+                source,
+            }),
+        })?;
+        let bridges = Arc::new(ServerBridges::new(org.clone(), peers));
         let mut apps = Vec::new();
         let mut beside = Vec::new();
         let mut floor = None;
@@ -1286,7 +1295,7 @@ fn boot_app(
             realtime: Some(Arc::clone(&realtime)),
             file_origin: org.map(|org| Org::origin_now(org, &spec.name)),
             bridges: Some((
-                bundle.consumes.clone(),
+                bundle.bridges.clone(),
                 Arc::clone(bridges) as Arc<dyn sf_host::Bridges>,
             )),
             mailer: mailer(mail, &spec.name),
@@ -1412,6 +1421,12 @@ fn boot_app(
             label: spec.name.clone(),
             front: Arc::clone(&front),
             bundle_dir: Arc::new(move || dir.clone()),
+            host: Arc::new({
+                let host = Arc::clone(&opened.host);
+                move || Some(Arc::clone(&host))
+            }),
+            // An app run from its folder: no seal says whose it is.
+            side: Side::default(),
         },
     );
     let host = Arc::clone(&opened.host);

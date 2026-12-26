@@ -60,6 +60,7 @@ use crate::dev::{DevError, DevEvent, Sink};
 use crate::floor::{Floor, PutBackError};
 use crate::manifest::AppBundle;
 use crate::older::{Older, StillGood};
+use crate::peers::Side;
 use crate::revoke::Revoker;
 use crate::serve::{AppConfig, IntegrityWatch, ServeEvent};
 use crate::server::Gauges;
@@ -612,7 +613,7 @@ impl LiveApp {
                     .as_ref()
                     .map(|org| Org::origin_now(org, &self.name)),
                 bridges: Some((
-                    bundle.consumes.clone(),
+                    bundle.bridges.clone(),
                     Arc::clone(&self.bridges) as Arc<dyn sf_host::Bridges>,
                 )),
                 mailer: crate::serve::mailer(self.mail.as_ref(), &self.name),
@@ -662,6 +663,14 @@ impl LiveApp {
                     label: self.name.clone(),
                     front,
                     bundle_dir: Arc::new(move || dir.clone()),
+                    host: Arc::new({
+                        let me = self.self_ref.get().cloned().unwrap_or_default();
+                        move || me.upgrade()?.host.read().ok()?.clone()
+                    }),
+                    side: Side {
+                        developer: version.developer.clone(),
+                        approved_at: version.approved_at.clone(),
+                    },
                 },
             );
         }

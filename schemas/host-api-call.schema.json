@@ -60,6 +60,7 @@
             "guests.link",
             "guests.unlink",
             "bridge.call",
+            "bridge.publish",
             "teams.list",
             "person.preferences.get",
             "person.preferences.put",

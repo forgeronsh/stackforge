@@ -113,6 +113,8 @@ export {
   type AuditLog,
   type BridgeAnswer,
   type BridgeCall,
+  type BridgeEvent,
+  type Ticketed,
   type CheckedCall,
   type DatabaseAccess,
   type FileUrlGrant,
@@ -405,6 +407,7 @@ export {
   savedHolds,
 } from "./holds.ts";
 export { dropHistory, historyTriggers, keepHistory, type HistoryRules } from "./history.ts";
+export { bridgeRuns, type ConsumerBridges } from "./bridge-events.ts";
 export {
   SCIM_BODY_MAX,
   SCIM_PATH,
