@@ -8,6 +8,7 @@ mod agents;
 pub mod approval;
 mod approvals;
 mod audit;
+mod bridges;
 mod check;
 mod clock;
 mod computes;
@@ -67,6 +68,7 @@ pub use audit::{
     AuditEvent, Break, CHECKPOINT_FORMAT, ExportProblem, ExportSummary, verify as verify_audit,
     verify_chain, verify_export,
 };
+pub use bridges::{AppBridges, BridgeEvent, BridgeRequest, Bridges, Consumed};
 pub use clock::Clock;
 pub use computes::{Compute, LeasedCompute};
 pub use connectors::{
@@ -105,6 +107,7 @@ pub use webhooks::{Delivery, Received, WEBHOOK_BYTES, Webhook, WebhookAnswer};
 pub use webhooks_out::{
     OLD_SECRET_SECONDS, WebhookTarget, WebhookTargets, refused_webhook, webhook_secret,
 };
+use work::Starter;
 pub use work::{Attempt, LeasedRun, PARALLEL_RUNS, WaitingTimer};
 
 /// The run that sends what an action or a step asked to send (`SEND_RUN` of the contract): no
@@ -385,7 +388,7 @@ pub struct Host {
     admin: Option<Arc<dyn Admin>>,
     /// The operations of other apps the manifest consumes, by name, and who reaches the
     /// providers (Bridges v1); `None`: no other app is reachable.
-    bridges: Option<(BTreeMap<String, Consumed>, Arc<dyn Bridges>)>,
+    bridges: Option<(AppBridges, Arc<dyn Bridges>)>,
     /// Who hands the app's realtime messages to the pages (M03); `None`: nobody is connected.
     realtime: Option<Arc<dyn Realtime>>,
     /// The inboxes of the Organization (`notification.send`); `None`: nobody has one here.
@@ -410,120 +413,6 @@ pub struct Host {
     faults: Option<Arc<Faults>>,
 }
 
-/// An operation of another app the manifest consumes (`bridges.consumes`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Consumed {
-    pub app: String,
-    pub operation: String,
-    pub major: u64,
-    pub hash: String,
-}
-
-impl Consumed {
-    /// The consumed operations of a manifest's `bridges.consumes`; entries that do not read
-    /// are left out (the manifest's schema refuses them first).
-    #[must_use]
-    pub fn from_manifest(manifest: &Value) -> BTreeMap<String, Self> {
-        manifest
-            .pointer("/bridges/consumes")
-            .and_then(Value::as_object)
-            .map(|consumes| {
-                consumes
-                    .iter()
-                    .filter_map(|(name, c)| {
-                        Some((
-                            name.clone(),
-                            Self {
-                                app: c.get("app")?.as_str()?.to_owned(),
-                                operation: c.get("operation")?.as_str()?.to_owned(),
-                                major: c.get("major")?.as_u64()?,
-                                hash: c.get("hash")?.as_str()?.to_owned(),
-                            },
-                        ))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default()
-    }
-
-    /// Checks this operation against what the provider publishes now (its manifest's
-    /// `bridges.provides`, `None` when it is not installed): the action to run, or the refusal.
-    ///
-    /// # Errors
-    /// `unavailable` without a provider; `precondition_failed` when the operation is gone or its
-    /// major version or hash changed.
-    pub fn resolve(&self, provides: Option<&Value>) -> Result<String, HostError> {
-        let name = format!("{} / {}", self.app, self.operation);
-        let Some(provides) = provides else {
-            return Err(HostError::new(
-                ErrorKind::Unavailable,
-                format!(
-                    "The app {} is not installed in this Organization.",
-                    self.app
-                ),
-            ));
-        };
-        let Some(op) = provides.get(&self.operation) else {
-            return Err(HostError::new(
-                ErrorKind::PreconditionFailed,
-                format!(
-                    "The installed version of {} publishes no operation {}.",
-                    self.app, self.operation
-                ),
-            ));
-        };
-        let major = op
-            .get("version")
-            .and_then(Value::as_str)
-            .and_then(|v| v.split('.').next())
-            .and_then(|m| m.parse::<u64>().ok())
-            .unwrap_or(0);
-        if major != self.major {
-            return Err(HostError::new(
-                ErrorKind::PreconditionFailed,
-                format!(
-                    "{name} is at major version {major}; this app was built for {}.",
-                    self.major
-                ),
-            ));
-        }
-        if op.get("hash").and_then(Value::as_str) != Some(self.hash.as_str()) {
-            return Err(HostError::new(
-                ErrorKind::PreconditionFailed,
-                format!("The contract of {name} changed since this app was built (SF2008)."),
-            ));
-        }
-        op.get("action")
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-            .ok_or_else(|| internal("a provided operation without action"))
-    }
-}
-
-/// One call of another app's operation, once the host passed its Trust checks.
-#[derive(Debug, Clone)]
-pub struct BridgeRequest<'a> {
-    /// The calling app.
-    pub from: &'a str,
-    /// The name it consumes the operation under.
-    pub name: &'a str,
-    pub consumed: &'a Consumed,
-    pub input: &'a Value,
-    /// The person of the ticket: the provider runs with their access.
-    pub person: &'a str,
-    pub request_id: Option<&'a str>,
-}
-
-/// The server side of the bridges (Bridges v1): finds the provider in the Organization, checks
-/// it with [`Consumed::resolve`], and runs the operation as the person.
-pub trait Bridges: Send + Sync {
-    /// The provider's answer: `{ "output": .. }`, or its own refusal `{ "error": { code, message } }`.
-    ///
-    /// # Errors
-    /// When the provider cannot be reached as built (`unavailable`, `precondition_failed`).
-    fn call(&self, request: &BridgeRequest<'_>) -> OpResult;
-}
-
 /// Where the app's realtime messages go (`realtime.publish`): the front's sockets.
 pub trait Realtime: Send + Sync {
     /// Hands the message to whoever joined the channel (or its instance `key`): how many
@@ -539,6 +428,8 @@ pub struct Notification {
     pub body: Option<String>,
     /// A path of the app.
     pub link: Option<String>,
+    /// Whose action it comes from, as the app says.
+    pub by: Option<String>,
     pub tag: Option<String>,
     /// The message it tells (`msg_…`): its mail leaves only if this stays unread.
     pub message: Option<String>,
@@ -947,6 +838,7 @@ impl Host {
                         quota_text(name, limit)
                     )),
                     link: None,
+                    by: None,
                     tag: Some(format!("quota.{name}")),
                     message: None,
                     push: None,
@@ -1038,14 +930,10 @@ impl Host {
         self.admin = Some(admin);
     }
 
-    /// Lets this app call the operations it consumes (`bridges.consumes` of its manifest)
-    /// through `bridges`.
-    pub fn serve_bridges(
-        &mut self,
-        consumes: BTreeMap<String, Consumed>,
-        bridges: Arc<dyn Bridges>,
-    ) {
-        self.bridges = Some((consumes, bridges));
+    /// Lets this app call the operations it consumes and tell the others of the events it
+    /// publishes (`bridges` of its manifest) through `bridges`.
+    pub fn serve_bridges(&mut self, own: AppBridges, bridges: Arc<dyn Bridges>) {
+        self.bridges = Some((own, bridges));
     }
 
     /// Keeps the Enclave fields of the app (`data` of its manifest) with `key`,
@@ -1226,7 +1114,7 @@ impl Host {
                     "key": change.key(),
                     "input": change.input(),
                 });
-                self.work(|work, now| work.start(&run, now, None))?;
+                self.work(|work, now| work.start(&run, now, Starter::default()))?;
             }
         }
         lock(&self.store).note_mail(&changes)?;
@@ -1303,7 +1191,7 @@ impl Host {
         streamed: bool,
         listener: Option<AiListener<'_>>,
     ) -> OpResult {
-        let call = check::parse(raw)?;
+        let mut call = check::parse(raw)?;
         // Sent when the run is over: its ticket may have ended with it, and nothing here needs one.
         if call.op == "telemetry.write" {
             let dropped = self.telemetry.write(call.request_id.as_deref(), &call.args);
@@ -1323,7 +1211,10 @@ impl Host {
         let mut actor = Actor::None;
         if let Some(ticket) = &call.ticket {
             match self.tickets.resolve(ticket) {
-                Some(found) => actor = found,
+                Some(found) => {
+                    call.hops = self.tickets.hops(ticket);
+                    actor = found;
+                }
                 None => {
                     return self.deny(
                         &call,
@@ -1374,7 +1265,10 @@ impl Host {
             };
         };
         if kind == ResourceKind::Bridge {
-            return self.bridge_op(&call, &actor);
+            return match call.op.as_str() {
+                "bridge.publish" => self.publish_op(&call, &actor),
+                _ => self.bridge_op(&call, &actor),
+            };
         }
         let Some(resource) = self
             .setup
@@ -1482,6 +1376,7 @@ impl Host {
         for wait in waits.into_iter().flatten() {
             let step = wait.get("step").and_then(Value::as_str);
             let title = wait.pointer("/approval/title").and_then(Value::as_str);
+            let link = wait.pointer("/approval/link").and_then(Value::as_str);
             let (Some(step), Some(title)) = (step, title) else {
                 continue;
             };
@@ -1492,7 +1387,8 @@ impl Host {
                     person,
                     title: title.to_owned(),
                     body: None,
-                    link: None,
+                    link: link.map(str::to_owned),
+                    by: None,
                     tag: Some("approval".to_owned()),
                     message: None,
                     push: None,
@@ -1812,88 +1708,6 @@ impl Host {
         lock(&self.store).sign_out_guest(token)
     }
 
-    /// A bridge call: a consumed operation, the permission `bridges.consume`, an unmodified
-    /// host and a person's ticket; then the provider, audited either way with the name of the
-    /// operation as the resource.
-    fn bridge_op(&self, call: &check::Call, actor: &Actor) -> OpResult {
-        const PERMISSION: &str = "bridges.consume";
-        // The audit names the permission of every refusal; the reply, only when it is what lacks.
-        let deny = |error: HostError| {
-            self.record(
-                call,
-                "deny",
-                Some(error.kind.as_str()),
-                actor,
-                None,
-                Some(error.permission.as_deref().unwrap_or(PERMISSION)),
-            );
-            Err(error)
-        };
-        let name = call.resource.clone().unwrap_or_default();
-        let found = self
-            .bridges
-            .as_ref()
-            .and_then(|(consumes, bridges)| consumes.get(&name).map(|c| (c, bridges)));
-        let Some((consumed, bridges)) = found else {
-            return deny(
-                HostError::new(
-                    ErrorKind::ResourceNotDeclared,
-                    format!("The bridge `{name}` is not consumed in the manifest."),
-                )
-                .with_permission(format!("bridge:{name}")),
-            );
-        };
-        if !self.setup.grants.iter().any(|g| g == PERMISSION) {
-            return deny(
-                HostError::new(
-                    ErrorKind::PermissionDenied,
-                    format!("The permission `{PERMISSION}` is not granted to this app."),
-                )
-                .with_permission(PERMISSION),
-            );
-        }
-        if self.integrity() == Integrity::Modified {
-            return deny(HostError::new(
-                ErrorKind::IntegrityDegraded,
-                "This installation was modified: bridges are paused.",
-            ));
-        }
-        let person = match self.setup.people.person_of(actor) {
-            Ok(person) => person,
-            Err(_) => {
-                return deny(HostError::new(
-                    ErrorKind::PersonUnknown,
-                    "A bridge call needs the ticket of a person of the organization.",
-                ));
-            }
-        };
-        let input = call.args.get("input").cloned().unwrap_or(Value::Null);
-        if input.to_string().len() > host::limits::STEP_VALUE_BYTES {
-            return Err(HostError::new(
-                ErrorKind::TooLarge,
-                format!(
-                    "A bridge input holds at most {} bytes of JSON.",
-                    host::limits::STEP_VALUE_BYTES
-                ),
-            ));
-        }
-        let request = BridgeRequest {
-            from: &self.setup.app_id,
-            name: &name,
-            consumed,
-            input: &input,
-            person: &person,
-            request_id: call.request_id.as_deref(),
-        };
-        match self.simulated(call, || bridges.call(&request)) {
-            Ok(answer) => {
-                self.record(call, "allow", None, actor, None, Some(PERMISSION));
-                Ok(answer)
-            }
-            Err(error) => deny(error),
-        }
-    }
-
     /// An Administration op: the ticket of a person, audited with what it acts on (an app, a
     /// team, a person; never an address), then the server's answer.
     fn admin_op(&self, call: &check::Call, actor: &Actor, permission: &str) -> OpResult {
@@ -1934,6 +1748,7 @@ impl Host {
             title: text("title").unwrap_or_default(),
             body: text("body"),
             link: text("link"),
+            by: text("by"),
             tag: text("tag"),
             message: text("message"),
             push: args.get("push").map(|push| Push {
@@ -2653,7 +2468,7 @@ impl Host {
     /// # Errors
     /// When the database fails.
     pub fn start_cron(&self, name: &str, scheduled_at: &str) -> Result<(), HostError> {
-        self.work(|work, now| work.start(&cron_run(name, scheduled_at), now, None))
+        self.work(|work, now| work.start(&cron_run(name, scheduled_at), now, Starter::default()))
     }
 
     /// What another service posted at `/_sf/hooks/<name>`. It hears "received" once the delivery
@@ -2700,7 +2515,7 @@ impl Host {
             "key": id,
             "input": { "id": id, "event": event, "data": data },
         });
-        self.work(|work, now| work.start(&run, now, None))
+        self.work(|work, now| work.start(&run, now, Starter::default()))
     }
 
     /// The webhooks of the app, by name.
@@ -2743,7 +2558,7 @@ impl Host {
         let run = cron_run(name, &self.setup.clock.now());
         let id = run.get("id").and_then(Value::as_str).unwrap_or_default();
         self.work(|work, now| {
-            work.start(&run, now, None)?;
+            work.start(&run, now, Starter::default())?;
             Ok(work.lease(now, Some(id), 1)?.pop())
         })
     }
@@ -2850,9 +2665,12 @@ impl Host {
                 let clock = &self.setup.clock;
                 let result = match call.op.as_str() {
                     "database.batch" => {
-                        let by = match actor {
-                            Actor::User(person) => Some(person.as_str()),
-                            _ => None,
+                        let by = Starter {
+                            person: match actor {
+                                Actor::User(person) => Some(person.as_str()),
+                                _ => None,
+                            },
+                            hops: call.hops,
                         };
                         db.batch(args, clock, started, room, by)
                     }

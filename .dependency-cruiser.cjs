@@ -9,7 +9,7 @@
 
 // What runs in the isolate (workerd, Cloudflare): no Node or Bun module there.
 const ISOLATE =
-  "^packages/(contracts|host-core|sdk|blocks|kernel|socle|bridges|codemode|provider-[^/]+)/src/";
+  "^packages/(app-kit|contracts|host-core|sdk|blocks|kernel|socle|bridges|codemode|provider-[^/]+)/src/";
 // A test file, or a package's test helpers (`src/testing.ts` and the folder beside it),
 // which only its tests import.
 const TEST = "\\.test\\.ts$|/src/testing(\\.ts$|/)";
@@ -51,12 +51,13 @@ module.exports = {
       to: { path: "^apps/([^/]+)/", pathNot: "^apps/$1/" },
     },
     {
-      // A catalog app or an example is what an app author writes: it sees the SDK and the kit
-      // (@stackforge/ui, the installed copy of the Forgeron components), and nothing of the engine.
+      // A catalog app or an example is what an app author writes: it sees the SDK, the kit
+      // (@stackforge/ui, the installed copy of the Forgeron components) and the pure helpers the
+      // apps share (@stackforge/app-kit), and nothing of the engine.
       name: "catalog-apps-use-only-the-sdk",
       severity: "error",
       from: { path: "^(catalog|examples)/" },
-      to: { path: "^packages/(?!(sdk|ui)/)" },
+      to: { path: "^packages/(?!(sdk|ui|app-kit)/)" },
     },
     importsOnly(
       "contracts-is-a-leaf",
@@ -130,6 +131,12 @@ module.exports = {
       "codemode",
       [],
       "Code mode reads app tool lists as plain MCP data, so every host can run it: the Rust server through its runner, the cloud in a Worker.",
+    ),
+    importsOnly(
+      "app-kit-stands-alone",
+      "app-kit",
+      [],
+      "Pure helpers for the code of apps: hours and conditions, no table and no screen.",
     ),
     importsOnly("harness-has-no-code-imports", "harness", [], "The harness ships text, not code."),
     {

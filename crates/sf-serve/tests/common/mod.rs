@@ -13,10 +13,10 @@ use serde_json::{Value, json};
 use sf_ai::{AiBook, Gateway, Keys, NotReached, Provider, ProviderReply, WireRequest};
 use sf_core::host::{Actor, ErrorKind, HostError, OpResult, ResourceKind, canonical_json};
 use sf_host::{
-    BridgeRequest, Bridges, Clock, Connection, Connections, Consumed, DatabaseQuery, Directory,
-    FixedSecrets, Host, Integrity, Mailbox, Migration, Outside, OutsideReply, OutsideRequest,
-    People, Person, PersonKind, Resource, Setup, Storage, TicketBook, Vault, WebhookTarget,
-    WebhookTargets,
+    AppBridges, BridgeEvent, BridgeRequest, Bridges, Clock, Connection, Connections, DatabaseQuery,
+    Directory, FixedSecrets, Host, Integrity, Mailbox, Migration, Outside, OutsideReply,
+    OutsideRequest, People, Person, PersonKind, Resource, Setup, Storage, TicketBook, Vault,
+    WebhookTarget, WebhookTargets,
 };
 use sf_jobs::Jobs;
 
@@ -51,14 +51,15 @@ pub fn host_for(header: &Value) -> Host {
         })
         .collect();
     let tickets = header["tickets"].as_object().cloned().unwrap_or_default();
-    let tickets = TicketBook::with(tickets.into_iter().map(|(ticket, actor)| {
+    let tickets = TicketBook::with_hops(tickets.into_iter().map(|(ticket, actor)| {
         let id = actor["id"].as_str().unwrap().to_owned();
-        let actor = if actor["kind"] == "user" {
-            Actor::User(id)
-        } else {
-            Actor::Job(id)
+        let hops = u32::try_from(actor["hops"].as_u64().unwrap_or(0)).unwrap();
+        let actor = match actor["kind"].as_str() {
+            Some("user") => Actor::User(id),
+            Some("app") => Actor::App(id),
+            _ => Actor::Job(id),
         };
-        (ticket, actor)
+        (ticket, actor, hops)
     }));
     let setup = Setup {
         app_id: header["app"]["id"].as_str().unwrap().to_owned(),
@@ -118,6 +119,8 @@ pub fn host_for(header: &Value) -> Host {
         host.set_quota(name, limit.as_i64()).unwrap();
     }
     host.serve_outside(Arc::new(RecordedOutside(header["outside"].clone())));
+    let delivered: BTreeMap<String, usize> =
+        serde_json::from_value(header["publishes"].clone()).unwrap_or_default();
     let uses = sf_host::EnclaveUse::list(&header["enclave"]);
     let agreed = RecordedAgreements(uses.clone(), header["agreements"].clone());
     host.serve_enclave(uses, &[7; 32], Arc::new(agreed));
@@ -152,8 +155,14 @@ pub fn host_for(header: &Value) -> Host {
         });
     }
     host.serve_bridges(
-        Consumed::from_manifest(&json!({ "bridges": { "consumes": header["bridges"] } })),
-        Arc::new(RecordedApps(header["providers"].clone())),
+        AppBridges {
+            publishes: delivered.keys().cloned().collect(),
+            ..AppBridges::from_manifest(&json!({ "bridges": { "consumes": header["bridges"] } }))
+        },
+        Arc::new(RecordedApps {
+            providers: header["providers"].clone(),
+            delivered,
+        }),
     );
     host
 }
@@ -335,11 +344,15 @@ impl Outside for RecordedOutside {
 
 /// The other apps of a recording: found and checked as on a server, then their stand-in answers
 /// (`recordedBridge` of host-core).
-struct RecordedApps(Value);
+struct RecordedApps {
+    providers: Value,
+    /// How many apps each event reaches.
+    delivered: BTreeMap<String, usize>,
+}
 
 impl Bridges for RecordedApps {
     fn call(&self, request: &BridgeRequest<'_>) -> OpResult {
-        let provides = self.0.get(&request.consumed.app);
+        let provides = self.providers.get(&request.consumed.app);
         request.consumed.resolve(provides)?;
         let stand_in = &provides.unwrap()[&request.consumed.operation];
         if let Some(error) = stand_in.get("error") {
@@ -347,9 +360,13 @@ impl Bridges for RecordedApps {
         }
         Ok(
             json!({ "output": stand_in.get("output").cloned().unwrap_or_else(
-            || json!({ "input": request.input, "person": request.person })
+            || json!({ "input": request.input, "person": request.person.unwrap_or(request.from) })
         ) }),
         )
+    }
+
+    fn publish(&self, event: &BridgeEvent<'_>) -> Result<usize, HostError> {
+        Ok(self.delivered.get(event.name).copied().unwrap_or(0))
     }
 }
 

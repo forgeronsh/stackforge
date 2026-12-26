@@ -1,5 +1,5 @@
 # Releases the system apps (catalog/hub, catalog/admin) and the base apps (catalog/tasks,
-# catalog/requests, catalog/knowledge) of Forgeron Cloud: packs each project, has the Builds service build it and the Seal Worker seal
+# catalog/helpdesk, catalog/people, catalog/requests, catalog/crm, catalog/knowledge) of Forgeron Cloud: packs each project, has the Builds service build it and the Seal Worker seal
 # it, then reconciles every Organization so it runs the new version. Deploying the platform
 # (deploy-cloud.yml) does not do this: these apps are sealed and published apart from it.
 #
@@ -16,7 +16,10 @@ on:
       - "catalog/hub/**"
       - "catalog/admin/**"
       - "catalog/tasks/**"
+      - "catalog/helpdesk/**"
+      - "catalog/people/**"
       - "catalog/requests/**"
+      - "catalog/crm/**"
       - "catalog/knowledge/**"
       - ".github/workflows/release-system-apps.yml"
   workflow_dispatch:
@@ -25,7 +28,7 @@ on:
         description: "What to release"
         type: choice
         default: all
-        options: [all, hub, admin, tasks, requests, knowledge]
+        options: [all, hub, admin, tasks, helpdesk, people, requests, crm, knowledge]
 
 permissions: {}
 
@@ -60,8 +63,8 @@ jobs:
             exit 1
           fi
           case "${CHOICE:-all}" in
-            all) apps="hub admin tasks requests knowledge" ;;
-            hub | admin | tasks | requests | knowledge) apps="$CHOICE" ;;
+            all) apps="hub admin tasks helpdesk people requests crm knowledge" ;;
+            hub | admin | tasks | helpdesk | people | requests | crm | knowledge) apps="$CHOICE" ;;
             *) echo "::error::unknown choice $CHOICE"; exit 1 ;;
           esac
           for app in $apps; do

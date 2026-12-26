@@ -27,6 +27,7 @@ export { DatabaseObject, HostCapability } from "../src/hosts.ts";
 interface StandIns {
   outside: RecordingHeader["outside"];
   providers: RecordingHeader["providers"];
+  publishes?: RecordingHeader["publishes"];
   /** By instance key, what the app's authorize action answers; `"fails"`: it breaks. */
   authorize: Record<string, boolean | "fails">;
 }
@@ -56,8 +57,12 @@ export class AppHostObject extends BaseAppHost {
     return recordedDatabase;
   }
 
-  protected override bridges(): HostDeps["bridge"] {
-    return recordedBridge(this.#standIns().providers);
+  protected override bridges(): Pick<HostDeps, "bridge" | "publish"> {
+    const { providers, publishes = {} } = this.#standIns();
+    return {
+      bridge: recordedBridge(providers),
+      publish: ({ name }) => publishes[name] ?? 0,
+    };
   }
 
   protected override appCode(): AppCode {
@@ -117,6 +122,7 @@ export default {
       await host(name).surround({
         outside: body.header!.outside ?? {},
         providers: body.header!.providers ?? {},
+        publishes: body.header!.publishes ?? {},
         authorize: body.authorize ?? {},
       });
       await host(name).configure({

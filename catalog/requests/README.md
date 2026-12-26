@@ -8,7 +8,8 @@ catalog (`forgeron.requests`).
   was sent all use it. `form.ts` reads the answers, `defaults.ts` holds the types an Organization
   starts with.
 - `modules/types/`: the request types an admin changes, and who stands behind each role (Settings).
-  Direction answers when a role has nobody; nobody answers their own request.
+  Direction answers when a role has nobody; nobody answers their own request. The manager is the one
+  People gives (`bridges/people.consume.ts`), else the one of the team in Settings.
 - `modules/requests/`: the requests, their comments, and the workflow `approval`: one approval per
   person or group asked, one reminder when a step is late.
 

@@ -57,7 +57,8 @@ export interface AppTelemetry {
 
 /** Who the call acts for, as the host's front door said (never what the app claims). */
 export interface Person {
-  readonly kind: "user" | "job" | "none";
+  /** `app`: another app that calls an operation by itself; `id` is its id, and nobody is behind it. */
+  readonly kind: "user" | "job" | "app" | "none";
   readonly id: string;
   /** The name to show; null for a job or a request without a person. */
   readonly name: string | null;
@@ -136,20 +137,43 @@ export interface Administration {
     /** Mails the address a link valid 7 days; the admin never sees it. */
     invite(email: string, teams?: readonly string[]): Admin<"admin.members.invite">;
     setDisabled(person: string, disabled: boolean): Admin<"admin.members.set_disabled">;
+    /** Withdraws a waiting invitation: its link stops working. */
+    cancelInvitation(invitation: string): Admin<"admin.members.cancel_invitation">;
+    /** Mails a new link, valid 7 days, in place of the first one. */
+    renewInvitation(invitation: string): Admin<"admin.members.renew_invitation">;
+    /** Ends every session of a person, on every device. */
+    signOut(person: string): Admin<"admin.members.sign_out">;
   };
   readonly teams: {
     list(): Admin<"admin.teams.list">;
     /** Creates the team, or renames it. */
     put(id: string, name: string): Admin<"admin.teams.put">;
+    /** Deletes the team: its people stay, what it opened closes. */
+    delete(id: string): Admin<"admin.teams.delete">;
     setMember(team: string, person: string, member: boolean): Admin<"admin.teams.set_member">;
+  };
+  /** The ways to sign in besides a passkey and a mailed code, which always work. */
+  readonly signIn: {
+    get(): Admin<"admin.sign_in.get">;
+    set(methods: { forgeron: boolean }): Admin<"admin.sign_in.set">;
+  };
+  /** The assistants people connected to the Organization's MCP address. */
+  readonly assistants: {
+    list(): Admin<"admin.assistants.list">;
+    /** Ends one: it stops working at once. */
+    disconnect(connection: string): Admin<"admin.assistants.disconnect">;
   };
   readonly apps: {
     list(): Admin<"admin.apps.list">;
-    /** Gives `team:<id>` or `everyone` a role (`{ kind: "profile", profile }`), levels, all or none. */
+    /**
+     * Gives `everyone`, `team:<id>` or `person:<id>` a role (`{ kind: "profile", profile }`),
+     * levels, all or none; `until` (an ISO time) ends it by itself.
+     */
     setAccess(
       app: string,
       subject: string,
       grant: OpArgs<"admin.apps.set_access">["grant"],
+      until?: string,
     ): Admin<"admin.apps.set_access">;
     versions(app: string): Admin<"admin.apps.versions">;
     /** What the admins ask of every version that installs here. */
@@ -1198,11 +1222,12 @@ export interface SmsClient {
   get(id: string): Promise<SentSms | null>;
 }
 
-/** The operations of other apps this app consumes (Bridges v1); needs `bridges.consume` in app.ts. */
+/** The operations of other apps this app consumes; needs `bridges.consume` in app.ts. */
 export interface Bridges {
   /**
    * Calls an operation another app publishes, declared with `consume()` in bridges/: the
-   * provider runs it with the person's own access there. Throws UNAVAILABLE when the provider
+   * provider runs it with the person's own access there. From a job, a trigger or a workflow, the
+   * app calls by itself: only an operation both apps declare `unattended`. Throws UNAVAILABLE when the provider
    * is not installed, PRECONDITION_FAILED when its contract changed, and the provider's own
    * error otherwise. It runs at once: an action that fails afterwards does not undo it.
    */
@@ -1425,6 +1450,10 @@ export interface PendingApproval {
   workflow: string;
   title: string;
   show: Record<string, unknown>;
+  /** Where they see what it is about: a path of the app. */
+  link: string | null;
+  /** Who started the workflow; null when nobody did. */
+  askedBy: string | null;
   askedAt: Date;
   /** After it, it is too late to answer. */
   until: Date | null;

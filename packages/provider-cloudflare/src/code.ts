@@ -90,9 +90,8 @@ export const codeKey = (digest: string) => `code/${digest.replace(/^sha256:/, ""
 export const scriptName = (digest: string) => `sf-${digest.replace(/^sha256:/, "").slice(0, 32)}`;
 
 /**
- * The first module a loaded app runs, before any of its own: the Cache API always misses. Each
- * version's code is shared by every Organization that installs it, so a cache would carry one
- * Organization's answers to another's. The host is an app's only storage.
+ * The first module a loaded app runs, before any of its own: the Cache API always misses. It is
+ * one for the whole platform, so a cache would carry one Organization's answers to another's. The host is an app's only storage.
  */
 const NO_CACHE = `const miss = Object.freeze({
   match: async () => undefined,
@@ -226,8 +225,17 @@ export async function readCode(store: BackupStore, digest: string): Promise<Work
   return withPlatformModules(kept.mainModule, { mainModule: kept.mainModule, modules });
 }
 
-/** The code of the version `digest`, the way `SF_APP_CODE` says. */
-export function appCode(env: CodeBindings, store: BackupStore | null, digest: string): AppCode {
+/**
+ * The code of the version `digest` for the app host `host` (`<org>/<app>`), the way `SF_APP_CODE`
+ * says. The loader keeps what it loaded by id, module variables included: the host is part of the
+ * id, so that what an app keeps in memory stays in one Organization.
+ */
+export function appCode(
+  env: CodeBindings,
+  store: BackupStore | null,
+  digest: string,
+  host: string,
+): AppCode {
   codeMode(env);
   if (env.SF_APP_NAMESPACE !== undefined && env.SF_APP_CODE === "namespace")
     return namespaceCode(env.SF_APP_NAMESPACE, scriptName(digest));
@@ -239,5 +247,5 @@ export function appCode(env: CodeBindings, store: BackupStore | null, digest: st
   // is refused by the loader ("not of type 'Fetcher'") from a Durable Object, and from a Worker
   // when the member is detached before it is called (both proven on a test deployment).
   const tail = env.SF_APP_TAIL === undefined ? undefined : () => env.SF_APP_TAIL;
-  return loadedCode(env.SF_LOADER, `app@${digest}`, () => readCode(store, digest), tail);
+  return loadedCode(env.SF_LOADER, `app@${digest}@${host}`, () => readCode(store, digest), tail);
 }

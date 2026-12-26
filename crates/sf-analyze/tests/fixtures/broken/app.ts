@@ -9,4 +9,5 @@ export default app({
     "email.send": { level: "standard" },
     "made.up": { level: "standard" },
   },
+  connectors: { crm: { type: "salesforce" } },
 });

@@ -128,7 +128,11 @@ function Sections({ data }: { data: Data }) {
             <p className="rq-sub">
               Teams are made in Administration. Without one, Direction answers as the manager.
             </p>
-          ) : null}
+          ) : (
+            <p className="rq-sub">
+              The manager someone has in People is asked first. These answer for everyone else.
+            </p>
+          )}
           {teams.map((t) => (
             <Setting
               key={t.id}

@@ -136,6 +136,7 @@
                     "cron",
                     "webhook",
                     "mail",
+                    "bridge",
                     "workflow"
                   ]
                 },
@@ -155,6 +156,7 @@
                           "enum": [
                             "user",
                             "job",
+                            "app",
                             "none"
                           ]
                         },
@@ -284,6 +286,7 @@
                     "cron",
                     "webhook",
                     "mail",
+                    "bridge",
                     "workflow"
                   ]
                 },
@@ -303,6 +306,7 @@
                           "enum": [
                             "user",
                             "job",
+                            "app",
                             "none"
                           ]
                         },
