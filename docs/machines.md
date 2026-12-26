@@ -67,6 +67,62 @@ The action runs once. For a day, the same key gives the first answer, with the h
   own.
 - An answer kept this way holds 1 MiB at most, and an app without a database keeps none.
 
+## Without a key
+
+A key can leak, and somebody has to replace it. Where the program runs on a service that signs what
+it runs, as GitHub Actions does, the machine trusts that service instead, and there is nothing to
+keep:
+
+```bash
+stackforge machines create ci notes=write --github acme/site --branch main --cloud
+```
+
+The workflows of the branch `main` of `acme/site` are now this machine. Without `--branch`, every
+branch is, so anyone who can push to the repository; `--environment production` asks for the jobs of
+that environment. In the workflow:
+
+```yaml
+permissions:
+  id-token: write
+env:
+  ORG: https://acme.forgeron.run
+steps:
+  - run: |
+      proof=$(curl -sSf "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$ORG" \
+        -H "authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" | jq -r .value)
+      key=$(curl -sS "$ORG/machines/token" -d client_id=ci -d client_assertion="$proof" | jq -r .access_token)
+      echo "::add-mask::$key"
+      curl -sSf https://notes-acme.forgeron.run/api/notes.add \
+        -H "authorization: Bearer $key" -H "content-type: application/json" -d '{"title": "Released"}'
+```
+
+GitHub signs a token that says what runs, and the Organization gives a key of one hour for it. On
+your own server, `ORG` is the sign-in address, `https://sign-in.<your domain>`.
+
+Any service that speaks OpenID Connect works the same way: GitLab, Microsoft Entra, Google Cloud,
+Kubernetes. Say what its tokens carry, word for word:
+
+```bash
+stackforge machines trust ci --issuer https://gitlab.com \
+  --claim project_path=acme/site --claim ref=main --claim ref_type=branch
+stackforge machines trust sync --issuer https://login.microsoftonline.com/<tenant>/v2.0 \
+  --claim oid=<object id of the application> --audience <client id>
+```
+
+- A token is taken when every claim given is in it, and when it is made for the address of the
+  Organization, or for `--audience`.
+- Name what is yours alone. A service that many companies share signs for all of them: a `ref` or a
+  `ref_type` alone would let in any project of GitLab.
+- A repository or a project is known by its name the first time, then by its id: whoever takes the
+  name once you leave it gets nothing.
+- Microsoft signs a token of version 1.0 as `https://sts.windows.net/<tenant>/`: that is then the
+  issuer.
+- `/machines/token` is the `client_credentials` grant of OAuth 2.0 with a signed assertion
+  ([RFC 7523](https://www.rfc-editor.org/rfc/rfc7523)), for a library that knows it. A refusal says
+  which claim differs.
+- `stackforge machines` lists what a machine trusts, and its last use. `end-trust ci trs_…` ends it
+  at once, with the keys given for it, and so does `stop`.
+
 ## Give, stop, replace
 
 | Command | What it does |
@@ -84,7 +140,7 @@ There, only the owner of the Organization runs them.
 
 A key works for a year unless you say otherwise, three at most. Stackforge keeps only a fingerprint
 of it. Every key starts with `sfk_`, so that a scanner of secrets finds one left in a repository. A
-backup brings no key back.
+backup brings no key back, and nothing that a machine trusts.
 
 ## In the code
 

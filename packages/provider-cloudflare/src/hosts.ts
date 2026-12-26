@@ -7,7 +7,7 @@ import { instanceHeader, actorHeader, type Outsider, type PersonAbout } from "./
 import { euStub, euStubOf } from "./jurisdiction.ts";
 import { connect } from "cloudflare:sockets";
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
-import type { AgentCall } from "@stackforge/host-core";
+import type { Agreement, AgentCall } from "@stackforge/host-core";
 import {
   type Connection,
   hostError,
@@ -26,6 +26,7 @@ import {
   type PersonAsk,
   PersonAskReply,
   RunReplayReply,
+  type ComputeAnswer,
   type OpArgs,
   type OpResult,
   type AiModelInfo,
@@ -51,6 +52,8 @@ import {
   dropSearch,
   isSearchTable,
   dropHistory,
+  cutAudit,
+  enclaveKey,
   eraseAgain,
   type Erased,
   erasedRows,
@@ -58,6 +61,27 @@ import {
   type HistoryRules,
   keepFields,
   keepHistory,
+  keepRetention,
+  recordedAgreement,
+  dropHolds,
+  heldRows,
+  holdPeople,
+  holdRow,
+  keepHolds,
+  type PersonHold,
+  putHolds,
+  releaseRow,
+  type RowHold,
+  type SavedHolds,
+  type SqlDriver,
+  savedHolds,
+  putRetention,
+  type RetainRules,
+  type Retention,
+  retentionOf,
+  type SavedRetention,
+  savedRetention,
+  setRetention,
   newRevisions,
   type Revisions,
   fromBase64,
@@ -83,6 +107,8 @@ import {
   WORK_DATABASE,
   WorkStore,
   type Attempt,
+  type ComputeTry,
+  type LeasedCompute,
   type LeasedRun,
   type Member,
   type RunOutcome,
@@ -129,7 +155,12 @@ import {
   type ChatTool,
 } from "@stackforge/host-core";
 
-import type { ConsumedBridge, GuestRules, MailTrigger } from "@stackforge/contracts/manifest";
+import type {
+  Compute,
+  ConsumedBridge,
+  GuestRules,
+  MailTrigger,
+} from "@stackforge/contracts/manifest";
 import { REALTIME_PATH, type RealtimeChannelRule } from "@stackforge/contracts/realtime";
 import { RealtimeHub } from "@stackforge/host-core";
 
@@ -166,7 +197,16 @@ import {
   type Domains,
 } from "./address.ts";
 import { FILE_URL_PATH, signFileUrl, type UploadAnswer } from "./file-url.ts";
-import { backUpFiles, restoreFiles, r2FileStore, type BackedUpFile } from "./files.ts";
+import type { Loader } from "./loader.ts";
+import { documents } from "./documents.ts";
+import { pictures } from "./pictures.ts";
+import { backUpFiles, prefixOf, restoreFiles, r2FileStore, type BackedUpFile } from "./files.ts";
+import {
+  computeBox,
+  driveCompute,
+  PARALLEL_COMPUTES,
+  type ComputeBindings,
+} from "./compute-driver.ts";
 import type { PlatformMail } from "./http.ts";
 import { PROOF_MAX, Proofs, type ProofGiven } from "./proof.ts";
 import { CLOUD_QUOTAS, UNLIMITED_APPS } from "./quotas.ts";
@@ -200,11 +240,13 @@ import { socketTo } from "./sockets.ts";
 import { durableSql } from "./sql.ts";
 
 /** The bindings the platform worker gives its hosts. */
-export interface HostBindings {
+export interface HostBindings extends ComputeBindings {
   SF_APP_HOST: DurableObjectNamespace<AppHostObject>;
   SF_DATABASE: DurableObjectNamespace<DatabaseObject>;
   /** The European bucket of the apps' files (`blob.*`); absent, an App Host keeps them in its SQLite. */
   SF_BLOB_BUCKET?: R2Bucket;
+  /** Loads the workers that make pictures smaller and write PDFs; absent, neither is done. */
+  SF_LOADER?: Loader;
   /** The domain Organizations live under, and the platform secret that signs file addresses. */
   SF_DOMAIN?: string;
   /** The console's domain, where it is not the Organizations'. */
@@ -245,6 +287,8 @@ interface DirectoryHost extends DurableObject {
     teams: Record<string, { name: string }>;
     /** What was given to its settings and flags (`GivenSetting[]`, in JSON). */
     settings: string;
+    /** What the Organization agreed to for its Enclave fields, by data domain. */
+    agreements?: Record<string, Agreement>;
   }>;
   /** Why a version of the app may not run any more (revoked since, or expired); else `null`. */
   goneVersion(app: string, digest: string): Promise<string | null>;
@@ -332,6 +376,8 @@ export interface AppHostConfig {
   migrations: Record<string, string[]>;
   /** The tables of each database that keep a history (`tables.*.history`). */
   history?: Record<string, HistoryRules>;
+  /** How long the tables of each database keep their rows (`tables.*.retain`). */
+  retain?: Record<string, RetainRules>;
   /**
    * The name of this host (`<org>/<app>`, the first part the instance's name in storage): the
    * capability of a job is bound to it.
@@ -349,6 +395,8 @@ export interface AppHostConfig {
   mail?: Record<string, MailTrigger>;
   /** Who may become a guest of the app; absent, it has none. */
   guests?: GuestRules;
+  /** The heavy work it may ask for, by name (`resources.computes`). */
+  computes?: Record<string, Compute>;
   /** The Organization's own mail server, when its admin gave the app one; else the platform's. */
   sender?: MailSender;
   /** The domain of the Organization's own where people open the app, once it is live. */
@@ -394,15 +442,18 @@ export function configFromHeader(header: RecordingHeader): AppHostConfig {
       hostVersion: "0.0.0-cloud",
       resources: header.resources,
       agreements: header.agreements,
+      enclave: header.enclave,
       grants: header.grants,
       integrity: header.integrity,
       network: header.network,
       bridges: header.bridges,
       leaving: header.leaving,
+      computes: header.computes,
     },
     // The files and the database of an app have one name, `main`.
     migrations: Object.fromEntries(databases.map((r) => [r.name, r.migrations ?? []])),
     history: Object.fromEntries(databases.map((r) => [r.name, r.history ?? {}])),
+    retain: Object.fromEntries(databases.map((r) => [r.name, r.retain ?? {}])),
     now: header.now,
     tickets: header.tickets,
     secrets: header.secrets,
@@ -465,6 +516,13 @@ const READS = /^\s*(select|explain)\b/i;
 
 export type Outcome<T> = { ok: true; result: T } | { ok: false; error: HostError };
 
+/** What an older copy of a database must not undo. */
+interface Carried {
+  erased: Erased[];
+  retention: SavedRetention;
+  holds: SavedHolds;
+}
+
 /** Where a database can go back to (see {@link DatabaseObject.restorePoint}). */
 export type RestorePoint = { kind: "bookmark"; bookmark: string } | { kind: "copy"; id: number };
 
@@ -483,6 +541,12 @@ type DatabaseCall = "query" | "batch" | "search" | "run" | "approvals" | "asked"
 interface Driven {
   held: Attempt[];
   later?: { runs: Attempt[]; wake: number };
+}
+
+/** The same for the computes. */
+interface DrivenComputes {
+  held: ComputeTry[];
+  later?: { computes: ComputeTry[]; wake: number };
 }
 
 /** How often a database asks whether the runs handed over still run. */
@@ -514,9 +578,13 @@ export class DatabaseObject extends DurableObject<HostBindings> {
       sql.exec("INSERT OR REPLACE INTO _sf_host (k, id) VALUES (0, ?)", from.host);
     const running = this.#runs().running();
     const next = running < PARALLEL_RUNS ? this.#runs().nextWake() : null;
+    const computing = this.#runs().computing();
+    const compute = computing < PARALLEL_COMPUTES ? this.#runs().nextCompute() : null;
     const times = [
-      ...(next === null ? [] : [Math.max(next, notBefore, Date.now())]),
-      ...(running === 0 ? [] : [Date.now() + RUN_CHECK]),
+      ...[next, compute]
+        .filter((due) => due !== null)
+        .map((due) => Math.max(due, notBefore, Date.now())),
+      ...(running + computing === 0 ? [] : [Date.now() + RUN_CHECK]),
     ];
     if (times.length === 0) await this.ctx.storage.deleteAlarm();
     else await this.ctx.storage.setAlarm(Math.min(...times));
@@ -550,6 +618,43 @@ export class DatabaseObject extends DurableObject<HostBindings> {
     if (answer === null) this.releaseRuns(leased.map(attemptOf), Date.now() + NO_CODE_WAIT);
     else if (answer.later !== undefined) this.releaseRuns(answer.later.runs, answer.later.wake);
     this.#runs().reclaim(answer?.held ?? [], Date.now());
+    await this.#handOverComputes(String(id));
+  }
+
+  async #handOverComputes(host: string): Promise<void> {
+    if (this.#runs().computing() === 0 && this.#runs().nextCompute() === null) return;
+    const leased = this.ctx.storage.transactionSync(() =>
+      this.#runs().leaseComputes(Date.now(), PARALLEL_COMPUTES),
+    );
+    // As it is: the types of an RPC do not end on JSON, which holds itself.
+    const app = euStubOf(this.env.SF_APP_HOST, host) as unknown as {
+      driveComputes(leased: LeasedCompute[]): Promise<DrivenComputes>;
+    };
+    const { held, later } = await app.driveComputes(leased);
+    await this.#writable();
+    this.ctx.storage.transactionSync(() => {
+      if (later !== undefined) this.#runs().releaseComputes(later.computes, later.wake);
+      this.#runs().reclaimComputes(held, Date.now());
+    });
+  }
+
+  /** Whether a run still waits for this try of a compute. */
+  wantsCompute(one: ComputeTry): boolean {
+    return this.#runs().wantsCompute(one);
+  }
+
+  /** How a try of a compute ended: with its answer, or because its machine failed. */
+  async endCompute(
+    one: ComputeTry,
+    ended: { answer: ComputeAnswer } | { broken: string },
+    from: DatabaseCaller,
+  ): Promise<void> {
+    await this.#writable();
+    this.ctx.storage.transactionSync(() => {
+      if ("answer" in ended) this.#runs().endCompute(one, ended.answer, timeOf(from));
+      else this.#runs().retryCompute(one, ended.broken, timeOf(from));
+    });
+    await this.#arm(from);
   }
 
   #alarmChecked = false;
@@ -629,7 +734,11 @@ export class DatabaseObject extends DurableObject<HostBindings> {
   }
 
   /** Applies the migrations not applied yet, all or none; returns how many ran. */
-  async migrate(migrations: string[], history: HistoryRules = {}): Promise<number> {
+  async migrate(
+    migrations: string[],
+    history: HistoryRules = {},
+    retain: RetainRules = {},
+  ): Promise<number> {
     await this.#writable();
     const driver = durableSql(this.ctx.storage);
     // Applied once: a migration already in place is never run again.
@@ -641,12 +750,15 @@ export class DatabaseObject extends DurableObject<HostBindings> {
     this.ctx.storage.transactionSync(() => {
       if (pending.length > 0) dropSearch(driver);
       dropHistory(driver);
+      dropHolds(driver);
       for (const [i, sql] of pending.entries()) {
         driver.exec(sql);
         driver.exec("INSERT INTO _sf_migration (n) VALUES (?)", [done + i]);
       }
       keepHistory(driver, history);
+      keepRetention(driver, retain);
       keepFields(driver);
+      keepHolds(driver);
     });
     return pending.length;
   }
@@ -673,14 +785,76 @@ export class DatabaseObject extends DurableObject<HostBindings> {
     this.ctx.abort();
   }
 
-  /** The rows the app erased so far: read before a bookmark is restored, for {@link eraseAgain}. */
-  erased(): Erased[] {
-    return erasedRows(durableSql(this.ctx.storage));
+  /**
+   * What an older copy must not undo: the rows the app erased so far, how long its tables keep
+   * theirs, and what an admin holds. Read before a bookmark is restored, for {@link carryOver}.
+   */
+  carried(): Carried {
+    const driver = durableSql(this.ctx.storage);
+    return {
+      erased: erasedRows(driver),
+      retention: savedRetention(driver),
+      holds: savedHolds(driver),
+    };
   }
 
-  /** Erases again what was erased since the copy just put back. */
-  eraseAgain(erased: Erased[]): void {
-    this.ctx.storage.transactionSync(() => eraseAgain(durableSql(this.ctx.storage), erased));
+  /** Puts it in the copy just put back. */
+  carryOver(carried: Carried): void {
+    this.ctx.storage.transactionSync(() => this.#carryOver(carried));
+  }
+
+  #carryOver({ erased, retention, holds }: Carried): void {
+    const driver = durableSql(this.ctx.storage);
+    dropHolds(driver);
+    eraseAgain(driver, erased);
+    putRetention(driver, retention);
+    putHolds(driver, holds);
+  }
+
+  /** The rows an admin holds here: nothing erases them (`holds.ts` of host-core). */
+  holds(): RowHold[] {
+    const driver = durableSql(this.ctx.storage);
+    for (const sql of HOST_TABLES) driver.exec(sql);
+    return heldRows(driver);
+  }
+
+  /** Holds a row; false when there is none such. */
+  holdRow(hold: RowHold): boolean {
+    return this.#holding((driver) => holdRow(driver, hold));
+  }
+
+  /** Holds a row no more; false when it was not held. */
+  releaseRow(table: string, row: string): boolean {
+    return this.#holding((driver) => releaseRow(driver, table, row));
+  }
+
+  /** Holds the rows that name these people, and no other. */
+  holdPeople(people: PersonHold[]): void {
+    this.#holding((driver) => holdPeople(driver, people));
+  }
+
+  #holding<T>(work: (driver: SqlDriver) => T): T {
+    const driver = durableSql(this.ctx.storage);
+    // An app without a database has never been here.
+    for (const sql of HOST_TABLES) driver.exec(sql);
+    return this.ctx.storage.transactionSync(() => work(driver));
+  }
+
+  /** How long the tables that say so keep their rows. */
+  retention(now: number): Retention[] {
+    const driver = durableSql(this.ctx.storage);
+    // An app without a database has never been here.
+    for (const sql of HOST_TABLES) driver.exec(sql);
+    return retentionOf(driver, now);
+  }
+
+  /** Sets it for one (`setRetention` of host-core). */
+  setRetention(
+    table: string,
+    days: number | null | "declared",
+    how: { now: number; sure: boolean },
+  ): number | null {
+    return setRetention(durableSql(this.ctx.storage), table, days, how);
   }
 
   /** Every table of the app, with its rows: what a backup keeps of a small database. */
@@ -846,7 +1020,7 @@ export class DatabaseObject extends DurableObject<HostBindings> {
     );
     this.ctx.storage.transactionSync(() => {
       const driver = durableSql(this.ctx.storage);
-      const erased = erasedRows(driver);
+      const carried = this.carried();
       // Tables come back in any order: references are checked when the transaction ends.
       sql.exec("PRAGMA defer_foreign_keys = ON");
       dropSearch(driver);
@@ -861,7 +1035,7 @@ export class DatabaseObject extends DurableObject<HostBindings> {
       }
       // A copy from before one of these tables existed has it all the same.
       for (const statement of HOST_TABLES) sql.exec(statement);
-      eraseAgain(driver, erased);
+      this.#carryOver(carried);
     });
   }
 
@@ -997,6 +1171,7 @@ interface Directory {
   people: Record<string, ListedPerson>;
   teams: Record<string, { name: string }>;
   settings: GivenSetting[];
+  agreements?: Record<string, Agreement>;
 }
 
 /**
@@ -1047,13 +1222,15 @@ export class AppHostObject extends DurableObject<HostBindings> {
   // Realtime (M03): the WebSockets of the app's pages, kept through the host's sleep.
 
   /** The sockets of this host as the realtime hub's peers. */
-  #sockets() {
+  #sockets = this.#openSockets();
+
+  #openSockets() {
     return socketPeers(() => this.ctx.getWebSockets(), this.ctx.storage.sql);
   }
 
   #hub(): RealtimeHub {
     const channels = (this.#open() ? this.#config?.realtime : undefined) ?? {};
-    return new RealtimeHub(channels, this.#sockets(), (person, action, where) =>
+    return new RealtimeHub(channels, this.#sockets, (person, action, where) =>
       this.#authorize(person as SocketPeer["person"], action, where),
     );
   }
@@ -1080,7 +1257,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
 
   override async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
     if (this.#paused() !== null) return this.#closeSockets();
-    const sockets = this.#sockets();
+    const sockets = this.#sockets;
     const peer = sockets.of(ws);
     if (peer === null) return ws.close(1008, "Unknown socket.");
     await this.#hub().receive(peer, typeof message === "string" ? message : "");
@@ -1102,7 +1279,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
 
   /** A socket is gone: its channels are forgotten, and the others see the person leave. */
   #leave(ws: WebSocket): void {
-    const sockets = this.#sockets();
+    const sockets = this.#sockets;
     const peer = sockets.of(ws);
     sockets.forget(ws);
     if (peer !== null) this.#hub().drop(peer);
@@ -1200,7 +1377,11 @@ export class AppHostObject extends DurableObject<HostBindings> {
       );
     const migrated: Record<string, number> = {};
     for (const [name, migrations] of Object.entries(config.migrations)) {
-      migrated[name] = await this.#database(name).migrate(migrations, config.history?.[name]);
+      migrated[name] = await this.#database(name).migrate(
+        migrations,
+        config.history?.[name],
+        config.retain?.[name],
+      );
     }
     this.#host = null;
     this.#open();
@@ -1224,13 +1405,14 @@ export class AppHostObject extends DurableObject<HostBindings> {
   async restore(points: Record<string, RestorePoint>): Promise<void> {
     for (const [name, point] of Object.entries(points)) {
       if (point.kind === "bookmark") {
-        const erased = await this.#database(name).erased();
+        // The types of a call between objects forget how long a tuple is.
+        const carried = (await this.#database(name).carried()) as unknown as Carried;
         // A bookmark restore ends the database's session (ctx.abort): its call fails by design,
         // and the next call opens the database on the bookmark. Not reproducible in workerd.
         await this.#database(name)
           .restore(point)
           .catch(() => undefined);
-        await this.#database(name).eraseAgain(erased);
+        await this.#database(name).carryOver(carried);
       } else await this.#database(name).restore(point);
       if (name === WORK_DATABASE) await this.#database(name).resumeRuns(this.#caller());
     }
@@ -1314,6 +1496,41 @@ export class AppHostObject extends DurableObject<HostBindings> {
     const parts = this.#backupParts(where);
     if (parts === null) throw new Error("Backups are not set up on this platform.");
     for (const part of saved.parts) yield await parts.open(part);
+  }
+
+  /** How long the tables of this app keep their rows. */
+  async retention(): Promise<Retention[]> {
+    return this.#database(WORK_DATABASE).retention(Date.parse(this.#now()));
+  }
+
+  /** Sets it for one (`setRetention` of host-core); null when it has no `retain`. */
+  async setRetention(
+    table: string,
+    days: number | null | "declared",
+    sure: boolean,
+  ): Promise<number | null> {
+    const how = { now: Date.parse(this.#now()), sure };
+    return this.#database(WORK_DATABASE).setRetention(table, days, how);
+  }
+
+  /** The rows of this app an admin holds. */
+  async holds(): Promise<RowHold[]> {
+    return this.#database(WORK_DATABASE).holds();
+  }
+
+  /** Holds a row; false when there is none such. */
+  async holdRow(hold: RowHold): Promise<boolean> {
+    return this.#database(WORK_DATABASE).holdRow(hold);
+  }
+
+  /** Holds a row no more; false when it was not held. */
+  async releaseRow(table: string, row: string): Promise<boolean> {
+    return this.#database(WORK_DATABASE).releaseRow(table, row);
+  }
+
+  /** Holds the rows that name these people, and no other. */
+  async holdPeople(people: PersonHold[]): Promise<void> {
+    await this.#database(WORK_DATABASE).holdPeople(people);
   }
 
   /** What this app takes, in bytes: its databases, its own host, and the files it keeps. */
@@ -1423,6 +1640,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
     this.#mails = new MailQueue(this.ctx.storage.sql);
     this.#chats = new ChatQueue(this.ctx.storage.sql);
     this.#texts = new SmsQueue(this.ctx.storage.sql);
+    this.#sockets = this.#openSockets();
     this.#host = null;
     this.#state = null;
     this.#quotas = null;
@@ -1521,7 +1739,7 @@ export class AppHostObject extends DurableObject<HostBindings> {
   /** Pages of a paused app hear nothing more. */
   #closeSockets(): void {
     for (const ws of this.ctx.getWebSockets()) {
-      this.#sockets().forget(ws);
+      this.#sockets.forget(ws);
       ws.close(1013, "This app is paused.");
     }
   }
@@ -2006,6 +2224,99 @@ export class AppHostObject extends DurableObject<HostBindings> {
     if (later.length === 0) return { held: this.#held };
     const wake = quotas.jobsAgain() ?? Date.now() + RUN_CHECK;
     return { held: this.#held, later: { runs: later.map(attemptOf), wake } };
+  }
+
+  /** The script of a compute, in the version that serves. The platform worker's subclass reads it. */
+  protected async computeScript(_path: string): Promise<Uint8Array<ArrayBuffer> | null> {
+    return null;
+  }
+
+  /** The computes in hand: what the database asks about, as for the runs. */
+  #computing: ComputeTry[] = [];
+
+  /**
+   * Takes computes to their boxes, and answers at once with every one in hand. What the quota of
+   * the day has no room for waits: `later`.
+   */
+  async driveComputes(leased: LeasedCompute[]): Promise<DrivenComputes> {
+    const config = this.#open() ? this.#config : null;
+    const quotas = this.#quotas;
+    if (this.#paused() !== null || config === null || quotas === null)
+      return {
+        held: this.#computing,
+        later: { computes: leased, wake: Date.now() + NO_CODE_WAIT },
+      };
+    const later: ComputeTry[] = [];
+    let wake = 0;
+    for (const one of leased) {
+      const again = quotas.computeAgain(config.computes?.[one.name]?.timeoutSeconds ?? 0);
+      if (again !== null) {
+        later.push(one);
+        wake = Math.max(wake, again);
+        continue;
+      }
+      this.#computing.push(one);
+      this.ctx.waitUntil(
+        this.#compute(config, quotas, one).finally(() => {
+          this.#computing = this.#computing.filter((held) => held !== one);
+        }),
+      );
+    }
+    return {
+      held: this.#computing.map(({ run, step, attempt }) => ({ run, step, attempt })),
+      ...(later.length === 0 ? {} : { later: { computes: later, wake } }),
+    };
+  }
+
+  async #compute(config: AppHostConfig, quotas: Quotas, one: LeasedCompute): Promise<void> {
+    const database = this.#database(WORK_DATABASE);
+    const bucket = this.env.SF_BLOB_BUCKET;
+    const files = this.#host!.files;
+    const base = prefixOf(this.ctx.id.toString(), WORK_DATABASE);
+    const tried = await driveCompute(`${this.ctx.id.toString()}\n${one.run}\n${one.step}`, one, {
+      declared: config.computes ?? {},
+      box: (size, id) => computeBox(this.env, size, id),
+      script: (path) => this.computeScript(path),
+      read: async (key) => {
+        const object = await bucket?.get(base + key);
+        if (object) return { size: object.size, body: object.body };
+        const kept = await files.get(WORK_DATABASE, key);
+        if (kept === null) return null;
+        const bytes = kept.body as Uint8Array<ArrayBuffer>;
+        return { size: bytes.length, body: new Blob([bytes]).stream() };
+      },
+      check: (left) => this.#host!.checkComputed(left),
+      save: async (key, body, size, contentType) => {
+        const whole = body.pipeThrough(new FixedLengthStream(size));
+        if (bucket !== undefined)
+          return void (await bucket.put(base + key, whole, { httpMetadata: { contentType } }));
+        const bytes = new Uint8Array(await new Response(whole).arrayBuffer());
+        await files.put(WORK_DATABASE, { key, body: bytes, contentType, metadata: {} });
+      },
+      wanted: (asked) => database.wantsCompute(asked),
+      quotas,
+    });
+    const error =
+      "broken" in tried
+        ? tried.broken
+        : "answer" in tried && tried.answer.status === "failed"
+          ? tried.answer.error
+          : null;
+    if (error !== null)
+      console.error(
+        JSON.stringify({
+          source: "platform",
+          event: "compute.failed",
+          host: config.name,
+          name: one.name,
+          error,
+        }),
+      );
+    if ("unwanted" in tried) return;
+    // When the database does not hear it, it hands the compute over again: the box is gone, and
+    // the script starts again.
+    const { run, step, attempt } = one;
+    await database.endCompute({ run, step, attempt }, tried, this.#caller());
   }
 
   /**
@@ -2596,6 +2907,28 @@ export class AppHostObject extends DurableObject<HostBindings> {
     return actor.kind === "job" ? { kind: "job", id: actor.name } : actor;
   }
 
+  /** Who keeps the Enclave fields of the app: the key comes from the platform's secret. */
+  #enclave(config: AppHostConfig): Pick<HostDeps, "enclave"> {
+    const { SF_BACKUP_KEY: secret } = this.env;
+    const { enclave: uses, agreements: agreed } = config.setup;
+    if (uses === undefined) return {};
+    // A recording (the conformance suite): no Organization agrees to anything.
+    if (this.#orgOf(config) === null)
+      return {
+        enclave: {
+          key: () => new Uint8Array(32).fill(7),
+          agreement: recordedAgreement(uses, agreed),
+        },
+      };
+    if (secret === undefined) return {};
+    return {
+      enclave: {
+        key: () => enclaveKey(secret, config.name!),
+        agreement: (domain) => this.#directory?.agreements?.[domain] ?? null,
+      },
+    };
+  }
+
   /**
    * The addresses `blob.url` hands out, for an app installed in an Organization: the front door
    * of its own address checks them (see file-url.ts). Without a bucket, a domain or the secret,
@@ -2826,6 +3159,16 @@ export class AppHostObject extends DurableObject<HostBindings> {
     );
   }
 
+  /** Takes from the audit log what is older than `days` (`cutAudit`), or counts it; how many. */
+  cutAudit(days: number, count = false): number {
+    this.ctx.storage.sql.exec(AUDIT);
+    const { ctx } = this;
+    const now = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+    return ctx.storage.transactionSync(() =>
+      cutAudit(durableSql(ctx.storage), "sf_audit", { days, now, count }),
+    );
+  }
+
   #database(name: string): DurableObjectStub<DatabaseObject> {
     const ns = this.env.SF_DATABASE;
     return euStub(ns, `${this.ctx.id.toString()}/${name}`);
@@ -2930,6 +3273,9 @@ export class AppHostObject extends DurableObject<HostBindings> {
       quotas: this.#quotas,
       telemetry: this.#telemetry,
       ...this.#fileUrls(config),
+      ...this.#enclave(config),
+      ...pictures(this.env.SF_LOADER, bucket, this.ctx.id.toString()),
+      ...documents(this.env.SF_LOADER),
       ...(bucket === undefined
         ? {}
         : { files: withLegacyFiles(r2FileStore(bucket, this.ctx.id.toString()), this.#state) }),

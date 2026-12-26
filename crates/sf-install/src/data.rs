@@ -140,10 +140,13 @@ mod tests {
         let open = || rusqlite::Connection::open(live.join("main.sqlite")).unwrap();
         let sql = "PRAGMA journal_mode = WAL; CREATE TABLE notes (id TEXT PRIMARY KEY);
              CREATE TABLE _sf_erased (\"table\" TEXT, row TEXT, at TEXT);
+             CREATE TABLE _sf_retain (\"table\" TEXT PRIMARY KEY, field, declared, days, chosen);
+             INSERT INTO _sf_retain VALUES ('notes', 'createdAt', 30, 30, 0);
              INSERT INTO notes VALUES ('erased'), ('deleted'), ('kept');";
         open().execute_batch(sql).unwrap();
         snapshot(&live, &point).unwrap();
         let sql = "DELETE FROM notes WHERE id <> 'kept';
+             UPDATE _sf_retain SET days = NULL, chosen = 1;
              INSERT INTO _sf_erased VALUES ('notes', 'erased', '2026-12-25');";
         open().execute_batch(sql).unwrap();
         for _ in 0..2 {
@@ -156,6 +159,13 @@ mod tests {
                 )
                 .unwrap();
             assert_eq!(left, "deleted,kept");
+            // Nor does it bring back how long rows were kept before an admin said otherwise.
+            let chosen: (Option<i64>, i64) = open()
+                .query_row("SELECT days, chosen FROM _sf_retain", [], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })
+                .unwrap();
+            assert_eq!(chosen, (None, 1));
         }
         assert_eq!(databases(&live).unwrap(), ["main.sqlite"]);
     }

@@ -155,6 +155,8 @@ pub enum DevError {
         path: PathBuf,
         source: std::io::Error,
     },
+    #[error("the Enclave fields of the project cannot be kept: {0}")]
+    Enclave(Box<crate::vault::VaultError>),
     #[error("another `stackforge dev` runs on this project (it holds {0})")]
     AlreadyRunning(PathBuf),
     #[error("cannot listen on 127.0.0.1:{port}: {source}")]
@@ -682,6 +684,13 @@ impl Runtime {
         });
         self.accounts
             .follow(&self.config.secrets, &bundle.connectors);
+        let enclave = crate::agreements::Keeper {
+            key: crate::vault::dev_enclave_key(&self.paths.data, &bundle.id)
+                .map_err(|e| DevError::Enclave(Box::new(e)))?,
+            agreements: Arc::new(crate::agreements::AllAsked(sf_host::EnclaveUse::list(
+                &bundle.data,
+            ))),
+        };
         let opened = app::open_host(
             bundle.setup(&self.config.secrets, people.people()),
             None,
@@ -700,12 +709,14 @@ impl Runtime {
                 chat: None,
                 sms: None,
                 webhooks: bundle.webhooks.clone(),
+                computes: bundle.computes.clone(),
                 leaving: bundle.leaving.clone(),
                 webhooks_out: None,
                 open: bundle.open.clone(),
                 guests: crate::guests::dev_entry(&bundle, &self.url, &self.paths.data, &self.sink),
                 mail_triggers: bundle.mail_triggers.clone(),
                 mailboxes: Some(dev_mailboxes(&bundle.id)),
+                enclave: Some((bundle.data.clone(), enclave)),
                 faults: Some(self.controlled.faults()),
                 admin: None,
                 inbox: None,

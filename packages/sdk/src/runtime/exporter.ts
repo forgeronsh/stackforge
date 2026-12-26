@@ -8,6 +8,7 @@ import { workflow, type WorkflowDefinition } from "../workflow.ts";
 import { toJson } from "./codec.ts";
 import { csvLine } from "./csv.ts";
 import { insideOf } from "./inside.ts";
+import { SHEET_TYPE, storedCell, sheetFile } from "./xlsx-write.ts";
 import {
   addTransfer,
   clean,
@@ -18,6 +19,7 @@ import {
   linkTo,
   newTransferId,
   stateNow,
+  textStream,
   withWork,
   workName,
   type Transfer,
@@ -28,8 +30,11 @@ export const ExportCall = z.object({
     .enum(["start", "status", "cancel", "list"])
     .describe('"start" gives an `id`; "status" then gives the address of the file.'),
   id: z.string().optional(),
-  format: z.enum(["csv", "jsonl"]).default("csv"),
-  delimiter: z.enum([",", ";", "\t"]).default(",").describe('Excel in French opens ";".'),
+  format: z.enum(["csv", "jsonl", "xlsx"]).default("csv").describe('"xlsx" is for Excel.'),
+  delimiter: z
+    .enum([",", ";", "\t"])
+    .default(",")
+    .describe('For "csv": Excel in French opens ";".'),
   where: z.record(z.string(), z.json()).optional().describe("A filter on the fields it allows."),
 });
 
@@ -46,13 +51,13 @@ const Export = z.object({
 export const ExportAnswer = Export.partial().extend({ exports: z.array(Export).optional() });
 
 interface Data {
-  format: "csv" | "jsonl";
+  format: "csv" | "jsonl" | "xlsx";
   delimiter: string;
   where?: Record<string, unknown>;
   rows: number;
 }
 const PAGE = 500;
-const TYPES = { csv: "text/csv", jsonl: "application/x-ndjson" };
+const TYPES = { csv: "text/csv", jsonl: "application/x-ndjson", xlsx: SHEET_TYPE };
 
 export function exportOperation(
   options: ExporterOptions,
@@ -62,14 +67,14 @@ export function exportOperation(
   const paths = Object.entries(columns).map(([title, path]) => ({ title, path: path.split(".") }));
   const related = [...new Set(paths.filter((p) => p.path.length > 1).map((p) => p.path[0]!))];
 
-  async function* lines(ctx: Context, data: Data): AsyncGenerator<string> {
+  /** The titles, then the rows page by page. */
+  async function* grid(ctx: Context, data: Data): AsyncGenerator<unknown[][]> {
     const { tables, writes } = insideOf(ctx);
     const table = ctx[from];
     const customs: { id: string; label: string }[] =
       tables.get(from)?.customFields === true ? await table.fields.list() : [];
     const titles = [...paths.map((p) => p.title), ...customs.map((f) => f.label)];
-    // The mark that tells Excel that this is UTF-8.
-    if (data.format === "csv") yield `\ufeff${csvLine(titles, data.delimiter)}`;
+    yield [titles];
     let after: string | null = null;
     do {
       const page: { rows: Record<string, any>[]; next: string | null } = await table.page({
@@ -82,21 +87,36 @@ export function exportOperation(
       });
       // The file is what the table was, page after page: a write meanwhile is no conflict.
       writes.forgetReads();
-      let text = "";
-      for (const row of page.rows) {
-        const cells = [
+      data.rows += page.rows.length;
+      if (page.rows.length > 0)
+        yield page.rows.map((row) => [
           ...paths.map(({ path }) => path.reduce<any>((value, key) => value?.[key], row)),
           ...customs.map((f) => row["custom"][f.id]),
-        ];
-        text +=
-          data.format === "csv"
-            ? csvLine(cells, data.delimiter)
-            : `${JSON.stringify(Object.fromEntries(titles.map((t, i) => [t, toJson(cells[i]) ?? null])))}\n`;
-      }
-      data.rows += page.rows.length;
-      if (text !== "") yield text;
+        ]);
       after = page.next;
     } while (after !== null);
+  }
+
+  async function fileFrom(ctx: Context, data: Data): Promise<ReadableStream<Uint8Array>> {
+    const pages = grid(ctx, data);
+    const [titles] = (await pages.next()).value as [string[]];
+    if (data.format === "xlsx") {
+      const rows = (async function* () {
+        for await (const page of pages) for (const row of page) yield row.map(storedCell);
+      })();
+      return sheetFile([{ name: from, columns: titles, rows }]);
+    }
+    const line = (cells: unknown[]) =>
+      data.format === "csv"
+        ? csvLine(cells, data.delimiter)
+        : `${JSON.stringify(Object.fromEntries(titles.map((t, i) => [t, toJson(cells[i]) ?? null])))}\n`;
+    return textStream(
+      (async function* () {
+        // The mark that tells Excel that this is UTF-8.
+        if (data.format === "csv") yield `\ufeff${line(titles)}`;
+        for await (const page of pages) yield page.map(line).join("");
+      })(),
+    );
   }
 
   const work: WorkflowDefinition = workflow(
@@ -113,15 +133,7 @@ export function exportOperation(
       await step.run("write", async (ctx) => {
         const { data } = await findTransfer<Data>(ctx, name, id);
         data.rows = 0;
-        const parts = lines(ctx, data);
-        const encoder = new TextEncoder();
-        const body = new ReadableStream<Uint8Array>({
-          async pull(controller) {
-            const { done, value } = await parts.next();
-            if (done) controller.close();
-            else controller.enqueue(encoder.encode(value));
-          },
-        });
+        const body = await fileFrom(ctx, data);
         await ctx.files.put(fileOf(id, data), body, { contentType: TYPES[data.format] });
         keepTransfer(ctx, id, data, "done");
         ctx.audit.record(name, { id, rows: data.rows, where: data.where ?? null });

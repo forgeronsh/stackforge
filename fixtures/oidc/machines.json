@@ -1,0 +1,666 @@
+[
+  {
+    "name": "a run of the repository",
+    "home": "https://acme.forgeron.run",
+    "now": 1798000000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"k\",\"typ\":\"JWT\"}",
+    "claims": "{\"iss\":\"https://token.actions.githubusercontent.com\",\"aud\":\"https://acme.forgeron.run\",\"iat\":1797999995,\"nbf\":1797999700,\"exp\":1798000300,\"sub\":\"repo:acme/site:ref:refs/heads/main\",\"repository\":\"Acme/site\",\"repository_id\":\"42\",\"ref\":\"refs/heads/main\"}",
+    "signature": "21Ijik4eTpQBoPYhvofC7cYcXmKmmtBVhxqYSbXa5Mv0OWurK_p-BobVloX1M_0Pvw5luZOtzPAZclsLbWPaCw",
+    "keys": [
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "nx6-BZDodKWvAcsrvlVwJSzHX-T3Tx5Qu5IH4UQcjN0",
+        "y": "peS97y7uViErfjbz4Zxr_Q6hpWfCzH_e8mYUkyn6Wyw",
+        "kid": "k",
+        "use": "sig",
+        "alg": "ES256"
+      }
+    ],
+    "trusts": [
+      {
+        "issuer": "https://token.actions.githubusercontent.com",
+        "audience": null,
+        "claims": {
+          "repository": "acme/site"
+        },
+        "pinned": null
+      }
+    ],
+    "expect": {
+      "at": 0,
+      "pinned": "42"
+    }
+  },
+  {
+    "name": "a changed signature",
+    "home": "https://acme.forgeron.run",
+    "now": 1798000000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"k\",\"typ\":\"JWT\"}",
+    "claims": "{\"iss\":\"https://token.actions.githubusercontent.com\",\"aud\":\"https://acme.forgeron.run\",\"iat\":1797999995,\"nbf\":1797999700,\"exp\":1798000300,\"sub\":\"repo:acme/site:ref:refs/heads/main\",\"repository\":\"Acme/site\",\"repository_id\":\"42\",\"ref\":\"refs/heads/main\"}",
+    "signature": "2lIjik4eTpQBoPYhvofC7cYcXmKmmtBVhxqYSbXa5Mv0OWurK_p-BobVloX1M_0Pvw5luZOtzPAZclsLbWPaCw",
+    "keys": [
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "nx6-BZDodKWvAcsrvlVwJSzHX-T3Tx5Qu5IH4UQcjN0",
+        "y": "peS97y7uViErfjbz4Zxr_Q6hpWfCzH_e8mYUkyn6Wyw",
+        "kid": "k",
+        "use": "sig",
+        "alg": "ES256"
+      }
+    ],
+    "trusts": [
+      {
+        "issuer": "https://token.actions.githubusercontent.com",
+        "audience": null,
+        "claims": {
+          "repository": "acme/site"
+        },
+        "pinned": null
+      }
+    ],
+    "expect": "signature"
+  },
+  {
+    "name": "a branch that is trusted",
+    "home": "https://acme.forgeron.run",
+    "now": 1798000000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"k\",\"typ\":\"JWT\"}",
+    "claims": "{\"iss\":\"https://token.actions.githubusercontent.com\",\"aud\":\"https://acme.forgeron.run\",\"iat\":1797999995,\"nbf\":1797999700,\"exp\":1798000300,\"sub\":\"repo:acme/site:ref:refs/heads/main\",\"repository\":\"Acme/site\",\"repository_id\":\"42\",\"ref\":\"refs/heads/main\"}",
+    "signature": "yO_Tg8l7amgjg6KJZ_1KxMXW2gAxNXdaAh3xZW_fZEVoNlmlwq-Kk70n5DB-tGLfo710lRJ3VGwRHW7UgPlaGg",
+    "keys": [
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "nx6-BZDodKWvAcsrvlVwJSzHX-T3Tx5Qu5IH4UQcjN0",
+        "y": "peS97y7uViErfjbz4Zxr_Q6hpWfCzH_e8mYUkyn6Wyw",
+        "kid": "k",
+        "use": "sig",
+        "alg": "ES256"
+      }
+    ],
+    "trusts": [
+      {
+        "issuer": "https://token.actions.githubusercontent.com",
+        "audience": null,
+        "claims": {
+          "repository": "acme/site",
+          "ref": "refs/heads/main"
+        },
+        "pinned": null
+      }
+    ],
+    "expect": {
+      "at": 0,
+      "pinned": "42"
+    }
+  },
+  {
+    "name": "another branch",
+    "home": "https://acme.forgeron.run",
+    "now": 1798000000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"k\",\"typ\":\"JWT\"}",
+    "claims": "{\"iss\":\"https://token.actions.githubusercontent.com\",\"aud\":\"https://acme.forgeron.run\",\"iat\":1797999995,\"nbf\":1797999700,\"exp\":1798000300,\"sub\":\"repo:acme/site:ref:refs/heads/main\",\"repository\":\"Acme/site\",\"repository_id\":\"42\",\"ref\":\"refs/heads/x\"}",
+    "signature": "n3wV08KCF0b267G51OANjUy4Pq7zb70Yh3pAGAU-GOzUIizYa9pt_6uH2YiY063Dcs9VNpZnNASHU4iyG9JOdA",
+    "keys": [
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "nx6-BZDodKWvAcsrvlVwJSzHX-T3Tx5Qu5IH4UQcjN0",
+        "y": "peS97y7uViErfjbz4Zxr_Q6hpWfCzH_e8mYUkyn6Wyw",
+        "kid": "k",
+        "use": "sig",
+        "alg": "ES256"
+      }
+    ],
+    "trusts": [
+      {
+        "issuer": "https://token.actions.githubusercontent.com",
+        "audience": null,
+        "claims": {
+          "repository": "acme/site",
+          "ref": "refs/heads/main"
+        },
+        "pinned": null
+      }
+    ],
+    "expect": "ref"
+  },
+  {
+    "name": "the second trust fits",
+    "home": "https://acme.forgeron.run",
+    "now": 1798000000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"k\",\"typ\":\"JWT\"}",
+    "claims": "{\"iss\":\"https://token.actions.githubusercontent.com\",\"aud\":\"https://acme.forgeron.run\",\"iat\":1797999995,\"nbf\":1797999700,\"exp\":1798000300,\"sub\":\"repo:acme/site:ref:refs/heads/main\",\"repository\":\"Acme/site\",\"repository_id\":\"42\",\"ref\":\"refs/heads/x\"}",
+    "signature": "41hn4ykA4Ipusfovh1Xn-3Svy-zoUNAAQeDaBbgHmvQOsi0-lps8Slaw3w7fvHzmbKKvv5K7vmlNX1pcfGlcAQ",
+    "keys": [
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "nx6-BZDodKWvAcsrvlVwJSzHX-T3Tx5Qu5IH4UQcjN0",
+        "y": "peS97y7uViErfjbz4Zxr_Q6hpWfCzH_e8mYUkyn6Wyw",
+        "kid": "k",
+        "use": "sig",
+        "alg": "ES256"
+      }
+    ],
+    "trusts": [
+      {
+        "issuer": "https://token.actions.githubusercontent.com",
+        "audience": null,
+        "claims": {
+          "repository": "acme/site",
+          "ref": "refs/heads/main"
+        },
+        "pinned": null
+      },
+      {
+        "issuer": "https://token.actions.githubusercontent.com",
+        "audience": null,
+        "claims": {
+          "repository": "acme/site",
+          "ref": "refs/heads/x"
+        },
+        "pinned": null
+      }
+    ],
+    "expect": {
+      "at": 1,
+      "pinned": "42"
+    }
+  },
+  {
+    "name": "another repository",
+    "home": "https://acme.forgeron.run",
+    "now": 1798000000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"k\",\"typ\":\"JWT\"}",
+    "claims": "{\"iss\":\"https://token.actions.githubusercontent.com\",\"aud\":\"https://acme.forgeron.run\",\"iat\":1797999995,\"nbf\":1797999700,\"exp\":1798000300,\"sub\":\"repo:acme/site:ref:refs/heads/main\",\"repository\":\"acme/other\",\"repository_id\":\"42\",\"ref\":\"refs/heads/main\"}",
+    "signature": "ioBzzHMpl8-wv1obfUF17ZKXO1U1xPIV76jO603oomhPRLeb2H5FeQT-5eQUyUke4pBcfQkaMbkgE-3aSuPCCw",
+    "keys": [
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "nx6-BZDodKWvAcsrvlVwJSzHX-T3Tx5Qu5IH4UQcjN0",
+        "y": "peS97y7uViErfjbz4Zxr_Q6hpWfCzH_e8mYUkyn6Wyw",
+        "kid": "k",
+        "use": "sig",
+        "alg": "ES256"
+      }
+    ],
+    "trusts": [
+      {
+        "issuer": "https://token.actions.githubusercontent.com",
+        "audience": null,
+        "claims": {
+          "repository": "acme/site"
+        },
+        "pinned": null
+      }
+    ],
+    "expect": "repository"
+  },
+  {
+    "name": "a repository renamed, its id known",
+    "home": "https://acme.forgeron.run",
+    "now": 1798000000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"k\",\"typ\":\"JWT\"}",
+    "claims": "{\"iss\":\"https://token.actions.githubusercontent.com\",\"aud\":\"https://acme.forgeron.run\",\"iat\":1797999995,\"nbf\":1797999700,\"exp\":1798000300,\"sub\":\"repo:acme/site:ref:refs/heads/main\",\"repository\":\"acme/web\",\"repository_id\":\"42\",\"ref\":\"refs/heads/main\"}",
+    "signature": "_LIypCzMT_zYsTEDpTZNtVUbiqLrc7BYHdg5uq_4isFdZdIx3JJ2G6E4d6BejmHNbXD7WbTPAJPPd87dGkUZjQ",
+    "keys": [
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "nx6-BZDodKWvAcsrvlVwJSzHX-T3Tx5Qu5IH4UQcjN0",
+        "y": "peS97y7uViErfjbz4Zxr_Q6hpWfCzH_e8mYUkyn6Wyw",
+        "kid": "k",
+        "use": "sig",
+        "alg": "ES256"
+      }
+    ],
+    "trusts": [
+      {
+        "issuer": "https://token.actions.githubusercontent.com",
+        "audience": null,
+        "claims": {
+          "repository": "acme/site"
+        },
+        "pinned": "42"
+      }
+    ],
+    "expect": {
+      "at": 0,
+      "pinned": "42"
+    }
+  },
+  {
+    "name": "another repository under a freed name",
+    "home": "https://acme.forgeron.run",
+    "now": 1798000000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"k\",\"typ\":\"JWT\"}",
+    "claims": "{\"iss\":\"https://token.actions.githubusercontent.com\",\"aud\":\"https://acme.forgeron.run\",\"iat\":1797999995,\"nbf\":1797999700,\"exp\":1798000300,\"sub\":\"repo:acme/site:ref:refs/heads/main\",\"repository\":\"Acme/site\",\"repository_id\":\"43\",\"ref\":\"refs/heads/main\"}",
+    "signature": "7es2tOKpDfAEdKUyEWUHsAr0-d57qZs04Us0TSORuSzoEQC3BtqrYNIS6FTBxCcjR7oFkqkRf4EFmVvnE97uww",
+    "keys": [
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "nx6-BZDodKWvAcsrvlVwJSzHX-T3Tx5Qu5IH4UQcjN0",
+        "y": "peS97y7uViErfjbz4Zxr_Q6hpWfCzH_e8mYUkyn6Wyw",
+        "kid": "k",
+        "use": "sig",
+        "alg": "ES256"
+      }
+    ],
+    "trusts": [
+      {
+        "issuer": "https://token.actions.githubusercontent.com",
+        "audience": null,
+        "claims": {
+          "repository": "acme/site"
+        },
+        "pinned": "42"
+      }
+    ],
+    "expect": "repository_id"
+  },
+  {
+    "name": "no id once one is known",
+    "home": "https://acme.forgeron.run",
+    "now": 1798000000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"k\",\"typ\":\"JWT\"}",
+    "claims": "{\"iss\":\"https://token.actions.githubusercontent.com\",\"aud\":\"https://acme.forgeron.run\",\"iat\":1797999995,\"nbf\":1797999700,\"exp\":1798000300,\"sub\":\"repo:acme/site:ref:refs/heads/main\",\"repository\":\"Acme/site\",\"ref\":\"refs/heads/main\"}",
+    "signature": "gaMD4461MmJ50zgmykq1fI6bhkkiZhE5RAQ_GfwA_ojQUtfw6hsli9vu8pQB2ZYqFStcfoCQeI4ir03o1CQ0lg",
+    "keys": [
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "nx6-BZDodKWvAcsrvlVwJSzHX-T3Tx5Qu5IH4UQcjN0",
+        "y": "peS97y7uViErfjbz4Zxr_Q6hpWfCzH_e8mYUkyn6Wyw",
+        "kid": "k",
+        "use": "sig",
+        "alg": "ES256"
+      }
+    ],
+    "trusts": [
+      {
+        "issuer": "https://token.actions.githubusercontent.com",
+        "audience": null,
+        "claims": {
+          "repository": "acme/site"
+        },
+        "pinned": "42"
+      }
+    ],
+    "expect": "repository_id"
+  },
+  {
+    "name": "a project of GitLab",
+    "home": "https://acme.forgeron.run",
+    "now": 1798000000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"k\",\"typ\":\"JWT\"}",
+    "claims": "{\"iss\":\"https://token.actions.githubusercontent.com\",\"aud\":\"https://acme.forgeron.run\",\"iat\":1797999995,\"nbf\":1797999700,\"exp\":1798000300,\"sub\":\"repo:acme/site:ref:refs/heads/main\",\"repository\":\"Acme/site\",\"repository_id\":\"42\",\"ref\":\"refs/heads/main\",\"project_path\":\"Acme/Site\",\"project_id\":\"7\"}",
+    "signature": "iehyfIzHiUgt14Vn9eHw3MOIytSGIAYWm8hRScy0UtvVf0B9yHtGSsxEIP47vwrwyaX6Jrk6mcv1q48kJZAu5Q",
+    "keys": [
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "nx6-BZDodKWvAcsrvlVwJSzHX-T3Tx5Qu5IH4UQcjN0",
+        "y": "peS97y7uViErfjbz4Zxr_Q6hpWfCzH_e8mYUkyn6Wyw",
+        "kid": "k",
+        "use": "sig",
+        "alg": "ES256"
+      }
+    ],
+    "trusts": [
+      {
+        "issuer": "https://token.actions.githubusercontent.com",
+        "audience": null,
+        "claims": {
+          "project_path": "acme/site"
+        },
+        "pinned": null
+      }
+    ],
+    "expect": {
+      "at": 0,
+      "pinned": "7"
+    }
+  },
+  {
+    "name": "a subject, to the letter",
+    "home": "https://acme.forgeron.run",
+    "now": 1798000000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"k\",\"typ\":\"JWT\"}",
+    "claims": "{\"iss\":\"https://token.actions.githubusercontent.com\",\"aud\":\"https://acme.forgeron.run\",\"iat\":1797999995,\"nbf\":1797999700,\"exp\":1798000300,\"sub\":\"Job\",\"repository\":\"Acme/site\",\"repository_id\":\"42\",\"ref\":\"refs/heads/main\"}",
+    "signature": "E1VzNDAnm0PafE7mGdOohH_8WMTlSfscCRncnf1CRUnzx2OQpE2QHRr6OEDOQehmdQQ94Yl_oUqnpqEo1q9Dvw",
+    "keys": [
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "nx6-BZDodKWvAcsrvlVwJSzHX-T3Tx5Qu5IH4UQcjN0",
+        "y": "peS97y7uViErfjbz4Zxr_Q6hpWfCzH_e8mYUkyn6Wyw",
+        "kid": "k",
+        "use": "sig",
+        "alg": "ES256"
+      }
+    ],
+    "trusts": [
+      {
+        "issuer": "https://token.actions.githubusercontent.com",
+        "audience": null,
+        "claims": {
+          "sub": "job"
+        },
+        "pinned": null
+      }
+    ],
+    "expect": "sub"
+  },
+  {
+    "name": "a claim that is no text",
+    "home": "https://acme.forgeron.run",
+    "now": 1798000000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"k\",\"typ\":\"JWT\"}",
+    "claims": "{\"iss\":\"https://token.actions.githubusercontent.com\",\"aud\":\"https://acme.forgeron.run\",\"iat\":1797999995,\"nbf\":1797999700,\"exp\":1798000300,\"sub\":\"repo:acme/site:ref:refs/heads/main\",\"repository\":\"Acme/site\",\"repository_id\":\"42\",\"ref\":\"refs/heads/main\",\"level\":1}",
+    "signature": "Echva12tjiQSn1slPjotNgdv5jRb1w-LYn950Wedzc-Kajh9gJ8X928JWahbcElwir7DWZf4mcZTVGO9RXOjSg",
+    "keys": [
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "nx6-BZDodKWvAcsrvlVwJSzHX-T3Tx5Qu5IH4UQcjN0",
+        "y": "peS97y7uViErfjbz4Zxr_Q6hpWfCzH_e8mYUkyn6Wyw",
+        "kid": "k",
+        "use": "sig",
+        "alg": "ES256"
+      }
+    ],
+    "trusts": [
+      {
+        "issuer": "https://token.actions.githubusercontent.com",
+        "audience": null,
+        "claims": {
+          "level": "1"
+        },
+        "pinned": null
+      }
+    ],
+    "expect": "level"
+  },
+  {
+    "name": "the first claim that differs, in their order",
+    "home": "https://acme.forgeron.run",
+    "now": 1798000000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"k\",\"typ\":\"JWT\"}",
+    "claims": "{\"iss\":\"https://token.actions.githubusercontent.com\",\"aud\":\"https://acme.forgeron.run\",\"iat\":1797999995,\"nbf\":1797999700,\"exp\":1798000300,\"sub\":\"repo:acme/site:ref:refs/heads/main\",\"repository\":\"Acme/site\",\"repository_id\":\"42\",\"ref\":\"refs/heads/main\",\"a\":\"x\",\"b\":\"x\"}",
+    "signature": "_l5EaNo0WRpNcEPuRSLd-bQdu0-fGehn0Ivht9WtwnV1lBXo-krSzBoFwkC5uos7xLz9I__r-xrvIn6oHtrt_Q",
+    "keys": [
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "nx6-BZDodKWvAcsrvlVwJSzHX-T3Tx5Qu5IH4UQcjN0",
+        "y": "peS97y7uViErfjbz4Zxr_Q6hpWfCzH_e8mYUkyn6Wyw",
+        "kid": "k",
+        "use": "sig",
+        "alg": "ES256"
+      }
+    ],
+    "trusts": [
+      {
+        "issuer": "https://token.actions.githubusercontent.com",
+        "audience": null,
+        "claims": {
+          "b": "y",
+          "a": "y"
+        },
+        "pinned": null
+      }
+    ],
+    "expect": "a"
+  },
+  {
+    "name": "another Organization's token",
+    "home": "https://acme.forgeron.run",
+    "now": 1798000000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"k\",\"typ\":\"JWT\"}",
+    "claims": "{\"iss\":\"https://token.actions.githubusercontent.com\",\"aud\":\"https://other.forgeron.run\",\"iat\":1797999995,\"nbf\":1797999700,\"exp\":1798000300,\"sub\":\"repo:acme/site:ref:refs/heads/main\",\"repository\":\"Acme/site\",\"repository_id\":\"42\",\"ref\":\"refs/heads/main\"}",
+    "signature": "eqh4ARporRyzhj8wf7a5e1lTNNiawVc6oLVf7-OXAx6P9N81pY19-fqTwlhGfjX10V-kgsX-wpkDtE-xR7vRPQ",
+    "keys": [
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "nx6-BZDodKWvAcsrvlVwJSzHX-T3Tx5Qu5IH4UQcjN0",
+        "y": "peS97y7uViErfjbz4Zxr_Q6hpWfCzH_e8mYUkyn6Wyw",
+        "kid": "k",
+        "use": "sig",
+        "alg": "ES256"
+      }
+    ],
+    "trusts": [
+      {
+        "issuer": "https://token.actions.githubusercontent.com",
+        "audience": null,
+        "claims": {
+          "repository": "acme/site"
+        },
+        "pinned": null
+      }
+    ],
+    "expect": "audience"
+  },
+  {
+    "name": "several audiences",
+    "home": "https://acme.forgeron.run",
+    "now": 1798000000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"k\",\"typ\":\"JWT\"}",
+    "claims": "{\"iss\":\"https://token.actions.githubusercontent.com\",\"aud\":[\"x\",\"https://acme.forgeron.run\"],\"iat\":1797999995,\"nbf\":1797999700,\"exp\":1798000300,\"sub\":\"repo:acme/site:ref:refs/heads/main\",\"repository\":\"Acme/site\",\"repository_id\":\"42\",\"ref\":\"refs/heads/main\"}",
+    "signature": "EIarm0Jr0VpmqdkLcqYGyWkap6gyE5OUQWjUJJ_P_HE47pq_J8OJlZVAyzub0vkjhxeE3X91gYjPhGmE8AQ44Q",
+    "keys": [
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "nx6-BZDodKWvAcsrvlVwJSzHX-T3Tx5Qu5IH4UQcjN0",
+        "y": "peS97y7uViErfjbz4Zxr_Q6hpWfCzH_e8mYUkyn6Wyw",
+        "kid": "k",
+        "use": "sig",
+        "alg": "ES256"
+      }
+    ],
+    "trusts": [
+      {
+        "issuer": "https://token.actions.githubusercontent.com",
+        "audience": null,
+        "claims": {
+          "repository": "acme/site"
+        },
+        "pinned": null
+      }
+    ],
+    "expect": {
+      "at": 0,
+      "pinned": "42"
+    }
+  },
+  {
+    "name": "an audience of its own",
+    "home": "https://acme.forgeron.run",
+    "now": 1798000000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"k\",\"typ\":\"JWT\"}",
+    "claims": "{\"iss\":\"https://token.actions.githubusercontent.com\",\"aud\":\"api://acme\",\"iat\":1797999995,\"nbf\":1797999700,\"exp\":1798000300,\"sub\":\"repo:acme/site:ref:refs/heads/main\",\"repository\":\"Acme/site\",\"repository_id\":\"42\",\"ref\":\"refs/heads/main\"}",
+    "signature": "xGRmTvf06ksDie0IU7gAb74R4fa9_1iCthm0FTKU7-oy40-XwNrYSITk9JGbTVEk3eSk4S8j7YJNVj_ymH6moQ",
+    "keys": [
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "nx6-BZDodKWvAcsrvlVwJSzHX-T3Tx5Qu5IH4UQcjN0",
+        "y": "peS97y7uViErfjbz4Zxr_Q6hpWfCzH_e8mYUkyn6Wyw",
+        "kid": "k",
+        "use": "sig",
+        "alg": "ES256"
+      }
+    ],
+    "trusts": [
+      {
+        "issuer": "https://token.actions.githubusercontent.com",
+        "audience": "api://acme",
+        "claims": {
+          "repository": "acme/site"
+        },
+        "pinned": null
+      }
+    ],
+    "expect": {
+      "at": 0,
+      "pinned": "42"
+    }
+  },
+  {
+    "name": "the usual audience when another is asked",
+    "home": "https://acme.forgeron.run",
+    "now": 1798000000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"k\",\"typ\":\"JWT\"}",
+    "claims": "{\"iss\":\"https://token.actions.githubusercontent.com\",\"aud\":\"https://acme.forgeron.run\",\"iat\":1797999995,\"nbf\":1797999700,\"exp\":1798000300,\"sub\":\"repo:acme/site:ref:refs/heads/main\",\"repository\":\"Acme/site\",\"repository_id\":\"42\",\"ref\":\"refs/heads/main\"}",
+    "signature": "RC5qTUQ1Rh50HaFuw_QNUaYeZ41ZnPthd592lmL8N9rHsGzlvx3p-w6p4sFA2yz8tEhpz4kaF0c5p5GkfN_S_w",
+    "keys": [
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "nx6-BZDodKWvAcsrvlVwJSzHX-T3Tx5Qu5IH4UQcjN0",
+        "y": "peS97y7uViErfjbz4Zxr_Q6hpWfCzH_e8mYUkyn6Wyw",
+        "kid": "k",
+        "use": "sig",
+        "alg": "ES256"
+      }
+    ],
+    "trusts": [
+      {
+        "issuer": "https://token.actions.githubusercontent.com",
+        "audience": "api://acme",
+        "claims": {
+          "repository": "acme/site"
+        },
+        "pinned": null
+      }
+    ],
+    "expect": "audience"
+  },
+  {
+    "name": "expired",
+    "home": "https://acme.forgeron.run",
+    "now": 1798000000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"k\",\"typ\":\"JWT\"}",
+    "claims": "{\"iss\":\"https://token.actions.githubusercontent.com\",\"aud\":\"https://acme.forgeron.run\",\"iat\":1797999995,\"nbf\":1797999700,\"exp\":1797999940,\"sub\":\"repo:acme/site:ref:refs/heads/main\",\"repository\":\"Acme/site\",\"repository_id\":\"42\",\"ref\":\"refs/heads/main\"}",
+    "signature": "DpZX34XxNnaH2RsHzOAfM59WupBi7VpmX7ZRcyIJ8YY0VAj-r3vsZQozANLiEAoMVm59wbv6E70OhziyB5g59g",
+    "keys": [
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "nx6-BZDodKWvAcsrvlVwJSzHX-T3Tx5Qu5IH4UQcjN0",
+        "y": "peS97y7uViErfjbz4Zxr_Q6hpWfCzH_e8mYUkyn6Wyw",
+        "kid": "k",
+        "use": "sig",
+        "alg": "ES256"
+      }
+    ],
+    "trusts": [
+      {
+        "issuer": "https://token.actions.githubusercontent.com",
+        "audience": null,
+        "claims": {
+          "repository": "acme/site"
+        },
+        "pinned": null
+      }
+    ],
+    "expect": "time"
+  },
+  {
+    "name": "not begun",
+    "home": "https://acme.forgeron.run",
+    "now": 1798000000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"k\",\"typ\":\"JWT\"}",
+    "claims": "{\"iss\":\"https://token.actions.githubusercontent.com\",\"aud\":\"https://acme.forgeron.run\",\"iat\":1797999995,\"nbf\":1798000061,\"exp\":1798000300,\"sub\":\"repo:acme/site:ref:refs/heads/main\",\"repository\":\"Acme/site\",\"repository_id\":\"42\",\"ref\":\"refs/heads/main\"}",
+    "signature": "ukfTKCiOsxwyXrM94zFGZjn7wvtwk1NtXb3MBdptn875-s3URiNongQ9W-byR8LuwLeUH_vzDSrZF91CMS0A7w",
+    "keys": [
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "nx6-BZDodKWvAcsrvlVwJSzHX-T3Tx5Qu5IH4UQcjN0",
+        "y": "peS97y7uViErfjbz4Zxr_Q6hpWfCzH_e8mYUkyn6Wyw",
+        "kid": "k",
+        "use": "sig",
+        "alg": "ES256"
+      }
+    ],
+    "trusts": [
+      {
+        "issuer": "https://token.actions.githubusercontent.com",
+        "audience": null,
+        "claims": {
+          "repository": "acme/site"
+        },
+        "pinned": null
+      }
+    ],
+    "expect": "time"
+  },
+  {
+    "name": "no end",
+    "home": "https://acme.forgeron.run",
+    "now": 1798000000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"k\",\"typ\":\"JWT\"}",
+    "claims": "{\"iss\":\"https://token.actions.githubusercontent.com\",\"aud\":\"https://acme.forgeron.run\",\"iat\":1797999995,\"nbf\":1797999700,\"sub\":\"repo:acme/site:ref:refs/heads/main\",\"repository\":\"Acme/site\",\"repository_id\":\"42\",\"ref\":\"refs/heads/main\"}",
+    "signature": "aJjeVNic7cWenf4HwYCrB4pltG7a1gUaFG9yczCsT9ZSPGVnOSFvBR9EsknEmwlUpTD4JQ3H7c9OXDoL5GW0QA",
+    "keys": [
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "nx6-BZDodKWvAcsrvlVwJSzHX-T3Tx5Qu5IH4UQcjN0",
+        "y": "peS97y7uViErfjbz4Zxr_Q6hpWfCzH_e8mYUkyn6Wyw",
+        "kid": "k",
+        "use": "sig",
+        "alg": "ES256"
+      }
+    ],
+    "trusts": [
+      {
+        "issuer": "https://token.actions.githubusercontent.com",
+        "audience": null,
+        "claims": {
+          "repository": "acme/site"
+        },
+        "pinned": null
+      }
+    ],
+    "expect": "time"
+  },
+  {
+    "name": "another issuer",
+    "home": "https://acme.forgeron.run",
+    "now": 1798000000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"k\",\"typ\":\"JWT\"}",
+    "claims": "{\"iss\":\"https://gitlab.com\",\"aud\":\"https://acme.forgeron.run\",\"iat\":1797999995,\"nbf\":1797999700,\"exp\":1798000300,\"sub\":\"repo:acme/site:ref:refs/heads/main\",\"repository\":\"Acme/site\",\"repository_id\":\"42\",\"ref\":\"refs/heads/main\"}",
+    "signature": "AjvZOE8_e5RL6EEQx1HHwZQeOY7ccT-7s1pvnTgIa4163zHxG4aydEWXcvCUIMFiDMwkPsSvF6c_CXuidl17-A",
+    "keys": [
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "nx6-BZDodKWvAcsrvlVwJSzHX-T3Tx5Qu5IH4UQcjN0",
+        "y": "peS97y7uViErfjbz4Zxr_Q6hpWfCzH_e8mYUkyn6Wyw",
+        "kid": "k",
+        "use": "sig",
+        "alg": "ES256"
+      }
+    ],
+    "trusts": [
+      {
+        "issuer": "https://token.actions.githubusercontent.com",
+        "audience": null,
+        "claims": {
+          "repository": "acme/site"
+        },
+        "pinned": null
+      }
+    ],
+    "expect": "issuer"
+  }
+]

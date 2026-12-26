@@ -12,6 +12,8 @@ import {
   readNumber,
   type CsvFormat,
 } from "./csv.ts";
+import { bytesOf, isOldOffice, isZip, sheetRows } from "./xlsx-read.ts";
+import { undated } from "./xlsx-write.ts";
 
 /*
  * From the cells of a file to the fields of a row: which column goes where, how numbers and dates
@@ -21,7 +23,11 @@ import {
 /** How the cells of a column are written; null when nothing tells. */
 export type Reading = "dayFirst" | "monthFirst" | "," | "." | null;
 
-export type FileForm = ({ kind: "csv" } & CsvFormat) | { kind: "lines" } | { kind: "array" };
+export type FileForm =
+  | ({ kind: "csv" } & CsvFormat)
+  | { kind: "lines" }
+  | { kind: "array" }
+  | { kind: "sheet"; sheet?: string };
 
 type Kind = "text" | "number" | "boolean" | "date" | "day" | "choice" | "list" | "other";
 
@@ -157,7 +163,11 @@ const YES = new Set(["true", "yes", "y", "1", "x", "oui", "o", "vrai"]);
 const NO = new Set(["false", "no", "n", "0", "non", "faux"]);
 
 /** The value of a cell for its field; throws what the person who imports has to correct. */
-export function readCell(field: Field, cell: unknown, reading: Reading): unknown {
+export function readCell(field: Field, given: unknown, reading: Reading): unknown {
+  // A spreadsheet makes a number of a phone or a postal code.
+  const words = field.type === "text" || field.type === "choice" || field.type === "list";
+  const cell =
+    words && (typeof given === "number" || typeof given === "boolean") ? String(given) : given;
   if (cell === null || cell === undefined || (typeof cell === "string" && cell.trim() === ""))
     return field.empty;
   // JSON has its own numbers, lists and booleans.
@@ -227,14 +237,29 @@ const opened = async (files: Files, key: string) => {
 };
 
 /** What the file is, from what it holds and not from its name. */
-export async function formOf(files: Files, key: string): Promise<FileForm> {
-  const head = new TextDecoder().decode(
-    (await files.get(key, { range: { length: 1024 } })) ?? undefined,
-  );
+export async function formOf(files: Files, key: string, sheet?: string): Promise<FileForm> {
+  const start = (await files.get(key, { range: { length: 1024 } })) ?? new Uint8Array();
+  if (isZip(start) || isOldOffice(start))
+    return { kind: "sheet", ...(sheet === undefined ? {} : { sheet }) };
+  if (sheet !== undefined) throw invalid("Only an Excel file has a `sheet`.");
+  const head = new TextDecoder().decode(start);
   const [first] = head.replace(/^\ufeff/, "").trimStart();
   if (first === "{") return { kind: "lines" };
   if (first === "[") return { kind: "array" };
   return { kind: "csv", ...(await csvFormat(() => opened(files, key))) };
+}
+
+/** The rows of a CSV file or of a sheet, titles included. */
+async function* gridOf(
+  files: Files,
+  key: string,
+  form: FileForm & { kind: "csv" | "sheet" },
+): AsyncGenerator<{ line: number; cells: unknown[] }> {
+  const stream = await opened(files, key);
+  if (form.kind === "csv") yield* csvRows(stream, form);
+  else
+    for await (const { line, cells } of sheetRows(await bytesOf(stream), form.sheet))
+      yield { line, cells: cells.map(undated) };
 }
 
 async function* objectsOf(
@@ -291,7 +316,7 @@ const KEYED = 1000;
 
 /** The titles of the columns, each one once. */
 export async function headerOf(files: Files, key: string, form: FileForm): Promise<string[]> {
-  if (form.kind !== "csv") {
+  if (form.kind === "lines" || form.kind === "array") {
     const keys = new Set<string>();
     let rows = 0;
     for await (const { value } of objectsOf(files, key, form.kind)) {
@@ -301,10 +326,10 @@ export async function headerOf(files: Files, key: string, form: FileForm): Promi
     }
     return [...keys];
   }
-  for await (const { cells } of csvRows(await opened(files, key), form)) {
+  for await (const { cells } of gridOf(files, key, form)) {
     const seen = new Map<string, number>();
     return cells.map((cell, i) => {
-      const title = cell.trim() === "" ? `Column ${i + 1}` : cell.trim();
+      const title = String(cell ?? "").trim() || `Column ${i + 1}`;
       const count = (seen.get(title) ?? 0) + 1;
       seen.set(title, count);
       return count === 1 ? title : `${title} (${count})`;
@@ -320,13 +345,13 @@ export async function* rowsOf(
   form: FileForm,
   header: readonly string[],
 ): AsyncGenerator<{ line: number; cells: unknown[] }> {
-  if (form.kind !== "csv") {
+  if (form.kind === "lines" || form.kind === "array") {
     for await (const { line, value } of objectsOf(files, key, form.kind))
       yield { line, cells: header.map((title) => value[title] ?? null) };
     return;
   }
   let first = true;
-  for await (const row of csvRows(await opened(files, key), form)) {
+  for await (const row of gridOf(files, key, form)) {
     if (!first) yield row;
     first = false;
   }
