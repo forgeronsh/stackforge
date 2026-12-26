@@ -23,19 +23,12 @@ import {
   type WorkspaceNavSection,
 } from "@stackforge/ui/blocks/workspace";
 import { Button } from "@stackforge/ui/button";
-import { AppSearch } from "@stackforge/ui/search";
+import { Search } from "@stackforge/ui/frame";
 import { Icon } from "@stackforge/ui/icon";
 import { Toaster, useToast } from "@stackforge/ui/overlays";
 import { PixelLoader } from "@stackforge/ui/pixel-loader";
 import { Pills, type PillOption } from "@stackforge/ui/trame-marks";
-import {
-  Link,
-  navigate,
-  searchApps,
-  useLauncher,
-  useLocation,
-  type Launcher,
-} from "@stackforge/sdk/pages";
+import { Link, navigate, useLauncher, useLocation, type Launcher } from "@stackforge/sdk/pages";
 import { createContext, useContext, useEffect, useRef, type ReactNode } from "react";
 
 import { ADMIN_TEAM, asks, consoleUrl, useMarketOnly, useOrg, type Org } from "./org.ts";
@@ -309,24 +302,7 @@ export function Page<V extends string>({
           hub={launcher?.hub}
         />
       }
-      tools={
-        launcher ? (
-          <AppSearch
-            apps={launcher.apps}
-            current={launcher.current}
-            search={searchApps}
-            navigate={navigate}
-            commands={nav.flatMap((group) =>
-              group.items.map((place) => ({
-                id: `go:${place.href}`,
-                label: `Go to ${place.label}`,
-                ...(place.icon ? { icon: place.icon } : {}),
-                run: () => navigate(place.href),
-              })),
-            )}
-          />
-        ) : null
-      }
+      tools={launcher ? <Search launcher={launcher} nav={nav} /> : null}
       nav={nav}
       account={
         launcher ? (
@@ -346,7 +322,6 @@ export function Page<V extends string>({
               person={{
                 name: launcher.person.name ?? launcher.person.email ?? "You",
                 email: launcher.person.email,
-                detail: admin ? "Admin" : "Member",
               }}
               links={[
                 ...(launcher.account

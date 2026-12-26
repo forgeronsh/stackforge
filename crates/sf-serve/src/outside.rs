@@ -6,19 +6,21 @@ use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use sf_core::host::{ErrorKind, HostError, limits};
-use sf_host::{Outside, OutsideReply, OutsideRequest};
+use sf_core::host::{ErrorKind, HostError, OpResult, limits};
+use sf_host::{DatabaseQuery, Outside, OutsideReply, OutsideRequest};
 use ureq::config::Config;
 use ureq::http::Uri;
 use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
 use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
+
+use crate::databases::Databases;
 
 /// rustls with ring, as the CLI's client (sf-identity): see the reason there.
 #[expect(
     deprecated,
     reason = "ring has no post-quantum key exchange yet; aws-lc-rs is refused by the dependency review"
 )]
-fn crypto() -> Arc<rustls::crypto::CryptoProvider> {
+pub(crate) fn crypto() -> Arc<rustls::crypto::CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }
 
@@ -74,6 +76,20 @@ pub(crate) fn private(ip: IpAddr) -> bool {
     }
 }
 
+/// Hosts inside the network that the operator of the server opens to the apps, by name or by
+/// address, with commas in between: an ERP, a database's API. None unless set.
+pub const PRIVATE_HOSTS_ENV: &str = "STACKFORGE_PRIVATE_HOSTS";
+
+/// The hosts [`PRIVATE_HOSTS_ENV`] opens.
+pub(crate) fn private_hosts() -> Vec<String> {
+    std::env::var(PRIVATE_HOSTS_ENV)
+        .unwrap_or_default()
+        .split(',')
+        .map(|host| host.trim().to_lowercase())
+        .filter(|host| !host.is_empty())
+        .collect()
+}
+
 /// The system's resolver, which gives a name only when all its addresses are public.
 #[derive(Debug)]
 struct PublicOnly(DefaultResolver);
@@ -99,6 +115,9 @@ pub(crate) struct Network {
     tls: ureq::tls::TlsConfig,
     timeout: Duration,
     max_bytes: u64,
+    /// The hosts inside the network the operator opened.
+    open: Vec<String>,
+    databases: Databases,
 }
 
 impl Network {
@@ -107,14 +126,25 @@ impl Network {
             tls: tls(),
             timeout: Duration::from_millis(limits::CALL_TIMEOUT_MS),
             max_bytes: limits::HTTP_BODY_BYTES as u64,
+            open: private_hosts(),
+            databases: Databases::default(),
         }
     }
 
-    /// The same, with less time and room: for a small document.
+    /// The same, where these hosts are open instead: those the file of an agent names.
+    pub(crate) fn opening(open: Vec<String>) -> Self {
+        Self {
+            open,
+            ..Self::new()
+        }
+    }
+
+    /// The same, with less time and room: for a small document, never inside the network.
     pub(crate) fn within(timeout: Duration, max_bytes: u64) -> Self {
         Self {
             timeout,
             max_bytes,
+            open: Vec::new(),
             ..Self::new()
         }
     }
@@ -132,6 +162,9 @@ impl Network {
         };
         // Only a development host lets an app call its own machine (sf-host checked it).
         if matches!(uri.host(), Some("localhost" | "127.0.0.1")) {
+            return config(None).new_agent();
+        }
+        if uri.host().is_some_and(|host| self.opens(host)) {
             return config(None).new_agent();
         }
         match ureq::Proxy::try_from_env().filter(|p| !p.is_no_proxy(uri)) {
@@ -163,6 +196,17 @@ fn refusal(host: &str, seconds: u64, error: &ureq::Error) -> HostError {
 }
 
 impl Outside for Network {
+    fn opens(&self, host: &str) -> bool {
+        self.open.iter().any(|open| open.eq_ignore_ascii_case(host))
+    }
+
+    fn query(&self, query: &DatabaseQuery<'_>) -> OpResult {
+        // The operator opened it, or it is the developer's own.
+        let host = query.address.host.as_str();
+        let inside = self.opens(host) || matches!(host, "localhost" | "127.0.0.1");
+        self.databases.query(query, inside)
+    }
+
     fn call(&self, request: &OutsideRequest) -> Result<OutsideReply, HostError> {
         let malformed = || {
             HostError::new(

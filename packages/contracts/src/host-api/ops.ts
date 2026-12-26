@@ -1,6 +1,9 @@
 import { z } from "zod";
 
+import { MAIL_ADDRESS } from "../common.ts";
+import { Connection, connectionAuthKinds, OAuthClient, oauthProviders } from "./connection.ts";
 import { QuotaName, QuotaView } from "./quotas.ts";
+import { GivenSetting, SettingName, SettingSubject, SetValue } from "./settings.ts";
 import {
   AiGenerateArgs,
   AiGenerateResult,
@@ -19,7 +22,16 @@ import {
   RunPage,
   TelemetryBatch,
 } from "./telemetry.ts";
-import { Base64, Metadata, ResourceName, SecretName, SqlValue, Timestamp } from "./values.ts";
+import { EventNameSchema } from "../manifest/schema.ts";
+import {
+  Base64,
+  Metadata,
+  ResourceName,
+  SecretName,
+  SqlParam,
+  SqlValue,
+  Timestamp,
+} from "./values.ts";
 
 /*
  * The operations of host-api/1, wave 1 of C3: database, kv, blob, queue, schedule, secret.
@@ -91,11 +103,41 @@ export const limits = {
   realtime_message_bytes: 32_768,
   /** http.fetch: the body sent, and the body received, each. */
   http_body_bytes: 8_388_608,
+  /** connector.query: the values of a statement, the rows it gives, the time it takes. */
+  connector_params: 1000,
+  connector_rows: 10_000,
+  connector_statement_ms: 25_000,
 } as const;
 
 const Statement = z.strictObject({
   sql: z.string().min(1).max(limits.sql_bytes),
   params: z.array(SqlValue).max(limits.sql_params).default([]),
+});
+
+/** What an admin calls an agent. */
+const AgentName = z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/);
+
+/** The headers of a call outside, in order; those of the connection (host...) are left out. */
+const CallHeaders = z
+  .array(
+    z.strictObject({
+      name: z.string().regex(/^[A-Za-z0-9!#$%&'*+.^_|~-]{1,128}$/),
+      value: z
+        .string()
+        .max(16_384)
+        .regex(/^[\t -~]*$/),
+    }),
+  )
+  .max(100)
+  .default([]);
+
+/** What an address answered. */
+const CallAnswer = z.strictObject({
+  status: z.int().min(100).max(599),
+  /** Names in lower case; a name may come back (`set-cookie`). */
+  headers: z.array(z.strictObject({ name: z.string(), value: z.string() })),
+  /** Decoded: a compressed answer comes back as its text. At most http_body_bytes. */
+  body: Base64,
 });
 
 const ColumnName = z
@@ -190,9 +232,46 @@ const Mailbox = z.strictObject({
  */
 const Recipient = z.union([Mailbox, z.strictObject({ person: z.string().min(1).max(128) })]);
 
+const GuestId = z.string().regex(/^gst_[0-9A-Z]{26}$/);
+const LinkId = z.string().regex(/^lnk_[0-9A-Z]{26}$/);
+const LinkPath = z
+  .string()
+  .max(2048)
+  .regex(/^\/(?![/\\])[!"$-[\]-~]*$/);
+const GuestView = z.strictObject({
+  id: GuestId,
+  email: z.string(),
+  created_at: Timestamp,
+  /** The day of their last visit, or when they were invited. */
+  seen_at: Timestamp,
+});
+
+/** What `notify` tells one person, whatever the ways it takes: drawn by the SDK. */
+const MessageId = z.string().regex(/^msg_[A-Za-z0-9_-]{1,64}$/);
+/**
+ * A mail that says the same as a notification. The host asks what the person and the admin chose
+ * for it, and with `wait` gives the person time to see the notification first.
+ */
+const MessageMail = z.strictObject({
+  id: MessageId,
+  /** When the app said it. */
+  at: Timestamp,
+  /** A notification went with it, and the caller comes back at `retry_at`. */
+  wait: z.boolean(),
+});
+
+/** A number as it is dialled from any country (E.164): `+33612345678`. */
+const PhoneNumber = z.string().regex(/^\+[1-9][0-9]{6,14}$/);
+/** The SDK draws it before the text message leaves, so that the app can keep it. */
+const SmsId = z.string().regex(/^sms_[A-Za-z0-9_-]{1,64}$/);
+
+/** A channel in the app's own words, which an admin connects to a real one. */
+const ChatChannel = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/);
 /** The SDK draws it before the mail leaves, so that the app can keep it with its own rows. */
 const MailId = z.string().regex(/^eml_[A-Za-z0-9_-]{1,64}$/);
 const MailThread = z.string().min(1).max(200);
+const ReceivedMailId = z.string().regex(/^rcv_[A-Za-z0-9_-]{1,64}$/);
+const MailAddressName = z.string().regex(MAIL_ADDRESS);
 
 /**
  * What became of a mail for one recipient. `captured`: a development host kept it. `sent`: the
@@ -233,6 +312,7 @@ export const ResourceKind = z.enum([
   "secret",
   "job",
   "realtime",
+  "connector",
 ]);
 
 /** A person of the Organization: `per_<ULID>` on a server, any short id in tests and in dev. */
@@ -286,6 +366,14 @@ const AccessGrant = z.discriminatedUnion("kind", [
 
 /** An app of the Organization, by its address label (`notes` for notes.<domain>). */
 const AppId = z.string().min(1).max(63);
+/** The origin of a site that may show the app in a frame: what a CSP takes, and nothing more. */
+const EmbedSite = z
+  .string()
+  .max(264)
+  .regex(
+    /^(?:https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)*|http:\/\/(?:[a-z0-9-]+\.)?localhost)(?::[0-9]{1,5})?$/,
+  );
+const EmbedSites = z.strictObject({ sites: z.array(EmbedSite).max(50) });
 
 /** What Forgeron revoked under a version, and why. */
 const Revoked = z.strictObject({
@@ -396,6 +484,11 @@ const Approval = z.strictObject({
   need: z.int().min(1).max(50).optional(),
   /** Whoever started the run may answer as well; they may not by default. */
   self: z.boolean().optional(),
+  /**
+   * A yes is signed with the person's passkey, on the sign-in address: never through the app. A
+   * development host takes it unsigned; a host without passkeys refuses to ask.
+   */
+  sign: z.boolean().optional(),
 });
 
 const Answer = z.strictObject({
@@ -403,6 +496,8 @@ const Answer = z.strictObject({
   approved: z.boolean(),
   comment: z.string().nullable(),
   at: Timestamp,
+  /** Given with the person's passkey: the host keeps the signature. */
+  signed: z.literal(true).optional(),
 });
 
 /**
@@ -478,6 +573,23 @@ const Work = z.strictObject({
     .max(limits.batch_runs)
     .optional(),
   start: z.array(RunStart).max(limits.batch_runs).optional(),
+  /**
+   * An action that must happen once, however many times it is asked (`Idempotency-Key`). `take`
+   * says whether it was done, or goes on elsewhere, and else gives it to `attempt`. `keep` saves
+   * its answer with the writes of the batch, and refuses them (`unavailable`) once another
+   * attempt took it. `drop` gives it back, when it failed.
+   */
+  once: z
+    .strictObject({
+      do: z.enum(["take", "keep", "drop"]),
+      key: z.string().min(1).max(1024),
+      attempt: z.string().min(1).max(64),
+      /** What was asked, for `take`: the same key for something else is a mistake. */
+      digest: z.string().max(128).optional(),
+      /** The answer, for `keep`; absent when there is none. */
+      result: z.json().optional(),
+    })
+    .optional(),
 });
 
 /** The methods an app may use: CONNECT and TRACE open or show a connection, never a call. */
@@ -562,7 +674,17 @@ export const operations = {
         message: "give a statement, or work",
         path: ["statements"],
       }),
-    result: z.strictObject({ results: z.array(QueryResult) }),
+    result: z.strictObject({
+      results: z.array(QueryResult),
+      /** For `take`: `digest` is what the first one asked, `result` what it answered. */
+      once: z
+        .strictObject({
+          state: z.enum(["new", "running", "done"]),
+          digest: z.string(),
+          result: z.json().optional(),
+        })
+        .optional(),
+    }),
   },
   "database.search": {
     kind: "database",
@@ -644,13 +766,17 @@ export const operations = {
           until: Timestamp.nullable(),
           need: z.int(),
           answers: z.array(Answer),
+          /** A yes takes the person's passkey, at `sign_at`. */
+          sign: z.literal(true).optional(),
+          /** Where they read it and sign; absent on a development host, which takes any answer. */
+          sign_at: z.url().optional(),
         }),
       ),
     }),
   },
   /**
    * The answer of the person of the ticket: one of those asked, now, and not who started the run
-   * unless the approval says so.
+   * unless the approval says so. `precondition_failed` for a yes that must be signed.
    */
   "approval.answer": {
     kind: "database",
@@ -860,6 +986,74 @@ export const operations = {
     result: z.strictObject({ value: z.string() }),
   },
   /**
+   * A call through a connector the app declares: the host finds where it leads and what proves
+   * who calls (given by an admin, kept in the Vault), adds it, and makes the call. The app gives
+   * a path and never sees either. `not_connected` until an admin gave them. Like `http.fetch`:
+   * no redirect followed, each call audited with the connector's name alone.
+   */
+  "connector.fetch": {
+    kind: "connector",
+    args: z
+      .strictObject({
+        /**
+         * What follows the connector's address (`/orders?status=open`), or a whole address under
+         * it, as an API gives for its next page.
+         */
+        path: z
+          .string()
+          .min(1)
+          .max(8192)
+          .regex(/^(\/|https?:\/\/)/),
+        method: HttpMethod.default("GET"),
+        headers: CallHeaders,
+        body: Base64.optional(),
+      })
+      .refine((a) => a.body === undefined || (a.method !== "GET" && a.method !== "HEAD"), {
+        message: "a GET or a HEAD sends no body",
+      }),
+    result: CallAnswer,
+  },
+  /**
+   * One statement on the database a connector leads to (`postgres`, `mysql`), with its values
+   * apart. It reads only, unless the connector declares `write`. What the database refuses is
+   * `sql_error`, `constraint_failed` or `forbidden_statement`; an answer past `connector_rows` or
+   * `http_body_bytes` is `too_large`, never cut. Audited with the connector's name alone.
+   */
+  "connector.query": {
+    kind: "connector",
+    args: z.strictObject({
+      sql: z.string().min(1).max(limits.sql_bytes),
+      params: z.array(SqlParam).max(limits.connector_params),
+    }),
+    result: z.strictObject({
+      columns: z.array(z.string()),
+      /**
+       * The values of each row, in the order of the columns. A whole number JavaScript does not
+       * hold exactly and a decimal are text, bytes are `{ $blob }`, an instant is ISO 8601 with a `Z`.
+       */
+      rows: z.array(z.array(z.json())),
+      /** The rows it read or changed. */
+      affected: z.number().int().nonnegative(),
+      /** The number MySQL gave the first row inserted. */
+      inserted: z.union([z.number(), z.string()]).nullable(),
+    }),
+  },
+  /**
+   * Whether a call through the connector has an account to use: the app's, or for a connector
+   * each person connects (`delegated`) the account of the ticket's person.
+   */
+  "connector.status": {
+    kind: "connector",
+    args: z.strictObject({}),
+    result: z.strictObject({
+      connected: z.boolean(),
+      /** The address of the account, when its service tells it. */
+      account: z.string().nullable(),
+      /** The path of the app where the person connects their account, for `delegated`. */
+      connect: z.string().nullable(),
+    }),
+  },
+  /**
    * Durable steps of a job run (P1-17): the SDK's `step("name", fn)` reads the step, and runs fn
    * then writes its value only when the step was never completed in this run. A run that is
    * retried (same `run_id`) skips the steps it already completed.
@@ -922,9 +1116,24 @@ export const operations = {
         idempotency_key: z.string().min(1).max(256).optional(),
         /** The id the mail takes, drawn by the SDK: a second send with it sends nothing. */
         id: MailId.optional(),
-        /** What the mail is about, in the app's own words (the id of an invoice). */
+        /**
+         * What the mail is about, in the app's own words (the id of an invoice). Where the host
+         * receives mail, an answer comes back to the app with it.
+         */
         thread: MailThread.optional(),
+        /** One of the addresses the app receives mail at, to send from. */
+        from: MailAddressName.optional(),
+        /** The mail received that this one answers. */
+        in_reply_to: ReceivedMailId.optional(),
+        /** The mail of a message (`notify`), to one person: they may not want it, or need it. */
+        message: MessageMail.optional(),
       })
+      .refine(
+        (a) =>
+          a.message === undefined ||
+          (a.to.length === 1 && "person" in a.to[0]! && a.cc === undefined && a.bcc === undefined),
+        { message: "the mail of a message goes to one person" },
+      )
       .refine((a) => a.text !== undefined || a.html !== undefined, {
         message: "give text, html or both",
       })
@@ -935,7 +1144,12 @@ export const operations = {
     result: z.strictObject({
       message_id: z.string(),
       deduplicated: z.boolean(),
-      status: z.enum(["queued", "captured"]),
+      /**
+       * `held`: the person may still see the notification, ask again at `retry_at`. `skipped`:
+       * they saw it, or want no such mail. Either way no mail exists.
+       */
+      status: z.enum(["queued", "captured", "held", "skipped"]),
+      retry_at: Timestamp.optional(),
     }),
   },
   /** What became of a mail of this app, for 30 days: null when it knows none of this id. */
@@ -968,6 +1182,16 @@ export const operations = {
     }),
   },
   /**
+   * An address of its own for a subject of the app (a project, a client): what is written to it
+   * reaches the trigger of the address `to`, with that `thread`. The same two give the same
+   * address. `unavailable` on a host that receives no mail.
+   */
+  "email.address": {
+    kind: "email",
+    args: z.strictObject({ to: MailAddressName, thread: MailThread }),
+    result: z.strictObject({ address: z.string() }),
+  },
+  /**
    * Leaves a notification in the inbox a person has in the Organization, across its apps, under
    * the Trust permission `notifications.in-app`. An unknown or disabled person is
    * `precondition_failed`, as for a mail.
@@ -989,11 +1213,122 @@ export const operations = {
         .string()
         .regex(/^[a-z][a-z0-9_.-]{0,63}$/)
         .optional(),
+      /** The mail with the same id leaves only if this one stays unread. */
+      message: MessageId.optional(),
     }),
     result: z.strictObject({
       id: z.string(),
       /** `captured`: this host has no Organization (development), so nobody's inbox has it. */
       status: z.enum(["delivered", "captured"]),
+    }),
+  },
+  /**
+   * Posts in a chat tool (Slack, Teams), guarded by the Trust permission `chat.send`. The app
+   * names a channel of its own (`sales`); an admin connects it to a real one, whose address the
+   * app never sees. The message waits in the host's queue: nobody connected the channel, or the
+   * tool refuses, and the admin sees it (`stackforge chat list`).
+   */
+  "chat.send": {
+    kind: "chat",
+    args: z
+      .strictObject({
+        channel: ChatChannel,
+        title: z.string().min(1).max(150).optional(),
+        /** Shown as it is written: neither Markdown nor a mention of someone. */
+        text: z.string().min(1).max(3000).optional(),
+        /** Short facts, in their order (`Late`, `12 days`). */
+        fields: z
+          .array(
+            z.strictObject({
+              name: z.string().min(1).max(60),
+              value: z.string().min(1).max(200),
+            }),
+          )
+          .max(10)
+          .optional(),
+        /** Where it opens: a path of this app, never another address. */
+        link: z
+          .strictObject({
+            text: z.string().min(1).max(75),
+            path: z
+              .string()
+              .max(1024)
+              .regex(/^\/([^\s/\\][^\s\\]*)?$/),
+          })
+          .optional(),
+        /** The message of the app it comes from (`deal.stale`): never a person's data. */
+        tag: z
+          .string()
+          .regex(/^[a-z][a-z0-9_.-]{0,63}$/)
+          .optional(),
+        /** Drawn by the SDK: a second send with it posts nothing. */
+        id: z
+          .string()
+          .regex(/^cht_[A-Za-z0-9_-]{1,64}$/)
+          .optional(),
+      })
+      .refine((a) => a.title !== undefined || a.text !== undefined, {
+        message: "give a title, a text or both",
+      }),
+    result: z.strictObject({
+      id: z.string(),
+      /** `captured`: this host posts nothing (development, tests), and kept it instead. */
+      status: z.enum(["queued", "captured"]),
+    }),
+  },
+  /**
+   * Sends a text message, guarded by the Trust permission `sms.send`, through the Organization's
+   * own account at a provider. `person`: the number they gave and proved, which the app never
+   * sees. The message waits in the host's queue: when no account is connected, the country is
+   * not open or the app sent all it may this month, it fails there, and `sms.get` says why.
+   */
+  "sms.send": {
+    kind: "sms",
+    args: z
+      .strictObject({
+        to: z.union([PhoneNumber, z.strictObject({ person: z.string().min(1).max(128) })]),
+        /** Sent in parts of 160 characters, or 70 with one outside the GSM alphabet. */
+        text: z.string().min(1).max(1000),
+        /** The message of the app it comes from (`site.down`): never a person's data. */
+        tag: z
+          .string()
+          .regex(/^[a-z][a-z0-9_.-]{0,63}$/)
+          .optional(),
+        /** Drawn by the SDK: a second send with it sends nothing. */
+        id: SmsId.optional(),
+        /** The text of an urgent message (`notify`): not sent if its notification was read. */
+        message: MessageMail.optional(),
+      })
+      .refine((a) => a.message === undefined || typeof a.to === "object", {
+        message: "the text of a message goes to a person",
+      }),
+    result: z.strictObject({
+      id: z.string(),
+      /** What the provider bills: a long text is several messages. */
+      parts: z.int().min(1),
+      /**
+       * `held`: the person may still see the notification, ask again at `retry_at`. `skipped`:
+       * they saw it, or gave no number. `captured`: this host sends nothing, and kept it instead.
+       */
+      status: z.enum(["queued", "captured", "held", "skipped"]),
+      retry_at: Timestamp.optional(),
+    }),
+  },
+  /** What became of a text message of this app, for 30 days: null when it knows none of this id. */
+  "sms.get": {
+    kind: "sms",
+    args: z.strictObject({ id: SmsId }),
+    result: z.strictObject({
+      sms: z
+        .strictObject({
+          id: z.string(),
+          tag: z.string().nullable(),
+          at: Timestamp,
+          /** `sent`: the provider took it; some never say more. */
+          status: z.enum(["queued", "sent", "delivered", "failed"]),
+          reason: z.string().nullable(),
+        })
+        .nullable(),
     }),
   },
   /**
@@ -1016,30 +1351,13 @@ export const operations = {
           .refine(isCallAddress, { message: "an http(s) address, without credentials" }),
         method: HttpMethod.default("GET"),
         /** In order; the ones the connection sets (host, content-length...) are left out. */
-        headers: z
-          .array(
-            z.strictObject({
-              name: z.string().regex(/^[A-Za-z0-9!#$%&'*+.^_|~-]{1,128}$/),
-              value: z
-                .string()
-                .max(16_384)
-                .regex(/^[\t -~]*$/),
-            }),
-          )
-          .max(100)
-          .default([]),
+        headers: CallHeaders,
         body: Base64.optional(),
       })
       .refine((a) => a.body === undefined || (a.method !== "GET" && a.method !== "HEAD"), {
         message: "a GET or a HEAD sends no body",
       }),
-    result: z.strictObject({
-      status: z.int().min(100).max(599),
-      /** Names in lower case; a name may come back (`set-cookie`). */
-      headers: z.array(z.strictObject({ name: z.string(), value: z.string() })),
-      /** Decoded: a compressed answer comes back as its text. At most http_body_bytes. */
-      body: Base64,
-    }),
+    result: CallAnswer,
   },
   /**
    * The directory of the Organization (P2-13, C10), read under the Trust permission
@@ -1059,6 +1377,72 @@ export const operations = {
       limit: z.int().min(1).max(limits.people_search_limit).default(20),
     }),
     result: z.strictObject({ people: z.array(PersonView) }),
+  },
+  /**
+   * Makes a guest of the app out of an address, and mails it the way in: a page of the public
+   * address, where they sign in with a code. An address that is a guest already keeps its id and
+   * gets the mail again, 5 times an hour at most (`rate_limited`).
+   */
+  "guests.invite": {
+    kind: "guests",
+    args: z.strictObject({
+      email: EmailAddress,
+      /** The page the mail leads to. */
+      path: z
+        .string()
+        .max(2048)
+        .regex(/^\/(?![/\\])[!-[\]-~]*$/)
+        .default("/"),
+    }),
+    result: z.strictObject({ id: GuestId }),
+  },
+  /** A guest of the app; null when there is none, or they left. */
+  "guests.get": {
+    kind: "guests",
+    args: z.strictObject({ id: GuestId }),
+    result: z.strictObject({
+      guest: GuestView.nullable(),
+    }),
+  },
+  /** The guests of the app, in the order of their ids: those after `after`, `limit` at most. */
+  "guests.list": {
+    kind: "guests",
+    args: z.strictObject({
+      after: GuestId.optional(),
+      /** Only those who did not come since. */
+      seen_before: Timestamp.optional(),
+      limit: z.int().min(1).max(100).default(50),
+    }),
+    result: z.strictObject({ guests: z.array(GuestView) }),
+  },
+  /** Signs a guest out everywhere and forgets them. Their rows are the app's to delete. */
+  "guests.remove": {
+    kind: "guests",
+    args: z.strictObject({ id: GuestId }),
+    result: z.strictObject({ removed: z.boolean() }),
+  },
+  /**
+   * Makes an address that opens one page of the public address for whoever holds it, without an
+   * account, until it expires or is ended. The secret is in its fragment, which no server gets by
+   * opening it: the page gives it with its calls, and the app is told of `page` and `params`.
+   */
+  "guests.link": {
+    kind: "guests",
+    args: z.strictObject({
+      /** The page as the app declares it (`/quotes/:id`), and its address with `params` in it. */
+      page: LinkPath,
+      path: LinkPath,
+      params: z.record(z.string().min(1).max(64), z.string().min(1).max(256)),
+      /** A year at most. */
+      seconds: z.int().min(60).max(31_622_400),
+    }),
+    result: z.strictObject({ id: LinkId, url: z.string() }),
+  },
+  /** Ends a link: it opens nothing any more. */
+  "guests.unlink": {
+    kind: "guests",
+    args: z.strictObject({ id: LinkId }),
+    result: z.strictObject({ removed: z.boolean() }),
   },
   /**
    * Calls an operation another app publishes (Bridges v1). The resource is the name under which
@@ -1121,6 +1505,25 @@ export const operations = {
     result: z.strictObject({}),
   },
   /**
+   * Sends an event of the app to the addresses an admin gave for it (webhooks, in the format of
+   * Standard Webhooks). Without `to`, answers which of them listen to it; with `to`, sends it to
+   * that one: a refusal or no answer is `unavailable`, for the SDK to try again. The app learns
+   * neither the address nor the secret it is signed with. No resource: the manifest marks the
+   * events that may leave (`events.emits.<name>.webhook`), and any other is `permission_denied`.
+   */
+  "webhook.send": {
+    kind: "webhook",
+    args: z.strictObject({
+      event: EventNameSchema,
+      /** The same for every try and every address: who receives it twice can tell. */
+      id: z.string().regex(/^msg_[A-Za-z0-9_-]{1,64}$/),
+      at: Timestamp,
+      payload: z.json(),
+      to: z.string().min(1).max(64).optional(),
+    }),
+    result: z.strictObject({ to: z.array(z.string()) }),
+  },
+  /**
    * Counts one call against a limit the app declares (`rateLimit` of an action), or refuses it.
    * Never more than `max` calls are allowed in any `window_seconds`; a refused call is not
    * counted. `key` names the counter, chosen by the SDK: the action, and the person when the
@@ -1141,6 +1544,17 @@ export const operations = {
       /** Seconds before a call is allowed again; 0 when this one was. */
       retry_after: z.int().nonnegative(),
     }),
+  },
+  /**
+   * What was given to the app's settings and flags for whoever the ticket stands for: their own
+   * values, those of their teams, the first in the order an admin chose first, and those of
+   * everyone. Which one counts, and whether its schema takes it, is the SDK's to say. A job or a
+   * call without a person reads those of everyone. No resource, no permission, not audited.
+   */
+  "settings.read": {
+    kind: "settings",
+    args: z.strictObject({}),
+    result: z.strictObject({ values: z.array(GivenSetting) }),
   },
   /**
    * What the app says of the run it is in: its log lines, spans, counters, and the error it did
@@ -1428,6 +1842,177 @@ export const operations = {
     result: z.strictObject({ deleted: z.boolean() }),
   },
   /**
+   * The settings and flags of an app, with what was given to each: the teams in the order that
+   * counts. A value kept under the name it had before is shown under the one it has now.
+   */
+  "admin.settings.list": {
+    kind: "admin",
+    args: z.strictObject({ app: AppId }),
+    result: z.strictObject({
+      settings: z.array(
+        z.strictObject({
+          name: SettingName,
+          label: z.string(),
+          description: z.string().nullable(),
+          scope: z.enum(["instance", "team", "person"]),
+          /** It has no default: reading it fails until it has a value. */
+          required: z.boolean(),
+          /** The JSON Schema of its values, with the default of the code. */
+          schema: z.json(),
+          values: z.array(SetValue),
+        }),
+      ),
+      flags: z.array(
+        z.strictObject({
+          name: SettingName,
+          description: z.string(),
+          default: z.boolean(),
+          until: z.string().nullable(),
+          values: z.array(SetValue),
+        }),
+      ),
+    }),
+  },
+  /**
+   * Gives a setting or a flag its value for everyone, a team or a person, in place of the one
+   * before. A flag turned off for good is `false`, for everyone, `locked`.
+   */
+  "admin.settings.set": {
+    kind: "admin",
+    args: z.strictObject({ app: AppId, ...GivenSetting.shape }),
+    result: z.strictObject({}),
+  },
+  /** Takes a value away: the next one that counts does, or the default of the code. */
+  "admin.settings.delete": {
+    kind: "admin",
+    args: z.strictObject({ app: AppId, name: SettingName, to: SettingSubject }),
+    result: z.strictObject({ deleted: z.boolean() }),
+  },
+  /** Says which team counts first for somebody who is in several. */
+  "admin.settings.order": {
+    kind: "admin",
+    args: z.strictObject({
+      app: AppId,
+      name: SettingName,
+      teams: z.array(z.string().max(120)).max(200),
+    }),
+    result: z.strictObject({}),
+  },
+  /**
+   * The connectors an app declares, and where each leads. What proves who calls is never shown
+   * again once set: only its kind.
+   */
+  "admin.connectors.list": {
+    kind: "admin",
+    args: z.strictObject({ app: AppId }),
+    result: z.strictObject({
+      connectors: z.array(
+        z.strictObject({
+          name: ResourceName,
+          type: z.string(),
+          why: z.string(),
+          connected: z.boolean(),
+          url: z.string().nullable(),
+          auth: z.enum(connectionAuthKinds).nullable(),
+          mode: z.enum(["application", "delegated"]),
+          /** For a database: whether the app may change what is in it. */
+          write: z.boolean(),
+          /** The account an admin connected for the whole app, when its service tells it. */
+          account: z.string().nullable(),
+          updated_at: Timestamp.nullable(),
+          updated_by: PersonId.nullable(),
+        }),
+      ),
+    }),
+  },
+  /** Says where a connector of the app leads, and how to prove who calls. Kept sealed, audited. */
+  "admin.connectors.set": {
+    kind: "admin",
+    args: z.strictObject({
+      app: AppId,
+      name: ResourceName,
+      url: Connection.shape.url,
+      auth: Connection.shape.auth,
+    }),
+    result: z.strictObject({ updated_at: Timestamp }),
+  },
+  /**
+   * Starts connecting an account for the whole app (`application`): the admin opens `url`, says
+   * yes at the service, and comes back to the Organization's own address.
+   */
+  "admin.connectors.connect": {
+    kind: "admin",
+    args: z.strictObject({ app: AppId, name: ResourceName }),
+    result: z.strictObject({ url: z.string() }),
+  },
+  /** Forgets all of it, the account too: `connector.fetch` answers `not_connected` again. */
+  "admin.connectors.delete": {
+    kind: "admin",
+    args: z.strictObject({ app: AppId, name: ResourceName }),
+    result: z.strictObject({ deleted: z.boolean() }),
+  },
+  /**
+   * The clients registered at Google and Microsoft, for every app of the Organization.
+   * `callback_url` is the address to register there.
+   */
+  "admin.oauth.list": {
+    kind: "admin",
+    args: z.strictObject({}),
+    result: z.strictObject({
+      callback_url: z.string(),
+      clients: z.array(
+        z.strictObject({
+          provider: z.enum(oauthProviders),
+          client_id: z.string(),
+          tenant: z.string().nullable(),
+          updated_at: Timestamp,
+          updated_by: PersonId,
+        }),
+      ),
+    }),
+  },
+  /** Gives a client. The accounts connected with another one are to connect again. */
+  "admin.oauth.set": {
+    kind: "admin",
+    args: z.strictObject({ provider: z.enum(oauthProviders), ...OAuthClient.shape }),
+    result: z.strictObject({ updated_at: Timestamp }),
+  },
+  "admin.oauth.delete": {
+    kind: "admin",
+    args: z.strictObject({ provider: z.enum(oauthProviders) }),
+    result: z.strictObject({ deleted: z.boolean() }),
+  },
+  /**
+   * The agents that open the Organization's own network to the connectors (`agent://<name>/...`):
+   * a program that runs there and calls `url`. `connected`: how many of it are there now.
+   */
+  "admin.agents.list": {
+    kind: "admin",
+    args: z.strictObject({}),
+    result: z.strictObject({
+      url: z.string(),
+      agents: z.array(
+        z.strictObject({
+          name: AgentName,
+          connected: z.int().nonnegative(),
+          created_at: Timestamp,
+          created_by: PersonId,
+        }),
+      ),
+    }),
+  },
+  /** Names an agent and gives its token, once. For a name in use, the token before is over. */
+  "admin.agents.create": {
+    kind: "admin",
+    args: z.strictObject({ name: AgentName }),
+    result: z.strictObject({ url: z.string(), token: z.string() }),
+  },
+  "admin.agents.delete": {
+    kind: "admin",
+    args: z.strictObject({ name: AgentName }),
+    result: z.strictObject({ deleted: z.boolean() }),
+  },
+  /**
    * The audit log of every app, newest first, under `system.audit.read`. `before` pages: the
    * `at` of the last event of the previous page.
    */
@@ -1495,6 +2080,18 @@ export const operations = {
     }),
     result: QuotaView,
   },
+  /** The sites that may show the `embed` pages of an app in a frame, under `system.logs.read`. */
+  "admin.embeds.get": {
+    kind: "admin",
+    args: z.strictObject({ app: AppId }),
+    result: EmbedSites,
+  },
+  /** Replaces that list; empty, no other site shows them. Under `system.apps.manage`. */
+  "admin.embeds.set": {
+    kind: "admin",
+    args: z.strictObject({ app: AppId, ...EmbedSites.shape }),
+    result: EmbedSites,
+  },
   /**
    * The addresses the apps no longer write to, latest first: the ones that do not exist
    * (`bounced`) and the people who reported a mail as spam (`complained`). Writing to them again
@@ -1534,11 +2131,21 @@ export const operations = {
 export const permissionOps = {
   "email.send": "email.send",
   "email.get": "email.send",
+  "email.address": "email.receive",
   "notification.send": "notifications.in-app",
+  "chat.send": "chat.send",
+  "sms.send": "sms.send",
+  "sms.get": "sms.send",
   "http.fetch": "network.fetch",
   "people.get": "directory.members.read",
   "people.search": "directory.members.read",
   "teams.list": "directory.teams.read",
+  "guests.invite": "guests.sign-in",
+  "guests.get": "guests.sign-in",
+  "guests.list": "guests.sign-in",
+  "guests.remove": "guests.sign-in",
+  "guests.link": "guests.sign-in",
+  "guests.unlink": "guests.sign-in",
   "ai.generate": "ai.tokens",
   "ai.models": "ai.tokens",
   "admin.members.list": "system.members.manage",
@@ -1562,6 +2169,20 @@ export const permissionOps = {
   "admin.secrets.list": "system.apps.manage",
   "admin.secrets.set": "system.apps.manage",
   "admin.secrets.delete": "system.apps.manage",
+  "admin.settings.list": "system.apps.manage",
+  "admin.settings.set": "system.apps.manage",
+  "admin.settings.delete": "system.apps.manage",
+  "admin.settings.order": "system.apps.manage",
+  "admin.connectors.list": "system.apps.manage",
+  "admin.connectors.set": "system.apps.manage",
+  "admin.connectors.connect": "system.apps.manage",
+  "admin.connectors.delete": "system.apps.manage",
+  "admin.oauth.list": "system.apps.manage",
+  "admin.oauth.set": "system.apps.manage",
+  "admin.oauth.delete": "system.apps.manage",
+  "admin.agents.list": "system.apps.manage",
+  "admin.agents.create": "system.apps.manage",
+  "admin.agents.delete": "system.apps.manage",
   "admin.audit.search": "system.audit.read",
   "admin.logs.search": "system.logs.read",
   "admin.logs.run": "system.logs.read",
@@ -1572,6 +2193,8 @@ export const permissionOps = {
   "admin.ai.usage": "system.usage.manage",
   "admin.quotas.get": "system.logs.read",
   "admin.quotas.set": "system.apps.manage",
+  "admin.embeds.get": "system.logs.read",
+  "admin.embeds.set": "system.apps.manage",
   "admin.mail.blocked": "system.logs.read",
   "admin.mail.unblock": "system.apps.manage",
 } as const satisfies Partial<Record<keyof typeof operations, string>>;
@@ -1589,6 +2212,8 @@ export const resourceSchemaFor = (op: OpName) =>
   op === "host.hello" ||
   op === "audit.record" ||
   op === "rate.take" ||
+  op === "webhook.send" ||
+  op === "settings.read" ||
   op === "telemetry.write" ||
   op in permissionOps ||
   (personOps as readonly string[]).includes(op)

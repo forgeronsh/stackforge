@@ -1,13 +1,13 @@
-import type { Person } from "@stackforge/sdk";
 import { testPerson } from "@stackforge/sdk/testing";
 import { expect, test } from "vitest";
 
 import { Team, type TeamRow } from "../domain/entities/team.entity.ts";
 import { teamPolicy } from "./team.policy.ts";
 
-const who = (id: string, levels: string[] = ["read", "write"]): { person: Person } => ({
-  person: testPerson(id, { levels }),
-});
+const who = (id: string, levels: string[] = ["read", "write"]) => {
+  const somebody = testPerson(id, { levels });
+  return { person: somebody, caller: somebody };
+};
 const team = (values: Partial<TeamRow> = {}): TeamRow =>
   Team.create({
     id: "tm_1",
@@ -23,7 +23,7 @@ const team = (values: Partial<TeamRow> = {}): TeamRow =>
     archivedAt: null,
     ...values,
   });
-const rules = teamPolicy.rules as Record<string, (w: { person: Person }, t: TeamRow) => boolean>;
+const { rules } = teamPolicy;
 
 test("a private team is seen and joined by its members and admins only", () => {
   expect(rules.read!(who("p_bob"), team())).toBe(true);

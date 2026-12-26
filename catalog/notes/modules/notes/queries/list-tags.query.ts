@@ -3,17 +3,17 @@ import { query, z } from "@stackforge/sdk";
 export const listTags = query(
   {
     name: "notes.tags",
-    description: "The tags of the notes the person can read, the most used first.",
+    description: "The tags of the notes the caller can read, the most used first.",
     access: "read",
     input: z.object({}),
     output: z.array(z.object({ tag: z.string(), count: z.int() })),
   },
-  async (_input, { db, person }) => {
+  async (_input, { db, caller }) => {
     const rows = await db
       .selectFrom("notes")
       .select("tags")
       .where("trashedAt", "is", null)
-      .where((eb) => eb.or([eb("visibility", "=", "team"), eb("authorId", "=", person.id)]))
+      .where((eb) => eb.or([eb("visibility", "=", "team"), eb("authorId", "=", caller.id)]))
       .execute();
     const counts = new Map<string, number>();
     for (const { tags } of rows) {

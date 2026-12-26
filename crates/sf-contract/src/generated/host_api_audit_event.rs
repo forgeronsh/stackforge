@@ -81,6 +81,12 @@ pub enum AuditEventActorKind {
     Job,
     #[serde(rename = "none")]
     None,
+    #[serde(rename = "anyone")]
+    Anyone,
+    #[serde(rename = "guest")]
+    Guest,
+    #[serde(rename = "machine")]
+    Machine,
 }
 impl ::std::convert::TryFrom<&str> for AuditEventActorKind {
     type Error = self::error::ConversionError;
@@ -102,6 +108,9 @@ impl ::std::fmt::Display for AuditEventActorKind {
             Self::User => f.write_str("user"),
             Self::Job => f.write_str("job"),
             Self::None => f.write_str("none"),
+            Self::Anyone => f.write_str("anyone"),
+            Self::Guest => f.write_str("guest"),
+            Self::Machine => f.write_str("machine"),
         }
     }
 }
@@ -112,6 +121,9 @@ impl ::std::str::FromStr for AuditEventActorKind {
             "user" => Ok(Self::User),
             "job" => Ok(Self::Job),
             "none" => Ok(Self::None),
+            "anyone" => Ok(Self::Anyone),
+            "guest" => Ok(Self::Guest),
+            "machine" => Ok(Self::Machine),
             _ => Err("invalid value".into()),
         }
     }

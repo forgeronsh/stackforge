@@ -9,7 +9,10 @@ import { DurableObject } from "cloudflare:workers";
 
 import type { BackupStore } from "../src/backup.ts";
 import { readCode, scriptName } from "../src/code.ts";
-import { frontDoor } from "../src/door.ts";
+import { mainPlace } from "../src/address.ts";
+import { frontDoor, type Door } from "../src/door.ts";
+import { onMail, onMailEvents } from "../src/mail-door.ts";
+import type { MailEvent } from "../src/mail-provider.ts";
 import type { CapabilityProps } from "../src/hosts.ts";
 import {
   AppHostObject as PlatformAppHost,
@@ -19,7 +22,7 @@ import {
 } from "../src/platform.ts";
 import { fakeBucket } from "./fake-bucket.ts";
 
-export { AppLogTail, DatabaseObject, HostCapability } from "../src/platform.ts";
+export { AppLogTail, ControlObject, DatabaseObject, HostCapability } from "../src/platform.ts";
 
 interface Env extends PlatformBindings {
   SF_TEST_BUCKET: DurableObjectNamespace<CodeBucket>;
@@ -97,9 +100,19 @@ function fakeProvider(url: string, init: RequestInit): Response {
 /** The files of the apps, and the secret that signs their addresses. */
 const FILES = { SF_BLOB_BUCKET: fakeBucket().bucket, SF_BACKUP_KEY: btoa("k".repeat(32)) };
 
+/** The mails the platform sent through Email Service (`/__test/sent`). */
+const sent: unknown[] = [];
+const email = {
+  async send(message: unknown) {
+    sent.push(message);
+    return { messageId: `m${sent.length}` };
+  },
+} as unknown as SendEmail;
+
 export class AppHostObject extends PlatformAppHost {
   constructor(ctx: DurableObjectState, env: Env) {
-    super(ctx, { ...env, ...FILES });
+    const bound: PlatformBindings = { ...env, ...FILES, SF_EMAIL: email };
+    super(ctx, bound);
   }
 
   protected override codeStore(): BackupStore | null {
@@ -132,18 +145,39 @@ export class OrgHostObject extends PlatformOrgHost {
 
 /** The scripts the stand-in namespace was asked for, in order (`/__test/scripts`). */
 const scripts: string[] = [];
-/** The mails the platform sent through Email Service (`/__test/sent`). */
-const sent: unknown[] = [];
-const email = {
-  async send(message: unknown) {
-    sent.push(message);
-    return { messageId: `m${sent.length}` };
-  },
-} as unknown as SendEmail;
-
 type Context = ExecutionContext & {
   exports: { HostCapability(o: { props: CapabilityProps }): unknown };
 };
+
+/** A mail as Email Service hands it over: what its sender's server would hear. */
+async function mailed(request: Request, url: URL, domain: string | undefined, door: Door) {
+  let answer = "250 accepted";
+  const message = {
+    from: url.searchParams.get("from") ?? "",
+    to: url.searchParams.get("to") ?? "",
+    raw: request.body ?? new ReadableStream<Uint8Array>(),
+    setReject: (reason: string) => {
+      answer = `550 ${reason}`;
+    },
+  };
+  await onMail(message, domain, door).catch((error: Error) => {
+    answer = `451 ${error.message}`;
+  });
+  return answer;
+}
+
+/** An event as its queue hands it over: whether it is over, or comes back. */
+async function heard(body: MailEvent, door: Door) {
+  let said = "";
+  const message = {
+    body,
+    attempts: 1,
+    ack: () => void (said = "ack"),
+    retry: () => void (said = "retry"),
+  } as unknown as Message<MailEvent>;
+  await onMailEvents({ messages: [message] }, door);
+  return said;
+}
 
 export default {
   async fetch(request: Request, env: Env, ctx: Context): Promise<Response> {
@@ -213,6 +247,18 @@ export default {
       accounts: _accounts,
       ...door
     } = platformDoor(platform, ctx, storeOf(env));
+    if (url.pathname === "/__test/mail" || url.pathname === "/__test/mail-events") {
+      const { control } = platformDoor(platform, ctx);
+      // Every Organization is listed; the labels are the real control plane's.
+      const listing = () => ({
+        place: async (label: string) => mainPlace(label),
+        mailLabel: (code: string) => control?.().mailLabel(code),
+      });
+      const mails = { ...door, control: listing as unknown as NonNullable<Door["control"]> };
+      return url.pathname === "/__test/mail"
+        ? Response.json(await mailed(request, url, env.SF_APP_MAIL_DOMAIN, mails))
+        : Response.json(await heard((await request.json()) as MailEvent, mails));
+    }
     const address = request.headers.get("x-test-url") ?? request.url;
     return frontDoor(new Request(address, request), door);
   },

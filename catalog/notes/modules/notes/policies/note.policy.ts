@@ -7,7 +7,7 @@ import type { NoteRow } from "../domain/entities/note.entity.ts";
  * by its author. Only the author changes a note; a manager (level admin) also changes team notes.
  */
 export const notePolicy = policy("note", {
-  read: ({ person }, note: NoteRow) => note.visibility === "team" || note.authorId === person.id,
-  change: ({ person }, note: NoteRow) =>
-    note.authorId === person.id || (note.visibility === "team" && person.has("admin")),
+  read: ({ caller }, note: NoteRow) => note.visibility === "team" || note.authorId === caller.id,
+  change: ({ caller }, note: NoteRow) =>
+    note.authorId === caller.id || (note.visibility === "team" && caller.has("admin")),
 });

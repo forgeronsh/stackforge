@@ -15,7 +15,7 @@ use sf_contract::ticket_claims::{TicketClaims, TicketClaimsActor};
 use sf_core::host::{Actor, TicketIssuer, Tickets};
 use sha2::Sha256;
 
-use crate::Clock;
+use crate::{Clock, proof};
 
 /// Tickets in memory, issued and revoked by the front door.
 #[derive(Debug, Default)]
@@ -119,6 +119,9 @@ pub struct SignedTickets {
     revoked: Mutex<HashMap<String, i64>>,
     /// Tickets of requests still being answered, with the later `exp` they were given.
     extended: Mutex<HashMap<String, i64>>,
+    /// How hard the proof of work of a visitor is, and the proofs already given.
+    proof_max: u32,
+    proofs: Mutex<proof::Used>,
 }
 
 impl std::fmt::Debug for SignedTickets {
@@ -163,7 +166,17 @@ impl SignedTickets {
             clock,
             revoked: Mutex::new(HashMap::new()),
             extended: Mutex::new(HashMap::new()),
+            proof_max: proof::MAX,
+            proofs: Mutex::default(),
         }
+    }
+
+    /// Asks visitors for a proof of a few tries only: on the computer of a developer it stops
+    /// nobody, and shows that the page answers it.
+    #[must_use]
+    pub fn with_quick_proofs(mut self) -> Self {
+        self.proof_max = 20;
+        self
     }
 
     /// The app the tickets are for, once its first version is installed: a server opens an
@@ -201,8 +214,8 @@ impl SignedTickets {
         seconds: i64,
     ) -> Result<String, IssueError> {
         let max = match actor {
-            TicketClaimsActor::User { .. } => USER_TICKET_SECONDS,
             TicketClaimsActor::Job { .. } => JOB_TICKET_SECONDS,
+            _ => USER_TICKET_SECONDS,
         };
         let iat = self.now();
         let claims = serde_json::json!({
@@ -320,6 +333,11 @@ impl SignedTickets {
                 "assurance": { "method": "company", "at": now },
             }),
             Actor::Job(name) => serde_json::json!({ "kind": "job", "name": name, "run": rid }),
+            Actor::Anyone(id) => serde_json::json!({ "kind": "anyone", "id": id }),
+            Actor::Guest(id) => serde_json::json!({ "kind": "guest", "id": id }),
+            Actor::Machine { id, key } => {
+                serde_json::json!({ "kind": "machine", "machine": id, "key": key, "access": [] })
+            }
             Actor::None => return None,
         };
         let seconds = match actor {
@@ -348,6 +366,12 @@ impl Tickets for SignedTickets {
         Some(match claims.actor {
             TicketClaimsActor::User { person, .. } => Actor::User(person.to_string()),
             TicketClaimsActor::Job { name, .. } => Actor::Job(name.to_string()),
+            TicketClaimsActor::Anyone { id } => Actor::Anyone(id.to_string()),
+            TicketClaimsActor::Guest { id } => Actor::Guest(id.to_string()),
+            TicketClaimsActor::Machine { machine, key, .. } => Actor::Machine {
+                id: machine.to_string(),
+                key: key.to_string(),
+            },
         })
     }
 }
@@ -365,6 +389,34 @@ impl TicketIssuer for SignedTickets {
 
     fn extend(&self, ticket: &str) {
         Self::extend(self, ticket);
+    }
+
+    fn visitor(&self, network: &str) -> Option<String> {
+        let now = self.clock.now();
+        let day = now.get(..10)?;
+        let mut mac = self.mac();
+        // No ticket starts so: a visitor's id never signs one.
+        mac.update(format!("visitor|{day}|{network}").as_bytes());
+        let hex: String = mac
+            .finalize()
+            .into_bytes()
+            .iter()
+            .take(8)
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        Some(format!("v_{hex}"))
+    }
+
+    fn challenge(&self, action: &str, given: Option<&str>) -> Option<String> {
+        let now = self.now();
+        if let Some(given) = given {
+            let mut used = self.proofs.lock().unwrap_or_else(PoisonError::into_inner);
+            if proof::answers(self.mac(), action, now, given, &mut used) {
+                return None;
+            }
+        }
+        // Without randomness, a challenge nobody can answer.
+        Some(proof::challenge(self.mac(), action, now, self.proof_max).unwrap_or_default())
     }
 }
 
@@ -468,6 +520,22 @@ mod tests {
         assert_eq!(claims.exp - claims.iat, USER_TICKET_SECONDS);
         assert_eq!(tickets.issue(Actor::User("local-developer".into())), None);
         assert_eq!(tickets.issue(Actor::None), None);
+        let ulid = PERSON.trim_start_matches("per_");
+        let machine = Actor::Machine {
+            id: format!("mch_{ulid}"),
+            key: format!("key_{ulid}"),
+        };
+        let ticket = tickets.issue(machine.clone()).unwrap();
+        assert_eq!(tickets.resolve(&ticket), Some(machine));
+        let id = tickets.visitor("203.0.113.7").unwrap();
+        assert_eq!(tickets.visitor("203.0.113.7").as_ref(), Some(&id));
+        assert_ne!(tickets.visitor("203.0.113.8").as_ref(), Some(&id));
+        let visitor = Actor::Anyone(id);
+        let ticket = tickets.issue(visitor.clone()).unwrap();
+        assert_eq!(tickets.resolve(&ticket), Some(visitor));
+        let guest = Actor::Guest("gst_01JFGZ4V8N3Q5R7T9WBXCYDZ0A".into());
+        let ticket = tickets.issue(guest.clone()).unwrap();
+        assert_eq!(tickets.resolve(&ticket), Some(guest));
         let job = tickets.issue(Actor::Job("queue:main".into())).unwrap();
         let claims = tickets.verify(&job).unwrap();
         assert_eq!(claims.exp - claims.iat, JOB_TICKET_SECONDS);

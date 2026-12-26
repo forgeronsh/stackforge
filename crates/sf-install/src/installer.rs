@@ -39,6 +39,11 @@ pub trait Runtime {
     /// # Errors
     /// A sentence for the person, when a migration fails or the version cannot start.
     fn resume(&mut self, release: &Path, version: &Release) -> Result<Vec<String>, String>;
+
+    /// The versions, by digest, that work not over yet still needs: they are not cleared away.
+    fn in_use(&self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// A restore point, taken just before the first migration a version brought.
@@ -691,7 +696,7 @@ impl Installer {
                 {
                     self.state.pending = None;
                 }
-                self.prune();
+                self.prune(&runtime.in_use());
                 self.save()?;
                 self.log(
                     now,
@@ -736,15 +741,18 @@ impl Installer {
         }
     }
 
-    /// Keeps the live version and the newest kept ones, [`KEPT_RELEASES`] in all; the others
-    /// leave with their restore points.
-    fn prune(&mut self) {
+    /// Keeps the live version and the newest kept ones, [`KEPT_RELEASES`] in all, and those of
+    /// `in_use`; the others leave with their restore points.
+    fn prune(&mut self, in_use: &[String]) {
         let keep = KEPT_RELEASES.saturating_sub(1);
         if self.state.kept.len() <= keep {
             return;
         }
-        let dropped = self.state.kept.split_off(keep);
-        for release in dropped {
+        for release in self.state.kept.split_off(keep) {
+            if in_use.contains(&release.digest) {
+                self.state.kept.push(release);
+                continue;
+            }
             let _removed = fs::remove_dir_all(self.release_dir(&release));
             let _removed = fs::remove_dir_all(self.point_dir(&release));
         }

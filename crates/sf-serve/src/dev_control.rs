@@ -1,13 +1,13 @@
 //! What the developer asks a running `stackforge dev` for, from another terminal: its jobs, to
 //! run one now instead of waiting for its time, to make calls of the app fail, and to hand it a
-//! webhook. It listens on a Unix socket of the state folder,
+//! webhook or a mail. It listens on a Unix socket of the state folder,
 //! so that only this user reaches it and no page of the browser does; [`ask`] is the client.
 
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
-use axum::extract::State;
+use axum::extract::{DefaultBodyLimit, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -21,6 +21,7 @@ use tokio::task::JoinHandle;
 
 use crate::app::{self, App};
 use crate::dev::Sink;
+use crate::dev_mail;
 
 /// The control socket, among the sockets of the state folder.
 pub(crate) fn socket(sockets: &Path) -> PathBuf {
@@ -92,6 +93,10 @@ impl Control {
         self.put(None);
     }
 
+    pub(crate) fn host(&self) -> Result<Arc<Host>, Refusal> {
+        Ok(self.current()?.host)
+    }
+
     fn current(&self) -> Result<Current, Refusal> {
         self.current
             .read()
@@ -101,13 +106,13 @@ impl Control {
     }
 }
 
-type Refusal = (StatusCode, Json<Value>);
+pub(crate) type Refusal = (StatusCode, Json<Value>);
 
-fn refuse(status: StatusCode, error: impl std::fmt::Display) -> Refusal {
+pub(crate) fn refuse(status: StatusCode, error: impl std::fmt::Display) -> Refusal {
     (status, Json(json!({ "error": error.to_string() })))
 }
 
-fn store(error: impl std::fmt::Display) -> Refusal {
+pub(crate) fn store(error: impl std::fmt::Display) -> Refusal {
     refuse(StatusCode::INTERNAL_SERVER_ERROR, error)
 }
 
@@ -124,6 +129,13 @@ pub(crate) fn serve(path: &Path, control: Arc<Control>) -> io::Result<JoinHandle
         .route("/faults/clear", post(clear_faults))
         .route("/webhooks", post(webhooks))
         .route("/webhooks/send", post(send_webhook))
+        .route("/mail", post(dev_mail::addresses))
+        .route(
+            "/mail/receive",
+            // The files of a mail come with it, and only this user writes here.
+            post(dev_mail::receive).layer(DefaultBodyLimit::disable()),
+        )
+        .route("/mail/news", post(dev_mail::news))
         .with_state(control);
     Ok(tokio::spawn(async move {
         let _ended = axum::serve(listener, router).await;
@@ -197,6 +209,7 @@ async fn run(
         host: Arc::clone(&current.host),
         tickets: Arc::clone(&control.tickets),
         sink: Arc::clone(&control.sink),
+        older: None,
     };
     let error = app::advance(&app, &lease.socket, &run).await.err();
     Ok(Json(json!({
@@ -298,7 +311,7 @@ pub enum AskError {
 
 /// Asks the Local Runtime that runs on `state_dir`: `/jobs`, `/jobs/run` with a `name`, or the
 /// failures (`/faults`, `/faults/add`, `/faults/clear`), or the webhooks (`/webhooks`,
-/// `/webhooks/send`).
+/// `/webhooks/send`), or the mails (`/mail`, `/mail/receive`, `/mail/news`).
 ///
 /// # Errors
 /// When none runs, or it refuses.

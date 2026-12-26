@@ -215,6 +215,7 @@ describe("mail through the host (email.send)", () => {
       people: { p_boss: { email: "boss@moreau.fr", name: "Boss" } },
     });
     await app.run(quote, { to: "client@exemple.fr" });
+    await app.clock.advance("5m");
     expect(app.outbox.email.map((m) => [m.to, m.message])).toEqual([
       ["client@exemple.fr", "quote"],
       ["p_owner@people.test", "deal-stale"],
@@ -226,8 +227,9 @@ describe("mail through the host (email.send)", () => {
     expect(mail.cc).toEqual([{ email: "boss@moreau.fr", name: "Boss" }]);
     expect(mail.attachments[0]!.size).toBe(7);
     // Each send passed Trust on the host, and the audit names the permission, not the content.
+    // The reminder asked twice: it first left its person the time to see the notification.
     const sends = app.audit.filter((e) => e.op === "email.send");
-    expect(sends).toHaveLength(2);
+    expect(sends).toHaveLength(3);
     expect(JSON.stringify(app.audit)).not.toContain("client@exemple.fr");
   });
 
@@ -511,6 +513,8 @@ describe("jobs, timers, secrets and Trust permissions", () => {
     steps.length = 0;
     await app.runJob(remindStale, { runId: "r1" });
     expect(steps).toEqual(["find", "remind-id_0001"]);
+    expect(app.outbox.email).toHaveLength(0);
+    await app.clock.advance("5m");
     expect(app.outbox.email).toHaveLength(1);
     expect(app.outbox["in-app"]).toHaveLength(1);
     // The same firing again: every step already finished, nothing runs twice.

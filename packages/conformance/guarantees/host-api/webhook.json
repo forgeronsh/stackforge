@@ -1,0 +1,311 @@
+{
+  "suite": "host-api/1",
+  "group": "webhook",
+  "title": "Webhooks an app sends: its marked events, to the addresses an admin gave",
+  "header": {
+    "now": "2026-12-25T09:00:00Z",
+    "app": {
+      "id": "moreau.crm",
+      "version": "1.4.0"
+    },
+    "resources": [],
+    "leaving": ["deal.won", "deal.lost"],
+    "webhooks_out": {
+      "whk_a": {
+        "url": "https://hooks.example.com/a",
+        "events": ["deal.won"],
+        "secrets": ["whsec_c2VjcmV0"]
+      },
+      "whk_b": {
+        "url": "https://broken.example.com/b",
+        "events": ["deal.won", "deal.lost"],
+        "secrets": ["whsec_c2VjcmV0"]
+      },
+      "whk_c": {
+        "url": "https://gone.example.com/c",
+        "events": ["deal.lost"],
+        "secrets": ["whsec_c2VjcmV0"]
+      },
+      "whk_d": {
+        "url": "https://10.0.0.8/d",
+        "events": ["deal.lost"],
+        "secrets": ["whsec_c2VjcmV0"]
+      }
+    },
+    "outside": {
+      "https://hooks.example.com/a": {
+        "status": 204
+      },
+      "https://broken.example.com/b": {
+        "status": 500
+      },
+      "https://gone.example.com/c": {
+        "status": 410
+      }
+    }
+  },
+  "guarantees": [
+    {
+      "id": "HA-WEBHOOK-01",
+      "title": "Without `to`, the ids of the addresses that listen; nothing leaves",
+      "steps": [
+        {
+          "call": {
+            "op": "webhook.send",
+            "resource": null,
+            "args": {
+              "id": "msg_1",
+              "at": "2026-12-25T08:59:59Z",
+              "payload": {
+                "n": 1
+              },
+              "event": "deal.won"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "to": ["whk_a", "whk_b"]
+            }
+          },
+          "audit": []
+        },
+        {
+          "call": {
+            "op": "webhook.send",
+            "resource": null,
+            "args": {
+              "id": "msg_1",
+              "at": "2026-12-25T08:59:59Z",
+              "payload": {
+                "n": 1
+              },
+              "event": "deal.lost"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "to": ["whk_b", "whk_c", "whk_d"]
+            }
+          },
+          "audit": []
+        }
+      ]
+    },
+    {
+      "id": "HA-WEBHOOK-02",
+      "title": "An event that is not marked never leaves",
+      "steps": [
+        {
+          "call": {
+            "op": "webhook.send",
+            "resource": null,
+            "args": {
+              "id": "msg_1",
+              "at": "2026-12-25T08:59:59Z",
+              "payload": {
+                "n": 1
+              },
+              "event": "deal.opened"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "permission_denied"
+            }
+          },
+          "audit": [
+            {
+              "op": "webhook.send",
+              "decision": "deny",
+              "reason": "permission_denied",
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-WEBHOOK-03",
+      "title": "With `to`, that address alone is called, once",
+      "steps": [
+        {
+          "call": {
+            "op": "webhook.send",
+            "resource": null,
+            "args": {
+              "id": "msg_1",
+              "at": "2026-12-25T08:59:59Z",
+              "payload": {
+                "n": 1
+              },
+              "event": "deal.won",
+              "to": "whk_a"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "to": ["whk_a"]
+            }
+          },
+          "audit": [
+            {
+              "op": "webhook.send",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-WEBHOOK-04",
+      "title": "An answer that is not a success can be tried again; 410 ends it",
+      "steps": [
+        {
+          "call": {
+            "op": "webhook.send",
+            "resource": null,
+            "args": {
+              "id": "msg_1",
+              "at": "2026-12-25T08:59:59Z",
+              "payload": {
+                "n": 1
+              },
+              "event": "deal.won",
+              "to": "whk_b"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "unavailable"
+            }
+          },
+          "audit": [
+            {
+              "op": "webhook.send",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        },
+        {
+          "call": {
+            "op": "webhook.send",
+            "resource": null,
+            "args": {
+              "id": "msg_1",
+              "at": "2026-12-25T08:59:59Z",
+              "payload": {
+                "n": 1
+              },
+              "event": "deal.lost",
+              "to": "whk_c"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "to": ["whk_c"]
+            }
+          },
+          "audit": [
+            {
+              "op": "webhook.send",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": null,
+              "actor_id": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-WEBHOOK-05",
+      "title": "An address removed, or that listens no longer, is passed over",
+      "steps": [
+        {
+          "call": {
+            "op": "webhook.send",
+            "resource": null,
+            "args": {
+              "id": "msg_1",
+              "at": "2026-12-25T08:59:59Z",
+              "payload": {
+                "n": 1
+              },
+              "event": "deal.won",
+              "to": "whk_z"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "to": []
+            }
+          },
+          "audit": []
+        },
+        {
+          "call": {
+            "op": "webhook.send",
+            "resource": null,
+            "args": {
+              "id": "msg_1",
+              "at": "2026-12-25T08:59:59Z",
+              "payload": {
+                "n": 1
+              },
+              "event": "deal.won",
+              "to": "whk_c"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "to": []
+            }
+          },
+          "audit": []
+        }
+      ]
+    },
+    {
+      "id": "HA-WEBHOOK-06",
+      "title": "A private address is refused, whoever gave it",
+      "steps": [
+        {
+          "call": {
+            "op": "webhook.send",
+            "resource": null,
+            "args": {
+              "id": "msg_1",
+              "at": "2026-12-25T08:59:59Z",
+              "payload": {
+                "n": 1
+              },
+              "event": "deal.lost",
+              "to": "whk_d"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "permission_denied"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,7 +1,7 @@
 import type { MAIL_ENDS, WebhookSchema, WEBHOOK_PROVIDERS } from "@stackforge/contracts/manifest";
 import type { z } from "zod";
 
-import type { Context, JobRun } from "./context.ts";
+import type { Context, JobRun, ReceivedMail } from "./context.ts";
 import {
   handler,
   job,
@@ -76,15 +76,42 @@ export interface MailStatusDelivery {
 
 export type MailDefinition = Branded & {
   readonly name: string;
-  readonly options: Readonly<{
-    name: string;
-    description?: string;
-    on: "status";
-    status: readonly MailEnd[];
-    tag?: string;
-  }>;
-  readonly run: (delivery: MailStatusDelivery, ctx: Context) => Promise<void> | void;
+  readonly options: Readonly<
+    { name: string; description?: string } & (
+      | { on: "status"; status: readonly MailEnd[]; tag?: string }
+      | ({
+          on: "received";
+          from: "anyone" | "members" | "domains";
+          domains?: readonly string[];
+        } & Omit<MailSource, "from">)
+    )
+  >;
+  readonly run: (delivery: any, ctx: Context) => Promise<void> | void;
 };
+
+export interface MailSource {
+  /** The address, before the app's own name: `support` is `support.<app>-<organization>@…`. */
+  address: string;
+  /**
+   * Who may write: anyone (the default), the members of the Organization, their address proven, or
+   * these domains and what is under them. An answer to a mail of the app always comes in.
+   */
+  from?: "anyone" | "members" | readonly [string, ...string[]];
+  /**
+   * A mail whose sender is not proven: `flag` (the default) hands it over with `verified: false`,
+   * `reject` sends it back.
+   */
+  unverified?: "flag" | "reject";
+  /** Absence messages and mails of robots: `drop` (the default), or `deliver` them too. */
+  autoReplies?: "drop" | "deliver";
+  /** The largest mail taken, its files included: 10 MB by default, 25 MiB at most. */
+  maxBytes?: number;
+}
+
+export interface MailReceivedDelivery {
+  data: ReceivedMail;
+  run: JobRun;
+}
 
 interface CronTrigger {
   readonly source: "cron";
@@ -102,6 +129,9 @@ interface TimerTrigger<I extends z.ZodType> {
 }
 interface WebhookTrigger extends WebhookSource {
   readonly source: "webhook";
+}
+interface MailTrigger extends MailSource {
+  readonly source: "mail";
 }
 interface MailStatusTrigger extends MailStatusSource {
   readonly source: "mail-status";
@@ -135,6 +165,12 @@ export const on = {
    */
   webhook: (options: WebhookSource): WebhookTrigger => ({ source: "webhook", ...options }),
   /**
+   * Each mail received at an address of the app: `on.mail({ address: "support" })`. The host reads
+   * it, checks its sender and keeps its files before the code runs, as a job: a mail never gives
+   * the rights of a person.
+   */
+  mail: (options: MailSource): MailTrigger => ({ source: "mail", ...options }),
+  /**
    * What became of the mails of the app, once for each recipient:
    * `on.mailStatus({ tag: "invoice", status: ["bounced", "complained"] })`.
    */
@@ -154,7 +190,8 @@ export interface TriggerOptions<On> {
 /**
  * Code that something else than a person starts. A trigger that fails runs again, for about a
  * day: write it so that running twice does no harm. A cron or a timer needs `jobs.background` in
- * app.ts, a webhook `webhooks.receive`, a mail `email.send`.
+ * app.ts, a webhook `webhooks.receive`, a mail received `email.receive`, what became of one sent
+ * `email.send`.
  */
 export function trigger(
   options: TriggerOptions<CronTrigger>,
@@ -173,15 +210,24 @@ export function trigger(
   run: WebhookDefinition["run"],
 ): WebhookDefinition;
 export function trigger(
+  options: TriggerOptions<MailTrigger>,
+  run: (delivery: MailReceivedDelivery, ctx: Context) => Promise<void> | void,
+): MailDefinition;
+export function trigger(
   options: TriggerOptions<MailStatusTrigger>,
-  run: MailDefinition["run"],
+  run: (delivery: MailStatusDelivery, ctx: Context) => Promise<void> | void,
 ): MailDefinition;
 export function trigger(
   {
     on: from,
     ...named
   }: TriggerOptions<
-    CronTrigger | EventTrigger | TimerTrigger<z.ZodType> | WebhookTrigger | MailStatusTrigger
+    | CronTrigger
+    | EventTrigger
+    | TimerTrigger<z.ZodType>
+    | WebhookTrigger
+    | MailTrigger
+    | MailStatusTrigger
   >,
   run: (...args: any[]) => Promise<void> | void,
 ): Branded {
@@ -198,6 +244,23 @@ export function trigger(
       const options = Object.freeze({ provider, ...named, ...webhook });
       return brand(Object.freeze({ name: named.name, options, run }), {
         kind: "webhook",
+        name: named.name,
+        options,
+        schemas: {},
+      });
+    }
+    case "mail": {
+      const { source: _, from: who = "anyone", ...mail } = from;
+      const options = Object.freeze({
+        ...named,
+        on: "received" as const,
+        ...mail,
+        ...(typeof who === "string"
+          ? { from: who }
+          : { from: "domains" as const, domains: who.map((d) => d.toLowerCase()) }),
+      });
+      return brand(Object.freeze({ name: named.name, options, run }), {
+        kind: "mail",
         name: named.name,
         options,
         schemas: {},

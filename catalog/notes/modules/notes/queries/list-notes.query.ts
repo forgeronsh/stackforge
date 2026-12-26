@@ -7,7 +7,7 @@ export const listNotes = query(
   {
     name: "notes.list",
     description:
-      "List the notes the person can read, pinned first then the last changed. Filter by tag, or search the title and text (the best first, typing mistakes allowed); trash: true lists the trash.",
+      "List the notes the caller can read, pinned first then the last changed. Filter by tag, or search the title and text (the best first, typing mistakes allowed); trash: true lists the trash.",
     access: "read",
     input: z.object({
       tag: Tag.optional(),
@@ -17,10 +17,10 @@ export const listNotes = query(
     }),
     output: z.array(Note),
   },
-  async ({ tag, search, trash, limit }, { notes, person }) => {
+  async ({ tag, search, trash, limit }, { notes, caller }) => {
     const where = {
       trashedAt: trash ? { ne: null } : null,
-      OR: [{ visibility: "team" as const }, { authorId: person.id }],
+      OR: [{ visibility: "team" as const }, { authorId: caller.id }],
       ...(tag === undefined ? {} : { tags: { has: tag } }),
     };
     if (search !== undefined)

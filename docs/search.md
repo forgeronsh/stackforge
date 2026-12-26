@@ -54,24 +54,21 @@ others show anyway.
 
 ## Show the window
 
-In the app's shell:
+`AppFrame`, the frame of every app, already has the glass and the window, with the way to each place of
+the app's menu. An app adds what it can do:
 
 ```tsx
-import { navigate, searchApps, useLauncher } from "@stackforge/sdk/pages";
-import { AppSearch } from "@stackforge/ui/search";
+import { AppFrame } from "@stackforge/ui/frame";
 
-const launcher = useLauncher();
-// <WorkspaceShell tools={...}>
-launcher ? (
-  <AppSearch
-    apps={launcher.apps}
-    current={launcher.current}
-    search={searchApps}
-    navigate={navigate}
-    commands={[{ id: "new-page", label: "New page", shortcut: ["C"], run: openNewPage }]}
-  />
-) : null;
+<AppFrame
+  label="Wiki"
+  nav={nav}
+  title="Pages"
+  commands={[{ id: "new-page", label: "New page", shortcut: ["C"], run: openNewPage }]}
+>
+  {children}
+</AppFrame>;
 ```
 
-`commands` are what the app can do from the window. The first four show before anything is typed, the
-others are found by their name. The window does not listen to their shortcuts: it only shows them.
+The first four commands show before anything is typed, the others are found by their name. The window
+does not listen to their shortcuts: it only shows them.

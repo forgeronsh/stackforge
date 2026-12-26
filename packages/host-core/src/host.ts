@@ -13,16 +13,21 @@ import {
   permissionOps,
   personOps,
   type AuditEvent,
+  type Connection,
+  type GivenSetting,
   type HostReply,
   type OpName,
   type OpResult,
   type RecordingHeader,
+  type OpArgs,
 } from "@stackforge/contracts/host-api";
-import type { ConsumedBridge } from "@stackforge/contracts/manifest";
+import type { ConsumedBridge, MailTrigger } from "@stackforge/contracts/manifest";
 import type { Json } from "@stackforge/contracts/realtime";
 import type { z } from "zod";
 
 import type { AiService, Listener } from "./ai/index.ts";
+import type { OutgoingChat } from "./chat.ts";
+import { smsParts, type OutgoingSms, type SmsState } from "./sms.ts";
 import { byteLength, fromBase64, toBase64 } from "./bytes.ts";
 import { canonicalJson } from "./canonical.ts";
 import type { AppDatabase } from "./database.ts";
@@ -30,13 +35,47 @@ import { sha256 } from "./digest.ts";
 import { checkFile, fileOp } from "./file-ops.ts";
 import { Failure } from "./failure.ts";
 import type { FileLimits, FileStore } from "./files.ts";
+import type { Guests } from "./guests.ts";
+import {
+  AUTO_ANSWERS_A_DAY,
+  MAILS_RECEIVED_A_DAY,
+  fileNameOf,
+  isAutomatic,
+  receivedAddresses,
+  receivedId,
+  receivedMail,
+  receivedTrigger,
+  refusalOf,
+  type IncomingMail,
+  type MailAnswer,
+  type Mailbox,
+} from "./mail-in.ts";
 import { stateFiles } from "./state-files.ts";
-import { outgoingHeaders, refusedAddress, type Outside } from "./http.ts";
+import { CONNECT_PATH } from "./accounts.ts";
+import { agentAddress, type AgentCall } from "./agents.ts";
+import type { DatabaseAddress, DatabaseQuery, SqlAnswer } from "./sql/index.ts";
+import {
+  connectionAddress,
+  connectionBase,
+  databaseAddress,
+  hiddenOf,
+  refusedDatabase,
+  withProof,
+} from "./connectors.ts";
+import {
+  outgoingHeaders,
+  refusedAddress,
+  refusedHost,
+  type HttpHeader,
+  type Outside,
+} from "./http.ts";
+import { webhookRequest, type WebhookTargets } from "./webhooks-out.ts";
 import type { Quotas } from "./quotas.ts";
 import type { HostState } from "./state.ts";
 import type { Telemetry } from "./telemetry.ts";
+import { givenTo } from "./settings.ts";
 import { Uploads, type NewUpload, type UploadState } from "./uploads.ts";
-import type { Member, Work } from "./work.ts";
+import type { Member, Start, Work } from "./work.ts";
 
 export type Resource = RecordingHeader["resources"][number];
 export type Actor = AuditEvent["actor"];
@@ -50,11 +89,6 @@ export type ListedPerson = RecordingHeader["people"][string];
 export interface DirectorySource {
   people: Record<string, ListedPerson>;
   teams: Record<string, { name: string }>;
-}
-
-export interface Mailbox {
-  email: string;
-  name?: string;
 }
 
 /** A mail the host accepted, addresses resolved. */
@@ -76,6 +110,8 @@ export interface OutgoingMail {
     inline_id: string | null;
   }[];
   tag: string | null;
+  /** What makes it part of a conversation, and tells a robot's mail: checked by the host. */
+  headers: Record<string, string>;
   request_id: string | null;
   actor: Actor;
 }
@@ -85,9 +121,27 @@ export interface OutgoingNotification {
   person: string;
   title: string;
   body: string | null;
-  /** A path of the app. */
+  /** A path of the app, or an address of the Organization for what the host itself sends. */
   link: string | null;
   tag: string | null;
+  /** The message it tells (`msg_…`): its mail leaves only if this stays unread. */
+  message: string | null;
+}
+
+/** When the mail of a message leaves: once the notification stayed unread, at once, or never. */
+export const MAIL_CHOICES = ["wait", "now", "never"] as const;
+export type MailChoice = (typeof MAIL_CHOICES)[number];
+
+/** How long a person has to see a notification before its mail leaves. */
+const MAIL_WAIT_MS = 5 * 60_000;
+/** How long before the text message of an urgent one leaves. */
+const SMS_WAIT_MS = 15 * 60_000;
+
+/** What the Organization says of the mail of a message for one person. */
+export interface MessageNotice {
+  mail: MailChoice;
+  /** They saw the notification that went with it. */
+  read: boolean;
 }
 
 /** What the installation says of the app: fixed for the life of a host. */
@@ -106,6 +160,10 @@ export interface HostSetup {
   bridges?: Record<string, ConsumedBridge>;
   /** The hosts `network.fetch` names (`targets`), approved at install: what `http.fetch` reaches. */
   network?: string[];
+  /** The events that may leave as webhooks (`events.emits` of the manifest, marked `webhook`). */
+  leaving?: readonly string[];
+  /** The triggers of its mails (`mail` of the manifest): the addresses it receives at. */
+  mail?: Readonly<Record<string, MailTrigger>>;
 }
 
 /** One call of another app's operation, once the host passed its Trust checks. */
@@ -141,7 +199,13 @@ export interface DatabaseAccess {
   run(name: string, args: unknown): unknown;
   /** The approvals that wait for a person (`approval.list`), and their answer. */
   approvals(name: string, by: Member): unknown;
-  answer(name: string, args: unknown, by: Member): unknown;
+  /** Those of `among` who may answer an approval, by id. */
+  asked(
+    name: string,
+    approval: { run: string; step: string; among: Member[] },
+  ): string[] | Promise<string[]>;
+  /** `signature`: what the person signed, or whether a yes needs none here. */
+  answer(name: string, args: unknown, by: Member, signature: string | boolean): unknown;
 }
 
 /** What an address from `blob.url` lets its holder do, for the host to sign. */
@@ -185,6 +249,24 @@ export interface HostDeps {
    */
   secret(name: string, person?: string): string | undefined | Promise<string | undefined>;
   /**
+   * Where a connector leads and with what proof; undefined, it is not connected. `person`: whose
+   * account, for a connector each person connects. `stale`: the token the service just refused.
+   */
+  connection?(
+    name: string,
+    person: string | null,
+    stale?: string,
+  ): Connection | undefined | Promise<Connection | undefined>;
+  /**
+   * Everything given to the settings and flags of the app, the teams of each in the order an
+   * admin chose. Absent: nothing was, and the app reads its own defaults.
+   */
+  settings?(): readonly GivenSetting[];
+  /** Runs a statement on a database outside. Absent: no database is reachable from this host. */
+  database?(query: DatabaseQuery): Promise<SqlAnswer>;
+  /** Has an agent of the Organization make a call from its network. Absent: there is none. */
+  agents?(agent: string, call: AgentCall): Promise<object>;
+  /**
    * The address of a person the directory does not list (testApp gives every person one).
    * Listed people come from `directory`.
    */
@@ -193,6 +275,11 @@ export interface HostDeps {
   directory?(): DirectorySource;
   /** The address the app sends from: the host chooses it, the app only names itself. */
   sender(appId: string, fromName: string | undefined): Mailbox;
+  /**
+   * The whole address of a box of the app (`support`, `r-…`), what is written to it reaching
+   * `Host.receiveMail`. Absent: this host receives no mail.
+   */
+  mailbox?(box: string): string;
   /** Whether this host sends mail on (`queued`) or keeps it (`captured`, development). */
   mailStatus: "queued" | "captured";
   /** Takes a mail the host accepted; throws a `Failure` to refuse it (`rate_limited`). */
@@ -202,6 +289,30 @@ export interface HostDeps {
    * its id. Absent: the host has no Organization, and keeps nothing.
    */
   notify?(notification: OutgoingNotification): string | Promise<string>;
+  /** The page where a person signs their yes to an approval, outside of the app. */
+  signAt?(run: string, step: string): string | null;
+  /**
+   * What the person and the admin chose for the mail of a message named `tag`, and whether the
+   * person saw its notification. Absent: every such mail leaves at once.
+   */
+  notice?(
+    person: string,
+    message: { id: string; tag: string | null },
+  ): MessageNotice | Promise<MessageNotice>;
+  /**
+   * Keeps a message until the chat tool takes it, once for each id; throws a `Failure` to refuse
+   * it. `captured`: this host posts nothing.
+   */
+  chat?(message: OutgoingChat): "queued" | "captured";
+  /** The number a person gave and proved; null when they gave none. */
+  phone?(person: string): string | null | Promise<string | null>;
+  /**
+   * Keeps a text message until the provider takes it, once for each id; throws a `Failure` to
+   * refuse it. `captured`: this host sends nothing.
+   */
+  sms?(message: OutgoingSms): "queued" | "captured";
+  /** What became of a text message; null when none is known by this id. */
+  smsState?(id: string): SmsState | null;
   /**
    * The server side of the Administration ops (`admin.*`, P2-14), as the person `by`: it checks
    * that person's own rights and acts. Throws a `Failure` to refuse. Absent: unavailable.
@@ -219,12 +330,24 @@ export interface HostDeps {
    * connections it reached. Absent: nobody is connected to this host.
    */
   realtime?(channel: string, key: string | undefined, event: string, data: Json): number;
+  /** The guests of the app, and the mail that invites one. Absent: it takes none. */
+  guests?: {
+    known: Guests;
+    /** Mails `to` the way to the page `path` of the public address. */
+    mail(to: string, path: string): void | Promise<void>;
+    /** The public address of the app, with no `/` at its end. */
+    origin(): string;
+  };
   /** Serves the models of the Organization (`ai.*`). Absent: it has not set up AI. */
   ai?: AiService | undefined;
   /** Makes an app's call outside (`http.fetch`), once checked. Absent: nothing is reachable. */
   outside?: Outside;
+  /** Where the webhooks of the app go (`webhook.send`). Absent: nobody listens. */
+  webhooks?: WebhookTargets;
   /** The platform's own domains, which no app reaches through `http.fetch`. */
   ownDomains?: readonly string[];
+  /** Whether an app of this platform answers at a name outside `ownDomains`: refused as they are. */
+  servedHere?(host: string): Promise<boolean>;
   /**
    * Runs the work of a call that passed every check, or something in its place: how a test makes
    * a call fail as it would in production. A host that serves people never sets it.
@@ -255,7 +378,9 @@ export function localDatabases(
     batch: (name, args, by) => get(name).batch(args as never, Date.parse(now()), by),
     run: (name, args) => get(name).run(args as never),
     approvals: (name, by) => get(name).approvals(by),
-    answer: (name, args, by) => get(name).answer(args as never, by, Date.parse(now())),
+    asked: (name, approval) => get(name).asked(approval),
+    answer: (name, args, by, signature) =>
+      get(name).answer(args as never, by, Date.parse(now()), signature),
     search: (name, args) => get(name).search(args as never),
   };
 }
@@ -284,9 +409,11 @@ function seenOf(op: OpName, resource: unknown, input: unknown) {
       ? (url?.hostname ?? null)
       : op === "ai.generate"
         ? String(args.model).slice(0, 128)
-        : typeof resource === "string"
-          ? resource.slice(0, 128)
-          : null;
+        : op === "webhook.send"
+          ? String(args.event).slice(0, 128)
+          : typeof resource === "string"
+            ? resource.slice(0, 128)
+            : null;
   const statements = Array.isArray(args.statements) ? args.statements : [];
   const sql = op === "database.batch" ? (statements[0] as { sql?: unknown })?.sql : args.sql;
   const more = statements.length > 1 ? `(${statements.length} statements) ` : "";
@@ -409,6 +536,8 @@ export class Host {
       return ok({});
     }
 
+    if (call.op === "webhook.send") return this.#webhook(call, actor);
+
     // A limit the app declares on itself: nothing to allow, only to count.
     if (call.op === "rate.take") {
       const args = operations["rate.take"].args.parse(call.args);
@@ -416,6 +545,15 @@ export class Host {
         // Under a name of its own: the app never counts on the host's counters.
         this.#deps.state.takeRate({ ...args, key: `app:${args.key}` }),
       );
+    }
+
+    // What the app reads to know how it is set: nothing to allow, like its own configuration.
+    if (call.op === "settings.read") {
+      const id = actor.kind === "user" ? actor.id : null;
+      const known = id === null ? null : this.#active(id);
+      const person = id === null ? null : { id, teams: known?.teams ?? [] };
+      const { settings } = this.#deps;
+      return this.#guard(call, () => ({ values: givenTo(settings?.() ?? [], person) }));
     }
 
     // The person's own ops: no permission, not audited, but a person's ticket.
@@ -444,14 +582,14 @@ export class Host {
         );
       }
       if (this.#setup.integrity === "modified") {
-        const what =
-          call.op.startsWith("email.") || call.op === "notification.send"
-            ? "sending"
-            : call.op === "http.fetch"
-              ? "calling outside"
-              : call.op.startsWith("ai.")
-                ? "AI"
-                : "sensitive data";
+        const sends = ["email.", "notification.", "chat.", "sms."];
+        const what = sends.some((start) => call.op.startsWith(start))
+          ? "sending"
+          : call.op === "http.fetch"
+            ? "calling outside"
+            : call.op.startsWith("ai.")
+              ? "AI"
+              : "sensitive data";
         return deny(
           fail("integrity_degraded", `This installation was modified: ${what} is paused.`),
           actor,
@@ -468,15 +606,33 @@ export class Host {
       if (call.op === "ai.models")
         return this.#guard(call, async () => ({ models: (await this.#deps.ai?.models()) ?? [] }));
       if (call.op === "teams.list") return this.#guard(call, () => this.#teams());
+      if (call.op.startsWith("guests."))
+        return this.#guard(call, () => this.#guests(call.op, call.args));
       if (call.op === "notification.send")
         return this.#guard(call, () => this.#notification(call.args));
+      if (call.op === "chat.send")
+        return this.#guard(call, () => {
+          const { id = this.#deps.nextId("cht"), ...rest } = operations["chat.send"].args.parse(
+            call.args,
+          );
+          const status = this.#deps.chat?.({ ...rest, id }) ?? "captured";
+          return { id, status };
+        });
+      if (call.op === "sms.send") return this.#guard(call, () => this.#sms(call));
+      if (call.op === "sms.get")
+        return this.#guard(call, () => ({
+          sms: this.#deps.smsState?.(operations["sms.get"].args.parse(call.args).id) ?? null,
+        }));
       if (call.op === "email.get")
         return this.#guard(call, () => ({
           mail: this.#deps.state.mail(operations["email.get"].args.parse(call.args).id),
         }));
-      return this.#guard(call, () =>
-        this.#email(call, actor, operations["email.send"].args.parse(call.args)),
-      );
+      if (call.op === "email.address")
+        return this.#guard(call, () => {
+          const { to, thread } = operations["email.address"].args.parse(call.args);
+          return { address: this.#threadAddress(to, thread) };
+        });
+      return this.#guard(call, () => this.#mail(call, actor));
     }
 
     if (call.op === "bridge.call") return this.#bridge(call, actor);
@@ -528,13 +684,16 @@ export class Host {
     // A person's secret is read with that person's ticket only: a job or a call without ticket
     // has no person to read it for.
     let person: string | undefined;
-    if (resource.kind === "secret" && resource.scope === "person") {
+    if (
+      (resource.kind === "secret" || resource.kind === "connector") &&
+      resource.scope === "person"
+    ) {
       const id = actor.kind === "user" ? actor.id : null;
       if (id === null || this.#active(id) === null) {
         return deny(
           fail(
             "person_unknown",
-            `The secret \`${resource.name}\` is each person's own: read it with the ticket of a person of the organization.`,
+            `The ${resource.kind} \`${resource.name}\` is each person's own: use it with the ticket of a person of the organization.`,
           ),
           actor,
           resource,
@@ -543,26 +702,13 @@ export class Host {
       person = id;
     }
     // Who answers is who the ticket stands for, with the teams they have now: never what the app says.
-    if (call.op === "approval.list" || call.op === "approval.answer") {
-      const id = actor.kind === "user" ? actor.id : null;
-      const member = id === null ? null : this.#active(id);
-      if (id === null || member === null)
-        return deny(
-          fail("person_unknown", "An approval needs the ticket of a person of the organization."),
-          actor,
-          resource,
-        );
-      const by = { person: id, teams: member.teams };
-      const { databases } = this.#deps;
-      const args = operations[call.op].args.parse(call.args);
-      if (call.op === "approval.list")
-        return this.#guard(call, () => databases.approvals(resource.name, by));
-      const reply = await this.#guard(call, () => databases.answer(resource.name, args, by));
-      if (reply.ok) this.#record(call, "allow", null, actor, resource, null);
-      return !reply.ok && reply.error.kind === "permission_denied"
-        ? deny(reply, actor, resource)
-        : reply;
-    }
+    if (call.op === "approval.list" || call.op === "approval.answer")
+      return this.#approval(call, actor, resource, this.#setup.integrity === "development");
+    if (resource.kind === "connector")
+      return this.#connector(call, actor, resource, person ?? null).catch((error: unknown) => {
+        if (Failure.is(error)) return { ok: false, error: error.error };
+        throw error;
+      });
     const sensitive = resource.data_domain !== undefined || call.op === "secret.get";
     if (sensitive && this.#setup.integrity === "modified") {
       return deny(
@@ -583,6 +729,135 @@ export class Host {
     return !reply.ok && reply.error.kind === "permission_denied"
       ? deny(reply, actor, resource)
       : reply;
+  }
+
+  async #batch(name: string, args: Record<string, unknown>, by: string | null): Promise<unknown> {
+    const done = await this.#deps.databases.batch(name, args, by);
+    const { run, waits = [] } = (args.work ?? {}) as Work;
+    if (run !== undefined)
+      for (const { step, approval } of waits)
+        if (approval !== undefined) await this.#tellAsked(name, run.id, step, approval);
+    return done;
+  }
+
+  /** Tells those asked, in their inbox. The approval is kept: a failure here undoes nothing. */
+  async #tellAsked(
+    name: string,
+    run: string,
+    step: string,
+    { title, to, sign }: NonNullable<NonNullable<Work["waits"]>[number]["approval"]>,
+  ): Promise<void> {
+    const { databases, notify, signAt } = this.#deps;
+    if (notify === undefined) return;
+    const among = Object.entries(this.#directory().people)
+      .filter(([id, { disabled, teams }]) =>
+        to.some(
+          (one) =>
+            ("person" in one ? one.person === id : teams.includes(one.team)) && disabled !== true,
+        ),
+      )
+      .map(([person, { teams }]) => ({ person, teams }));
+    try {
+      const link = sign === true ? (signAt?.(run, step) ?? null) : null;
+      for (const person of await databases.asked(name, { run, step, among }))
+        await notify({ person, title, body: null, link, tag: "approval", message: null });
+    } catch (error) {
+      console.error(JSON.stringify({ event: "approval.notify", error: String(error) }));
+    }
+  }
+
+  async #approval(
+    call: Call,
+    actor: Actor,
+    resource: Resource,
+    signature: string | boolean,
+  ): Promise<HostReply> {
+    const refuse = (reply: HostReply): HostReply => {
+      if (!reply.ok) this.#record(call, "deny", reply.error.kind, actor, resource, null);
+      return reply;
+    };
+    const id = actor.kind === "user" ? actor.id : null;
+    const member = id === null ? null : this.#active(id);
+    if (id === null || member === null)
+      return refuse(
+        fail("person_unknown", "An approval needs the ticket of a person of the organization."),
+      );
+    const by = { person: id, teams: member.teams };
+    const { databases } = this.#deps;
+    if (call.op === "approval.list")
+      return this.#guard(call, () => databases.approvals(resource.name, by));
+    const args = operations["approval.answer"].args.parse(call.args);
+    const reply = await this.#guard(call, () =>
+      databases.answer(resource.name, args, by, signature),
+    );
+    if (reply.ok) this.#record(call, "allow", null, actor, resource, null);
+    return !reply.ok && reply.error.kind === "permission_denied" ? refuse(reply) : reply;
+  }
+
+  /**
+   * An approval as the sign-in address handles it, outside of the app: what waits for a person,
+   * or their answer with what they signed (`signature`, checked by the caller).
+   */
+  async approvalFor(
+    person: string,
+    signed: { args: OpArgs<"approval.answer">; signature: string } | null,
+  ): Promise<HostReply> {
+    const resource = this.#setup.resources.find(
+      (r) => r.kind === "database" && r.name === WORK_DATABASE,
+    );
+    if (resource === undefined) return fail("resource_not_declared", "This app has no database.");
+    const op = signed === null ? "approval.list" : "approval.answer";
+    const call = { op, resource: WORK_DATABASE, args: signed?.args ?? {} } as Call;
+    const actor: Actor = { kind: "user", id: person };
+    return this.#approval(call, actor, resource, signed?.signature ?? false);
+  }
+
+  /** The guests of the app, told by their id: no address goes to the audit. */
+  async #guests(op: string, args: unknown): Promise<unknown> {
+    const { guests } = this.#deps;
+    if (guests === undefined)
+      throw new Failure(hostError("unavailable", "This app takes no guests."));
+    if (op === "guests.invite") {
+      const { email, path } = operations["guests.invite"].args.parse(args);
+      const guest = guests.known.inviteByMail(email);
+      if (guest === null)
+        throw new Failure(
+          hostError("rate_limited", "This address was invited too often: try again in an hour.", {
+            retry_after: 3600,
+          }),
+        );
+      await guests.mail(guest.email, path);
+      return { id: guest.id };
+    }
+    if (op === "guests.link") {
+      const { page, path, params, seconds } = operations["guests.link"].args.parse(args);
+      const origin = guests.origin();
+      const { id, token } = guests.known.link(page, params, seconds);
+      return { id, url: `${origin}${path}#link=${token}` };
+    }
+    if (op === "guests.unlink") {
+      const { id } = operations["guests.unlink"].args.parse(args);
+      return { removed: guests.known.unlink(id) };
+    }
+    if (op === "guests.remove") {
+      const { id } = operations["guests.remove"].args.parse(args);
+      return { removed: guests.known.remove(id) };
+    }
+    const at = (seconds: number) =>
+      new Date(seconds * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
+    const view = (guest: NonNullable<ReturnType<Guests["get"]>>) => ({
+      id: guest.id,
+      email: guest.email,
+      created_at: at(guest.created),
+      seen_at: at(guest.seen),
+    });
+    if (op === "guests.list") {
+      const { after, seen_before, limit } = operations["guests.list"].args.parse(args);
+      const before = seen_before === undefined ? undefined : Date.parse(seen_before) / 1000;
+      return { guests: guests.known.list({ after, before, limit }).map(view) };
+    }
+    const found = guests.known.get(operations["guests.get"].args.parse(args).id);
+    return { guest: found === null ? null : view(found) };
   }
 
   /** Work goes with the app's own database, and starts only what the manifest declares. */
@@ -850,15 +1125,85 @@ export class Host {
     const args = operations["http.fetch"].args.parse(call.args);
     const url = new URL(args.url);
     const audited: Call = { ...call, resource: url.hostname };
-    const { outside, ownDomains } = this.#deps;
-    const refused = refusedAddress(url, this.#setup.network ?? [], {
-      development: this.#setup.integrity === "development",
+    const { ownDomains, servedHere } = this.#deps;
+    const targets = this.#setup.network ?? [];
+    const development = this.#setup.integrity === "development";
+    let refused = refusedAddress(url, targets, {
+      development,
       ...(ownDomains === undefined ? {} : { ownDomains }),
     });
+    if (refused === null && servedHere !== undefined) {
+      const asked = await this.#attempt(() => servedHere(url.hostname));
+      if (!asked.ok) return asked;
+      if (asked.result === true)
+        refused = refusedAddress(url, targets, { development, ownDomains: [url.hostname] });
+    }
     if (refused !== null) {
       this.#record(audited, "deny", "permission_denied", actor, undefined, permission);
       return fail("permission_denied", refused, { permission });
     }
+    return this.#outside(audited, call, args, url, actor, permission, (headers) => headers);
+  }
+
+  /** An event of the app, to one of the addresses an admin gave for it, or which they are. */
+  async #webhook(call: Call, actor: Actor): Promise<HostReply> {
+    const { to, ...message } = operations["webhook.send"].args.parse(call.args);
+    const deny = (reply: HostReply) => {
+      if (!reply.ok) this.#record(call, "deny", reply.error.kind, actor, undefined, null);
+      return reply;
+    };
+    if (this.#setup.leaving?.includes(message.event) !== true)
+      return deny(
+        fail(
+          "permission_denied",
+          `The event \`${message.event}\` stays inside the app: mark it \`webhook: true\`.`,
+        ),
+      );
+    const { webhooks, outside, ownDomains } = this.#deps;
+    if (to === undefined)
+      return this.#guard(call, async () => ({
+        to: (await webhooks?.listening(message.event)) ?? [],
+      }));
+    if (this.#setup.integrity === "modified")
+      return deny(fail("integrity_degraded", "This installation was modified: sending is paused."));
+    return this.#guard(call, async () => {
+      const target = await webhooks?.open(to, message.event);
+      if (webhooks === undefined || target === undefined || target === null) return { to: [] };
+      const url = new URL(target.url);
+      // Checked when it was given too: what is refused may have changed since.
+      const refused = refusedHost(url, {
+        development: this.#setup.integrity === "development",
+        anyPort: true,
+        ...(ownDomains === undefined ? {} : { ownDomains }),
+      });
+      if (refused !== null) throw new Failure(hostError("permission_denied", refused));
+      if (outside === undefined)
+        throw new Failure(hostError("unavailable", "This host does not call outside addresses."));
+      await this.#deps.quotas.take("http_calls");
+      this.#record({ ...call, resource: url.hostname }, "allow", null, actor, undefined, null);
+      const now = this.#deps.now();
+      let status: number | null = null;
+      try {
+        ({ status } = await outside(await webhookRequest(target, message, Date.parse(now))));
+      } finally {
+        await webhooks.tried(to, { at: now, status });
+      }
+      if (status === 410 || (status >= 200 && status < 300)) return { to: [to] };
+      throw new Failure(hostError("unavailable", `\`${url.hostname}\` answered ${status}.`));
+    });
+  }
+
+  /** The call itself, counted and audited, once its address passed the checks. */
+  async #outside(
+    audited: Call,
+    call: Call,
+    args: { method: string; headers: HttpHeader[]; body?: string | undefined },
+    url: URL,
+    actor: Actor,
+    permission: string,
+    prove: (headers: HttpHeader[]) => HttpHeader[],
+  ): Promise<HostReply> {
+    const { outside } = this.#deps;
     const body = args.body === undefined ? null : fromBase64(args.body);
     if (body !== null && body.length > limits.http_body_bytes)
       return fail(
@@ -875,10 +1220,158 @@ export class Host {
       const reply = await outside({
         url: url.href,
         method: args.method,
-        headers: outgoingHeaders(args.headers),
+        headers: prove(outgoingHeaders(args.headers)),
         body,
       });
       return { status: reply.status, headers: reply.headers, body: toBase64(reply.body) };
+    });
+  }
+
+  /**
+   * A call through a connector: what the admin gave says where it goes and with what proof, and
+   * the app learns neither.
+   */
+  async #connector(
+    call: Call,
+    actor: Actor,
+    resource: Resource,
+    person: string | null,
+  ): Promise<HostReply> {
+    const permission = "connectors.use";
+    const deny = (reply: HostReply) => {
+      if (!reply.ok) this.#record(call, "deny", reply.error.kind, actor, undefined, permission);
+      return reply;
+    };
+    if (!this.#setup.grants.includes(permission))
+      return deny(
+        fail("permission_denied", `The permission \`${permission}\` is not granted to this app.`, {
+          permission,
+        }),
+      );
+    const find = async (stale?: string) => {
+      const found = await this.#deps.connection?.(resource.name, person, stale);
+      return found === undefined || found.auth.kind === "oauth2" ? null : found;
+    };
+    const connection = await find();
+    if (call.op === "connector.status")
+      return ok({
+        connected: connection !== null,
+        account: connection?.account?.label ?? null,
+        connect: person === null ? null : `${CONNECT_PATH}${resource.name}`,
+      });
+    if (this.#setup.integrity === "modified")
+      return deny(
+        fail("integrity_degraded", "This installation was modified: calling outside is paused."),
+      );
+    const through = connection === null ? null : agentAddress(connection.url);
+    if (through !== null)
+      return this.#throughAgent(call, actor, permission, through, resource.write === true);
+    const database = connection === null ? null : databaseAddress(connection.url);
+    const base = connection === null ? null : connectionBase(connection.url);
+    if (connection === null || (base === null && database === null))
+      return fail(
+        "not_connected",
+        person === null
+          ? `The connector \`${resource.name}\` is not connected yet: an admin does it in Administration.`
+          : `This person has not connected \`${resource.name}\` yet: they do it at ${CONNECT_PATH}${resource.name}.`,
+      );
+    const { ownDomains } = this.#deps;
+    const options = {
+      development: this.#setup.integrity === "development",
+      anyPort: true,
+      ...(ownDomains === undefined ? {} : { ownDomains }),
+    };
+    const queries = call.op === "connector.query";
+    if (base === null || queries) {
+      if (database === null || !queries)
+        return fail(
+          "malformed_call",
+          queries
+            ? `The connector \`${resource.name}\` leads to an API: call it with fetch.`
+            : `The connector \`${resource.name}\` leads to a database: call it with query.`,
+        );
+      const refused = refusedDatabase(database, options);
+      if (refused !== null) return deny(fail("permission_denied", refused, { permission }));
+      return this.#query(call, actor, permission, connection, database, resource.write === true);
+    }
+    const args = operations["connector.fetch"].args.parse(call.args);
+    const url = connectionAddress(base, args.path, connection.account?.hosts);
+    const refused =
+      url === null
+        ? `This path leads outside the connector \`${resource.name}\`.`
+        : refusedHost(url, options);
+    if (url === null || refused !== null)
+      return deny(fail("permission_denied", refused ?? "", { permission }));
+    const send = ({ auth }: Connection) => {
+      for (const value of hiddenOf(auth)) this.#deps.telemetry.hide(value);
+      return this.#outside(call, call, args, url, actor, permission, (headers) =>
+        withProof(headers, auth),
+      );
+    };
+    const reply = await send(connection);
+    // The service took the access back early: it is renewed, and the call made once more. A 401
+    // did nothing there.
+    const refused401 = reply.ok && (reply.result as { status?: number }).status === 401;
+    if (!refused401 || connection.account === undefined || connection.auth.kind !== "bearer")
+      return reply;
+    const { token } = connection.auth;
+    const renewed = await find(token);
+    return renewed?.auth.kind === "bearer" && renewed.auth.token !== token ? send(renewed) : reply;
+  }
+
+  /** A call an agent of the Organization makes from its network, audited like any call outside. */
+  async #throughAgent(
+    call: Call,
+    actor: Actor,
+    permission: string,
+    { agent, target }: { agent: string; target: string },
+    write: boolean,
+  ): Promise<HostReply> {
+    let sent: AgentCall;
+    if (call.op === "connector.query") {
+      const { sql, params } = operations["connector.query"].args.parse(call.args);
+      sent = { target, op: "connector.query", write, sql, params };
+    } else {
+      const { path, method, headers, body } = operations["connector.fetch"].args.parse(call.args);
+      if (body !== undefined && fromBase64(body).length > limits.http_body_bytes)
+        return fail(
+          "too_large",
+          `A call outside sends at most ${limits.http_body_bytes} bytes of body.`,
+        );
+      const kept = outgoingHeaders(headers);
+      sent = { target, op: "connector.fetch", path, method, headers: kept, body: body ?? null };
+    }
+    const room = await this.#attempt(() => this.#deps.quotas.take("http_calls"));
+    if (!room.ok) return room;
+    this.#record(call, "allow", null, actor, undefined, permission);
+    return this.#guard(call, async () => {
+      const { agents } = this.#deps;
+      if (agents === undefined)
+        throw new Failure(hostError("unavailable", "This host has no agents."));
+      return { ...(await agents(agent, sent)) };
+    });
+  }
+
+  /** One statement on a database, audited like any call outside. */
+  async #query(
+    call: Call,
+    actor: Actor,
+    permission: string,
+    { auth }: Connection,
+    address: DatabaseAddress,
+    write: boolean,
+  ): Promise<HostReply> {
+    const { sql, params } = operations["connector.query"].args.parse(call.args);
+    const { database } = this.#deps;
+    for (const value of hiddenOf(auth)) this.#deps.telemetry.hide(value);
+    const room = await this.#attempt(() => this.#deps.quotas.take("http_calls"));
+    if (!room.ok) return room;
+    this.#record(call, "allow", null, actor, undefined, permission);
+    return this.#guard(call, async () => {
+      if (database === undefined)
+        throw new Failure(hostError("unavailable", "This host does not reach databases."));
+      const [user, password] = auth.kind === "basic" ? [auth.username, auth.password] : ["", ""];
+      return { ...(await database({ ...address, user, password, write, sql, params })) };
     });
   }
 
@@ -964,7 +1457,7 @@ export class Host {
         return databases.query(name, a);
       case "database.batch":
         this.#checkWork(name, a.work as Work | undefined);
-        return databases.batch(name, a, actor.kind === "user" ? actor.id : null);
+        return this.#batch(name, a, actor.kind === "user" ? actor.id : null);
       case "database.search":
         return databases.search(name, a);
       case "database.run":
@@ -1150,11 +1643,205 @@ export class Host {
         hostError("precondition_failed", `No person \`${a.person}\` in this organization.`),
       );
     }
-    const { body = null, link = null, tag = null } = a;
-    const id = await this.#deps.notify?.({ person: a.person, title: a.title, body, link, tag });
+    const { person, title, body = null, link = null, tag = null, message = null } = a;
+    const id = await this.#deps.notify?.({ person, title, body, link, tag, message });
     return id === undefined
       ? { id: this.#deps.nextId("ntf"), status: "captured" }
       : { id, status: "delivered" };
+  }
+
+  /** The address the app receives mail at, whole; refused when it is none of the manifest's. */
+  #mailbox(box: string): string {
+    if (this.#deps.mailbox === undefined)
+      throw new Failure(hostError("unavailable", "This host receives no mail."));
+    if (!receivedAddresses(this.#setup.mail ?? {}).includes(box))
+      throw new Failure(
+        hostError(
+          "precondition_failed",
+          `The app receives no mail at \`${box}\`: add a trigger \`on.mail({ address: "${box}" })\`.`,
+        ),
+      );
+    return this.#deps.mailbox(box);
+  }
+
+  #threadAddress(box: string, thread: string): string {
+    // Refuses a box the app does not have.
+    this.#mailbox(box);
+    const secret = this.#deps.state.replySecret(box, thread);
+    return this.#deps.mailbox?.(`r-${secret}`) ?? "";
+  }
+
+  /**
+   * What the door read of a mail for this app. Accepted once it cannot be lost any more: `start`
+   * keeps the run of its trigger. `member` finds an active person of the Organization by address.
+   */
+  async receiveMail(
+    mail: IncomingMail,
+    {
+      member,
+      start,
+    }: {
+      member(email: string): string | undefined;
+      start(run: Start): void | Promise<void>;
+    },
+  ): Promise<MailAnswer> {
+    const { state } = this.#deps;
+    const refuse = (reason: string, later = false): MailAnswer => ({
+      accepted: false,
+      later,
+      reason,
+    });
+    const answered = mail.box.startsWith("r-") ? state.repliedTo(mail.box.slice(2)) : null;
+    const address = answered?.box ?? mail.box;
+    const found = receivedTrigger(this.#setup.mail ?? {}, address);
+    if (found === undefined) return refuse("There is no such address.");
+    if (this.#setup.integrity === "modified") return refuse("This app is paused.", true);
+    const [name, trigger] = found;
+    const verified = mail.auth.dmarc === "pass";
+    const person = verified ? member(mail.from.email.toLowerCase()) : undefined;
+    const reason = refusalOf(mail, trigger, { verified, person }, answered !== null);
+    if (reason !== null) return refuse(reason);
+    if (trigger.auto_replies === "drop" && isAutomatic(mail)) return { accepted: true };
+
+    const id = receivedId(mail);
+    if (state.received(id) === null) {
+      const day = 86_400;
+      if (state.rateUsed("mail:received") >= MAILS_RECEIVED_A_DAY)
+        return refuse("This address received too many mails today.", true);
+      state.spendRate("mail:received", 1, day);
+    }
+    const attachments = [];
+    for (const [i, file] of mail.attachments.entries()) {
+      const filename = fileNameOf(file.filename, i + 1);
+      attachments.push({
+        filename,
+        contentType: file.contentType,
+        size: file.content.length,
+        key: await this.#keepAttachment(`mail/${id}/${i + 1}/${filename}`, file),
+        ...(file.inlineId === null ? {} : { inlineId: file.inlineId }),
+      });
+    }
+    const input = receivedMail(mail, {
+      id,
+      receivedAt: this.#deps.now(),
+      address,
+      verified,
+      thread: answered?.thread ?? null,
+      person,
+      attachments,
+    });
+    state.addReceived({
+      id,
+      box: address,
+      sender: mail.from.email.toLowerCase(),
+      messageId: input.messageId ?? null,
+      references: mail.headers["references"] ?? null,
+    });
+    await start({
+      id: crypto.randomUUID(),
+      kind: "mail",
+      name,
+      key: id,
+      input: input as unknown as Start["input"],
+    });
+    return { accepted: true };
+  }
+
+  /** Keeps a file of a mail among the app's own; null when the app takes no such file. */
+  async #keepAttachment(
+    key: string,
+    file: IncomingMail["attachments"][number],
+  ): Promise<string | null> {
+    const store = this.#setup.resources.find((r) => r.kind === "blob");
+    if (store === undefined) return null;
+    try {
+      checkFile(this.#setup.files, file.content.length, file.contentType);
+      await this.#deps.quotas.files(file.content.length, () => this.fileBytes());
+    } catch (error) {
+      if (error instanceof Failure) return null;
+      throw error;
+    }
+    await this.files.put(store.name, {
+      key,
+      body: file.content,
+      contentType: file.contentType,
+      metadata: {},
+    });
+    return key;
+  }
+
+  /** What puts an answer in the conversation of the mail received, and stops two robots. */
+  #answerHeaders(id: string, actor: Actor): Record<string, string> {
+    const { state } = this.#deps;
+    const mail = state.received(id);
+    if (mail === null) return {};
+    const headers: Record<string, string> = {};
+    if (mail.messageId !== null && /^<[^\s<>]{1,900}>$/.test(mail.messageId)) {
+      headers["In-Reply-To"] = mail.messageId;
+      const before = mail.references?.match(/<[^\s<>]+>/g) ?? [];
+      const all = [...before.slice(0, 1), ...before.slice(1).slice(-10), mail.messageId];
+      while (all.length > 1 && all.join(" ").length > 1900) all.shift();
+      headers["References"] = all.join(" ");
+    }
+    if (actor.kind === "user") return headers;
+    const key = `mail:answered:${mail.sender}`;
+    const day = 86_400;
+    if (state.rateUsed(key) >= AUTO_ANSWERS_A_DAY)
+      throw new Failure({
+        ...hostError(
+          "rate_limited",
+          `The app already answered ${AUTO_ANSWERS_A_DAY} mails of this address by itself today.`,
+        ),
+        retry_after: state.rateWait(key, AUTO_ANSWERS_A_DAY, 1, day),
+      });
+    state.spendRate(key, 1, day);
+    return { ...headers, "Auto-Submitted": "auto-replied" };
+  }
+
+  /** The text of an urgent message leaves only when its person did not see the notification. */
+  async #sms(call: Call) {
+    const a = operations["sms.send"].args.parse(call.args);
+    const { text, tag = null, id = this.#deps.nextId("sms") } = a;
+    const { parts } = smsParts(text);
+    const { notice, phone, sms, smsState } = this.#deps;
+    // Sent before, and the answer was lost.
+    if (smsState?.(id)) return { id, parts, status: "queued" };
+    if (typeof a.to === "string")
+      return { id, parts, status: sms?.({ id, to: a.to, text, tag, parts }) ?? "captured" };
+    const { person } = a.to;
+    if (this.#active(person) === null)
+      throw new Failure(
+        hostError("precondition_failed", `No person \`${person}\` in this organization.`),
+      );
+    if (a.message !== undefined && notice !== undefined) {
+      const { read } = await notice(person, { id: a.message.id, tag });
+      if (read) return { id, parts, status: "skipped" };
+      const until = Date.parse(a.message.at) + SMS_WAIT_MS;
+      if (a.message.wait && Date.parse(this.#deps.now()) < until)
+        return { id, parts, status: "held", retry_at: new Date(until).toISOString() };
+    }
+    const to = phone === undefined ? person : await phone(person);
+    if (to === null) return { id, parts, status: "skipped" };
+    return { id, parts, status: sms?.({ id, to, text, tag, parts }) ?? "captured" };
+  }
+
+  /** The mail of a message leaves only when its person wants it, and did not see it elsewhere. */
+  async #mail(call: Call, actor: Actor) {
+    const a = operations["email.send"].args.parse(call.args);
+    const to = a.to[0]!;
+    const { notice, state } = this.#deps;
+    if (a.message !== undefined && "person" in to && notice !== undefined) {
+      const { id, at, wait } = a.message;
+      if (state.sentMail(a.id, a.idempotency_key) === null) {
+        const { mail, read } = await notice(to.person, { id, tag: a.tag ?? null });
+        const none = { message_id: a.id ?? id, deduplicated: false };
+        if (mail === "never" || (mail === "wait" && read)) return { ...none, status: "skipped" };
+        const until = Date.parse(at) + MAIL_WAIT_MS;
+        if (mail === "wait" && wait && Date.parse(this.#deps.now()) < until)
+          return { ...none, status: "held", retry_at: new Date(until).toISOString() };
+      }
+    }
+    return this.#email(call, actor, a);
   }
 
   #email(call: Call, actor: Actor, a: z.output<(typeof operations)["email.send"]["args"]>) {
@@ -1200,21 +1887,34 @@ export class Host {
         hostError("too_large", `A mail holds at most ${limits.email_bytes} bytes.`),
       );
     }
+    // A host that receives no mail has one address to send from, and no answer to expect.
+    const from: Mailbox = {
+      ...this.#deps.sender(this.#setup.app.id, a.from_name),
+      ...(a.from !== undefined && this.#deps.mailbox !== undefined
+        ? { email: this.#mailbox(a.from) }
+        : {}),
+    };
+    const [only, ...others] = receivedAddresses(this.#setup.mail ?? {});
+    const box = a.from ?? (others.length === 0 ? only : undefined);
+    const threaded =
+      a.thread !== undefined && box !== undefined && this.#deps.mailbox !== undefined;
+    const headers = a.in_reply_to === undefined ? {} : this.#answerHeaders(a.in_reply_to, actor);
     this.#deps.quotas.take("mail_recipients", to.length + cc.length + bcc.length);
     const id = a.id ?? this.#deps.nextId("eml");
     this.#deps.mail({
       message_id: id,
       at: this.#deps.now(),
-      from: this.#deps.sender(this.#setup.app.id, a.from_name),
+      from,
       to,
       cc,
       bcc,
-      reply_to: a.reply_to ?? null,
+      reply_to: a.reply_to ?? (threaded ? { email: this.#threadAddress(box, a.thread!) } : null),
       subject: a.subject,
       text: a.text ?? null,
       html: a.html ?? null,
       attachments: files,
       tag: a.tag ?? null,
+      headers,
       request_id: call.ctx?.request_id ?? null,
       actor,
     });

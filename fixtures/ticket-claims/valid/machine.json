@@ -1,0 +1,14 @@
+{
+  "v": 1,
+  "host": "inst-moreau-1",
+  "app": "moreau.crm",
+  "rid": "req_8f2c",
+  "actor": {
+    "kind": "machine",
+    "machine": "mch_01JFXAAAAAAAAAAAAAAACKAJRE",
+    "key": "key_01JFXAAAAAAAAAAAAAAACKAJRE",
+    "access": ["read"]
+  },
+  "iat": 1797498000,
+  "exp": 1797498900
+}

@@ -1,10 +1,7 @@
-// The grain of the Forgeron landing, on the home page: the two top corners of the page, and two
-// opposite corners of each app's tile. Its two tones are the CSS custom properties `--grain-1`
-// and `--grain-2`, so a tile takes its app's colour from the stylesheet. It stands still for a
-// reader who asked for less motion, and stops off screen.
 import { bayer } from "@forgeron/shaders";
 import { animateCanvas, prefersStill } from "@forgeron/shaders/dom";
 import { useEffect, useRef } from "react";
+import { cx } from "./cx";
 
 type Level = (x: number, y: number, t: number, w: number, h: number) => number;
 
@@ -14,7 +11,7 @@ const PX = 4;
 const swirl = (x: number, y: number, t: number) =>
   0.5 + 0.5 * Math.sin(x / 74 + t * 0.9 + Math.sin(y / 58 - t * 0.6) * 1.8);
 
-/** The top corners of the page; the words in the middle stay clean. */
+/** The top corners of a page; the words in the middle stay clean. */
 const corners: Level = (x, y, t, w, h) => {
   const side = Math.min(x, w - x);
   const c = Math.max(0, 1 - Math.hypot(side / Math.min(w * 0.25, 420), y / (h * 0.98)));
@@ -39,14 +36,21 @@ function toneOf(canvas: HTMLCanvasElement, name: string): number[] {
   return (getComputedStyle(canvas).color.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number);
 }
 
-export function Grain({ seed, className }: { seed?: number; className: string }) {
+export interface GrainProps {
+  /** A tile's grain, turned by this number; without it, the top corners of a page. */
+  seed?: number;
+  className?: string;
+}
+
+/** The grain, filling its positioned container behind what it holds. Decorative. */
+export function Grain({ seed, className }: GrainProps) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const canvas = ref.current;
     const context = canvas?.getContext("2d");
     if (!canvas || !context) return;
     const level = seed === undefined ? corners : tile(seed);
-    let image: ImageData;
+    let image: ImageData | undefined;
     let tones: ReadonlyArray<readonly number[]> = [];
     const paint = () => {
       tones = ["--grain-1", "--grain-2"].map((name) => toneOf(canvas, name));
@@ -61,6 +65,7 @@ export function Grain({ seed, className }: { seed?: number; className: string })
         paint();
       },
       draw(t) {
+        if (!image) return;
         const { width, height, data } = image;
         for (let y = 0; y < height; y++)
           for (let x = 0; x < width; x++) {
@@ -86,5 +91,5 @@ export function Grain({ seed, className }: { seed?: number; className: string })
       handle.destroy();
     };
   }, [seed]);
-  return <canvas ref={ref} className={className} aria-hidden="true" />;
+  return <canvas ref={ref} className={cx("fg-grain", className)} aria-hidden="true" />;
 }

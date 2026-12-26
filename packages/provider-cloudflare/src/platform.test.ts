@@ -44,8 +44,9 @@ afterAll(async () => {
 const CACHE_APP = `
 const KEY = "https://cache.forgeron.test/shared";
 export default {
-  async fetch(request) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    if (url.pathname === "/origin") return new Response(ctx.props.origin);
     if (url.pathname === "/crash") throw new Error("the app broke");
     if (url.pathname === "/who") return new Response(request.headers.get("x-stackforge-actor"));
     if (url.pathname === "/put") {
@@ -317,6 +318,11 @@ export default {
     const reply = await at("https://cache-acme.forgeron.test/state", { cookie: acme.cookie });
     expect(reply.status).toBe(200);
     expect(await reply.json()).toMatchObject({ internet: "refused" });
+  });
+
+  it("tells the app its own address", async () => {
+    const reply = await at("https://cache-acme.forgeron.test/origin", { cookie: acme.cookie });
+    expect(await reply.text()).toBe("https://cache-acme.forgeron.test");
   });
 
   it("tells the app who is asking: name, teams, levels, language and time zone", async () => {

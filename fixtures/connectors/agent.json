@@ -1,0 +1,237 @@
+{
+  "addresses": [
+    {
+      "text": "agent://paris/sales",
+      "read": {
+        "agent": "paris",
+        "target": "sales"
+      }
+    },
+    {
+      "text": "agent://a-1/old_erp-2",
+      "read": {
+        "agent": "a-1",
+        "target": "old_erp-2"
+      }
+    },
+    {
+      "text": "agent://paris",
+      "read": null
+    },
+    {
+      "text": "agent://paris/",
+      "read": null
+    },
+    {
+      "text": "agent://Paris/sales",
+      "read": null
+    },
+    {
+      "text": "agent://paris/sales/more",
+      "read": null
+    },
+    {
+      "text": "agent://paris/sales?x=1",
+      "read": null
+    },
+    {
+      "text": "agent://-a/sales",
+      "read": null
+    },
+    {
+      "text": "agent://me:pw@paris/sales",
+      "read": null
+    },
+    {
+      "text": "https://paris/sales",
+      "read": null
+    }
+  ],
+  "calls": [
+    {
+      "name": "a statement that only reads, though the call asks to write",
+      "frame": {
+        "id": "1",
+        "target": "stock",
+        "op": "connector.query",
+        "write": true,
+        "sql": "select ? as n",
+        "params": [
+          4
+        ]
+      },
+      "asked": {
+        "engine": "mysql",
+        "host": "db.lan",
+        "port": 3306,
+        "database": "stock",
+        "user": "app",
+        "password": "p-1",
+        "write": false
+      },
+      "answer": {
+        "id": "1",
+        "ok": true,
+        "result": {
+          "columns": [
+            "n"
+          ],
+          "rows": [
+            [
+              4
+            ]
+          ],
+          "affected": 0,
+          "inserted": null
+        }
+      }
+    },
+    {
+      "name": "a statement that may write",
+      "frame": {
+        "id": "2",
+        "target": "sales",
+        "op": "connector.query",
+        "write": true,
+        "sql": "select 1",
+        "params": []
+      },
+      "asked": {
+        "engine": "postgres",
+        "host": "10.0.0.5",
+        "port": 5433,
+        "database": "sales",
+        "user": "app",
+        "password": "p-1",
+        "write": true
+      },
+      "answer": {
+        "id": "2",
+        "ok": true,
+        "result": {
+          "columns": [
+            "n"
+          ],
+          "rows": [
+            [
+              4
+            ]
+          ],
+          "affected": 0,
+          "inserted": null
+        }
+      }
+    },
+    {
+      "name": "a call to an API, with the key of the agent's file",
+      "frame": {
+        "id": "3",
+        "target": "erp",
+        "op": "connector.fetch",
+        "path": "/orders?open=1",
+        "method": "POST",
+        "headers": [
+          {
+            "name": "accept",
+            "value": "text/plain"
+          },
+          {
+            "name": "authorization",
+            "value": "mine"
+          }
+        ],
+        "body": "aGk="
+      },
+      "asked": {
+        "url": "http://erp.lan:8069/api/orders?open=1",
+        "method": "POST",
+        "headers": [
+          [
+            "accept",
+            "text/plain"
+          ],
+          [
+            "authorization",
+            "Bearer t-1"
+          ]
+        ],
+        "body": "hi"
+      },
+      "answer": {
+        "id": "3",
+        "ok": true,
+        "result": {
+          "status": 200,
+          "headers": [
+            {
+              "name": "content-type",
+              "value": "text/plain"
+            }
+          ],
+          "body": "b2s="
+        }
+      }
+    },
+    {
+      "name": "a target the file does not name",
+      "frame": {
+        "id": "4",
+        "target": "payroll",
+        "op": "connector.query",
+        "write": false,
+        "sql": "select 1",
+        "params": []
+      },
+      "asked": null,
+      "answer": {
+        "id": "4",
+        "ok": false,
+        "error": {
+          "kind": "permission_denied",
+          "message": "The file of the agent names no target `payroll`."
+        }
+      }
+    },
+    {
+      "name": "a path that leaves the connector",
+      "frame": {
+        "id": "5",
+        "target": "erp",
+        "op": "connector.fetch",
+        "path": "/../admin",
+        "method": "GET",
+        "headers": [],
+        "body": null
+      },
+      "asked": null,
+      "answer": {
+        "id": "5",
+        "ok": false,
+        "error": {
+          "kind": "permission_denied",
+          "message": "This path leads outside the connector."
+        }
+      }
+    },
+    {
+      "name": "a statement for an API",
+      "frame": {
+        "id": "6",
+        "target": "erp",
+        "op": "connector.query",
+        "write": false,
+        "sql": "select 1",
+        "params": []
+      },
+      "asked": null,
+      "answer": {
+        "id": "6",
+        "ok": false,
+        "error": {
+          "kind": "malformed_call",
+          "message": "This connector leads to an API: call it with fetch."
+        }
+      }
+    }
+  ]
+}

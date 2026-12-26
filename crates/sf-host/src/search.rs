@@ -100,6 +100,25 @@ pub(crate) fn drop_all(conn: &Connection) -> Result<()> {
     conn.execute_batch(&format!("DROP TABLE {INDEXES}"))
 }
 
+/// Writes the indexes again without the words of rows deleted: `SQLite` leaves them in the file
+/// until it merges the pages they are in.
+pub(crate) fn settle(conn: &Connection) -> Result<()> {
+    if !listed(conn)? {
+        return Ok(());
+    }
+    let names = conn
+        .prepare(&format!("SELECT name FROM {INDEXES}"))?
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>>>()?;
+    for index in names {
+        let index = quote(&index);
+        conn.execute_batch(&format!(
+            "INSERT INTO {index} ({index}) VALUES ('optimize')"
+        ))?;
+    }
+    Ok(())
+}
+
 /// Whether the index of a table is there, for these fields.
 pub(crate) fn is_built(conn: &Connection, table: &str, fields: &str) -> Result<bool> {
     if !listed(conn)? {

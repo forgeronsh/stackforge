@@ -11,21 +11,35 @@ import {
   type AuditEvent,
   type OpResult,
 } from "@stackforge/contracts/host-api";
+import type { SettingChange } from "@stackforge/contracts/settings";
 import {
+  Accounts,
   BUILT_IN_TEAMS,
+  CONNECTED_PATH,
   Failure,
   adminOpPermission,
+  isAccountsOp,
   isMarketplaceOp,
   isOpenMarketplaceOp,
   marketplaceOp,
   platformPermissionsOf,
+  recordedOutside,
+  SETTING_SCHEMA,
+  SettingRefused,
+  SettingStore,
+  type DeclaredSettings,
+  type ConnectorDeclaration,
   type MarketplaceApp,
+  type Outside,
   type MarketplaceRequest,
   type Grant,
   type Telemetry,
 } from "@stackforge/host-core";
 
 import type { AppQuotas } from "./host/fake.ts";
+import { memorySqlite } from "./host/sqlite.ts";
+
+const NO_SETTINGS: DeclaredSettings = { settings: {}, flags: {} };
 
 export interface OrgPerson {
   email: string;
@@ -57,6 +71,10 @@ export interface OrgApp {
   waiting?: OrgVersion & { added?: string[] };
   /** The secrets it declares (`resources.secrets`), by name with why. */
   secrets?: Record<string, string>;
+  /** What the manifest declares: `declaredSettings(manifest)`. */
+  settings?: DeclaredSettings;
+  /** The connectors it declares, by name. */
+  connectors?: Record<string, Omit<ConnectorDeclaration, "name">>;
 }
 
 export interface OrgFakeOptions {
@@ -73,6 +91,8 @@ export interface OrgFakeOptions {
   /** The addresses the apps no longer write to, latest first. */
   blockedMail?: OpResult<"admin.mail.blocked">["addresses"];
   now?: () => string;
+  /** What the services of the connectors answer; nothing unless given. */
+  outside?: Outside;
   /** The Forgeron apps the Marketplace offers; installing one puts it in `apps`. */
   marketplace?: MarketplaceApp[];
 }
@@ -118,6 +138,8 @@ export class OrgFake {
   onlyTrusted = false;
   /** The Vault: values by `<app>/<name>`, with who set them and when. Tests may read it. */
   readonly vault = new Map<string, { value: string; at: string; by: string }>();
+  /** What was given to the settings and flags of the apps. Tests may read it. */
+  readonly settings: SettingStore;
   officialBuildsOnly = false;
   isolation: { on: boolean; allow: string[] } = { on: false, allow: [] };
   readonly people: Map<string, Required<Omit<OrgPerson, "name">> & { name: string | null }>;
@@ -137,7 +159,10 @@ export class OrgFake {
   readonly #audit: () => AuditEvent[];
   readonly #telemetry: Record<string, Telemetry>;
   readonly #quotas: Record<string, AppQuotas>;
+  readonly #embeds = new Map<string, string[]>();
   readonly #now: () => string;
+  /** The accounts and the clients of `admin.connectors.*` and `admin.oauth.*`. */
+  readonly accounts: Accounts;
 
   constructor(options: OrgFakeOptions = {}) {
     this.people = new Map(
@@ -164,6 +189,40 @@ export class OrgFake {
     this.#telemetry = options.telemetry ?? {};
     this.#quotas = options.quotas ?? {};
     this.#now = options.now ?? (() => new Date().toISOString());
+    const sql = memorySqlite();
+    sql.exec(SETTING_SCHEMA);
+    this.settings = new SettingStore(sql);
+    const at = (app: string, person: string, name: string) =>
+      person === "" ? `${app}/${name}` : `${app}/${person}/${name}`;
+    const flows = new Map<string, string>();
+    this.accounts = new Accounts({
+      open: async (app, person, name) => this.vault.get(at(app, person, name))?.value,
+      keep: async (app, person, name, value, by) =>
+        this.vault.set(at(app, person, name), { value, at: this.#now(), by }),
+      forget: (app, person, name) => this.vault.delete(at(app, person, name)),
+      known: (app) =>
+        new Map(
+          [...this.vault]
+            .filter(([key]) => key.startsWith(`${app}/`))
+            .map(([key, set]) => [key.slice(app.length + 1), set]),
+        ),
+      declared: (app) =>
+        Object.entries(this.apps.get(app)?.connectors ?? {}).map(([name, c]) => ({ name, ...c })),
+      flows: {
+        put: (state, flow) => void flows.set(state, flow),
+        take: (state) => {
+          const flow = flows.get(state) ?? null;
+          flows.delete(state);
+          return flow;
+        },
+      },
+      outside: options.outside ?? recordedOutside({}),
+      now: () => Date.parse(this.#now()),
+      random: () => crypto.randomUUID(),
+      ownDomains: [],
+      callback: () => `https://acme.test${CONNECTED_PATH}`,
+      agents: { connected: () => 0, close: () => {} },
+    });
   }
 
   #trust() {
@@ -194,6 +253,13 @@ export class OrgFake {
     const args = input as Record<string, any>;
     if (isMarketplaceOp(op))
       return this.#marketplace(op, args, by, held.includes("marketplace.write"));
+    if (isAccountsOp(op)) {
+      const { app = "" } = args;
+      if (app !== "") this.#app(app);
+      return this.accounts
+        .admin(op, app, args, by)
+        .then((done) => (done.ok ? done.value : refuse("precondition_failed", done.why)));
+    }
     switch (op) {
       case "admin.members.list":
         return {
@@ -359,6 +425,16 @@ export class OrgFake {
         this.vault.set(key, { value: String(args.value), at, by });
         return { updated_at: at };
       }
+      case "admin.settings.list":
+        return this.settings.view(args.app, this.#app(args.app).settings ?? NO_SETTINGS);
+      case "admin.settings.set":
+      case "admin.settings.delete":
+      case "admin.settings.order": {
+        const { app, ...change } = args;
+        const kind = { set: "set", delete: "unset", order: "order" }[op.slice(15)];
+        const changed = this.#changeSetting(app, { do: kind, ...change } as SettingChange, by);
+        return op === "admin.settings.delete" ? { deleted: changed } : {};
+      }
       case "admin.audit.search": {
         const matching = this.#audit()
           .filter(
@@ -389,6 +465,12 @@ export class OrgFake {
         const quotas = this.#quotasOf(args.app);
         quotas.set(args.name, args.limit);
         return quotas.read().then((all) => all.find((q) => q.name === args.name));
+      }
+      case "admin.embeds.get":
+      case "admin.embeds.set": {
+        if (!this.apps.has(args.app)) refuse("precondition_failed", `No app ${args.app} here.`);
+        if (op === "admin.embeds.set") this.#embeds.set(args.app, args.sites);
+        return { sites: this.#embeds.get(args.app) ?? [] };
       }
       case "admin.mail.blocked": {
         const found = this.blockedMail.filter((a) => a.email.includes(args.search ?? ""));
@@ -460,6 +542,21 @@ export class OrgFake {
 
   #app(id: string) {
     return this.apps.get(id) ?? refuse("precondition_failed", `No app ${id} here.`);
+  }
+
+  #changeSetting(id: string, change: SettingChange, by: string): boolean {
+    try {
+      return this.settings.change(id, change, {
+        declared: this.#app(id).settings ?? NO_SETTINGS,
+        known: (kind, one) => (kind === "team" ? this.teams : this.people).has(one),
+        called: id,
+        by,
+        now: Math.floor(Date.parse(this.#now()) / 1000),
+      });
+    } catch (error) {
+      if (error instanceof SettingRefused) return refuse("precondition_failed", error.message);
+      throw error;
+    }
   }
 
   #installed(id: string) {

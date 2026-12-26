@@ -3,6 +3,8 @@
  * the host setup it asks for. The same reading as sf-install's `release::parse` and sf-serve's
  * `AppBundle::read`.
  */
+import type { ConnectorDeclaration } from "../connectors.ts";
+import { declaredSettings, type DeclaredSettings } from "../settings.ts";
 import {
   BUNDLE_INDEX,
   BundleSchema,
@@ -14,6 +16,8 @@ import {
   MailTriggerSchema,
   WebhookSchema,
   type MailTrigger,
+  type GuestRules,
+  GuestsSchema,
   type Webhook,
 } from "@stackforge/contracts/manifest";
 import type { RealtimeChannelRule } from "@stackforge/contracts/realtime";
@@ -34,9 +38,21 @@ export interface Migration {
 
 /** A resource the host gives the app, as host-api/1's setup lists it. */
 export interface DeclaredResource {
-  kind: "database" | "kv" | "blob" | "queue" | "job" | "schedule" | "secret" | "realtime";
+  kind:
+    | "database"
+    | "kv"
+    | "blob"
+    | "queue"
+    | "job"
+    | "schedule"
+    | "secret"
+    | "realtime"
+    | "connector";
   name: string;
-  /** A secret each person gives their own value of (`resources.personSecrets`). */
+  /**
+   * A secret each person gives their own value of (`resources.personSecrets`), or a connector
+   * each person connects an account of their own to (`delegated`).
+   */
   scope?: "person";
 }
 
@@ -65,8 +81,14 @@ export interface Parsed {
   resources: DeclaredResource[];
   crons: CronJob[];
   webhooks: Record<string, Webhook>;
+  leaving: string[];
   mail: Record<string, MailTrigger>;
+  /** Who may become a guest of the app, and how long they stay; absent, it has none. */
+  guests?: GuestRules;
   secrets: SecretDeclaration[];
+  connectors: ConnectorDeclaration[];
+  /** Its settings and flags; absent, it has none. */
+  settings?: DeclaredSettings;
   /** The realtime channels the manifest declares, by name (`resources.realtime`). */
   realtime: Record<string, RealtimeChannelRule>;
 }
@@ -126,7 +148,12 @@ export async function parseRelease(
       bridges: manifest.bridges ?? null,
       ...resourcesOf(manifest),
       webhooks: webhooksOf(manifest),
+      leaving: leavingOf(manifest),
       mail: mailOf(manifest),
+      ...guestsOf(manifest),
+      ...((manifest.settings ?? manifest.flags) === undefined
+        ? {}
+        : { settings: declaredSettings(manifest) }),
     },
   };
 }
@@ -140,6 +167,7 @@ function resourcesOf(manifest: Record<string, unknown>): {
   resources: DeclaredResource[];
   crons: CronJob[];
   secrets: SecretDeclaration[];
+  connectors: ConnectorDeclaration[];
   realtime: Record<string, RealtimeChannelRule>;
 } {
   const declared = objectOr(manifest.resources);
@@ -179,6 +207,25 @@ function resourcesOf(manifest: Record<string, unknown>): {
   }
   for (const name of Object.keys(objectOr(declared.realtime)))
     resources.push({ kind: "realtime", name });
+  const connectors: ConnectorDeclaration[] = [];
+  for (const [name, value] of Object.entries(objectOr(manifest.connectors))) {
+    const { type, why, mode, scopes, write } = objectOr(value);
+    const delegated = mode === "delegated";
+    resources.push({
+      kind: "connector",
+      name,
+      ...(delegated ? { scope: "person" as const } : {}),
+      ...(write === true ? { write } : {}),
+    });
+    connectors.push({
+      name,
+      type: String(type),
+      why: typeof why === "string" ? why : "",
+      mode: delegated ? "delegated" : "application",
+      scopes: Array.isArray(scopes) ? scopes.map(String) : [],
+      ...(write === true ? { write } : {}),
+    });
+  }
   const crons: CronJob[] = [];
   for (const [name, job] of Object.entries(objectOr(manifest.jobs))) {
     const j = objectOr(job);
@@ -190,11 +237,22 @@ function resourcesOf(manifest: Record<string, unknown>): {
     });
   }
   const tables = Object.values(objectOr(manifest.tables)).map(objectOr);
-  if (tables.some((t) => (t.trash ?? t.history ?? t.customFields) !== undefined)) {
+  // Guests who no longer come are erased each night too.
+  if (
+    guestsOf(manifest).guests !== undefined ||
+    tables.some((t) => (t.trash ?? t.history ?? t.customFields) !== undefined)
+  ) {
     resources.push({ kind: "job", name: NIGHTLY_CRON.name });
     crons.push(NIGHTLY_CRON);
   }
-  return { resources, crons, secrets, realtime: realtimeOf(declared.realtime) };
+  return { resources, crons, secrets, connectors, realtime: realtimeOf(declared.realtime) };
+}
+
+/** The guests of the manifest: none without the permission, which an admin approves. */
+function guestsOf(manifest: Record<string, unknown>): { guests?: GuestRules } {
+  if (objectOr(manifest.permissions)["guests.sign-in"] === undefined) return {};
+  const guests = GuestsSchema.safeParse(manifest.guests);
+  return guests.success ? { guests: guests.data } : {};
 }
 
 /** The webhooks of the manifest: none without the permission, which an admin approves. */
@@ -208,13 +266,22 @@ function webhooksOf(manifest: Record<string, unknown>): Record<string, Webhook> 
   return webhooks;
 }
 
-/** The triggers of its mails: none without the permission to send some. */
+/** The events an admin may have sent to other services (`webhook: true`). */
+function leavingOf(manifest: Record<string, unknown>): string[] {
+  return Object.entries(objectOr(objectOr(manifest.events).emits))
+    .filter(([, event]) => objectOr(event).webhook === true)
+    .map(([name]) => name);
+}
+
+/** The triggers of its mails: none without the permission to send some, or to receive some. */
 function mailOf(manifest: Record<string, unknown>): Record<string, MailTrigger> {
-  if (objectOr(manifest.permissions)["email.send"] === undefined) return {};
+  const permissions = objectOr(manifest.permissions);
   const triggers: Record<string, MailTrigger> = {};
   for (const [name, value] of Object.entries(objectOr(manifest.mail))) {
     const trigger = MailTriggerSchema.safeParse(value);
-    if (trigger.success) triggers[name] = trigger.data;
+    if (!trigger.success) continue;
+    const needed = trigger.data.on === "status" ? "email.send" : "email.receive";
+    if (permissions[needed] !== undefined) triggers[name] = trigger.data;
   }
   return triggers;
 }

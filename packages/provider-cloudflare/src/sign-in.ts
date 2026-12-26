@@ -7,8 +7,17 @@
  * A passkey belongs to this address alone (its relying party id is the sign-in host), so an
  * app's page, which runs code the Organization did not write, can never use one.
  */
+import { CONNECTED_PATH } from "@stackforge/host-core";
+
 import { FORGERON_ICON, ORG_ICON_PATH } from "./icon.ts";
-import { NAME, appOrigin, consoleOrigin, type Domains, type Place } from "./address.ts";
+import {
+  APPROVE_PATH,
+  NAME,
+  appOrigin,
+  consoleOrigin,
+  type Domains,
+  type Place,
+} from "./address.ts";
 import type { AccountsObject } from "./accounts.ts";
 import {
   NO_STORE,
@@ -24,7 +33,10 @@ import {
 import type { AssertionResponse, RegistrationResponse } from "./passkey.ts";
 import { SIGN_IN_CODE, type ForgeronRefusal, type OrgHostObject } from "./org.ts";
 import {
+  approvalGonePage,
+  approvalPage,
   codePage,
+  comesBack,
   continueUrl,
   inviteGonePage,
   invitePage,
@@ -132,7 +144,7 @@ export async function signIn(
   const host = door.orgHost(storage);
   const nonce = crypto.randomUUID().replaceAll("-", "");
   // Its forms go on to the app a person signs in for, or to the console: other addresses.
-  const page = (rendered: Parameters<typeof html>[0], n: string, headers: HeadersInit = {}) =>
+  const page = async (rendered: Parameters<typeof html>[0], n: string, headers: HeadersInit = {}) =>
     html(
       // The tab shows the Organization's icon (the anvil answers there when it set none).
       {
@@ -141,9 +153,12 @@ export async function signIn(
       },
       n,
       headers,
-      door.consoleDomain === undefined
-        ? `https://*.${door.domain}`
-        : `https://*.${door.domain} ${consoleOrigin(door)}`,
+      [
+        `https://*.${door.domain}`,
+        ...(door.consoleDomain === undefined ? [] : [consoleOrigin(door)]),
+        // An Org Host of the version before, while a deploy spreads, has no such question.
+        ...(await host.mainDomains().catch(() => [])).map((domain) => `https://${domain}`),
+      ].join(" "),
     );
   const party = { origin: url.origin, rpId: url.hostname };
   const token = cookie(request, ORG_COOKIE);
@@ -201,6 +216,21 @@ export async function signIn(
       headers.set("location", continueUrl(go));
       return new Response(null, { status: 302, headers });
     }
+    if (path === CONNECTED_PATH) {
+      const done = await host.finishConnecting(url.search, token);
+      if (done.ok && done.back !== null) return redirect(done.back, NO_STORE);
+      return new Response(
+        done.ok ? "The account is connected. You can close this page.\n" : `${done.why}\n`,
+        {
+          status: done.ok ? 200 : 400,
+          headers: {
+            ...NO_STORE,
+            "content-type": "text/plain; charset=utf-8",
+            "x-content-type-options": "nosniff",
+          },
+        },
+      );
+    }
     if (path === "/invite") {
       const invited = url.searchParams.get("token") ?? "";
       const found = invited === "" ? null : await host.invitation(invited);
@@ -208,12 +238,23 @@ export async function signIn(
       const name = (url.searchParams.get("name") ?? "").slice(0, 100);
       return page(invitePage(org, { email: found.email, token: invited }, nonce, name), nonce);
     }
+    if (path === APPROVE_PATH) {
+      const asked = ["app", "run", "step"].map((name) => url.searchParams.get(name) ?? "");
+      const [app = "", run = "", step = ""] = asked;
+      const here: Continue = { app: null, return: `${APPROVE_PATH}${url.search}` };
+      const signed = token === undefined ? null : await host.whoIs(token, party.rpId);
+      if (token === undefined || signed === null)
+        return page(signInPage(org, here, nonce, undefined, await forgeron()), nonce);
+      const approval = await host.approvalOf(token, app, run, step);
+      if (approval === null) return page(approvalGonePage(nonce), nonce);
+      if (signed.passkeys === 0) return page(offerPasskeyPage(signed.name, here, nonce), nonce);
+      return page(approvalPage(approval, nonce), nonce);
+    }
     if (path !== "/") return json(404, "NOT_FOUND", "Nothing here.");
     const go = continueOf(url.searchParams.get("app"), url.searchParams.get("return"));
     const who = token === undefined ? null : await host.whoIs(token, party.rpId);
     if (who === null) return page(signInPage(org, go, nonce, undefined, await forgeron()), nonce);
-    if (go.app === null && go.return.startsWith("/authorize?"))
-      return redirect(go.return, NO_STORE);
+    if (go.app === null && comesBack(go)) return redirect(go.return, NO_STORE);
     if (go.app === null) {
       // Signed in, nowhere asked for: the Organization's hub, where it has one.
       if ((await host.appAt("hub")) !== null)
@@ -227,7 +268,9 @@ export async function signIn(
     if (!handed.ok) return page(signInPage(org, go, nonce, undefined, await forgeron()), nonce);
     // An app on the Organization's address trades its code here, under its path.
     const under = installed.paths.includes("/") ? "" : installed.paths[0];
-    const at = under === undefined ? appOrigin(go.app, org, door.domain) : `${url.origin}${under}`;
+    const { domain = null } = installed;
+    const own = domain === null ? appOrigin(go.app, org, door.domain) : `https://${domain}`;
+    const at = under === undefined ? own : `${url.origin}${under}`;
     const back = new URL(`${at}/_sf/session`);
     back.searchParams.set("code", handed.code);
     back.searchParams.set("return", go.return);
@@ -320,6 +363,21 @@ export async function signIn(
         party,
       );
       return Response.json(added, { status: added.ok ? 200 : 400, headers: NO_STORE });
+    }
+    case `${APPROVE_PATH}/options`: {
+      const body = await readJson(request);
+      const [app, run, step] = [text(body.app), text(body.run), text(body.step)];
+      const answer = { app, run, step, approved: body.approved === true };
+      const options = token === undefined ? null : await host.approvalOptions(token, answer, party);
+      if (options === null)
+        return json(403, "FORBIDDEN", "This approval does not wait for you.", NO_STORE);
+      return Response.json({ ...options, rpId: party.rpId }, { headers: NO_STORE });
+    }
+    case `${APPROVE_PATH}/sign`: {
+      if (token === undefined) return json(401, "UNAUTHENTICATED", "Sign in first.", NO_STORE);
+      const { credential } = await readJson(request);
+      const signed = await host.signApproval(token, credential as AssertionResponse, party);
+      return Response.json(signed, { status: signed.ok ? 200 : 403, headers: NO_STORE });
     }
     case "/sign-out":
       if (token !== undefined) await host.endSession({ token });

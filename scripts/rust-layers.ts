@@ -25,6 +25,7 @@ export const LAYERS: Readonly<Record<string, Layer>> = {
   "sf-supervisor": "host-intention",
   "sf-front": "host-intention",
   "sf-ai": "host-intention",
+  "sf-sql": "host-intention",
   "sf-install": "host-intention",
   "sf-identity": "cli-intention",
   // Confines the build worker, which runs the app's own code: in the cloud builder and locally.

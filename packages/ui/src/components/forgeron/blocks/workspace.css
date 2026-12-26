@@ -11,6 +11,10 @@
   box-shadow: none;
   grid-template-columns: 232px minmax(0, 1fr);
 }
+/* A menu whose rows are long: the pages of a wiki. */
+.fg-app.fg-ws-app.fg-ws-wide {
+  grid-template-columns: 250px minmax(0, 1fr);
+}
 .fg-ws-app .fg-side {
   position: relative;
   z-index: 3;
@@ -54,7 +58,6 @@
 .fg-ws-crumbs {
   display: flex;
   align-items: center;
-  gap: 4px;
   min-width: 0;
   white-space: nowrap;
 }
@@ -65,8 +68,25 @@
 .fg-ws-crumbs a:hover {
   color: var(--ink);
 }
-.fg-ws-crumbs b {
-  font-weight: 500;
+/* The page's name is its title, in the bar: no line under it, no second title in the page. */
+.fg-ws-crumbs b,
+.fg-ws-crumbs a {
+  font: 700 16px/24px var(--px);
+}
+.fg-ws-crumbs a:not(:last-child)::after {
+  content: "/";
+  margin: 0 6px;
+  color: var(--ink-3);
+}
+/* The views of the page, beside its name. */
+.fg-ws-crumbs .fg-pills {
+  flex-wrap: nowrap;
+  gap: 2px;
+  margin-left: 14px;
+}
+.fg-ws-app .fg-main > .fg-tb {
+  padding: 0 10px 0 18px;
+  border-bottom: 0;
 }
 .fg-ws-scroll {
   flex: 1;
@@ -92,6 +112,13 @@
   display: block;
   object-fit: cover;
 }
+/* An image is the mark: nothing is drawn around it. */
+.fg-ws-mark:has(> img) {
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
 .fg-ws-mark-sys {
   background: var(--ink);
   border-color: var(--ink-rim);
@@ -106,6 +133,11 @@
 }
 
 /* ---- the switcher ---- */
+/* The mark of an organization: its letters in Pixel. */
+:is(.fg-ws-switch, .fg-ws-panel) .fg-avatar-ink {
+  font-family: var(--px);
+  font-weight: 700;
+}
 .fg-ws-launch {
   position: relative;
   flex: 1;
@@ -162,33 +194,12 @@
 .fg-ws-switch > .fg-ws-mark:first-child:has(img) {
   margin: 0 1px;
 }
-.fg-ws-pop {
-  position: absolute;
-  top: 34px;
-  left: 0;
-  z-index: 40;
-  width: 320px;
-  padding: 8px;
-  border: 1px solid transparent;
-  border-radius: var(--r3);
-  background: var(--surface);
-  box-shadow: var(--elev-float);
-  animation: var(--motion-enter);
-  font-weight: 400;
-}
-.fg-ws-pop-h {
-  padding: 4px 4px 8px;
-  font-size: 12px;
-  color: var(--ink-3);
-}
-.fg-ws-pop-empty {
-  padding: 8px 4px 12px;
-  color: var(--ink-2);
-}
 .fg-ws-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 4px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2px;
+  max-height: 60vh;
+  overflow: auto;
 }
 .fg-ws-tile {
   display: flex;
@@ -196,79 +207,306 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
-  padding: 10px 4px;
-  border: 1px solid transparent;
-  border-radius: var(--r2);
+  padding: 10px 2px 8px;
+  border-radius: 9px;
   color: var(--ink);
   font-size: 13px;
+  line-height: 18px;
   text-decoration: none;
 }
-.fg-ws-tile > span:last-child {
+.fg-ws-tile-n {
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.fg-ws-tile:hover,
-.fg-ws-tile.fg-on {
-  border-color: transparent;
-  box-shadow: var(--elev-flat);
-  background: var(--fill-2);
+.fg-ws-tile-mark {
+  position: relative;
 }
-.fg-ws-tile:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 3px var(--ring);
+.fg-ws-tile-mark > .fg-ws-num {
+  position: absolute;
+  top: -4px;
+  right: -8px;
 }
-.fg-ws-back {
+.fg-ws-tile:hover {
+  background: var(--fill-1);
+}
+.fg-ws-tile[aria-current] {
+  background: var(--sel);
+  font-weight: 600;
+}
+/* How many things wait for the person: ink, on a mark. */
+.fg-ws-num {
+  display: inline-grid;
+  place-items: center;
+  box-sizing: border-box;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 4px;
+  background: var(--ink);
+  box-shadow: 0 0 0 2px var(--surface);
+  color: var(--surface);
+  font: 600 10px/1 var(--ui);
+}
+.fg-ws-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+/* ---- the panels of the shell: apps, notifications, the person ---- */
+.fg-pop.fg-ws-panel {
+  box-sizing: border-box;
+  max-width: calc(100vw - 16px);
+  padding: 6px;
+  border-radius: 14px;
+}
+.fg-ws-panel-h {
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 0 4px 8px;
+}
+.fg-ws-panel-h b {
+  font: 700 16px/24px var(--px);
+}
+.fg-ws-panel-h .fg-bar-end {
+  gap: 2px;
+}
+.fg-ws-panel-l {
+  padding: 12px 8px 4px;
+  color: var(--ink-3);
+  font-size: 13px;
+  line-height: 18px;
+}
+.fg-ws-none {
+  margin: 0;
+  padding: 12px 8px;
+  color: var(--ink-2);
+}
+.fg-ws-wide {
   width: 100%;
   justify-content: center;
-  margin-top: 8px;
+  margin-top: 6px;
+}
+.fg-ws-item {
+  display: flex;
+  box-sizing: border-box;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 8px;
+  color: var(--ink);
+  text-decoration: none;
+}
+.fg-ws-item > .fg-icon {
+  color: var(--ink-2);
+}
+.fg-ws-item:hover {
+  background: var(--fill-1);
+}
+.fg-ws-item-set {
+  justify-content: space-between;
+  padding-right: 2px;
+}
+.fg-ws-item-set:hover {
+  background: none;
+}
+:is(.fg-ws-tile, .fg-ws-item, .fg-ws-note):focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+}
+/* On a phone, the same content from the bottom of the screen. */
+.fg-sheet.fg-ws-drawer {
+  gap: 0;
+  max-height: 82dvh;
+  padding: 10px 10px calc(14px + env(safe-area-inset-bottom));
+  border-radius: 16px 16px 0 0;
+}
+.fg-ws-drawer .fg-ws-item {
+  height: 44px;
+  font-size: 15px;
+}
+.fg-ws-drawer .fg-ws-wide {
+  height: 40px;
+}
+.fg-ws-drawer .fg-ws-notes {
+  max-height: none;
+}
+
+/* ---- notifications: two lines each, the bell with its number beside it ---- */
+.fg-ws-notes {
+  display: flex;
+  flex-direction: column;
+  max-height: 400px;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+.fg-ws-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 7px 8px;
+  border-radius: 9px;
+  color: inherit;
+  text-decoration: none;
+}
+a.fg-ws-note:hover {
+  background: var(--fill-1);
+}
+.fg-ws-note > .fg-ws-mark {
+  margin-top: 7px;
+}
+.fg-ws-note-t {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 19px;
+}
+.fg-ws-note-t > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fg-ws-note-t b {
+  font-weight: 600;
+}
+.fg-ws-note-t span {
+  color: var(--ink-3);
+  font-size: 13px;
+}
+.fg-ws-note[data-read] b {
+  color: var(--ink-2);
+  font-weight: 400;
+}
+.fg-ws-note-w {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  color: var(--ink-3);
+  font-size: 13px;
+  line-height: 19px;
+}
+/* The times stay on one line whether the square is there or not. */
+.fg-ws-note[data-read] .fg-ws-note-w {
+  padding-right: 13px;
+}
+.fg-ws-note-n {
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--fill-2);
+  color: var(--ink-2);
+}
+.fg-ws-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 1px;
+  background: var(--ink);
+}
+.fg-btn.fg-iconbtn.fg-ws-bell {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+}
+.fg-btn.fg-iconbtn.fg-ws-bell[data-n] {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: auto;
+  padding: 0 8px;
+}
+.fg-ws-bell > span:not(.fg-icon) {
+  font: 600 13px/1 var(--ui);
+}
+.fg-ws-bell[data-popup-open] {
+  background: var(--fill-2);
+}
+:is(.fg-ws-bell, .fg-ws-top-end) .fg-icon {
+  flex: none;
+  width: 14px !important;
+  height: 14px !important;
+}
+:is(.fg-ws-bell, .fg-ws-top-end) .fg-icon svg {
+  width: 100%;
+  height: 100%;
+}
+.fg-ws-foot {
+  display: flex;
+  align-items: center;
+  gap: 2px;
 }
 
 /* ---- the person ---- */
 .fg-ws-acct {
   display: inline-flex;
+  box-sizing: border-box;
   align-items: center;
+  justify-content: center;
   gap: 8px;
-  padding: 2px;
-  border: 1px solid transparent;
-  border-radius: 999px;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
   background: none;
   font: inherit;
   color: inherit;
+  text-decoration: none;
   cursor: pointer;
 }
 .fg-ws-acct-wide {
+  flex: 1;
+  justify-content: flex-start;
   width: 100%;
-  padding: 6px;
-  border-radius: var(--r2);
+  min-width: 0;
+  height: 32px;
+  padding: 0 6px;
   text-align: left;
 }
 .fg-ws-acct:hover,
 .fg-ws-acct[aria-expanded="true"] {
-  border-color: transparent;
-  box-shadow: var(--elev-flat);
   background: var(--fill-2);
 }
-.fg-ws-acct-n {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  font-weight: 500;
-  line-height: 1.25;
+.fg-ws-acct:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--ring);
 }
-.fg-ws-acct-n .fg-faint {
+.fg-ws-acct-n {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-weight: 400;
-  font-size: 13px;
+  font-weight: 500;
 }
 .fg-ws-acct-h {
   display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px 10px;
+}
+.fg-ws-acct-h > span:last-child {
+  display: flex;
   flex-direction: column;
-  gap: 1px;
-  padding: 6px 8px 4px;
+  min-width: 0;
+  line-height: 18px;
+}
+.fg-ws-acct-h b {
+  font-weight: 600;
+}
+.fg-ws-acct-h span span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ink-3);
   font-size: 13px;
 }
 
@@ -280,9 +518,14 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  height: 48px;
-  padding: 0 16px;
+  height: 46px;
+  padding: 0 10px;
   background: var(--bg);
+}
+.fg-ws-top-end .fg-btn.fg-iconbtn:not(.fg-ws-bell) {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
 }
 .fg-ws-top-mid {
   width: min(420px, 40vw);
@@ -292,7 +535,7 @@
   margin-left: auto;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 2px;
 }
 .fg-ws-top-mid + .fg-ws-top-end {
   margin-left: 0;
@@ -304,7 +547,6 @@
   display: flex;
   flex-direction: column;
   gap: 28px;
-  animation: var(--motion-enter);
 }
 .fg-ws-hello h1 {
   margin: 0 0 4px;
@@ -532,7 +774,8 @@ a.fg-slab:hover {
 }
 
 @media (max-width: 760px) {
-  .fg-app.fg-ws-app {
+  .fg-app.fg-ws-app,
+  .fg-app.fg-ws-app.fg-ws-wide {
     grid-template-columns: minmax(0, 1fr);
   }
   .fg-ws-app .fg-side {
@@ -548,9 +791,6 @@ a.fg-slab:hover {
   .fg-tb .fg-btn.fg-ws-menu {
     display: inline-grid;
     margin-left: -6px;
-  }
-  .fg-ws-app .fg-tb {
-    padding-left: 10px;
   }
   .fg-ws-app .fg-ws-crumbs {
     overflow: hidden;
@@ -588,11 +828,42 @@ a.fg-slab:hover {
   .fg-ws-app .fg-ws-tools .fg-btn.fg-iconbtn {
     width: 36px;
   }
-  .fg-ws-pop {
-    top: 40px;
+  .fg-ws-top {
+    height: 52px;
   }
-  .fg-ws-app .fg-tb {
+  .fg-ws-top-end .fg-btn.fg-iconbtn:not(.fg-ws-bell),
+  .fg-btn.fg-iconbtn.fg-ws-bell,
+  .fg-ws-acct:not(.fg-ws-acct-wide) {
+    width: 38px;
+    height: 38px;
+  }
+  .fg-btn.fg-iconbtn.fg-ws-bell[data-n] {
+    height: 38px;
+  }
+  .fg-ws-acct-wide {
+    height: 38px;
+  }
+  .fg-ws-app .fg-main > .fg-tb {
+    gap: 2px;
     height: 48px;
+    padding: 0 10px;
+  }
+  /* The views go under the name: two short lines read better than one cut line. */
+  .fg-ws-app .fg-main > .fg-tb:has(.fg-pills) {
+    flex-wrap: wrap;
+    height: auto;
+    min-height: 48px;
+    padding: 6px 10px;
+    row-gap: 4px;
+  }
+  .fg-ws-app .fg-tb:has(.fg-pills) .fg-ws-crumbs {
+    display: contents;
+  }
+  .fg-ws-app .fg-tb .fg-pills {
+    order: 9;
+    flex-basis: 100%;
+    margin: 0 0 0 -2px;
+    overflow-x: auto;
   }
   .fg-ws-app .fg-nav-i > .fg-icon {
     width: 15px !important;

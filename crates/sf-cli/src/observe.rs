@@ -1,5 +1,5 @@
 //! `stackforge logs`, `metrics` and `errors`: what an app did, as its host keeps it; `quotas`:
-//! what it may use. The same
+//! what it may use; `embeds`: the sites that may show it. The same
 //! commands read the project's own `stackforge dev`, an app of a server on this computer
 //! (`--state`) and an app of an Organization on Forgeron Cloud (`--org`, `--cloud`).
 
@@ -13,7 +13,9 @@ use sf_diagnostics::Finding;
 use sf_host::Telemetry;
 use sf_term::{Paint, Term, pad};
 
-use crate::cli::{ErrorsArgs, InstanceArg, LogsArgs, MetricsArgs, QuotasArgs, WhereArgs};
+use crate::cli::{
+    EmbedsArgs, ErrorsArgs, InstanceArg, LogsArgs, MetricsArgs, QuotasArgs, WhereArgs,
+};
 use crate::codes;
 use crate::deploy::Cloud;
 use crate::failure::Failure;
@@ -26,13 +28,13 @@ const EVERY_CLOUD: Duration = Duration::from_secs(2);
 const PAGE: u64 = 200;
 
 /// Where the log of the app is.
-enum Source {
+pub(crate) enum Source {
     Folder(PathBuf),
     Cloud { cloud: Box<Cloud>, base: String },
 }
 
 impl Source {
-    fn find(term: &Term, command: &str, at: &WhereArgs) -> Result<Self, Failure> {
+    pub(crate) fn find(term: &Term, command: &str, at: &WhereArgs) -> Result<Self, Failure> {
         let project = || {
             let dir = at.dir.clone().unwrap_or_else(|| PathBuf::from("."));
             Project::find(&dir)
@@ -126,7 +128,7 @@ impl Source {
     fn limit(&self, name: &str, limit: Option<i64>) -> Result<(), Failure> {
         match self {
             Self::Folder(data) => {
-                sf_host::set_quota(data, name, limit).map_err(|e| quotas_failed(&e))
+                sf_host::set_quota(data, name, limit).map_err(|e| host_failed(&e))
             }
             Self::Cloud { cloud, base } => cloud
                 .post_ok(
@@ -139,10 +141,40 @@ impl Source {
 
     fn quotas(&self) -> Result<Vec<Value>, Failure> {
         match self {
-            Self::Folder(data) => sf_host::read_quotas(data).map_err(|e| quotas_failed(&e)),
+            Self::Folder(data) => sf_host::read_quotas(data).map_err(|e| host_failed(&e)),
             Self::Cloud { cloud, base } => {
                 Ok(list(&cloud.get(&format!("{base}/quotas"))?, "quotas").to_vec())
             }
+        }
+    }
+
+    /// The sites that may show the app in a frame, once replaced by `set` when there is one.
+    fn embeds(&self, set: Option<&[String]>) -> Result<Vec<String>, Failure> {
+        match self {
+            Self::Folder(data) => set
+                .map_or_else(
+                    || sf_host::read_embeds(data),
+                    |sites| sf_host::set_embeds(data, sites),
+                )
+                .map_err(|e| host_failed(&e)),
+            Self::Cloud { cloud, base } => {
+                let path = format!("{base}/embeds");
+                let found = match set {
+                    Some(sites) => cloud.post_ok(&path, &json!({ "sites": sites }))?,
+                    None => cloud.get(&path)?,
+                };
+                let sites = list(&found, "sites").iter().filter_map(Value::as_str);
+                Ok(sites.map(str::to_owned).collect())
+            }
+        }
+    }
+
+    pub(crate) fn mails(&self, limit: u32) -> Result<Value, Failure> {
+        match self {
+            Self::Folder(data) => sf_host::read_mails(data, limit)
+                .map(|mails| json!({ "mails": mails }))
+                .map_err(|e| host_failed(&e)),
+            Self::Cloud { cloud, base } => cloud.get(&format!("{base}/mails?limit={limit}")),
         }
     }
 
@@ -154,7 +186,7 @@ impl Source {
     }
 }
 
-fn quotas_failed(error: &sf_core::host::HostError) -> Failure {
+fn host_failed(error: &sf_core::host::HostError) -> Failure {
     Failure::new(Finding::error(codes::IO, error.message.clone()))
 }
 
@@ -203,7 +235,7 @@ fn known(name: &str) -> Result<&str, Failure> {
 }
 
 /// The app names a folder or a part of an address: nothing else than a name or an id.
-fn label(app: &str) -> Result<(), Failure> {
+pub(crate) fn label(app: &str) -> Result<(), Failure> {
     let ok = app.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
         && app
             .chars()
@@ -223,7 +255,7 @@ fn label(app: &str) -> Result<(), Failure> {
 }
 
 /// Percent-encoded, for a part of an address.
-fn encoded(text: &str) -> String {
+pub(crate) fn encoded(text: &str) -> String {
     text.bytes()
         .map(|b| {
             if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
@@ -265,11 +297,11 @@ fn when(text: &str) -> Result<String, Failure> {
         })
 }
 
-fn text<'a>(value: &'a Value, key: &str) -> &'a str {
+pub(crate) fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 
-fn list<'a>(value: &'a Value, key: &str) -> &'a [Value] {
+pub(crate) fn list<'a>(value: &'a Value, key: &str) -> &'a [Value] {
     value
         .get(key)
         .and_then(Value::as_array)
@@ -279,7 +311,7 @@ fn list<'a>(value: &'a Value, key: &str) -> &'a [Value] {
 
 /// What an app wrote, safe on a terminal: its control characters could move the cursor, or
 /// write a line that looks like ours.
-fn shown(text: &str) -> String {
+pub(crate) fn shown(text: &str) -> String {
     text.chars()
         .map(|c| match c {
             '\t' => ' '.to_string(),
@@ -290,7 +322,7 @@ fn shown(text: &str) -> String {
 }
 
 /// A time of the log in the local zone.
-fn local(at: &str, format: &str) -> String {
+pub(crate) fn local(at: &str, format: &str) -> String {
     at.parse::<jiff::Timestamp>().map_or_else(
         |_| at.to_owned(),
         |at| {
@@ -311,7 +343,7 @@ fn ms(value: Option<&Value>) -> String {
 }
 
 /// An event of `--json`: what was read, under its name.
-fn event(name: &str, value: &Value) -> Value {
+pub(crate) fn event(name: &str, value: &Value) -> Value {
     let mut event = Map::from_iter([("event".to_owned(), json!(name))]);
     if let Some(fields) = value.as_object() {
         event.extend(fields.clone());
@@ -783,6 +815,29 @@ pub fn quotas(term: &Term, args: &QuotasArgs) -> Result<Exit, Failure> {
         "to limit the app further",
     );
     Ok(term.end(Exit::Done, json!({ "quotas": found.len() })))
+}
+
+pub fn embeds(term: &Term, args: &EmbedsArgs) -> Result<Exit, Failure> {
+    let source = Source::find(term, "embeds", &args.at)?;
+    let mut sites = source.embeds(None)?;
+    if !args.add.is_empty() || !args.remove.is_empty() {
+        sites.retain(|site| !args.remove.contains(site));
+        sites.extend(args.add.iter().cloned());
+        sites = source.embeds(Some(&sites))?;
+    }
+    for site in &sites {
+        term.event(&json!({ "event": "site", "site": site }));
+        term.line(&format!("  {}", shown(site)));
+    }
+    if sites.is_empty() {
+        term.line("  No other site shows this app.");
+    }
+    term.line("");
+    term.next(
+        "stackforge embeds --add https://www.example.com",
+        "to let a site show its `embed` pages in a frame",
+    );
+    Ok(term.end(Exit::Done, json!({ "sites": sites.len() })))
 }
 
 #[cfg(test)]

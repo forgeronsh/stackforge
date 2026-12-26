@@ -28,6 +28,7 @@ pub enum ErrorKind {
     Unavailable,
     IntegrityDegraded,
     PersonUnknown,
+    NotConnected,
     BudgetExhausted,
     ModelRefused,
     AiNotConfigured,
@@ -54,6 +55,7 @@ impl ErrorKind {
         Self::Unavailable,
         Self::IntegrityDegraded,
         Self::PersonUnknown,
+        Self::NotConnected,
         Self::Internal,
     ];
 
@@ -84,6 +86,7 @@ impl ErrorKind {
             Self::Unavailable => "unavailable",
             Self::IntegrityDegraded => "integrity_degraded",
             Self::PersonUnknown => "person_unknown",
+            Self::NotConnected => "not_connected",
             Self::BudgetExhausted => "budget_exhausted",
             Self::ModelRefused => "model_refused",
             Self::AiNotConfigured => "ai_not_configured",
@@ -115,6 +118,7 @@ impl ErrorKind {
             Self::BudgetExhausted => "SF4019",
             Self::ModelRefused => "SF4020",
             Self::AiNotConfigured => "SF4021",
+            Self::NotConnected => "SF4022",
             Self::Internal => "SF4099",
         }
     }
@@ -131,7 +135,7 @@ impl ErrorKind {
             | Self::ForbiddenStatement
             | Self::ModelRefused => 403,
             Self::UnknownOp | Self::PersonUnknown => 404,
-            Self::ConstraintFailed => 409,
+            Self::ConstraintFailed | Self::NotConnected => 409,
             Self::PreconditionFailed => 412,
             Self::TooLarge => 413,
             Self::RateLimited | Self::BudgetExhausted => 429,
@@ -277,6 +281,9 @@ pub mod limits {
     pub const SECRET_BYTES: usize = 16_384;
     pub const REALTIME_MESSAGE_BYTES: usize = 32_768;
     pub const HTTP_BODY_BYTES: usize = 8_388_608;
+    pub const CONNECTOR_PARAMS: usize = 1000;
+    pub const CONNECTOR_ROWS: usize = 10_000;
+    pub const CONNECTOR_STATEMENT_MS: u64 = 25_000;
     pub const CALL_TIMEOUT_MS: u64 = 30_000;
 
     /// The limits as `host.hello` gives them, in the contract's names.
@@ -320,6 +327,9 @@ pub mod limits {
             "secret_bytes": SECRET_BYTES,
             "realtime_message_bytes": REALTIME_MESSAGE_BYTES,
             "http_body_bytes": HTTP_BODY_BYTES,
+            "connector_params": CONNECTOR_PARAMS,
+            "connector_rows": CONNECTOR_ROWS,
+            "connector_statement_ms": CONNECTOR_STATEMENT_MS,
         })
     }
 }
@@ -339,6 +349,8 @@ pub enum ResourceKind {
     Bridge,
     /// A realtime channel the pages of the app join (M03).
     Realtime,
+    /// An API reached with an account the app never sees (`connectors`).
+    Connector,
 }
 
 impl ResourceKind {
@@ -354,6 +366,7 @@ impl ResourceKind {
             Self::Job => "job",
             Self::Bridge => "bridge",
             Self::Realtime => "realtime",
+            Self::Connector => "connector",
         }
     }
 
@@ -369,6 +382,7 @@ impl ResourceKind {
             "job" => Self::Job,
             "bridge" => Self::Bridge,
             "realtime" => Self::Realtime,
+            "connector" => Self::Connector,
             _ => return None,
         })
     }
@@ -404,21 +418,36 @@ pub const OPS: &[(&str, Option<ResourceKind>)] = &[
     ("schedule.at", Some(ResourceKind::Schedule)),
     ("schedule.cancel", Some(ResourceKind::Schedule)),
     ("secret.get", Some(ResourceKind::Secret)),
+    ("connector.fetch", Some(ResourceKind::Connector)),
+    ("connector.query", Some(ResourceKind::Connector)),
+    ("connector.status", Some(ResourceKind::Connector)),
     ("step.get", Some(ResourceKind::Job)),
     ("step.put", Some(ResourceKind::Job)),
     ("realtime.publish", Some(ResourceKind::Realtime)),
     ("email.send", None),
     ("email.get", None),
+    ("email.address", None),
     ("notification.send", None),
+    ("chat.send", None),
+    ("sms.send", None),
+    ("sms.get", None),
     ("http.fetch", None),
+    ("webhook.send", None),
     ("bridge.call", Some(ResourceKind::Bridge)),
     ("people.get", None),
     ("people.search", None),
     ("teams.list", None),
+    ("guests.invite", None),
+    ("guests.get", None),
+    ("guests.list", None),
+    ("guests.remove", None),
+    ("guests.link", None),
+    ("guests.unlink", None),
     ("person.preferences.get", None),
     ("person.preferences.put", None),
     ("audit.record", None),
     ("rate.take", None),
+    ("settings.read", None),
     ("ai.generate", None),
     ("ai.models", None),
     ("admin.members.list", None),
@@ -443,6 +472,20 @@ pub const OPS: &[(&str, Option<ResourceKind>)] = &[
     ("admin.secrets.list", None),
     ("admin.secrets.set", None),
     ("admin.secrets.delete", None),
+    ("admin.settings.list", None),
+    ("admin.settings.set", None),
+    ("admin.settings.delete", None),
+    ("admin.settings.order", None),
+    ("admin.connectors.list", None),
+    ("admin.connectors.set", None),
+    ("admin.connectors.connect", None),
+    ("admin.connectors.delete", None),
+    ("admin.oauth.list", None),
+    ("admin.oauth.set", None),
+    ("admin.oauth.delete", None),
+    ("admin.agents.list", None),
+    ("admin.agents.create", None),
+    ("admin.agents.delete", None),
     ("admin.audit.search", None),
     ("admin.logs.search", None),
     ("admin.logs.run", None),
@@ -453,6 +496,8 @@ pub const OPS: &[(&str, Option<ResourceKind>)] = &[
     ("admin.ai.usage", None),
     ("admin.quotas.get", None),
     ("admin.quotas.set", None),
+    ("admin.embeds.get", None),
+    ("admin.embeds.set", None),
     ("admin.mail.blocked", None),
     ("admin.mail.unblock", None),
     ("telemetry.write", None),
@@ -462,11 +507,21 @@ pub const OPS: &[(&str, Option<ResourceKind>)] = &[
 pub const PERMISSION_OPS: &[(&str, &str)] = &[
     ("email.send", "email.send"),
     ("email.get", "email.send"),
+    ("email.address", "email.receive"),
     ("notification.send", "notifications.in-app"),
+    ("chat.send", "chat.send"),
+    ("sms.send", "sms.send"),
+    ("sms.get", "sms.send"),
     ("http.fetch", "network.fetch"),
     ("people.get", "directory.members.read"),
     ("people.search", "directory.members.read"),
     ("teams.list", "directory.teams.read"),
+    ("guests.invite", "guests.sign-in"),
+    ("guests.get", "guests.sign-in"),
+    ("guests.list", "guests.sign-in"),
+    ("guests.remove", "guests.sign-in"),
+    ("guests.link", "guests.sign-in"),
+    ("guests.unlink", "guests.sign-in"),
     ("ai.generate", "ai.tokens"),
     ("ai.models", "ai.tokens"),
     ("admin.members.list", "system.members.manage"),
@@ -491,6 +546,20 @@ pub const PERMISSION_OPS: &[(&str, &str)] = &[
     ("admin.secrets.list", "system.apps.manage"),
     ("admin.secrets.set", "system.apps.manage"),
     ("admin.secrets.delete", "system.apps.manage"),
+    ("admin.settings.list", "system.apps.manage"),
+    ("admin.settings.set", "system.apps.manage"),
+    ("admin.settings.delete", "system.apps.manage"),
+    ("admin.settings.order", "system.apps.manage"),
+    ("admin.connectors.list", "system.apps.manage"),
+    ("admin.connectors.set", "system.apps.manage"),
+    ("admin.connectors.connect", "system.apps.manage"),
+    ("admin.connectors.delete", "system.apps.manage"),
+    ("admin.oauth.list", "system.apps.manage"),
+    ("admin.oauth.set", "system.apps.manage"),
+    ("admin.oauth.delete", "system.apps.manage"),
+    ("admin.agents.list", "system.apps.manage"),
+    ("admin.agents.create", "system.apps.manage"),
+    ("admin.agents.delete", "system.apps.manage"),
     ("admin.audit.search", "system.audit.read"),
     ("admin.logs.search", "system.logs.read"),
     ("admin.logs.run", "system.logs.read"),
@@ -501,6 +570,8 @@ pub const PERMISSION_OPS: &[(&str, &str)] = &[
     ("admin.ai.usage", "system.usage.manage"),
     ("admin.quotas.get", "system.logs.read"),
     ("admin.quotas.set", "system.apps.manage"),
+    ("admin.embeds.get", "system.logs.read"),
+    ("admin.embeds.set", "system.apps.manage"),
     ("admin.mail.blocked", "system.logs.read"),
     ("admin.mail.unblock", "system.apps.manage"),
 ];
@@ -577,6 +648,15 @@ pub fn is_secret_name(name: &str) -> bool {
 pub enum Actor {
     User(String),
     Job(String),
+    /// Whoever asks at the public address of an app, by the name the door made for the day.
+    Anyone(String),
+    /// A guest of the app, who is no member (`gst_<ULID>`).
+    Guest(String),
+    /// A program with an account of its own, and the key it came with.
+    Machine {
+        id: String,
+        key: String,
+    },
     None,
 }
 
@@ -586,6 +666,9 @@ impl Actor {
         match self {
             Self::User(id) => json!({ "kind": "user", "id": id }),
             Self::Job(id) => json!({ "kind": "job", "id": id }),
+            Self::Anyone(id) => json!({ "kind": "anyone", "id": id }),
+            Self::Guest(id) => json!({ "kind": "guest", "id": id }),
+            Self::Machine { id, .. } => json!({ "kind": "machine", "id": id }),
             Self::None => json!({ "kind": "none", "id": null }),
         }
     }
@@ -593,8 +676,21 @@ impl Actor {
     #[must_use]
     pub fn id(&self) -> Option<&str> {
         match self {
-            Self::User(id) | Self::Job(id) => Some(id),
+            Self::User(id)
+            | Self::Job(id)
+            | Self::Anyone(id)
+            | Self::Guest(id)
+            | Self::Machine { id, .. } => Some(id),
             Self::None => None,
+        }
+    }
+
+    /// Whose requests are counted, and named in the log: a person's or a machine's.
+    #[must_use]
+    pub fn member(&self) -> Option<&str> {
+        match self {
+            Self::User(id) | Self::Machine { id, .. } => Some(id),
+            _ => None,
         }
     }
 }
@@ -613,6 +709,15 @@ pub trait TicketIssuer: Send + Sync {
     fn revoke(&self, ticket: &str);
     /// Gives a ticket as long again, for a request whose answer is still being sent.
     fn extend(&self, _ticket: &str) {}
+    /// The id of a visitor nobody signed in, from the network they come from: the same for a day,
+    /// and it tells no address. `None` when these tickets are for no visitor.
+    fn visitor(&self, _network: &str) -> Option<String> {
+        None
+    }
+    /// The proof of work to ask a visitor for before `action` runs, or `None` when `given` is one.
+    fn challenge(&self, _action: &str, _given: Option<&str>) -> Option<String> {
+        None
+    }
 }
 
 /// JSON with sorted keys and no spaces: enough of JCS (RFC 8785) for audit hashes of plain data,

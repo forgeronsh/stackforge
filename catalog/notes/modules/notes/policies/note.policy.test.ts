@@ -1,13 +1,13 @@
-import type { Person } from "@stackforge/sdk";
 import { testPerson } from "@stackforge/sdk/testing";
 import { expect, test } from "vitest";
 
 import type { NoteRow } from "../domain/entities/note.entity.ts";
 import { notePolicy } from "./note.policy.ts";
 
-const person = (id: string, levels: string[] = ["read", "write"]): { person: Person } => ({
-  person: testPerson(id, { levels }),
-});
+const person = (id: string, levels: string[] = ["read", "write"]) => {
+  const somebody = testPerson(id, { levels });
+  return { person: somebody, caller: somebody };
+};
 const note = (visibility: "team" | "private"): NoteRow => ({
   id: "nt_1",
   authorId: "p_ada",
@@ -18,10 +18,7 @@ const note = (visibility: "team" | "private"): NoteRow => ({
   pinned: false,
   trashedAt: null,
 });
-const { read, change } = notePolicy.rules as Record<
-  string,
-  (who: { person: Person }, n: NoteRow) => boolean
->;
+const { read, change } = notePolicy.rules;
 
 test("a team note is read by all, a private one by its author only", () => {
   expect(read!(person("p_bob"), note("team"))).toBe(true);

@@ -1,7 +1,7 @@
 //! The hub in a real browser: `stackforge serve` runs Hub, Notes and Tasks, and Chromium (driven
 //! by `browser/hub.ts`, playwright-core) signs in with the mailed code, finds the apps with
-//! their icons and the MCP address on the hub, opens Tasks, uses the shared bar's launcher to
-//! come back, and sees its own session on the account page.
+//! their icons on the hub, opens Tasks, uses the shared bar's launcher to come back, and sees
+//! its own session and the MCP address on the account pages.
 //!
 //! It needs Bun and a Chrome or Chromium: `STACKFORGE_CHROME`, else `google-chrome`, `chromium`
 //! or `chromium-browser` on the PATH. The CI runners have Chrome; on a computer without one the

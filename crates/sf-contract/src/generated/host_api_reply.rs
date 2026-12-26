@@ -158,6 +158,8 @@ pub enum HostReplyVariant1ErrorKind {
     ModelRefused,
     #[serde(rename = "ai_not_configured")]
     AiNotConfigured,
+    #[serde(rename = "not_connected")]
+    NotConnected,
     #[serde(rename = "internal")]
     Internal,
 }
@@ -198,6 +200,7 @@ impl ::std::fmt::Display for HostReplyVariant1ErrorKind {
             Self::BudgetExhausted => f.write_str("budget_exhausted"),
             Self::ModelRefused => f.write_str("model_refused"),
             Self::AiNotConfigured => f.write_str("ai_not_configured"),
+            Self::NotConnected => f.write_str("not_connected"),
             Self::Internal => f.write_str("internal"),
         }
     }
@@ -226,6 +229,7 @@ impl ::std::str::FromStr for HostReplyVariant1ErrorKind {
             "budget_exhausted" => Ok(Self::BudgetExhausted),
             "model_refused" => Ok(Self::ModelRefused),
             "ai_not_configured" => Ok(Self::AiNotConfigured),
+            "not_connected" => Ok(Self::NotConnected),
             "internal" => Ok(Self::Internal),
             _ => Err("invalid value".into()),
         }

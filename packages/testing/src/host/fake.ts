@@ -10,6 +10,8 @@ import {
   answerFile,
   aiLines,
   AppDatabase,
+  Guests,
+  invitationMail,
   Host,
   HostState,
   MAIL_BLOCKED,
@@ -23,15 +25,23 @@ import {
   mailBlocks,
   mailRuns,
   recordedBridge,
+  recordedDatabase,
   recordedOutside,
+  recordedWebhooks,
   scalar,
   type Actor,
   type FileLimits,
   type FileUrlGrant,
   type HostDeps,
   type HostSetup,
+  type IncomingMail,
+  type MailAnswer,
   type Mailbox,
   type MailNews,
+  type OutgoingChat,
+  type OutgoingSms,
+  type SmsState,
+  type MailChoice,
   type OutgoingNotification,
   type SqlDriver,
 } from "@stackforge/host-core";
@@ -56,6 +66,7 @@ export interface CapturedMail {
   html: string | null;
   attachments: { filename: string; content_type: string; size: number; inline_id: string | null }[];
   tag: string | null;
+  headers: Record<string, string>;
   request_id: string | null;
   actor: Actor;
 }
@@ -78,6 +89,7 @@ const bytesOf = async (body: ReadableStream | null): Promise<Uint8Array> =>
 
 /** The address a development host sends from; on Forgeron Cloud, the Organization's own. */
 export const devSender = (appId: string): string => `${appId}@apps.localhost`;
+const devMailbox = (appId: string, box: string): string => `${box}.${devSender(appId)}`;
 
 /**
  * An in-memory host that answers host-api/1 calls exactly as the Rust host must: the same order
@@ -85,18 +97,44 @@ export const devSender = (appId: string): string => `${appId}@apps.localhost`;
  * SQLite in memory with the fixed clock, tickets and secrets of a recording header. Tests of app
  * code use it instead of a real host, and the recordings of fixtures/host-api/ replay against it.
  */
+/** The public address of an app under test. */
+const PUBLIC_ORIGIN = "https://app-public.test";
+
 export class HostFake {
   readonly audit: AuditEvent[] = [];
   /** Every mail sent, oldest first: a fake host never sends, it keeps them. */
   readonly outbox: CapturedMail[] = [];
   /** Every notification sent, oldest first. */
   readonly notifications: (OutgoingNotification & { id: string; at: string })[] = [];
+  /** When the mails of the messages leave: by person, or by person and message (`lea late`). */
+  readonly mailChoices = new Map<string, MailChoice>();
+  /** The notifications their person saw. */
+  readonly #read = new Set<string>();
+  /** The person opens their inbox: every notification there is read. */
+  readInbox(person: string): void {
+    for (const n of this.notifications)
+      if (n.person === person && n.message !== null) this.#read.add(`${person} ${n.message}`);
+  }
+  /** Every message posted in a chat tool, oldest first. */
+  readonly chats: (OutgoingChat & { at: string })[] = [];
+  /** Every text message sent, oldest first; `to` is the id of a person the app wrote to. */
+  readonly texts: (OutgoingSms & { at: string })[] = [];
+  readonly #smsStates = new Map<string, SmsState>();
+  /** What the provider would say of a text message later. */
+  smsNews(id: string, status: SmsState["status"], reason: string | null = null): void {
+    const state = this.#smsStates.get(id);
+    if (state !== undefined) this.#smsStates.set(id, { ...state, status, reason });
+  }
   /** Every realtime message the app published, oldest first, whoever was connected. */
   readonly published: { channel: string; key: string | null; event: string; data: unknown }[] = [];
   /** What the host keeps of the runs: `telemetry.search(...)` reads what the app logged. */
   readonly telemetry: Telemetry;
   /** Says what became of a mail of the outbox, as the provider of a real host does. */
   readonly mailNews: (id: string, news: MailNews) => number;
+  /** Hands the app a mail, as the door of a real host does with one that came from outside. */
+  readonly receiveMail: (mail: IncomingMail) => Promise<MailAnswer>;
+  /** The guests of the app, when its header lets it have some. */
+  readonly guests: Guests;
   /** What the app may use (the header's `quotas`), and what it used. */
   readonly quotas: AppQuotas;
   /** The failures a test asks for: `host.faults.add("email.send", { times: 2 })`. */
@@ -121,13 +159,15 @@ export class HostFake {
     header: z.input<typeof RecordingHeader>,
     options: {
       person?: (id: string) => Mailbox | undefined;
+      /** The person an address of `person` belongs to. */
+      personAt?: (email: string) => string | undefined;
       /** The host's clock; absent, the header's fixed instant. */
       now?: () => string;
       /** The server side of the Administration ops: an `OrgFake`'s `admin`. */
       admin?: (op: string, args: unknown, by: string) => unknown;
       /** The size and types of files the app declared, as the manifest's `resources.blob`. */
       files?: FileLimits;
-      /** What the app does of what became of its mails, by name (`mail` of the manifest). */
+      /** The triggers of its mails, by name (`mail` of the manifest). */
       mail?: Readonly<Record<string, MailTrigger>>;
       /** The manifest's `bridges.consumes`, and who answers the calls (Bridges v1). */
       bridges?: HostSetup["bridges"];
@@ -136,12 +176,21 @@ export class HostFake {
       fileUrl?: HostDeps["fileUrl"];
       /** Answers the calls outside (`http.fetch`); absent, what the header's `outside` says. */
       outside?: HostDeps["outside"];
+      /** Runs the statements of the connectors to a database; absent, each says what it got. */
+      database?: HostDeps["database"];
       /** Serves the models (`ai.*`); absent, what the header's `ai` says. */
       ai?: HostDeps["ai"];
       /** Who joined the app's channels; absent, nobody is connected. */
       realtime?: HostDeps["realtime"];
       /** The Vault; absent, the header's `secrets` and `person_secrets`. */
       secret?: HostDeps["secret"];
+      /** Where the connectors lead; absent, the header's connections. */
+      connection?: NonNullable<HostDeps["connection"]>;
+      /** The events that may leave, and who listens to them; absent, what the header says. */
+      leaving?: readonly string[];
+      webhooks?: NonNullable<HostDeps["webhooks"]>;
+      /** What was given to its settings and flags; absent, the header's `settings`. */
+      settings?: NonNullable<HostDeps["settings"]>;
       /** The request ids of the test itself, whose calls no simulated failure touches. */
       own?: readonly string[];
     } = {},
@@ -186,6 +235,23 @@ export class HostFake {
       now: () => Date.parse(now()),
       ceilings: h.quotas,
     });
+    this.guests = new Guests(store, () => Math.floor(Date.parse(now()) / 1000));
+    const invite = (to: string, path: string) => {
+      const box = { email: devSender(h.app.id), name: h.app.id };
+      this.outbox.push({
+        ...{
+          message_id: nextId("eml"),
+          at: now(),
+          from: box,
+          to: [{ email: to }],
+          cc: [],
+          bcc: [],
+        },
+        ...invitationMail(h.app.id, `${PUBLIC_ORIGIN}${path}`),
+        ...{ reply_to: null, html: null, attachments: [], tag: "guest-invitation", headers: {} },
+        ...{ request_id: null, actor: { kind: "none", id: null } },
+      });
+    };
     this.#host = new Host(
       {
         app: h.app,
@@ -197,6 +263,8 @@ export class HostFake {
         ...(options.files === undefined ? {} : { files: options.files }),
         network: h.network,
         bridges: options.bridges ?? h.bridges,
+        leaving: options.leaving ?? h.leaving,
+        mail: options.mail ?? {},
       },
       {
         state,
@@ -221,24 +289,54 @@ export class HostFake {
           options.secret ??
           ((name, person) =>
             person === undefined ? h.secrets[name] : h.person_secrets[person]?.[name]),
+        connection:
+          options.connection ??
+          ((name, person) =>
+            person === null ? h.connections[name] : h.person_connections[person]?.[name]),
+        settings: () => options.settings?.() ?? h.settings,
         person,
         directory: () => ({ people: h.people, teams: h.teams }),
         sender: (appId, fromName) => ({ email: devSender(appId), name: fromName ?? appId }),
+        mailbox: (box) => devMailbox(h.app.id, box),
         mailStatus: "captured",
         ...(options.admin === undefined ? {} : { admin: options.admin }),
         bridge: options.bridge ?? recordedBridge(h.providers),
         ai:
           options.ai ?? (h.ai === undefined ? undefined : recordedAi(store, h.ai, { now, nextId })),
         outside: options.outside ?? recordedOutside(h.outside),
+        webhooks: options.webhooks ?? recordedWebhooks(h.webhooks_out),
+        ...(h.guests === undefined
+          ? {}
+          : { guests: { known: this.guests, mail: invite, origin: () => PUBLIC_ORIGIN } }),
+        database: options.database ?? recordedDatabase,
         realtime: (channel, key, event, data) => {
           this.published.push({ channel, key: key ?? null, event, data });
           return options.realtime?.(channel, key, event, data) ?? 0;
         },
+        notice: (who, { id, tag }) => ({
+          mail:
+            (tag === null ? undefined : this.mailChoices.get(`${who} ${tag}`)) ??
+            this.mailChoices.get(who) ??
+            "wait",
+          read: this.#read.has(`${who} ${id}`),
+        }),
         notify: (n) => {
           const id = nextId("ntf");
           this.notifications.push({ ...n, id, at: now() });
           return id;
         },
+        chat: (message) => {
+          if (!this.chats.some((c) => c.id === message.id))
+            this.chats.push({ ...message, at: now() });
+          return "captured";
+        },
+        sms: (message) => {
+          const { id, tag } = message;
+          this.texts.push({ ...message, at: now() });
+          this.#smsStates.set(id, { id, tag, at: now(), status: "sent", reason: null });
+          return "captured";
+        },
+        smsState: (id) => this.#smsStates.get(id) ?? null,
         mail: (m) =>
           this.outbox.push({
             ...m,
@@ -259,6 +357,14 @@ export class HostFake {
       state.noteMail(changes);
       return changes.length;
     };
+    this.receiveMail = (mail) =>
+      this.#host.receiveMail(mail, {
+        member: (email) =>
+          Object.entries(h.people).find(
+            ([, p]) => !p.disabled && p.email.toLowerCase() === email,
+          )?.[0] ?? options.personAt?.(email),
+        start: (run) => this.runs.start([run], Date.parse(now())),
+      });
     this.quotas = {
       read: () => quotas.view(sizeOf(drivers), () => this.#host.fileBytes()),
       set: (name, limit) => quotas.set(name, limit),

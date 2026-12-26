@@ -199,6 +199,7 @@ struct FakeRuntime {
     fail_on: Option<String>,
     /// Called once migrations are applied, before resume returns: to stop the world there.
     after_migrate: Option<Box<dyn FnMut()>>,
+    in_use: Vec<String>,
 }
 
 impl FakeRuntime {
@@ -208,6 +209,7 @@ impl FakeRuntime {
             running: None,
             fail_on: None,
             after_migrate: None,
+            in_use: Vec::new(),
         }
     }
 
@@ -231,6 +233,10 @@ impl Runtime for FakeRuntime {
     fn pause(&mut self) -> Result<(), String> {
         self.running = None;
         Ok(())
+    }
+
+    fn in_use(&self) -> Vec<String> {
+        self.in_use.clone()
     }
 
     fn resume(&mut self, release: &Path, _version: &Release) -> Result<Vec<String>, String> {
@@ -1151,5 +1157,41 @@ fn a_version_breaking_a_promise_of_the_live_one_waits_for_an_admin() {
                 .unwrap()
         ),
         "1.2.0"
+    );
+}
+
+#[test]
+fn a_version_still_needed_is_not_cleared_away() {
+    let s = server();
+    let mut inst = installer(&s);
+    let mut rt = FakeRuntime::new(&s.db_dir);
+    for patch in 0..12 {
+        let next = Version {
+            version: &format!("1.0.{patch}"),
+            ..v1()
+        };
+        inst.receive(
+            &sealed(&s.bundles, &next),
+            &Update::default(),
+            &policy(false),
+            &mut rt,
+            now(),
+        )
+        .unwrap();
+        if patch == 0 {
+            // A workflow started now rests until the end.
+            rt.in_use = vec![inst.state().current.as_ref().unwrap().digest.clone()];
+        }
+    }
+    let kept: Vec<&str> = inst
+        .state()
+        .kept
+        .iter()
+        .map(|r| r.version.as_str())
+        .collect();
+    assert_eq!(kept.len(), sf_install::KEPT_RELEASES);
+    assert!(
+        kept.contains(&"1.0.0") && !kept.contains(&"1.0.1"),
+        "{kept:?}"
     );
 }

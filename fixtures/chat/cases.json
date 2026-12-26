@@ -1,0 +1,323 @@
+{
+  "tools": [
+    {
+      "address": "https://hooks.slack.com/services/T0/B0/x",
+      "tool": "slack"
+    },
+    {
+      "address": "https://default0.d1.environment.api.powerplatform.com:443/powerautomate/automations/direct/workflows/w/triggers/manual/paths/invoke?sig=x",
+      "tool": "teams"
+    },
+    {
+      "address": "https://prod-1.westeurope.logic.azure.com:443/workflows/w/triggers/manual/paths/invoke?sig=x",
+      "tool": "teams"
+    },
+    {
+      "address": "http://hooks.slack.com/services/T0/B0/x",
+      "tool": null
+    },
+    {
+      "address": "https://hooks.slack.com/triggers/T0/1/x",
+      "tool": null
+    },
+    {
+      "address": "https://hooks.slack.com.example.com/services/T0/B0/x",
+      "tool": null
+    },
+    {
+      "address": "https://hooks.slack.com:8443/services/T0/B0/x",
+      "tool": null
+    },
+    {
+      "address": "https://user@hooks.slack.com/services/T0/B0/x",
+      "tool": null
+    },
+    {
+      "address": "https://logic.azure.com.example.com/x",
+      "tool": null
+    },
+    {
+      "address": "https://example.com/services/",
+      "tool": null
+    },
+    {
+      "address": "not an address",
+      "tool": null
+    }
+  ],
+  "bodies": [
+    {
+      "name": "a whole message",
+      "origin": "https://billing-acme.example.com",
+      "message": {
+        "id": "cht_1",
+        "channel": "sales",
+        "title": "Invoice late",
+        "text": "Roof & sons <late>\n\nCall them",
+        "fields": [
+          {
+            "name": "Late",
+            "value": "12 days"
+          },
+          {
+            "name": "Amount",
+            "value": "<!channel> *1 200 €*"
+          }
+        ],
+        "link": {
+          "text": "See <it>",
+          "path": "/invoices/7?a=1&b=2"
+        }
+      },
+      "slack": {
+        "text": "Invoice late",
+        "unfurl_links": false,
+        "blocks": [
+          {
+            "type": "header",
+            "text": {
+              "type": "plain_text",
+              "text": "Invoice late",
+              "emoji": false
+            }
+          },
+          {
+            "type": "section",
+            "text": {
+              "type": "plain_text",
+              "text": "Roof & sons <late>\n\nCall them",
+              "emoji": false
+            }
+          },
+          {
+            "type": "section",
+            "fields": [
+              {
+                "type": "plain_text",
+                "text": "Late\n12 days",
+                "emoji": false
+              },
+              {
+                "type": "plain_text",
+                "text": "Amount\n<!channel> *1 200 €*",
+                "emoji": false
+              }
+            ]
+          },
+          {
+            "type": "section",
+            "text": {
+              "type": "mrkdwn",
+              "text": "<https://billing-acme.example.com/invoices/7?a=1&amp;b=2|See &lt;it&gt;>"
+            }
+          }
+        ]
+      },
+      "teams": {
+        "type": "message",
+        "attachments": [
+          {
+            "contentType": "application/vnd.microsoft.card.adaptive",
+            "contentUrl": null,
+            "content": {
+              "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+              "type": "AdaptiveCard",
+              "version": "1.2",
+              "body": [
+                {
+                  "type": "RichTextBlock",
+                  "inlines": [
+                    {
+                      "type": "TextRun",
+                      "text": "Invoice late",
+                      "size": "Large",
+                      "weight": "Bolder"
+                    }
+                  ]
+                },
+                {
+                  "type": "RichTextBlock",
+                  "inlines": [
+                    {
+                      "type": "TextRun",
+                      "text": "Roof & sons <late>"
+                    }
+                  ]
+                },
+                {
+                  "type": "RichTextBlock",
+                  "inlines": [
+                    {
+                      "type": "TextRun",
+                      "text": "Call them"
+                    }
+                  ]
+                },
+                {
+                  "type": "RichTextBlock",
+                  "inlines": [
+                    {
+                      "type": "TextRun",
+                      "text": "Late: ",
+                      "weight": "Bolder"
+                    },
+                    {
+                      "type": "TextRun",
+                      "text": "12 days"
+                    }
+                  ]
+                },
+                {
+                  "type": "RichTextBlock",
+                  "inlines": [
+                    {
+                      "type": "TextRun",
+                      "text": "Amount: ",
+                      "weight": "Bolder"
+                    },
+                    {
+                      "type": "TextRun",
+                      "text": "<!channel> *1 200 €*"
+                    }
+                  ]
+                }
+              ],
+              "actions": [
+                {
+                  "type": "Action.OpenUrl",
+                  "title": "See <it>",
+                  "url": "https://billing-acme.example.com/invoices/7?a=1&b=2"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a text alone, on a host without an address",
+      "origin": null,
+      "message": {
+        "id": "cht_2",
+        "channel": "sales",
+        "text": "<!here> done",
+        "link": {
+          "text": "Open",
+          "path": "/"
+        }
+      },
+      "slack": {
+        "text": "&lt;!here&gt; done",
+        "unfurl_links": false,
+        "blocks": [
+          {
+            "type": "section",
+            "text": {
+              "type": "plain_text",
+              "text": "<!here> done",
+              "emoji": false
+            }
+          }
+        ]
+      },
+      "teams": {
+        "type": "message",
+        "attachments": [
+          {
+            "contentType": "application/vnd.microsoft.card.adaptive",
+            "contentUrl": null,
+            "content": {
+              "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+              "type": "AdaptiveCard",
+              "version": "1.2",
+              "body": [
+                {
+                  "type": "RichTextBlock",
+                  "inlines": [
+                    {
+                      "type": "TextRun",
+                      "text": "<!here> done"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "answers": [
+    {
+      "status": 200,
+      "retry_after": null,
+      "body": "ok",
+      "answer": {
+        "posted": true
+      }
+    },
+    {
+      "status": 202,
+      "retry_after": null,
+      "body": "",
+      "answer": {
+        "posted": true
+      }
+    },
+    {
+      "status": 404,
+      "retry_after": null,
+      "body": "no_service",
+      "answer": {
+        "posted": false,
+        "retry": false,
+        "after": null,
+        "reason": "no_service"
+      }
+    },
+    {
+      "status": 429,
+      "retry_after": "30",
+      "body": "",
+      "answer": {
+        "posted": false,
+        "retry": true,
+        "after": 30,
+        "reason": "HTTP 429"
+      }
+    },
+    {
+      "status": 429,
+      "retry_after": null,
+      "body": "rate limited",
+      "answer": {
+        "posted": false,
+        "retry": true,
+        "after": 60,
+        "reason": "HTTP 429"
+      }
+    },
+    {
+      "status": 503,
+      "retry_after": "30",
+      "body": "<html>",
+      "answer": {
+        "posted": false,
+        "retry": true,
+        "after": null,
+        "reason": "HTTP 503"
+      }
+    },
+    {
+      "status": 302,
+      "retry_after": null,
+      "body": "",
+      "answer": {
+        "posted": false,
+        "retry": false,
+        "after": null,
+        "reason": "HTTP 302"
+      }
+    }
+  ]
+}

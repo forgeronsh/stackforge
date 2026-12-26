@@ -322,6 +322,59 @@ fn a_limit_set_on_an_app_answers_429_and_spares_the_others() {
 }
 
 #[test]
+fn a_public_address_answers_anyone_with_what_the_app_opens() {
+    let (root, apps) = server_root("public", &["notes", "tasks"]);
+    let file = root.join("bundles/notes/manifest.json");
+    let mut manifest: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    manifest["permissions"]["public.expose"] =
+        json!({ "level": "sensitive", "targets": ["site.send", "/actor"] });
+    std::fs::write(&file, manifest.to_string()).unwrap();
+    let (handle, _events) = start(&root, apps, None);
+    let url = handle.url().to_owned();
+    let open = "notes-public.acme.test";
+
+    let who = get_json(&url, open, "/actor");
+    assert_eq!(who["kind"], "anyone");
+    assert!(who["id"].as_str().unwrap().starts_with("v_"), "{who}");
+    // The host answers the calls of the app for them.
+    get_json(&url, open, "/kv/anything");
+    // The door lets through the operations that are open, and nothing else of the platform.
+    let (_, body) = request(&url, open, "POST", "/api/site.send", Some(&json!({})));
+    // An action first asks for a proof of work.
+    let asked: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(asked["error"]["code"], "PROOF_REQUIRED", "{body}");
+    for path in [
+        "/api/site.other",
+        "/api",
+        "/mcp",
+        "/_sf/hooks/mail-moved",
+        "/_sf/realtime",
+        "/__stackforge/host/run",
+    ] {
+        let (status, body) = request(&url, open, "POST", path, Some(&json!({})));
+        assert_eq!(status, 404, "{path}: {body}");
+        assert!(body.contains("Nothing is open"), "{path}: {body}");
+    }
+    let long = json!("x".repeat(1 << 20));
+    let (status, body) = request(&url, open, "POST", "/notes", Some(&long));
+    assert_eq!(status, 413, "{body}");
+    // An admin limits it by day, or closes it: the members go on.
+    let data = root.join("state/apps/notes/data");
+    sf_host::set_quota(&data, "visits", Some(1)).unwrap();
+    let (status, body) = request(&url, open, "GET", "/actor", None);
+    assert_eq!(status, 429, "{body}");
+    sf_host::set_quota(&data, "visits", Some(0)).unwrap();
+    let (status, _) = request(&url, open, "GET", "/actor", None);
+    assert_eq!(status, 404);
+    get_json(&url, "notes.acme.test", "/pid");
+    // An app that opens nothing has no public address.
+    let (status, _) = request(&url, "tasks-public.acme.test", "GET", "/actor", None);
+    assert_eq!(status, 404);
+    handle.shutdown();
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
 fn refuses_a_bad_configuration() {
     let (root, mut apps) = server_root("config", &["notes"]);
     apps.push(apps[0].clone());

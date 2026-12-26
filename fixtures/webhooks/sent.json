@@ -1,0 +1,90 @@
+[
+  {
+    "target": {
+      "url": "https://hooks.example.com/crm?team=4",
+      "secrets": [
+        "whsec_AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+      ]
+    },
+    "message": {
+      "event": "deal.won",
+      "id": "msg_01",
+      "at": "2026-12-25T09:00:00Z",
+      "payload": {
+        "amount": 1200,
+        "name": "Café \"Le Nain\" €"
+      }
+    },
+    "now": 1798189200999,
+    "headers": [
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "user-agent",
+        "Stackforge"
+      ],
+      [
+        "webhook-id",
+        "msg_01"
+      ],
+      [
+        "webhook-timestamp",
+        "1798189200"
+      ],
+      [
+        "webhook-signature",
+        "v1,hfg8vjVh5544ivsdDMUOt8BOogcHWf0rxwx8rZ/8pv8="
+      ]
+    ],
+    "body": "{\"type\":\"deal.won\",\"timestamp\":\"2026-12-25T09:00:00Z\",\"data\":{\"amount\":1200,\"name\":\"Café \\\"Le Nain\\\" €\"}}"
+  },
+  {
+    "target": {
+      "url": "https://hooks.example.com/crm",
+      "secrets": [
+        "whsec_AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=",
+        "whsec_AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+      ]
+    },
+    "message": {
+      "event": "deal.won",
+      "id": "msg_02",
+      "at": "2026-12-25T09:00:00Z",
+      "payload": {
+        "list": [
+          1,
+          null,
+          true,
+          0.5
+        ],
+        "nested": {}
+      }
+    },
+    "now": 1798189200000,
+    "headers": [
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "user-agent",
+        "Stackforge"
+      ],
+      [
+        "webhook-id",
+        "msg_02"
+      ],
+      [
+        "webhook-timestamp",
+        "1798189200"
+      ],
+      [
+        "webhook-signature",
+        "v1,s7DNGHxMqeYxYTuPv0OzFIG7GlE3g2JcJit3LWOhN30= v1,QrActcM+2UfXeHfLy9p6YrBDfrJHH2qcGbvTddURB7M="
+      ]
+    ],
+    "body": "{\"type\":\"deal.won\",\"timestamp\":\"2026-12-25T09:00:00Z\",\"data\":{\"list\":[1,null,true,0.5],\"nested\":{}}}"
+  }
+]

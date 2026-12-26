@@ -13,12 +13,12 @@ export const lookup = query(
     input: z.object({}),
     output: z.object({ teams: z.array(Team), statuses: z.array(Status), labels: z.array(Label) }),
   },
-  async (_input, { db, teams, statuses, person }) => {
+  async (_input, { db, teams, statuses, caller }) => {
     const all: TeamRow[] = await teams.list({ orderBy: { name: "a-z" } });
     const seen = all.filter(
       (t) =>
         t.archivedAt === null &&
-        (!t.private || t.memberIds.includes(person.id) || person.has("admin")),
+        (!t.private || t.memberIds.includes(caller.id) || caller.has("admin")),
     );
     const ids = new Set(seen.map((t) => t.id));
     const rows: StatusRow[] = await statuses.list();

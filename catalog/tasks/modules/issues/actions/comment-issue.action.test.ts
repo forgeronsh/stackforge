@@ -2,7 +2,9 @@ import { expect, test } from "vitest";
 
 import { withIssues } from "../../../test-app.ts";
 import { getIssue } from "../queries/get-issue.query.ts";
+import { listIssues } from "../queries/list-issues.query.ts";
 import { commentIssue } from "./comment-issue.action.ts";
+import { createIssue } from "./create-issue.action.ts";
 
 test("comments, replies in one thread, and the author and mentioned people follow", async () => {
   const { app } = await withIssues();
@@ -25,6 +27,17 @@ test("comments, replies in one thread, and the author and mentioned people follo
     mentionIds: ["p_cy"],
     subscriberIds: ["p_ada", "p_bob", "p_cy"],
   });
+});
+
+test("a program files, comments and moves on with a name of its own, and follows nothing", async () => {
+  const { app } = await withIssues();
+  const robot = app.machine({ levels: ["read", "write"] });
+  const { teamId } = (await robot.run(getIssue, { issue: "OPS-1" })).issue;
+  const filed = await robot.run(createIssue, { teamId, title: "The nightly export failed" });
+  expect(filed.creatorId).toMatch(/^mch_/);
+  await robot.run(commentIssue, { issue: filed.key, body: "Failed again" });
+  expect((await app.run(getIssue, { issue: filed.key })).issue.subscriberIds).toEqual([]);
+  expect((await robot.run(listIssues, {})).map((issue) => issue.key)).toContain(filed.key);
 });
 
 test("a viewer does not comment", async () => {

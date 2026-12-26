@@ -182,3 +182,50 @@
     mask: none;
   }
 }
+
+/* The board of an app's page (Board, app-view.tsx): its columns share the width and scroll with the
+   page, their heads stay in sight. */
+.fg-kb-board {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: grid;
+  grid-template-columns: repeat(var(--fg-kb-cols, 5), minmax(204px, 1fr));
+  align-items: start;
+  gap: 12px;
+  padding: 4px 18px 24px;
+}
+.fg-kb-board .fg-kb-col {
+  min-height: 100%;
+}
+.fg-kb-board .fg-kb-h {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  height: 28px;
+  background: var(--surface);
+}
+.fg-kb-board .fg-kb-n {
+  margin-left: 0;
+}
+.fg-kb-board .fg-kb-card[data-open] {
+  background: var(--sel);
+}
+.fg-kb-board .fg-kb-card-meta .fg-badge {
+  font-weight: 400;
+}
+@media (max-width: 760px) {
+  .fg-kb-board {
+    grid-auto-flow: column;
+    grid-template-columns: none;
+    grid-auto-columns: 82%;
+    scroll-snap-type: x mandatory;
+    scroll-padding: 18px;
+  }
+  .fg-kb-board .fg-kb-col {
+    scroll-snap-align: start;
+  }
+  .fg-kb-board .fg-kb-card {
+    touch-action: auto;
+  }
+}

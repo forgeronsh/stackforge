@@ -15,7 +15,7 @@ COPY --from=parts /stackforge /usr/local/bin/stackforge
 COPY --from=parts --chown=nonroot:nonroot /empty /etc/stackforge
 COPY --from=parts --chown=nonroot:nonroot /empty /var/lib/stackforge
 VOLUME ["/etc/stackforge", "/var/lib/stackforge"]
-EXPOSE 80 443
+EXPOSE 25 80 443
 HEALTHCHECK --interval=30s --timeout=10s --start-period=30s CMD ["stackforge", "host", "status"]
 # SIGTERM lets the requests in progress end.
 STOPSIGNAL SIGTERM

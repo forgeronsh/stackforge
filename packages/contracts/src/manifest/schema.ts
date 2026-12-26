@@ -1,6 +1,13 @@
 import { z } from "zod";
 
-import { DigestSchema, OwnedIdSchema, SemverSchema, TextSchema } from "../common.ts";
+import {
+  DigestSchema,
+  MAIL_ADDRESS,
+  OwnedIdSchema,
+  SemverSchema,
+  SettingNameSchema,
+  TextSchema,
+} from "../common.ts";
 import { ROUTE_PATH } from "./route-path.ts";
 
 // C2, `stackforge.manifest/4`: what an app exposes and asks for. The build writes it with every
@@ -79,12 +86,19 @@ export const ModuleSchema = z
 
 export const RateLimitSchema = z
   .strictObject({
-    per: z.enum(["person", "app"]),
+    /** `caller` is whoever calls: a person, or a visitor nobody signed in. */
+    per: z.enum(["person", "caller", "app"]),
     max: z.int().positive(),
     /** A duration: 1m, 1h, 1d. */
     window: z.string().regex(/^[1-9][0-9]*[smhd]$/),
   })
   .meta({ id: "RateLimit" });
+
+/** Who may come in besides the members. Said only when it is somebody: absent, members only. */
+export const AudienceSchema = z.enum(["public", "guests"]).meta({ id: "Audience" });
+
+/** Why the code reads and writes past `outside` of the tables, for somebody who is no member. */
+const AsAppSchema = TextSchema.optional();
 
 export const ActionSchema = z
   .strictObject({
@@ -93,6 +107,8 @@ export const ActionSchema = z
     /** read: served on GET, never changes data. write: POST, and the framework asks for tests. */
     effect: z.enum(["read", "write"]),
     access: AccessLevelSchema,
+    audience: AudienceSchema.optional(),
+    asApp: AsAppSchema,
     input: SchemaRefSchema,
     output: SchemaRefSchema.optional(),
     /** Ask the person to confirm before it runs (web, CLI, MCP clients that can). */
@@ -114,6 +130,8 @@ export const RouteSchema = z
     method: z.enum(ROUTE_METHODS),
     path: z.string().max(200).regex(ROUTE_PATH),
     access: AccessLevelSchema,
+    audience: AudienceSchema.optional(),
+    asApp: AsAppSchema,
     /** The schema of its query string or of its body; absent, the code reads the request itself. */
     input: SchemaRefSchema.optional(),
     rateLimit: RateLimitSchema.optional(),
@@ -126,6 +144,9 @@ export const PageSchema = z
     title: z.string().min(1).max(80),
     path: z.string().regex(/^\/[A-Za-z0-9._~:@/-]*$/),
     access: AccessLevelSchema,
+    audience: AudienceSchema.optional(),
+    /** The sites an admin lists may show it in a frame. */
+    embed: z.literal(true).optional(),
     params: SchemaRefSchema.optional(),
   })
   .meta({ id: "Page" });
@@ -163,6 +184,21 @@ export const TableSchema = z
       .strictObject({
         except: z.array(z.string().min(1)).optional(),
         days: z.int().min(1).max(36_500).optional(),
+      })
+      .optional(),
+    /** What the code reaches when it runs for somebody who is no member; absent: nothing. */
+    outside: z
+      .strictObject({
+        public: z
+          .strictObject({
+            insert: z.literal(true).optional(),
+            /** The filter every read goes through, and the only columns it gives. */
+            read: z.record(z.string(), z.unknown()).optional(),
+            columns: z.array(z.string().min(1)).min(1).optional(),
+          })
+          .optional(),
+        /** The column that holds the id of the guest a row belongs to: they have their own rows. */
+        guests: z.strictObject({ own: z.string().min(1) }).optional(),
       })
       .optional(),
   })
@@ -222,7 +258,7 @@ export const WebhookSchema = z
 export const MAIL_ENDS = ["delivered", "bounced", "complained", "blocked", "failed"] as const;
 
 /** Code that runs on what became of a mail the app sent (`email.send`). */
-export const MailTriggerSchema = z
+export const MailStatusTriggerSchema = z
   .strictObject({
     module: NameSchema,
     description: TextSchema.optional(),
@@ -234,6 +270,37 @@ export const MailTriggerSchema = z
       .regex(/^[a-z][a-z0-9_.-]{0,63}$/)
       .optional(),
   })
+  .meta({ id: "MailStatusTrigger" });
+
+/** Code that runs on each mail received at an address of the app. */
+export const MailReceivedTriggerSchema = z
+  .strictObject({
+    module: NameSchema,
+    description: TextSchema.optional(),
+    on: z.literal("received"),
+    address: z.string().regex(MAIL_ADDRESS),
+    /** Who may write: `anyone`, the `members` of the organization, or the domains `domains` lists. */
+    from: z.enum(["anyone", "members", "domains"]).default("anyone"),
+    domains: z
+      .array(z.string().regex(/^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z0-9-]{2,}$/))
+      .min(1)
+      .max(100)
+      .optional(),
+    /** A mail whose sender is not proven: handed over and flagged, or refused. */
+    unverified: z.enum(["flag", "reject"]).default("flag"),
+    /** Absence messages and other mails nobody wrote. */
+    auto_replies: z.enum(["drop", "deliver"]).default("drop"),
+    /** The largest mail taken, attachments included. */
+    max_bytes: z.int().min(1024).max(26_214_400).default(10_000_000),
+  })
+  .refine((t) => (t.from === "domains") === (t.domains !== undefined), {
+    message: `"domains" goes with \`from: "domains"\`, and it alone`,
+  })
+  .meta({ id: "MailReceivedTrigger" });
+
+/** Code a mail starts: one received, or what became of one sent. */
+export const MailTriggerSchema = z
+  .discriminatedUnion("on", [MailStatusTriggerSchema, MailReceivedTriggerSchema])
   .meta({ id: "MailTrigger" });
 
 export const EventsSchema = z
@@ -241,7 +308,12 @@ export const EventsSchema = z
     /** Events the app publishes, with the schema of their payload. */
     emits: z.record(
       EventNameSchema,
-      z.strictObject({ payload: SchemaRefSchema, description: TextSchema.optional() }),
+      z.strictObject({
+        payload: SchemaRefSchema,
+        description: TextSchema.optional(),
+        /** An admin may have it sent to other services. Absent: it stays inside the app. */
+        webhook: z.literal(true).optional(),
+      }),
     ),
     /** Handlers: sync runs inside the action that emitted, queue after it succeeded. */
     handlers: z.record(
@@ -265,6 +337,37 @@ export const MessageSchema = z
     payload: SchemaRefSchema,
   })
   .meta({ id: "Message" });
+
+/** Something an admin chooses for good: `setting()`. */
+export const SettingSchema = z
+  .strictObject({
+    module: NameSchema,
+    /** What the admin reads beside the field. */
+    label: z.string().min(1).max(80),
+    description: TextSchema.optional(),
+    /** The closest it may be set to a person: for all, for a team, or by each person. */
+    scope: z.enum(["instance", "team", "person"]),
+    /** Its values. The default of the code is in it, unless the setting is required. */
+    schema: SchemaRefSchema,
+    /** It has no default: the app is not complete until an admin gives a value. */
+    required: z.boolean(),
+    /** The name it had before: what was given under it still counts. */
+    was: SettingNameSchema.optional(),
+  })
+  .meta({ id: "Setting" });
+
+/** New code opened little by little, then removed: `flag()`. On or off, for all or for some. */
+export const FlagSchema = z
+  .strictObject({
+    module: NameSchema,
+    description: TextSchema,
+    /** What the code does where nobody said anything. */
+    default: z.boolean(),
+    /** The day it should be gone from the code. */
+    until: z.iso.date().optional(),
+    was: SettingNameSchema.optional(),
+  })
+  .meta({ id: "Flag" });
 
 export const RealtimeChannelSchema = z
   .strictObject({
@@ -356,12 +459,29 @@ export const PermissionRequestSchema = z
   })
   .meta({ id: "PermissionRequest" });
 
-/** An outside account reached on behalf of people (Google Workspace, Microsoft 365). */
+/** The people who are no members and sign in to this app alone, with a code sent by mail. */
+export const GuestsSchema = z
+  .strictObject({
+    /** `invited`: those a member invites. `open`: whoever asks. */
+    signUp: z.enum(["invited", "open"]),
+    /** How long a guest and their rows are kept after their last visit. */
+    keep: z.string().regex(/^[1-9][0-9]{0,3} (days|months)$/),
+  })
+  .meta({ id: "Guests" });
+
+/**
+ * What the app reaches outside with an account it never sees. `http`: an API at an address an
+ * admin gives with its key, the same for the whole app (`application`), and no scopes. `google`,
+ * `microsoft` and `oauth2` (a service of the admin's choice): an account connected there, one for
+ * the app or each person's own (`delegated`), with the scopes to ask for.
+ */
 export const ConnectorSchema = z
   .strictObject({
     type: z.string().regex(/^[a-z][a-z0-9-]*$/),
     mode: z.enum(["delegated", "application"]),
-    scopes: z.array(z.string().min(1)).min(1),
+    scopes: z.array(z.string().min(1)).default([]),
+    /** For a database (`postgres`, `mysql`): its statements may change something. */
+    write: z.boolean().optional(),
     why: TextSchema,
   })
   .meta({ id: "Connector" });
@@ -441,6 +561,10 @@ export const ManifestShapeSchema = z
     resources: ResourcesSchema,
     permissions: z.record(PermissionIdSchema, PermissionRequestSchema),
     connectors: z.record(NameSchema, ConnectorSchema),
+    guests: GuestsSchema.optional(),
+    /** Only in the manifest of an app that has some, like `flags`. */
+    settings: z.record(SettingNameSchema, SettingSchema).optional(),
+    flags: z.record(SettingNameSchema, FlagSchema).optional(),
     data: z.array(DataAccessSchema),
     bridges: BridgesSchema,
     /** The executed part (D4): JSON Schemas from the app's Zod definitions, by id. */
@@ -450,7 +574,12 @@ export const ManifestShapeSchema = z
 
 export type Manifest = z.infer<typeof ManifestShapeSchema>;
 export type Webhook = z.infer<typeof WebhookSchema>;
+export type GuestRules = z.infer<typeof GuestsSchema>;
 export type MailTrigger = z.infer<typeof MailTriggerSchema>;
+export type MailStatusTrigger = z.infer<typeof MailStatusTriggerSchema>;
+export type MailReceivedTrigger = z.infer<typeof MailReceivedTriggerSchema>;
+export type SettingDeclaration = z.infer<typeof SettingSchema>;
+export type FlagDeclaration = z.infer<typeof FlagSchema>;
 export type Action = z.infer<typeof ActionSchema>;
 export type PermissionRequest = z.infer<typeof PermissionRequestSchema>;
 export type DataAccess = z.infer<typeof DataAccessSchema>;

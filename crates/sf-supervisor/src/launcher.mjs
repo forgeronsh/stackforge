@@ -24,6 +24,7 @@ const socket = listen.slice("unix:".length);
 const dev = proc.env.STACKFORGE_DEV === "1";
 const hostUrl = proc.env.STACKFORGE_HOST_URL ?? "";
 const hostToken = proc.env.STACKFORGE_HOST_TOKEN;
+const origin = proc.env.STACKFORGE_APP_ORIGIN;
 const parentPipe = proc.env.STACKFORGE_PARENT_PIPE === "1";
 
 const closed = (what) =>
@@ -80,6 +81,8 @@ const env = Object.freeze({
     token: hostToken,
   }),
   dev,
+  // Where people reach the app (`app.url`).
+  ...(origin ? { origin } : {}),
 });
 const ctx = {
   waitUntil(promise) {

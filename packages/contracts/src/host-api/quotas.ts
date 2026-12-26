@@ -9,6 +9,11 @@ export const quotaWindows = {
   /** Requests of one person: pages, actions, MCP, and bridge calls made for them. */
   requests_per_person: 60,
   requests: 60,
+  /**
+   * Requests of visitors nobody signed in, at the public address (`public.expose`). At 0 the app
+   * has no public address: that is how an admin closes it, while the members go on.
+   */
+  visits: 86_400,
   /** Calls outside (`http.fetch`). */
   http_calls: 86_400,
   /** Recipients of the mails it sends, whoever they are. */

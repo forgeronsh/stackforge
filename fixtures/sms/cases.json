@@ -1,0 +1,617 @@
+{
+  "parts": [
+    {
+      "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "gsm": true,
+      "parts": 1
+    },
+    {
+      "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "gsm": true,
+      "parts": 2
+    },
+    {
+      "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "gsm": true,
+      "parts": 2
+    },
+    {
+      "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "gsm": true,
+      "parts": 3
+    },
+    {
+      "text": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+      "gsm": true,
+      "parts": 1
+    },
+    {
+      "text": "€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€",
+      "gsm": true,
+      "parts": 1
+    },
+    {
+      "text": "€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€",
+      "gsm": true,
+      "parts": 2
+    },
+    {
+      "text": "êêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêê",
+      "gsm": false,
+      "parts": 1
+    },
+    {
+      "text": "êêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêêê",
+      "gsm": false,
+      "parts": 2
+    },
+    {
+      "text": "✔aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "gsm": false,
+      "parts": 2
+    },
+    {
+      "text": "✔aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "gsm": false,
+      "parts": 3
+    },
+    {
+      "text": "👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍",
+      "gsm": false,
+      "parts": 1
+    },
+    {
+      "text": "👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍",
+      "gsm": false,
+      "parts": 2
+    }
+  ],
+  "accounts": [
+    {
+      "given": {
+        "provider": "ovh",
+        "service": "sms-ab12345-1",
+        "application": "app",
+        "secret": "not-a-secret",
+        "consumer": "consumer",
+        "sender": "Moreau"
+      },
+      "known": true
+    },
+    {
+      "given": {
+        "provider": "twilio",
+        "account": "AC00000000000000000000000000000000",
+        "key": "SK00000000000000000000000000000000",
+        "secret": "not-a-secret",
+        "sender": "Moreau"
+      },
+      "known": true
+    },
+    {
+      "given": {
+        "provider": "twilio",
+        "account": "AC00000000000000000000000000000000",
+        "key": "SK00000000000000000000000000000000",
+        "secret": "not-a-secret",
+        "sender": "+33700000000"
+      },
+      "known": true
+    },
+    {
+      "given": {
+        "provider": "twilio",
+        "account": "AC00000000000000000000000000000000",
+        "key": "SK00000000000000000000000000000000",
+        "secret": "not-a-secret",
+        "sender": "MG00000000000000000000000000000000"
+      },
+      "known": true
+    },
+    {
+      "given": {
+        "provider": "ovh",
+        "service": "sms-ab12345-1",
+        "application": "app",
+        "secret": "not-a-secret",
+        "consumer": "consumer",
+        "sender": "Moreau Toiture"
+      },
+      "known": false
+    },
+    {
+      "given": {
+        "provider": "ovh",
+        "service": "sms-ab12345-1",
+        "application": "app",
+        "secret": "not-a-secret",
+        "consumer": "consumer",
+        "sender": "12345"
+      },
+      "known": false
+    },
+    {
+      "given": {
+        "provider": "ovh",
+        "service": "sms-ab12345-1",
+        "application": "app",
+        "secret": "not-a-secret",
+        "consumer": "consumer",
+        "sender": "+33700000000"
+      },
+      "known": false
+    },
+    {
+      "given": {
+        "provider": "ovh",
+        "service": "sms-ab/../me",
+        "application": "app",
+        "secret": "not-a-secret",
+        "consumer": "consumer",
+        "sender": "Moreau"
+      },
+      "known": false
+    },
+    {
+      "given": {
+        "provider": "ovh",
+        "service": "sms-ab12345-1",
+        "application": "app",
+        "secret": "",
+        "consumer": "consumer",
+        "sender": "Moreau"
+      },
+      "known": false
+    },
+    {
+      "given": {
+        "provider": "twilio",
+        "account": "x",
+        "key": "SK00000000000000000000000000000000",
+        "secret": "not-a-secret",
+        "sender": "Moreau"
+      },
+      "known": false
+    },
+    {
+      "given": {
+        "provider": "twilio",
+        "account": "AC00000000000000000000000000000000",
+        "key": "SK00000000000000000000000000000000",
+        "secret": "not-a-secret",
+        "sender": "TwelveLetter"
+      },
+      "known": false
+    },
+    {
+      "given": {
+        "provider": "other",
+        "account": "AC00000000000000000000000000000000",
+        "key": "SK00000000000000000000000000000000",
+        "secret": "not-a-secret",
+        "sender": "Moreau"
+      },
+      "known": false
+    }
+  ],
+  "masks": [
+    {
+      "number": "+33612345678",
+      "shown": "+33•••••••78"
+    }
+  ],
+  "now": 1800000000,
+  "sends": [
+    {
+      "account": {
+        "provider": "ovh",
+        "service": "sms-ab12345-1",
+        "application": "app",
+        "secret": "not-a-secret",
+        "consumer": "consumer",
+        "sender": "Moreau"
+      },
+      "to": "+33612345678",
+      "text": "Panne à l'atelier : appelez le 12.",
+      "request": {
+        "method": "POST",
+        "url": "https://eu.api.ovh.com/1.0/sms/sms-ab12345-1/jobs",
+        "headers": {
+          "content-type": "application/json",
+          "x-ovh-application": "app",
+          "x-ovh-consumer": "consumer",
+          "x-ovh-timestamp": "1800000000",
+          "x-ovh-signature": "$1$249dcb25051a9b5bfe9df5f4a57f5fdd6ec31620"
+        },
+        "body": "{\"charset\":\"UTF-8\",\"class\":\"phoneDisplay\",\"coding\":\"7bit\",\"message\":\"Panne à l'atelier : appelez le 12.\",\"noStopClause\":true,\"priority\":\"high\",\"receivers\":[\"+33612345678\"],\"sender\":\"Moreau\",\"senderForResponse\":false,\"validityPeriod\":360}"
+      }
+    },
+    {
+      "account": {
+        "provider": "ovh",
+        "service": "sms-ab12345-1",
+        "application": "app",
+        "secret": "not-a-secret",
+        "consumer": "consumer",
+        "sender": "Moreau"
+      },
+      "to": "+33612345678",
+      "text": "Chaudière à l'arrêt ✔",
+      "request": {
+        "method": "POST",
+        "url": "https://eu.api.ovh.com/1.0/sms/sms-ab12345-1/jobs",
+        "headers": {
+          "content-type": "application/json",
+          "x-ovh-application": "app",
+          "x-ovh-consumer": "consumer",
+          "x-ovh-timestamp": "1800000000",
+          "x-ovh-signature": "$1$f494068458984e60b0c2dfd0d4eedd8038314f2b"
+        },
+        "body": "{\"charset\":\"UTF-8\",\"class\":\"phoneDisplay\",\"coding\":\"8bit\",\"message\":\"Chaudière à l'arrêt ✔\",\"noStopClause\":true,\"priority\":\"high\",\"receivers\":[\"+33612345678\"],\"sender\":\"Moreau\",\"senderForResponse\":false,\"validityPeriod\":360}"
+      }
+    },
+    {
+      "account": {
+        "provider": "twilio",
+        "account": "AC00000000000000000000000000000000",
+        "key": "SK00000000000000000000000000000000",
+        "secret": "not-a-secret",
+        "sender": "Moreau"
+      },
+      "to": "+33612345678",
+      "text": "Chaudière à l'arrêt ✔",
+      "request": {
+        "method": "POST",
+        "url": "https://api.twilio.com/2010-04-01/Accounts/AC00000000000000000000000000000000/Messages.json",
+        "headers": {
+          "authorization": "Basic U0swMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDpub3QtYS1zZWNyZXQ=",
+          "content-type": "application/x-www-form-urlencoded"
+        },
+        "body": "To=%2B33612345678&From=Moreau&Body=Chaudi%C3%A8re+%C3%A0+l%27arr%C3%AAt+%E2%9C%94&ValidityPeriod=21600"
+      }
+    },
+    {
+      "account": {
+        "provider": "twilio",
+        "account": "AC00000000000000000000000000000000",
+        "key": "SK00000000000000000000000000000000",
+        "secret": "not-a-secret",
+        "sender": "MG00000000000000000000000000000000"
+      },
+      "to": "+33612345678",
+      "text": "Panne à l'atelier : appelez le 12.",
+      "request": {
+        "method": "POST",
+        "url": "https://api.twilio.com/2010-04-01/Accounts/AC00000000000000000000000000000000/Messages.json",
+        "headers": {
+          "authorization": "Basic U0swMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDpub3QtYS1zZWNyZXQ=",
+          "content-type": "application/x-www-form-urlencoded"
+        },
+        "body": "To=%2B33612345678&MessagingServiceSid=MG00000000000000000000000000000000&Body=Panne+%C3%A0+l%27atelier+%3A+appelez+le+12.&ValidityPeriod=21600"
+      }
+    }
+  ],
+  "asks": [
+    {
+      "account": {
+        "provider": "ovh",
+        "service": "sms-ab12345-1",
+        "application": "app",
+        "secret": "not-a-secret",
+        "consumer": "consumer",
+        "sender": "Moreau"
+      },
+      "ref": "42",
+      "request": {
+        "method": "GET",
+        "url": "https://eu.api.ovh.com/1.0/sms/sms-ab12345-1/outgoing/42",
+        "headers": {
+          "content-type": "application/json",
+          "x-ovh-application": "app",
+          "x-ovh-consumer": "consumer",
+          "x-ovh-timestamp": "1800000000",
+          "x-ovh-signature": "$1$e6f4f9a4d214c92b8dc9f6a2644b80311f53a999"
+        },
+        "body": null
+      }
+    },
+    {
+      "account": {
+        "provider": "twilio",
+        "account": "AC00000000000000000000000000000000",
+        "key": "SK00000000000000000000000000000000",
+        "secret": "not-a-secret",
+        "sender": "Moreau"
+      },
+      "ref": "SM1",
+      "request": {
+        "method": "GET",
+        "url": "https://api.twilio.com/2010-04-01/Accounts/AC00000000000000000000000000000000/Messages/SM1.json",
+        "headers": {
+          "authorization": "Basic U0swMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDpub3QtYS1zZWNyZXQ="
+        },
+        "body": null
+      }
+    }
+  ],
+  "answers": [
+    {
+      "account": {
+        "provider": "ovh",
+        "service": "sms-ab12345-1",
+        "application": "app",
+        "secret": "not-a-secret",
+        "consumer": "consumer",
+        "sender": "Moreau"
+      },
+      "status": 200,
+      "body": "{\"ids\":[42],\"invalidReceivers\":[],\"totalCreditsRemoved\":1}",
+      "answer": {
+        "taken": true,
+        "ref": "42"
+      }
+    },
+    {
+      "account": {
+        "provider": "ovh",
+        "service": "sms-ab12345-1",
+        "application": "app",
+        "secret": "not-a-secret",
+        "consumer": "consumer",
+        "sender": "Moreau"
+      },
+      "status": 200,
+      "body": "{\"ids\":[],\"invalidReceivers\":[\"+33612345678\"]}",
+      "answer": {
+        "taken": false,
+        "retry": false,
+        "reason": "invalid_number"
+      }
+    },
+    {
+      "account": {
+        "provider": "ovh",
+        "service": "sms-ab12345-1",
+        "application": "app",
+        "secret": "not-a-secret",
+        "consumer": "consumer",
+        "sender": "Moreau"
+      },
+      "status": 403,
+      "body": "{\"errorCode\":\"INVALID_CREDENTIAL\",\"message\":\"This credential is not valid\"}",
+      "answer": {
+        "taken": false,
+        "retry": false,
+        "reason": "INVALID_CREDENTIAL"
+      }
+    },
+    {
+      "account": {
+        "provider": "ovh",
+        "service": "sms-ab12345-1",
+        "application": "app",
+        "secret": "not-a-secret",
+        "consumer": "consumer",
+        "sender": "Moreau"
+      },
+      "status": 400,
+      "body": "{\"message\":\"No credit for +33612345678\"}",
+      "answer": {
+        "taken": false,
+        "retry": false,
+        "reason": "HTTP 400"
+      }
+    },
+    {
+      "account": {
+        "provider": "ovh",
+        "service": "sms-ab12345-1",
+        "application": "app",
+        "secret": "not-a-secret",
+        "consumer": "consumer",
+        "sender": "Moreau"
+      },
+      "status": 503,
+      "body": "<html>",
+      "answer": {
+        "taken": false,
+        "retry": true,
+        "reason": "HTTP 503"
+      }
+    },
+    {
+      "account": {
+        "provider": "twilio",
+        "account": "AC00000000000000000000000000000000",
+        "key": "SK00000000000000000000000000000000",
+        "secret": "not-a-secret",
+        "sender": "Moreau"
+      },
+      "status": 201,
+      "body": "{\"sid\":\"SM1\",\"status\":\"queued\"}",
+      "answer": {
+        "taken": true,
+        "ref": "SM1"
+      }
+    },
+    {
+      "account": {
+        "provider": "twilio",
+        "account": "AC00000000000000000000000000000000",
+        "key": "SK00000000000000000000000000000000",
+        "secret": "not-a-secret",
+        "sender": "Moreau"
+      },
+      "status": 201,
+      "body": "",
+      "answer": {
+        "taken": false,
+        "retry": false,
+        "reason": "no_answer"
+      }
+    },
+    {
+      "account": {
+        "provider": "twilio",
+        "account": "AC00000000000000000000000000000000",
+        "key": "SK00000000000000000000000000000000",
+        "secret": "not-a-secret",
+        "sender": "Moreau"
+      },
+      "status": 400,
+      "body": "{\"code\":21211,\"message\":\"Invalid 'To' Phone Number: +33612345678\"}",
+      "answer": {
+        "taken": false,
+        "retry": false,
+        "reason": "Twilio 21211"
+      }
+    },
+    {
+      "account": {
+        "provider": "twilio",
+        "account": "AC00000000000000000000000000000000",
+        "key": "SK00000000000000000000000000000000",
+        "secret": "not-a-secret",
+        "sender": "Moreau"
+      },
+      "status": 429,
+      "body": "{\"code\":20429}",
+      "answer": {
+        "taken": false,
+        "retry": true,
+        "reason": "Twilio 20429"
+      }
+    }
+  ],
+  "outcomes": [
+    {
+      "account": {
+        "provider": "ovh",
+        "service": "sms-ab12345-1",
+        "application": "app",
+        "secret": "not-a-secret",
+        "consumer": "consumer",
+        "sender": "Moreau"
+      },
+      "status": 200,
+      "body": "{\"deliveryReceipt\":0,\"ptt\":0}",
+      "outcome": null
+    },
+    {
+      "account": {
+        "provider": "ovh",
+        "service": "sms-ab12345-1",
+        "application": "app",
+        "secret": "not-a-secret",
+        "consumer": "consumer",
+        "sender": "Moreau"
+      },
+      "status": 200,
+      "body": "{\"deliveryReceipt\":4,\"ptt\":24}",
+      "outcome": null
+    },
+    {
+      "account": {
+        "provider": "ovh",
+        "service": "sms-ab12345-1",
+        "application": "app",
+        "secret": "not-a-secret",
+        "consumer": "consumer",
+        "sender": "Moreau"
+      },
+      "status": 200,
+      "body": "{\"deliveryReceipt\":1,\"ptt\":4}",
+      "outcome": {
+        "status": "delivered",
+        "reason": null
+      }
+    },
+    {
+      "account": {
+        "provider": "ovh",
+        "service": "sms-ab12345-1",
+        "application": "app",
+        "secret": "not-a-secret",
+        "consumer": "consumer",
+        "sender": "Moreau"
+      },
+      "status": 200,
+      "body": "{\"deliveryReceipt\":2,\"ptt\":23}",
+      "outcome": {
+        "status": "failed",
+        "reason": "OVH ptt 23"
+      }
+    },
+    {
+      "account": {
+        "provider": "ovh",
+        "service": "sms-ab12345-1",
+        "application": "app",
+        "secret": "not-a-secret",
+        "consumer": "consumer",
+        "sender": "Moreau"
+      },
+      "status": 200,
+      "body": "{\"deliveryReceipt\":16,\"ptt\":0}",
+      "outcome": {
+        "status": "failed",
+        "reason": null
+      }
+    },
+    {
+      "account": {
+        "provider": "ovh",
+        "service": "sms-ab12345-1",
+        "application": "app",
+        "secret": "not-a-secret",
+        "consumer": "consumer",
+        "sender": "Moreau"
+      },
+      "status": 404,
+      "body": "{\"message\":\"not found\"}",
+      "outcome": null
+    },
+    {
+      "account": {
+        "provider": "twilio",
+        "account": "AC00000000000000000000000000000000",
+        "key": "SK00000000000000000000000000000000",
+        "secret": "not-a-secret",
+        "sender": "Moreau"
+      },
+      "status": 200,
+      "body": "{\"status\":\"sent\",\"error_code\":null}",
+      "outcome": null
+    },
+    {
+      "account": {
+        "provider": "twilio",
+        "account": "AC00000000000000000000000000000000",
+        "key": "SK00000000000000000000000000000000",
+        "secret": "not-a-secret",
+        "sender": "Moreau"
+      },
+      "status": 200,
+      "body": "{\"status\":\"delivered\"}",
+      "outcome": {
+        "status": "delivered",
+        "reason": null
+      }
+    },
+    {
+      "account": {
+        "provider": "twilio",
+        "account": "AC00000000000000000000000000000000",
+        "key": "SK00000000000000000000000000000000",
+        "secret": "not-a-secret",
+        "sender": "Moreau"
+      },
+      "status": 200,
+      "body": "{\"status\":\"undelivered\",\"error_code\":30003}",
+      "outcome": {
+        "status": "failed",
+        "reason": "Twilio 30003"
+      }
+    }
+  ]
+}

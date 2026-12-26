@@ -384,10 +384,53 @@ fn an_organization_runs_its_own_server() {
     assert_eq!(code, 0, "{end}");
     let gone = host.request("notes", "GET", "/", &session, "");
     assert!(gone.starts_with("HTTP/1.0 404"), "{gone}");
+    // It waits, and comes back with its data and its access.
+    let (code, end) = host.run(&["removed"]);
+    assert_eq!((code, &end["apps"][0]["app"]), (0, &json!("notes")));
+    let (code, end) = host.run(&["put-back", "notes"]);
+    assert_eq!(code, 0, "{end}");
+    let listed = host.request("notes", "POST", "/api/notes.list", &session, "{}");
+    assert!(listed.contains("Kept"), "{listed}");
 
+    // Erased, once confirmed: the backup that holds it does not bring it back.
+    let (code, end) = host.run(&["backup"]);
+    assert_eq!(code, 0, "{end}");
+    let backup = end["backup"]["path"].as_str().unwrap().to_owned();
+
+    // The copy of what is held of a person, then their erasure, once confirmed.
+    let who = "jules@acme.test";
+    let copy = dir.path().join("jules.json");
+    let (code, end) = host.run(&["export-person", who, "--out", copy.to_str().unwrap()]);
+    assert_eq!(code, 0, "{end}");
+    let copy: Value = serde_json::from_slice(&std::fs::read(&copy).unwrap()).unwrap();
+    assert_eq!(copy["person"]["email"], who, "{copy}");
+    assert_eq!(copy["unable"], json!([]), "{copy}");
+    let mentions = copy["apps"]["notes"]["mentions"].as_object().unwrap();
+    assert!(!mentions.is_empty(), "{copy}");
+    assert_ne!(host.run(&["erase-person", who]).0, 0);
+    let (code, end) = host.run(&["erase-person", who, "--confirm", who]);
+    assert_eq!(
+        (code, &end["erasure"]["erased"]),
+        (0, &json!(true)),
+        "{end}"
+    );
+    assert_ne!(host.run(&["export-person", who, "--out", "-"]).0, 0);
+    let listed = host.request("notes", "POST", "/api/notes.list", &session, "{}");
+    assert!(listed.contains("Kept"), "{listed}");
+
+    let erase = ["remove", "notes", "--keep-days", "0"];
+    assert_ne!(host.run(&erase).0, 0);
+    let (code, end) = host.run(&[&erase[..], &["--confirm", "notes"]].concat());
+    assert_eq!((code, &end["outcome"]), (0, &json!("erased")), "{end}");
     signal(&server, "-TERM");
     let stopped = server.0.wait().unwrap();
     assert!(stopped.success(), "SIGTERM stops it cleanly: {stopped}");
+    let (code, end) = host.run(&["restore", &backup]);
+    assert_eq!((code, &end["leftOut"]), (0, &json!(["notes"])), "{end}");
+    assert!(!dir.path().join("state/apps/notes").exists());
+    let members = std::fs::read(dir.path().join("state/members.sqlite")).unwrap();
+    let holds = |text: &str| members.windows(text.len()).any(|w| w == text.as_bytes());
+    assert!(holds("nina@acme.test") && !holds(who));
     let (code, end) = host.run(&["status"]);
     assert_eq!(code, 1, "{end}");
 }

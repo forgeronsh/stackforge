@@ -1,0 +1,248 @@
+[
+  {
+    "engine": "postgres",
+    "sql": "select 1",
+    "reads": true,
+    "writes": true
+  },
+  {
+    "engine": "postgres",
+    "sql": " ( SELECT 1)",
+    "reads": true,
+    "writes": true
+  },
+  {
+    "engine": "postgres",
+    "sql": "-- a note\nselect 1",
+    "reads": true,
+    "writes": true
+  },
+  {
+    "engine": "postgres",
+    "sql": "/* a */ with x as (select 1) select * from x",
+    "reads": true,
+    "writes": true
+  },
+  {
+    "engine": "postgres",
+    "sql": "insert into t values (1)",
+    "reads": false,
+    "writes": true
+  },
+  {
+    "engine": "postgres",
+    "sql": "delete from t",
+    "reads": false,
+    "writes": true
+  },
+  {
+    "engine": "postgres",
+    "sql": "call p()",
+    "reads": false,
+    "writes": true
+  },
+  {
+    "engine": "postgres",
+    "sql": "commit",
+    "reads": false,
+    "writes": false
+  },
+  {
+    "engine": "postgres",
+    "sql": "begin",
+    "reads": false,
+    "writes": false
+  },
+  {
+    "engine": "postgres",
+    "sql": "set session x = 1",
+    "reads": false,
+    "writes": false
+  },
+  {
+    "engine": "postgres",
+    "sql": "drop table t",
+    "reads": false,
+    "writes": false
+  },
+  {
+    "engine": "postgres",
+    "sql": "create table t (a int)",
+    "reads": false,
+    "writes": false
+  },
+  {
+    "engine": "postgres",
+    "sql": "",
+    "reads": false,
+    "writes": false
+  },
+  {
+    "engine": "postgres",
+    "sql": "-- select 1",
+    "reads": false,
+    "writes": false
+  },
+  {
+    "engine": "postgres",
+    "sql": "/* select 1",
+    "reads": false,
+    "writes": false
+  },
+  {
+    "engine": "postgres",
+    "sql": "/*!50000 commit */",
+    "reads": false,
+    "writes": false
+  },
+  {
+    "engine": "postgres",
+    "sql": "selection",
+    "reads": false,
+    "writes": false
+  },
+  {
+    "engine": "postgres",
+    "sql": "copy t to program 'x'",
+    "reads": false,
+    "writes": false
+  },
+  {
+    "engine": "mysql",
+    "sql": "select 1",
+    "reads": true,
+    "writes": true
+  },
+  {
+    "engine": "mysql",
+    "sql": " ( SELECT 1)",
+    "reads": true,
+    "writes": true
+  },
+  {
+    "engine": "mysql",
+    "sql": "-- a note\nselect 1",
+    "reads": true,
+    "writes": true
+  },
+  {
+    "engine": "mysql",
+    "sql": "/* a */ with x as (select 1) select * from x",
+    "reads": true,
+    "writes": true
+  },
+  {
+    "engine": "mysql",
+    "sql": "insert into t values (1)",
+    "reads": false,
+    "writes": true
+  },
+  {
+    "engine": "mysql",
+    "sql": "delete from t",
+    "reads": false,
+    "writes": true
+  },
+  {
+    "engine": "mysql",
+    "sql": "call p()",
+    "reads": false,
+    "writes": true
+  },
+  {
+    "engine": "mysql",
+    "sql": "commit",
+    "reads": false,
+    "writes": false
+  },
+  {
+    "engine": "mysql",
+    "sql": "begin",
+    "reads": false,
+    "writes": false
+  },
+  {
+    "engine": "mysql",
+    "sql": "set session x = 1",
+    "reads": false,
+    "writes": false
+  },
+  {
+    "engine": "mysql",
+    "sql": "drop table t",
+    "reads": false,
+    "writes": false
+  },
+  {
+    "engine": "mysql",
+    "sql": "create table t (a int)",
+    "reads": false,
+    "writes": false
+  },
+  {
+    "engine": "mysql",
+    "sql": "",
+    "reads": false,
+    "writes": false
+  },
+  {
+    "engine": "mysql",
+    "sql": "-- select 1",
+    "reads": false,
+    "writes": false
+  },
+  {
+    "engine": "mysql",
+    "sql": "/* select 1",
+    "reads": false,
+    "writes": false
+  },
+  {
+    "engine": "mysql",
+    "sql": "/*!50000 commit */",
+    "reads": false,
+    "writes": false
+  },
+  {
+    "engine": "mysql",
+    "sql": "selection",
+    "reads": false,
+    "writes": false
+  },
+  {
+    "engine": "mysql",
+    "sql": "copy t to program 'x'",
+    "reads": false,
+    "writes": false
+  },
+  {
+    "engine": "postgres",
+    "sql": "/* a /* b */ commit; */ select 1",
+    "reads": true,
+    "writes": true
+  },
+  {
+    "engine": "mysql",
+    "sql": "/* a /* b */ commit",
+    "reads": false,
+    "writes": false
+  },
+  {
+    "engine": "postgres",
+    "sql": "/* a /* select 1 */ commit",
+    "reads": false,
+    "writes": false
+  },
+  {
+    "engine": "mysql",
+    "sql": "# a\nselect 1",
+    "reads": true,
+    "writes": true
+  },
+  {
+    "engine": "postgres",
+    "sql": "# a\nselect 1",
+    "reads": false,
+    "writes": false
+  }
+]

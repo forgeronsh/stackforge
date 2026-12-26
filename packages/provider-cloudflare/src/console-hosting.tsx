@@ -535,6 +535,27 @@ export function eventsOf(org: HostingOrg, facts: HostingFactsView): HostingEvent
         line: "The version that ran before keeps running",
         state: "declined",
       });
+    else if (h.action === "removed")
+      events.push({
+        at,
+        title: `${who} removed`,
+        line: "Nothing of it runs, and it can be put back until its data is erased",
+        state: "declined",
+      });
+    else if (h.action === "put-back")
+      events.push({
+        at,
+        title: `${who} put back`,
+        line: "It runs again, with its data",
+        state: "done",
+      });
+    else if (h.action === "erased")
+      events.push({
+        at,
+        title: `${who} erased`,
+        line: "Its data is gone, and no backup brings it back",
+        state: "done",
+      });
   }
   for (const b of facts.backups)
     events.push({

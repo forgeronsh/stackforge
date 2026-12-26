@@ -54,11 +54,32 @@ export interface AppOptions {
   data?: DataRequest[];
   connectors?: Record<
     string,
-    { type: string; mode: "delegated" | "application"; scopes: string[]; why: string }
+    {
+      /**
+       * `http`: an API at an address an admin gives, with its key. `google`, `microsoft`:
+       * an account there. `oauth2`: an account at another service, whose addresses an admin
+       * gives. `postgres`, `mysql`: a database, with the name and the password an admin gives.
+       */
+      type: "http" | "google" | "microsoft" | "oauth2" | "postgres" | "mysql";
+      /** `application`: one account for the app, connected by an admin. `delegated`: each person's own. */
+      mode: "delegated" | "application";
+      /** What the app may do with the account, in the service's own words. */
+      scopes?: string[];
+      /** For a database: its statements may change something. Without it, they only read. */
+      write?: boolean;
+      why: string;
+    }
   >;
   /** Secrets the admin sets, by name, like environment variables. */
   secrets?: string[] | Record<string, { why?: string }>;
   personSecrets?: Record<string, { label: string; why: string; help?: string; kind?: string }>;
+  /**
+   * The people who are no members and sign in to this app alone, with a code sent by mail.
+   * `signUp`: `invited`, those the app invites, or `open`, whoever asks. `keep`: how long a guest
+   * and their rows are kept after their last visit (`90 days`, `12 months`). With the permission
+   * `guests.sign-in`.
+   */
+  guests?: { signUp: "invited" | "open"; keep: string };
   /**
    * Realtime channels, by name: who may listen (`access`, a level of the app), whether people
    * show as present, who may send from a page (`send`; absent: only the app's actions publish)
@@ -106,6 +127,11 @@ export function module<const O extends ModuleOptions>(options: O): Readonly<O> &
 /** The permissions an app definition grants, by id. */
 export function requestedPermissions(definition: AppOptions): string[] {
   return Object.keys(definition.permissions ?? {});
+}
+
+/** The names of the connectors an app definition declares. */
+export function declaredConnectors(definition: AppOptions): string[] {
+  return Object.keys(definition.connectors ?? {});
 }
 
 /** The secret names an app definition declares. */
