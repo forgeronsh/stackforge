@@ -95,12 +95,12 @@ async function challengeOf(response: Response): Promise<string | undefined> {
 
 /**
  * Runs an action. `action<typeof sayHello>("greetings.sayHello", { name: "Ada" })`. At the public
- * address of the app it first gives the proof of work the door asks for, about a second.
+ * address of the app it first gives the proof of work the door asks for, about a second. With
+ * `{ keepalive: true }` the call outlives the page: for what is sent while the person leaves it.
  */
 export async function action<D = unknown>(
   name: string,
   input?: InputOf<D>,
-  /** `keepalive`: the browser sends it even when the page closes (60 KB at most). */
   init: { keepalive?: boolean } = {},
 ): Promise<ResultOf<D>> {
   const send = (proof?: string) =>
@@ -114,7 +114,7 @@ export async function action<D = unknown>(
       },
       credentials: "same-origin",
       body: JSON.stringify(input ?? {}),
-      ...init,
+      ...(init.keepalive ? { keepalive: true } : {}),
     });
   let response = await send();
   const challenge = await challengeOf(response);
