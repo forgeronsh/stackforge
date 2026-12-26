@@ -215,6 +215,9 @@ impl Members {
         if !conn.column_exists(None, "person", "phone")? {
             conn.execute_batch("ALTER TABLE person ADD COLUMN phone TEXT")?;
         }
+        if !conn.column_exists(None, "notification", "actor")? {
+            conn.execute_batch("ALTER TABLE notification ADD COLUMN actor TEXT")?;
+        }
         for team in BUILT_IN_TEAMS {
             conn.execute(
                 "INSERT OR IGNORE INTO team (id, name, built_in) VALUES (?1, ?2, 1)",
