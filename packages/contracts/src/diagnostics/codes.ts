@@ -232,6 +232,7 @@ export const CODES = {
     severity: "error",
     fixes: [],
   },
+  SF1042: { title: "A compute cannot run as written", severity: "error", fixes: [] },
   SF2001: { title: "The manifest does not match its JSON Schema", severity: "error", fixes: [] },
   SF2002: {
     title: "The manifest breaks a rule across its fields",

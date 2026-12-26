@@ -5,20 +5,25 @@
 //! clock) and the Local Runtime (`stackforge dev`, on disk, system clock).
 
 mod agents;
+pub mod approval;
 mod approvals;
 mod audit;
 mod check;
 mod clock;
+mod computes;
 mod connectors;
 mod database;
 mod disk;
+mod documents;
 mod embeds;
+mod enclave;
 mod faults;
 mod fields;
 mod file_access;
 mod files;
 mod guests;
 mod history;
+mod holds;
 mod http;
 mod instance;
 pub mod integrity;
@@ -28,15 +33,19 @@ mod mail_in;
 mod mail_states;
 mod mail_text;
 pub mod oauth;
+pub mod oidc;
 mod people;
+mod pictures;
 mod proof;
 mod quotas;
+mod retention;
 mod search;
 mod settings;
 mod sms;
 mod store;
 mod telemetry;
 mod tickets;
+pub mod trust;
 mod uploads;
 mod webhooks;
 mod webhooks_out;
@@ -59,6 +68,7 @@ pub use audit::{
     verify_chain, verify_export,
 };
 pub use clock::Clock;
+pub use computes::{Compute, LeasedCompute};
 pub use connectors::{
     ClientAuth, ConnectedAccount, Connection, ConnectionAuth, DatabaseAddress, DatabaseQuery,
     connection_key, is_database, refused_connection, split_login,
@@ -66,12 +76,14 @@ pub use connectors::{
 pub use database::{Migration, MigrationError};
 pub use disk::{Incoming, IncomingPart, StoredFile};
 pub use embeds::{read_embeds, set_embeds};
+pub use enclave::{Agreements, EnclaveUse};
 pub use faults::{Fault, Faults, UnknownCall};
-pub use files::{FILE_URL_PATH, FileGrant, FileLimits, FileUrls};
+pub use files::{FILE_URL_PATH, FileGrant, FileLimits, FileUrls, type_of};
 pub use guests::{
     GUEST_CODE_SECONDS, GuestEntry, GuestMail, GuestSession, erase_guests_since, sign_guests_out,
 };
 pub use history::HistoryRules;
+pub use holds::{Hold, drop_holds, hold_people, hold_row, holds, put_holds, release_row};
 pub use http::{Outside, OutsideReply, OutsideRequest};
 pub use instance::{InstanceKey, KeyError, verify_signature};
 pub use mail::{Attachment, CapturedMail, Mailbox, dev_sender};
@@ -82,6 +94,7 @@ pub use people::{Directory, DirectoryReader, People, Person, PersonKind};
 pub use quotas::{
     QUOTAS, is_unlimited, quota_amount, quota_text, read_mails, read_quotas, set_quota,
 };
+pub use retention::{Kept, RetainRules, Retention, retention, set_retention};
 pub use settings::SettingSource;
 pub use sms::{SmsParts, sms_parts};
 pub use telemetry::{AppError, HostCallSeen, RunEnd, RunStart, TELEMETRY_FILE, Telemetry};
@@ -157,6 +170,8 @@ pub struct Resource {
     pub migrations: Vec<Migration>,
     /// For a database: its tables that keep a history (`tables.*.history`).
     pub history: HistoryRules,
+    /// For a database: how long its tables keep their rows (`tables.*.retain`).
+    pub retain: RetainRules,
     /// For a blob store: the size and the types the manifest declared (none: no limit).
     pub files: Option<FileLimits>,
     /// For a secret: each person gives their own value (`resources.personSecrets`), read with
@@ -176,6 +191,7 @@ impl Resource {
             read_only: false,
             migrations: Vec::new(),
             history: HistoryRules::new(),
+            retain: RetainRules::new(),
             files: None,
             per_person: false,
             write: false,
@@ -344,6 +360,9 @@ pub struct Host {
     /// Who sends the mails; `None`: they are kept, never sent.
     mailer: Option<Arc<dyn Mailer>>,
     webhooks: BTreeMap<String, Webhook>,
+    /// The heavy work it may ask for, by name (`resources.computes`).
+    computes: BTreeMap<String, Compute>,
+    computes_in: PathBuf,
     /// What the app opens to anyone (the targets of `public.expose`).
     open: Vec<String>,
     /// What the app does of the mails it receives and of what became of those it sent, by name.
@@ -354,6 +373,10 @@ pub struct Host {
     /// For a development version (C9): past this time (RFC 3339), every call is refused.
     expires_at: Option<String>,
     file_urls: Option<FileUrls>,
+    /// Held while a picture is made smaller: one at a time, for the memory it takes.
+    pictures: Mutex<()>,
+    /// The same for a PDF.
+    documents: Mutex<()>,
     /// Starts as the setup says, then follows the runtime's hourly self-check.
     integrity: Mutex<Integrity>,
     /// The audit chain was broken at start (SF6014).
@@ -379,6 +402,7 @@ pub struct Host {
     /// Who knows the addresses they go to; `None`: nobody gave any.
     webhooks_out: Option<Arc<dyn WebhookTargets>>,
     settings: Option<Arc<dyn SettingSource>>,
+    enclave: enclave::Enclave,
     ai: Option<Arc<dyn Ai>>,
     /// How the guests of the app come in; `None`: it takes none.
     guests: Option<GuestEntry>,
@@ -518,6 +542,19 @@ pub struct Notification {
     pub tag: Option<String>,
     /// The message it tells (`msg_…`): its mail leaves only if this stays unread.
     pub message: Option<String>,
+    /// What the devices of the person show, when the app asked for it.
+    pub push: Option<Push>,
+}
+
+/// What the phones and computers a person added show of a notification.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Push {
+    pub title: String,
+    pub body: Option<String>,
+    /// Takes the place of the one shown with the same tag.
+    pub tag: Option<String>,
+    /// Leaves at once, and may wake a sleeping phone.
+    pub urgent: bool,
 }
 
 /// When the mail of a message leaves.
@@ -688,6 +725,7 @@ impl Host {
                 &resource.name,
                 &resource.migrations,
                 &resource.history,
+                &resource.retain,
                 resource.read_only,
             )?;
             events.extend(applied.into_iter().map(|name| HostEvent::Migrated {
@@ -708,12 +746,16 @@ impl Host {
             mail_dir,
             mailer: None,
             webhooks: BTreeMap::new(),
+            computes: BTreeMap::new(),
+            computes_in: PathBuf::new(),
             open: Vec::new(),
             mail_triggers: BTreeMap::new(),
             mailboxes: None,
             listener: None,
             expires_at: None,
             file_urls: None,
+            pictures: Mutex::new(()),
+            documents: Mutex::new(()),
             integrity,
             chain_broken,
             admin: None,
@@ -727,6 +769,7 @@ impl Host {
             leaving: Vec::new(),
             webhooks_out: None,
             settings: None,
+            enclave: enclave::Enclave::default(),
             ai: None,
             guests: None,
             faults: None,
@@ -828,11 +871,17 @@ impl Host {
 
     /// Counts jobs handed to the app: there was room for them.
     pub fn jobs_handed(&self, n: usize) {
-        let Ok(n) = i64::try_from(n) else { return };
+        if let Ok(n) = i64::try_from(n) {
+            self.spend_day("jobs", n);
+        }
+    }
+
+    /// Counts `n` more of a quota of the day.
+    pub(crate) fn spend_day(&self, quota: &'static str, n: i64) {
         if n == 0 {
             return;
         }
-        let (key, now) = (quotas::key("jobs"), self.setup.clock.now());
+        let (key, now) = (quotas::key(quota), self.setup.clock.now());
         let used = {
             let store = lock(&self.store);
             store
@@ -840,7 +889,7 @@ impl Host {
                 .and_then(|()| store.rate_used(&key, &now))
         };
         if let Ok(used) = used {
-            self.near("jobs", used);
+            self.near(quota, used);
         }
     }
 
@@ -900,6 +949,7 @@ impl Host {
                     link: None,
                     tag: Some(format!("quota.{name}")),
                     message: None,
+                    push: None,
                 });
             }
         }
@@ -996,6 +1046,19 @@ impl Host {
         bridges: Arc<dyn Bridges>,
     ) {
         self.bridges = Some((consumes, bridges));
+    }
+
+    /// Keeps the Enclave fields of the app (`data` of its manifest) with `key`,
+    /// as far as `agreements` allow.
+    pub fn serve_enclave(
+        &mut self,
+        uses: Vec<EnclaveUse>,
+        key: &[u8; 32],
+        agreements: Arc<dyn Agreements>,
+    ) {
+        self.enclave.uses = uses;
+        self.enclave.agreements = Some(agreements);
+        self.enclave.sealer = enclave::Sealer::new(key);
     }
 
     /// Hands the app's realtime messages to `realtime` (the front's sockets).
@@ -1274,7 +1337,16 @@ impl Host {
                 }
             }
         }
+        // What was opened stays here: a mail or a request would carry it out.
+        if self.leaves_with_opened(&call) {
+            let why = "This run opened Enclave fields: it sends nothing outside any more.";
+            let error = HostError::new(ErrorKind::PermissionDenied, why);
+            return self.deny(&call, &actor, None, error);
+        }
         let Some(kind) = call.kind else {
+            if call.op.starts_with("enclave.") {
+                return self.enclave_op(&call, &actor);
+            }
             if call.op == "audit.record" {
                 return self.business_event(&call, &actor);
             }
@@ -1423,6 +1495,7 @@ impl Host {
                     link: None,
                     tag: Some("approval".to_owned()),
                     message: None,
+                    push: None,
                 });
             }
         }
@@ -1575,12 +1648,17 @@ impl Host {
         permission: &str,
         listener: Option<AiListener<'_>>,
     ) -> OpResult {
-        if !self.setup.grants.iter().any(|g| g == permission) {
+        let pushes = call.op == "notification.send" && call.args.get("push").is_some();
+        let missing = [permission]
+            .into_iter()
+            .chain(pushes.then_some("notifications.push"))
+            .find(|needed| !self.setup.grants.iter().any(|g| g == needed));
+        if let Some(missing) = missing {
             let error = HostError::new(
                 ErrorKind::PermissionDenied,
-                format!("The permission `{permission}` is not granted to this app."),
+                format!("The permission `{missing}` is not granted to this app."),
             )
-            .with_permission(permission);
+            .with_permission(missing);
             return self.deny(call, actor, None, error);
         }
         if self.integrity() == Integrity::Modified {
@@ -1858,6 +1936,12 @@ impl Host {
             link: text("link"),
             tag: text("tag"),
             message: text("message"),
+            push: args.get("push").map(|push| Push {
+                title: store::text(push, "title").unwrap_or_default().to_owned(),
+                body: store::text(push, "body").map(str::to_owned),
+                tag: store::text(push, "tag").map(str::to_owned),
+                urgent: push.get("urgent") == Some(&Value::Bool(true)),
+            }),
         };
         if self.setup.people.person(&notification.person).is_none() {
             return Err(HostError::new(
@@ -2506,6 +2590,10 @@ impl Host {
                 "A signed approval needs the passkeys of Forgeron Cloud: this server has none.",
             ));
         }
+        let waits = work.get("waits").and_then(Value::as_array);
+        for wait in waits.into_iter().flatten() {
+            self.check_compute(wait)?;
+        }
         let starts = work.get("start").and_then(Value::as_array);
         for run in starts.into_iter().flatten() {
             let text = |key: &str| run.get(key).and_then(Value::as_str).unwrap_or_default();
@@ -2783,6 +2871,8 @@ impl Host {
                 result
             }
             ResourceKind::Kv => lock(&self.store).kv(&call.op, &resource.name, args, &now),
+            ResourceKind::Blob if call.op == "blob.resize" => self.blob_resize(resource, args),
+            ResourceKind::Blob if call.op == "blob.pdf" => self.blob_pdf(resource, args),
             ResourceKind::Blob if call.op == "blob.url" => self.blob_url(resource, args),
             ResourceKind::Blob if call.op.starts_with("blob.upload") => {
                 self.blob_upload(&call.op, resource, args)
@@ -2897,9 +2987,13 @@ impl Host {
             permission,
             details,
         };
+        self.append(&entry);
+    }
+
+    fn append(&self, entry: &audit::Entry<'_>) {
         // An audit write that fails must not pass silently, but it cannot change the reply
         // either: the listener hears of it as an event with an empty hash.
-        let event = lock(&self.store).append_audit(&entry);
+        let event = lock(&self.store).append_audit(entry);
         if let (Some(listener), Ok(event)) = (&self.listener, event) {
             listener(HostEvent::Audit(event));
         }
@@ -3017,6 +3111,19 @@ pub fn read_audit_folder(dir: &Path) -> Result<Vec<AuditEvent>, rusqlite::Error>
         return Ok(Vec::new());
     }
     store::Store::file(&path)?.audit_events()
+}
+
+/// Takes from the audit log of a data folder the events of more than `days` days, or only counts
+/// them, while the app runs or not; how many.
+///
+/// # Errors
+/// When the log cannot be read or written.
+pub fn cut_audit_folder(dir: &Path, days: u32, count: bool) -> Result<i64, rusqlite::Error> {
+    let path = dir.join("host.sqlite");
+    if !path.is_file() {
+        return Ok(0);
+    }
+    store::Store::file(&path)?.cut_audit(days, &Clock::System.now(), count)
 }
 
 /// Reads the `.sql` files of a bundle's `migrations/` folder, in name order.

@@ -13,6 +13,12 @@
  * - `GET /_sf/notifications/mail`: when the mails that go with the notifications leave, as the
  *   person and the admins chose. `POST /_sf/notifications/mail/<wait|now|never|default>
  *   [?app=<app>[&message=<message>]]` chooses it for them, for an app or one of its messages.
+ * - `GET /_sf/notifications/devices`: the browsers that show their pushes, added at the
+ *   Organization's address (`GET /_sf/notifications/add-device?return=<path>` leads there and
+ *   back). `POST /_sf/notifications/devices/<id>/<delete|hide|show>` removes one, or hides what
+ *   the pushes say on it. `GET /_sf/notifications/push` and `POST
+ *   /_sf/notifications/push/<on|off|default>[?app=…[&message=…]]` are for the pushes what `mail`
+ *   is for the mails.
  * - On the hub only, the person's account: `GET /_sf/account` (profile and open sessions),
  *   `POST /_sf/account/sessions/<id>/sign-out` and `POST /_sf/account/sign-out-others`. A POST
  *   needs the `x-stackforge-request` header, which a page of another site cannot send without a
@@ -27,10 +33,11 @@
  *   the number, `/_sf/account/phone/delete` forgets it.
  */
 import { limits } from "@stackforge/contracts/host-api";
-import { MAIL_CHOICES } from "@stackforge/host-core";
+import { MAIL_CHOICES, PUSH_PATH } from "@stackforge/host-core";
 
 import { appOrigin, orgOrigin } from "./address.ts";
 import type { AssetReader } from "./assets.ts";
+import { NO_STORE, redirect, safeReturn } from "./http.ts";
 import type { PhoneRefusal } from "./org.ts";
 import type { InstalledApp, OrgHostObject, ResolvedPerson } from "./org.ts";
 
@@ -39,6 +46,10 @@ const ACCOUNT_PATH = "/_sf/account";
 const NOTIFICATIONS_PATH = "/_sf/notifications";
 const READ_ALL_PATH = `${NOTIFICATIONS_PATH}/read-all`;
 const MAIL_PATH = `${NOTIFICATIONS_PATH}/mail`;
+const PUSH_CHOICE_PATH = `${NOTIFICATIONS_PATH}/push`;
+const DEVICES_PATH = `${NOTIFICATIONS_PATH}/devices`;
+const ADD_DEVICE_PATH = `${NOTIFICATIONS_PATH}/add-device`;
+const DEVICE = /^\/(dev_[0-9a-f]{32})\/(delete|hide|show)$/;
 const ICONS_PREFIX = "/_sf/icons/";
 const SESSIONS_PREFIX = "/_sf/account/sessions/";
 const SIGN_OUT_OTHERS_PATH = "/_sf/account/sign-out-others";
@@ -63,7 +74,7 @@ export const isHubPath = (path: string) =>
   path.startsWith(ICONS_PREFIX);
 
 /** Where an installed app opens: the Organization's address when cleared for it, else its own. */
-function addressOfApp(app: InstalledApp, org: string, domain: string): string {
+export function addressOfApp(app: InstalledApp, org: string, domain: string): string {
   if (app.paths.includes("/")) return `${orgOrigin(org, domain)}/`;
   const path = app.paths[0];
   if (path !== undefined) return `${orgOrigin(org, domain)}${path}/`;
@@ -163,17 +174,41 @@ export async function hubAnswer(request: Request, url: URL, c: HubContext): Prom
     });
   }
   if (path === MAIL_PATH && read) return reply(200, await c.host.mailChoices(c.person.id));
+  if (path === PUSH_CHOICE_PATH && read) return reply(200, await c.host.pushChoices(c.person.id));
+  if (path === DEVICES_PATH && read)
+    return reply(200, { devices: await c.host.devicesOf(c.person.id) });
+  if (path === ADD_DEVICE_PATH && read) {
+    const to = new URL(`${orgOrigin(c.org, c.domain)}${PUSH_PATH}`);
+    to.searchParams.set("app", c.installed.slug);
+    to.searchParams.set("return", safeReturn(url.searchParams.get("return")));
+    return redirect(to.toString(), NO_STORE);
+  }
   if (path.startsWith(`${NOTIFICATIONS_PATH}/`)) {
     if (request.method !== "POST") return notFound();
     if (!request.headers.has(REQUEST_HEADER)) return notFromAPage();
-    if (path.startsWith(`${MAIL_PATH}/`)) {
-      const word = path.slice(MAIL_PATH.length + 1);
-      const mail = MAIL_CHOICES.find((choice) => choice === word) ?? null;
-      if (mail === null && word !== "default") return notFound();
+    const [, kind = "", word = ""] =
+      /^\/(mail|push)\/([a-z]+)$/.exec(path.slice(NOTIFICATIONS_PATH.length)) ?? [];
+    if (kind !== "") {
       const [app, message] = [url.searchParams.get("app"), url.searchParams.get("message")];
       if (message !== null && !MESSAGE_NAME.test(message)) return notFound();
-      const chosen = await c.host.chooseMail(c.person.id, { app, message, mail });
+      const mail = MAIL_CHOICES.find((choice) => choice === word) ?? null;
+      const push = word === "on" || word === "off" ? word : null;
+      if (word !== "default" && (kind === "mail" ? mail : push) === null) return notFound();
+      const chosen =
+        kind === "mail"
+          ? await c.host.chooseMail(c.person.id, { app, message, mail })
+          : await c.host.choosePush(c.person.id, { app, message, push });
       return chosen ? reply(200, { ok: true }) : notFound();
+    }
+    if (path.startsWith(`${DEVICES_PATH}/`)) {
+      const [, id = "", change] = DEVICE.exec(path.slice(DEVICES_PATH.length)) ?? [];
+      if (change === undefined) return notFound();
+      const changed = await c.host.changeDevice(
+        c.person.id,
+        id,
+        change as "delete" | "hide" | "show",
+      );
+      return changed ? reply(200, { ok: true }) : notFound();
     }
     const one = /^\/([0-9]{1,15})\/read$/.exec(path.slice(NOTIFICATIONS_PATH.length))?.[1];
     if (path !== READ_ALL_PATH && one === undefined) return notFound();

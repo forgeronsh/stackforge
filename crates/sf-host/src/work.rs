@@ -45,6 +45,11 @@ CREATE INDEX IF NOT EXISTS _sf_approval_open ON _sf_approval (asked_at) WHERE st
 CREATE TABLE IF NOT EXISTS _sf_answer (run TEXT NOT NULL, step TEXT NOT NULL,
   person TEXT NOT NULL, approved INTEGER NOT NULL, comment TEXT, at INTEGER NOT NULL,
   PRIMARY KEY (run, step, person));
+CREATE TABLE IF NOT EXISTS _sf_compute (seq INTEGER PRIMARY KEY, run TEXT NOT NULL,
+  step TEXT NOT NULL, name TEXT NOT NULL, args TEXT NOT NULL, state TEXT NOT NULL,
+  attempt INTEGER NOT NULL DEFAULT 0, tries INTEGER NOT NULL DEFAULT 0, wake INTEGER,
+  UNIQUE (run, step));
+CREATE INDEX IF NOT EXISTS _sf_compute_wake ON _sf_compute (wake) WHERE wake IS NOT NULL;
 CREATE TABLE IF NOT EXISTS _sf_once (key TEXT PRIMARY KEY, digest TEXT NOT NULL, attempt TEXT,
   result TEXT, until INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS _sf_once_until ON _sf_once (until);
@@ -66,7 +71,8 @@ const ADDED: [(&str, &str, &str); 8] = [
 ];
 /// What a wait `w` is, as its step says it.
 const WAIT_KIND: &str = "CASE WHEN event IS NOT NULL THEN 'event' WHEN EXISTS (SELECT 1
-  FROM _sf_approval a WHERE a.run = w.run AND a.step = w.step) THEN 'approval' ELSE 'sleep' END";
+  FROM _sf_approval a WHERE a.run = w.run AND a.step = w.step) THEN 'approval' WHEN EXISTS (SELECT 1
+  FROM _sf_compute c WHERE c.run = w.run AND c.step = w.step) THEN 'compute' ELSE 'sleep' END";
 const ADDED_INDEXES: &str = "
 CREATE INDEX IF NOT EXISTS _sf_run_sequence ON _sf_run (name, sequence) WHERE sequence IS NOT NULL
   AND ended_at IS NULL;
@@ -90,10 +96,10 @@ pub(crate) fn prepare(db: &Connection) -> rusqlite::Result<()> {
     db.execute_batch(ADDED_INDEXES)
 }
 
-const SECOND: i64 = 1000;
+pub(crate) const SECOND: i64 = 1000;
 const DAY: i64 = 86_400 * SECOND;
 /// The wait before each new try, in seconds: about a day in all.
-const DELAYS: [i64; 8] = [10, 30, 120, 600, 1800, 7200, 21_600, 54_000];
+pub(crate) const DELAYS: [i64; 8] = [10, 30, 120, 600, 1800, 7200, 21_600, 54_000];
 /// A cron comes back by itself: it is tried again only while its time is near.
 const CRON_TRIES: i64 = 4;
 /// The most the delivery of a webhook takes: its body, its id and its event.
@@ -477,6 +483,7 @@ impl Work<'_> {
             params![run, step, name, fields, text(wait, "at").and_then(millis)],
         )?;
         self.ask(run, wait, now)?;
+        self.keep_compute(run, wait, now)?;
         let Some(name) = name else { return Ok(()) };
         let after: i64 = self.one(
             "SELECT max((SELECT since FROM _sf_run WHERE id = ?1), coalesce((SELECT max(signal)
@@ -921,6 +928,8 @@ impl Work<'_> {
             params![id, state, now, error],
         )?;
         self.exec("DELETE FROM _sf_wait WHERE run = ?1", [id])?;
+        // One still running is stopped: nobody waits for it any more.
+        self.exec("DELETE FROM _sf_compute WHERE run = ?1", [id])?;
         self.exec(
             "UPDATE _sf_approval SET state = 'cancelled' WHERE run = ?1 AND state = 'open'",
             [id],

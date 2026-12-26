@@ -78,7 +78,7 @@ export const RunAdvance = z.strictObject({
       name: z.string(),
       value: z.json(),
       /** What the step was, when it did not run code. */
-      kind: z.enum(["sleep", "event", "approval"]).optional(),
+      kind: z.enum(["sleep", "event", "approval", "compute"]).optional(),
       failed: z.boolean().optional(),
     }),
   ),
@@ -102,7 +102,10 @@ export const RunReplayReply = z.discriminatedUnion("state", [
     state: z.literal("replayed"),
     /** The steps the code asks for next. */
     next: z.array(
-      z.strictObject({ name: z.string(), kind: z.enum(["run", "sleep", "event", "approval"]) }),
+      z.strictObject({
+        name: z.string(),
+        kind: z.enum(["run", "sleep", "event", "approval", "compute"]),
+      }),
     ),
     /** The steps given that the code never asked for. */
     unknown: z.array(z.string()),
