@@ -20,8 +20,11 @@
 //!   is for the mails.
 //! - `GET /_sf/notifications[?before=<id>]`: the person's inbox across the apps they may open,
 //!   newest first, 50 a page, with the number of unread ones (`notification.send`).
-//!   `POST /_sf/notifications/<id>/read` and `POST /_sf/notifications/read-all` mark them read,
-//!   with the same header as below.
+//!   `POST /_sf/notifications/<id>/read`, `/<id>/unread` and `POST /_sf/notifications/read-all`
+//!   mark them, with the same header as below.
+//! - `GET /_sf/waiting`: the approvals of the apps they may open that wait for the person, the
+//!   nearest deadline first, then the oldest. `POST /_sf/waiting/<app>` with
+//!   `{"run", "step", "approved", "comment"}` answers one; the app's own host checks who answers.
 //! - On the hub only, the person's account: `GET /_sf/account` (profile and open sessions),
 //!   `POST /_sf/account/sessions/<id>/sign-out` and `POST /_sf/account/sign-out-others`. A
 //!   `POST` needs the `x-stackforge-request` header, which a page of another site cannot send
@@ -60,6 +63,10 @@ const MAIL_PATH: &str = "/_sf/notifications/mail";
 const PUSH_CHOICE_PATH: &str = "/_sf/notifications/push";
 const DEVICES_PATH: &str = "/_sf/notifications/devices";
 const ADD_DEVICE_PATH: &str = "/_sf/notifications/add-device";
+const WAITING_PATH: &str = "/_sf/waiting";
+const WAITING_PREFIX: &str = "/_sf/waiting/";
+/// The largest answer to an approval: its comment holds 2000 characters.
+const ANSWER_FORM_BYTES: usize = 16 * 1024;
 const ICONS_PREFIX: &str = "/_sf/icons/";
 /// The largest icon the front serves.
 const ICON_BYTES: u64 = 256 * 1024;
@@ -86,6 +93,21 @@ pub struct LauncherApp {
     pub url: String,
     /// Where the bar reads its mark, on any app's address (`/_sf/icons/<id>`).
     pub icon: Option<String>,
+}
+
+impl LauncherApp {
+    /// The address of a path of the app; its first page without one.
+    fn address_of(&self, link: Option<&str>) -> String {
+        let path = link.unwrap_or("/");
+        format!("{}{}", self.url, path.strip_prefix('/').unwrap_or(path))
+    }
+}
+
+/// The seconds of a time as host-api/1 writes it.
+fn seconds(value: Option<&Value>) -> Option<i64> {
+    let text = value?.as_str()?;
+    let time = chrono::DateTime::parse_from_rfc3339(text).ok()?;
+    Some(time.timestamp())
 }
 
 impl Org {
@@ -196,7 +218,6 @@ impl Org {
             .iter()
             .filter_map(|n| {
                 let app = apps.get(&n.app)?;
-                let path = n.link.as_deref().unwrap_or("/");
                 Some(json!({
                     "id": n.id.to_string(),
                     "app": app.id,
@@ -204,7 +225,9 @@ impl Org {
                     "icon": app.icon,
                     "title": n.title,
                     "body": n.body,
-                    "url": format!("{}{}", app.url, path.strip_prefix('/').unwrap_or(path)),
+                    "url": app.address_of(n.link.as_deref()),
+                    "by": n.by.as_ref().map(|(id, name)| json!({ "id": id, "name": name })),
+                    "tag": n.tag,
                     "at": n.created,
                     "read": n.read,
                 }))
@@ -215,6 +238,56 @@ impl Org {
             "notifications": notifications,
             "next": page.next.map(|id| id.to_string()),
         }))
+    }
+
+    /// The approvals that wait for the person, across the apps they may open. An app that does not
+    /// answer is left out: the others show.
+    fn waiting_json(&self, person: &str) -> Value {
+        let mut waiting = Vec::new();
+        for app in self.launcher_apps(person) {
+            let Ok(said) = self.call_as(&app.id, person, "approval.list", &json!({})) else {
+                continue;
+            };
+            let approvals = said.get("approvals").and_then(Value::as_array);
+            for asked in approvals.into_iter().flatten() {
+                let field = |name: &str| asked.get(name).cloned().unwrap_or(Value::Null);
+                let approved = asked
+                    .get("answers")
+                    .and_then(Value::as_array)
+                    .map_or(0, |all| {
+                        all.iter()
+                            .filter(|a| a.get("approved").and_then(Value::as_bool) == Some(true))
+                            .count()
+                    });
+                let by = asked.get("asked_by").and_then(Value::as_str).map(|id| {
+                    let row = self.members().person(id).ok().flatten();
+                    json!({ "id": id, "name": row.and_then(|r| r.name) })
+                });
+                let at = seconds(asked.get("asked_at")).unwrap_or_default();
+                let until = seconds(asked.get("until"));
+                let entry = json!({
+                    "app": app.id,
+                    "appName": app.name,
+                    "icon": app.icon,
+                    "run": field("run"),
+                    "step": field("step"),
+                    "workflow": field("name"),
+                    "title": field("title"),
+                    "show": field("show"),
+                    "need": field("need"),
+                    "signAt": Value::Null,
+                    "url": app.address_of(asked.get("link").and_then(Value::as_str)),
+                    "by": by,
+                    "at": at,
+                    "until": until,
+                    "approved": approved,
+                });
+                waiting.push((until.unwrap_or(i64::MAX), at, entry));
+            }
+        }
+        waiting.sort_by_key(|(until, at, _)| (*until, *at));
+        let waiting: Vec<Value> = waiting.into_iter().map(|(_, _, entry)| entry).collect();
+        json!({ "waiting": waiting })
     }
 
     /// The account page's data: the person and their open sessions, this one marked.
@@ -331,6 +404,7 @@ impl sf_host::Inbox for AppInbox {
             title: &n.title,
             body: n.body.as_deref(),
             link: n.link.as_deref(),
+            by: n.by.as_deref(),
             tag: n.tag.as_deref(),
             message: n.message.as_deref(),
             pushed: n.push.is_some(),
@@ -484,14 +558,16 @@ fn choose(
     }
 }
 
-/// Whether a request of the hub has a body to read, a secret or a phone of the person's own: the
-/// front hands it whole ([`own_form`]).
+/// Whether a request carries a form of the person's own: a secret or a phone, on the hub, or the
+/// answer to an approval. The front hands it whole ([`own_form`]).
 pub(crate) fn takes_body(app: &str, request: &Request) -> bool {
-    app == HUB_LABEL
-        && request.method() == Method::POST
-        && [SECRETS_PREFIX, PHONE_PATH]
-            .iter()
-            .any(|start| request.uri().path().starts_with(start))
+    let path = request.uri().path();
+    request.method() == Method::POST
+        && (path.starts_with(WAITING_PREFIX)
+            || (app == HUB_LABEL
+                && [SECRETS_PREFIX, PHONE_PATH]
+                    .iter()
+                    .any(|start| path.starts_with(start))))
 }
 
 /// Answers a request of [`takes_body`].
@@ -504,10 +580,54 @@ pub(crate) async fn own_form(
         return not_from_a_page();
     }
     let path = request.uri().path().to_owned();
+    if let Some(label) = path.strip_prefix(WAITING_PREFIX) {
+        return answer_waiting(org, info, label, request).await;
+    }
     match path.strip_prefix(PHONE_PATH) {
         Some(step) => phone_form(org, &info.person, step, request).await,
         None => secret_form(org, info, request).await,
     }
+}
+
+/// The person's answer to an approval of one of their apps.
+async fn answer_waiting(
+    org: &Org,
+    info: &SessionInfo,
+    label: &str,
+    request: Request,
+) -> Response<Body> {
+    if !org.opens(&info.person, label) || label == HUB_LABEL {
+        return not_found();
+    }
+    let args = axum::body::to_bytes(request.into_body(), ANSWER_FORM_BYTES)
+        .await
+        .ok()
+        .and_then(|body| serde_json::from_slice::<Value>(&body).ok())
+        .unwrap_or_default();
+    let said = org.call_as(label, &info.person, "approval.answer", &args);
+    let error = match said {
+        Ok(mut answer) => {
+            if let Some(answer) = answer.as_object_mut() {
+                answer.insert("ok".to_owned(), true.into());
+            }
+            return reply(StatusCode::OK, &answer);
+        }
+        Err(error) => error,
+    };
+    let (status, code) = match error.kind {
+        ErrorKind::MalformedCall => {
+            return bad(
+                "Send {\"run\": \"...\", \"step\": \"...\", \"approved\": true}, with a \"comment\" or not.",
+            );
+        }
+        ErrorKind::PermissionDenied => (StatusCode::FORBIDDEN, "FORBIDDEN"),
+        ErrorKind::PreconditionFailed => (StatusCode::CONFLICT, "PRECONDITION_FAILED"),
+        _ => (StatusCode::SERVICE_UNAVAILABLE, "UNAVAILABLE"),
+    };
+    reply(
+        status,
+        &json!({ "ok": false, "error": { "code": code, "message": error.message } }),
+    )
 }
 
 /// One text of the JSON object a small form sends; `None` when it is not there, or too long.
@@ -655,6 +775,8 @@ pub fn is_own_path(path: &str) -> bool {
         || path == ACCOUNT_PATH
         || path == NOTIFICATIONS_PATH
         || path.starts_with(NOTIFICATIONS_PREFIX)
+        || path == WAITING_PATH
+        || path.starts_with(WAITING_PREFIX)
         || path.starts_with("/_sf/account/")
         || path.starts_with(ICONS_PREFIX)
 }
@@ -732,9 +854,8 @@ pub(crate) fn answer(
         return crate::sign_in::redirect(&crate::push_page::add_address(org, app, &back), None);
     }
     if let Some(rest) = path.strip_prefix(NOTIFICATIONS_PREFIX) {
-        let one = rest
-            .strip_suffix("/read")
-            .and_then(|id| id.parse::<i64>().ok());
+        let number = |suffix: &str| rest.strip_suffix(suffix)?.parse::<i64>().ok();
+        let (one, back) = (number("/read"), number("/unread"));
         let choice = [Told::Mail, Told::Push].into_iter().find_map(|what| {
             let choice = rest.strip_prefix(choices_of(what).0)?.strip_prefix('/')?;
             Some((what, choice))
@@ -742,7 +863,8 @@ pub(crate) fn answer(
         let device = rest
             .strip_prefix("devices/")
             .and_then(|rest| rest.split_once('/'));
-        let known = one.is_some() || choice.is_some() || device.is_some() || rest == "read-all";
+        let known =
+            one.or(back).is_some() || choice.is_some() || device.is_some() || rest == "read-all";
         if method != Method::POST || !known {
             return not_found();
         }
@@ -759,13 +881,19 @@ pub(crate) fn answer(
                 members.hide_device(&info.person, id, word == "hide")
             }
             Some(_) => Ok(false),
-            None => members.mark_read(&info.person, one, now),
+            None => match back {
+                Some(id) => members.mark_unread(&info.person, id),
+                None => members.mark_read(&info.person, one, now),
+            },
         };
         return match changed {
             Ok(true) => reply(StatusCode::OK, &json!({ "ok": true })),
             Ok(false) => not_found(),
             Err(_) => failed(),
         };
+    }
+    if path == WAITING_PATH && (method == Method::GET || method == Method::HEAD) {
+        return reply(StatusCode::OK, &org.waiting_json(&info.person));
     }
     // The account answers on the hub's address only.
     if app != HUB_LABEL {

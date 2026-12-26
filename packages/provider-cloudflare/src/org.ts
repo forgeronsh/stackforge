@@ -605,7 +605,13 @@ export interface Launcher {
     teams: { id: string; name: string }[];
   };
   hub: InstalledApp | null;
-  apps: (InstalledApp & { name: string; summary: string | null; icon: string | null })[];
+  apps: (InstalledApp & {
+    name: string;
+    summary: string | null;
+    icon: string | null;
+    /** Whether its version runs workflows or jobs: without any, it asks for no approval. */
+    works: boolean;
+  })[];
 }
 
 /** A notification of a person's inbox, addresses aside; `app` is one they may open. */
@@ -615,6 +621,9 @@ interface InboxEntry {
   title: string;
   body: string | null;
   link: string | null;
+  /** Whose action it comes from. */
+  by: { id: string; name: string | null } | null;
+  tag: string | null;
   /** Seconds since the epoch. */
   at: number;
   read: boolean;
@@ -990,6 +999,8 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       ctx.storage.sql.exec("ALTER TABLE notification ADD COLUMN pushed INTEGER");
     if (!this.#rows("PRAGMA table_info(person)").some((column) => column[1] === "phone"))
       ctx.storage.sql.exec("ALTER TABLE person ADD COLUMN phone TEXT");
+    if (!this.#rows("PRAGMA table_info(notification)").some((column) => column[1] === "actor"))
+      ctx.storage.sql.exec("ALTER TABLE notification ADD COLUMN actor TEXT");
     for (const team of BUILT_IN_TEAMS) {
       ctx.storage.sql.exec(
         "INSERT OR IGNORE INTO team (id, name, built_in) VALUES (?, ?, 1)",
@@ -2716,6 +2727,8 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
         name: about?.name || installed.slug,
         summary: about?.summary ?? null,
         icon: about?.icon ?? null,
+        // An install kept from an older version may not list its resources.
+        works: state?.current?.resources?.some((r) => r.kind === "job") ?? true,
       });
     }
     apps.sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
@@ -4847,6 +4860,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
           title: `The app ${row.slug} is close to its limit`,
           body: `${quotaText(name, used)} so far, and it may use ${quotaText(name, limit)}.`,
           link: null,
+          by: null,
           tag: `quota.${name}`,
           message: null,
         });
@@ -5190,8 +5204,8 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
   /** Leaves a notification of `app` in a person's inbox, and forgets the oldest past the bound. */
   async notify(app: string, n: OutgoingNotification): Promise<string> {
     const id = this.#rows(
-      `INSERT INTO notification (person, app, tag, title, body, link, created, message, pushed)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+      `INSERT INTO notification (person, app, tag, title, body, link, created, message, pushed, actor)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
       n.person,
       app,
       n.tag,
@@ -5201,6 +5215,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       nowSeconds(),
       n.message ?? null,
       n.push === undefined ? null : 1,
+      n.by,
     )[0]?.[0];
     this.#rows(
       `DELETE FROM notification WHERE person = ?1 AND id <= (SELECT id FROM notification
@@ -5440,7 +5455,8 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     const open = JSON.stringify([...apps.keys()]);
     const mine = "person = ? AND app IN (SELECT value FROM json_each(?))";
     const rows = this.#rows(
-      `SELECT id, app, title, body, link, created, read FROM notification
+      `SELECT id, app, title, body, link, created, read, tag, actor,
+         (SELECT name FROM person WHERE id = notification.actor) FROM notification
        WHERE ${mine} AND id < ? ORDER BY id DESC LIMIT ${INBOX_PAGE + 1}`,
       person,
       open,
@@ -5453,12 +5469,14 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     )[0]?.[0];
     const entries = rows
       .slice(0, INBOX_PAGE)
-      .map(([id, app, title, body, link, created, read]) => ({
+      .map(([id, app, title, body, link, created, read, tag, actor, name]) => ({
         id: String(id),
         app: apps.get(String(app))!,
         title: String(title),
         body: body as string | null,
         link: link as string | null,
+        by: actor === null ? null : { id: String(actor), name: name as string | null },
+        tag: tag as string | null,
         at: Number(created),
         read: read !== null,
       }));
@@ -5467,6 +5485,27 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
       entries,
       next: rows.length > INBOX_PAGE ? (entries.at(-1)?.id ?? null) : null,
     };
+  }
+
+  /** The names of these people, those the directory knows. */
+  namesOf(people: string[]): Record<string, string | null> {
+    return Object.fromEntries(
+      this.#rows(
+        "SELECT id, name FROM person WHERE id IN (SELECT value FROM json_each(?))",
+        JSON.stringify(people),
+      ).map(([id, name]) => [String(id), name as string | null]),
+    );
+  }
+
+  /** Puts one notification of the person's back among the unread; false when it is not theirs. */
+  markUnread(person: string, id: number): boolean {
+    return (
+      this.#rows(
+        "UPDATE notification SET read = NULL WHERE person = ? AND id = ? RETURNING id",
+        person,
+        id,
+      ).length > 0
+    );
   }
 
   /** Marks one notification of the person's read, or all of them (`null`); false when it is not theirs. */

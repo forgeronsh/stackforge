@@ -539,6 +539,8 @@ pub struct Notification {
     pub body: Option<String>,
     /// A path of the app.
     pub link: Option<String>,
+    /// Whose action it comes from, as the app says.
+    pub by: Option<String>,
     pub tag: Option<String>,
     /// The message it tells (`msg_…`): its mail leaves only if this stays unread.
     pub message: Option<String>,
@@ -947,6 +949,7 @@ impl Host {
                         quota_text(name, limit)
                     )),
                     link: None,
+                    by: None,
                     tag: Some(format!("quota.{name}")),
                     message: None,
                     push: None,
@@ -1482,6 +1485,7 @@ impl Host {
         for wait in waits.into_iter().flatten() {
             let step = wait.get("step").and_then(Value::as_str);
             let title = wait.pointer("/approval/title").and_then(Value::as_str);
+            let link = wait.pointer("/approval/link").and_then(Value::as_str);
             let (Some(step), Some(title)) = (step, title) else {
                 continue;
             };
@@ -1492,7 +1496,8 @@ impl Host {
                     person,
                     title: title.to_owned(),
                     body: None,
-                    link: None,
+                    link: link.map(str::to_owned),
+                    by: None,
                     tag: Some("approval".to_owned()),
                     message: None,
                     push: None,
@@ -1934,6 +1939,7 @@ impl Host {
             title: text("title").unwrap_or_default(),
             body: text("body"),
             link: text("link"),
+            by: text("by"),
             tag: text("tag"),
             message: text("message"),
             push: args.get("push").map(|push| Push {

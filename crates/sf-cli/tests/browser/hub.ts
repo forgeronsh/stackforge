@@ -83,8 +83,6 @@ try {
   const problems: string[] = [];
   page.on("pageerror", (error) => problems.push(`page error: ${error.message}`));
   page.on("response", (response) => {
-    // A front door without the waiting list answers 404, and the hub then draws no list.
-    if (response.status() === 404 && new URL(response.url()).pathname === "/_sf/waiting") return;
     if (response.status() >= 400) problems.push(`${response.status()} ${response.url()}`);
   });
 

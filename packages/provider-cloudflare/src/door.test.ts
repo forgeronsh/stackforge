@@ -12,9 +12,39 @@ import { startWorkerd, type Workerd } from "./testing.ts";
 const hello = join(root, "examples/hello");
 let worker: Workerd;
 
+/** The app of hello, with a workflow that asks for a yes. */
+const SPEND = `
+import { action, app, workflow, z } from ${JSON.stringify(join(root, "packages/sdk/src/index.ts"))};
+
+export const hello = app({
+  id: "local.hello",
+  name: "Hello",
+  modules: ["greetings", "spend"],
+  interfaces: ["web", "api", "mcp", "cli"],
+  permissions: { "jobs.background": { level: "sensitive", why: "Wait for a yes." } },
+});
+const asked = z.object({ to: z.array(z.string()), title: z.string(), within: z.string().optional() });
+export const spend = workflow(
+  { name: "spend", input: asked },
+  async ({ to, title, within }, { step }) => {
+    await step.approval("chief", {
+      to: to.map((person) => ({ person })),
+      title,
+      show: { Amount: "420 EUR" },
+      link: "/spend/1",
+      need: to.length > 1 ? 2 : 1,
+      ...(within === undefined ? {} : { within }),
+    });
+  },
+);
+export const ask = action(
+  { name: "spend.ask", description: "Asks for a yes.", access: "write", input: asked },
+  (input, { workflows }) => workflows.start(spend, input),
+);
+`;
+
 beforeAll(async () => {
   const files = [
-    join(hello, "app.ts"),
     ...readdirSync(join(hello, "modules"), { recursive: true, encoding: "utf8" })
       .filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts") && !f.includes("/ui/"))
       .map((f) => join(hello, "modules", f)),
@@ -27,7 +57,7 @@ beforeAll(async () => {
       SF_ORG_HOST: "OrgHostObject",
     },
     text: {
-      APP: await bundle({ "sf-entry": entryOf(files) }),
+      APP: await bundle({ "sf-entry": entryOf([...files, "sf-spend"]), "sf-spend": SPEND }),
       SF_DOMAIN: "forgeron.test",
       SF_BACKUP_KEY: btoa(String.fromCharCode(...new Uint8Array(32).fill(7))),
     },
@@ -44,8 +74,11 @@ beforeAll(async () => {
       name: "hello",
       description: "hello behind the front door",
       app: { id: "local.hello", version: "0.1.0" },
-      resources: [{ kind: "database", name: "main", migrations }],
-      grants: ["notifications.in-app", "email.send"],
+      resources: [
+        { kind: "database", name: "main", migrations },
+        { kind: "job", name: "spend" },
+      ],
+      grants: ["notifications.in-app", "email.send", "jobs.background"],
     }),
   });
 }, 60_000);
@@ -401,7 +434,7 @@ describe("the front door of an Organization", () => {
     expect(JSON.stringify(reply)).toContain('"ok":true');
     // What the app sends a person waits in their inbox, read from any address of theirs.
     const notify = (to: string, title: string) =>
-      call("notification.send", { person: to, title, link: "/greetings" });
+      call("notification.send", { person: to, title, link: "/greetings", by: person, tag: "hi" });
     expect(await notify(person, "First")).toMatchObject({
       ok: true,
       result: { status: "delivered" },
@@ -431,7 +464,14 @@ describe("the front door of an Organization", () => {
     expect(first).toMatchObject({
       unread: 2,
       notifications: [
-        { title: "Second", app: "hello", url: `${APP}/greetings`, read: false },
+        {
+          title: "Second",
+          app: "hello",
+          url: `${APP}/greetings`,
+          read: false,
+          by: { id: person, name: "Nora" },
+          tag: "hi",
+        },
         { title: "First" },
       ],
       next: null,
@@ -449,8 +489,12 @@ describe("the front door of an Organization", () => {
     expect(await mark(`${second}/read`, {})).toBe(403);
     expect(await mark(`${second}/read`)).toBe(200);
     expect(await inbox()).toMatchObject({ unread: 1, notifications: [{ read: true }, {}] });
+    expect(await mark(`${second}/unread`)).toBe(200);
+    expect((await inbox()).unread).toBe(2);
+    expect(await mark(`${second}/read`)).toBe(200);
     const theirs = (await org("inboxOf", other, null)) as { entries: { id: string }[] };
     expect(await mark(`${theirs.entries[0]!.id}/read`)).toBe(404);
+    expect(await mark(`${theirs.entries[0]!.id}/unread`)).toBe(404);
     expect(await mark("read-all")).toBe(200);
     expect((await inbox()).unread).toBe(0);
     expect((await at(`${APP}/_sf/notifications`)).status).toBe(401);
@@ -514,6 +558,73 @@ describe("the front door of an Organization", () => {
       }),
     ).toMatchObject({ ok: false, error: { kind: "person_unknown" } });
   });
+
+  it("lists what waits for a person across their apps, and takes their answer", async () => {
+    await org("installApp", "local.hello", {});
+    const joins = async (name: string, team: string | null) => {
+      const email = `${name.toLowerCase()}@wait.test`;
+      const id = (await org("addPerson", { name, email })) as string;
+      if (team !== null) await org("addToTeam", id, team);
+      const { token } = (await org("startSession", id, "passkey")) as { token: string };
+      const there = `${SIGN_IN}/?app=hello&return=/`;
+      const coded = await at(there, { cookie: `__Host-sf_org=${token}` });
+      return { id, cookie: setCookie(await at(coded.headers.get("location") ?? "")) };
+    };
+    const [rita, sam, tom] = [
+      await joins("Rita", "admin"),
+      await joins("Sam", "admin"),
+      await joins("Tom", null),
+    ];
+    const page = { "x-stackforge-request": "1" };
+    const post = (path: string, cookie: string, body: unknown, headers: object = page) =>
+      at(`${APP}${path}`, {
+        method: "POST",
+        cookie,
+        headers: headers as Record<string, string>,
+        body: JSON.stringify(body),
+      });
+    const ask = async (input: object) =>
+      expect((await post("/api/spend.ask", rita.cookie, input)).status).toBe(200);
+    type Waits = { title: string; run: string; step: string };
+    const waits = async (cookie: string) =>
+      ((await (await at(`${APP}/_sf/waiting`, { cookie })).json()) as { waiting: Waits[] }).waiting;
+
+    const everyone = [rita.id, sam.id, tom.id];
+    await ask({ to: everyone, title: "No hurry" });
+    await expect.poll(async () => (await waits(sam.cookie)).length, { timeout: 5000 }).toBe(1);
+    await ask({ to: [sam.id], title: "Today", within: "1h" });
+    await expect.poll(async () => (await waits(sam.cookie)).length, { timeout: 5000 }).toBe(2);
+    const [today, later] = await waits(sam.cookie);
+    expect(today).toMatchObject({ title: "Today", until: expect.any(Number), need: 1 });
+    expect(later).toMatchObject({
+      app: "hello",
+      title: "No hurry",
+      workflow: "spend",
+      show: { Amount: "420 EUR" },
+      url: `${APP}/spend/1`,
+      by: { id: rita.id, name: "Rita" },
+      until: null,
+      need: 2,
+      approved: 0,
+    });
+    // Not who started it, nor someone who may not open the app.
+    expect(await waits(rita.cookie)).toEqual([]);
+    expect(await waits(tom.cookie)).toEqual([]);
+    expect((await at(`${APP}/_sf/waiting`)).status).toBe(401);
+
+    const yes = { run: later!.run, step: later!.step, approved: true, comment: "Fine." };
+    const answer = async (cookie: string, body: object = yes, headers?: object) =>
+      (await post("/_sf/waiting/hello", cookie, body, headers)).status;
+    expect(await answer(sam.cookie, yes, {})).toBe(403);
+    expect(await answer(sam.cookie, { ...yes, approved: "yes" })).toBe(400);
+    expect(await answer(rita.cookie)).toBe(403);
+    expect(await answer(tom.cookie)).toBe(404);
+    expect((await post("/_sf/waiting/other", sam.cookie, yes)).status).toBe(404);
+    const said = await post("/_sf/waiting/hello", sam.cookie, yes);
+    expect(await said.json()).toEqual({ ok: true, status: "open", missing: 1 });
+    expect(await answer(sam.cookie)).toBe(409);
+    expect((await waits(sam.cookie)).map((w) => w.title)).toEqual(["Today"]);
+  }, 20_000);
 });
 
 /** The `name=value` a response sets, to send back. */

@@ -662,6 +662,7 @@ mod tests {
                 title: "Late",
                 body: None,
                 link: Some("/n/1"),
+                by: None,
                 tag: None,
                 message: None,
                 pushed: true,

@@ -331,6 +331,7 @@ mod tests {
             title: "Late",
             body: None,
             link: Some("/deals/1"),
+            by: None,
             tag: Some("late"),
             message: None,
             pushed: true,

@@ -476,6 +476,12 @@ const RunStart = z.strictObject({
   person: RunPerson.optional(),
 });
 
+/** A path of the app itself (`/deals/dl_1`), never another address. */
+const AppPath = z
+  .string()
+  .max(1024)
+  .regex(/^\/([^\s/\\][^\s\\]*)?$/);
+
 /**
  * A question to people, kept by the host and not by the app: who may answer is checked when they
  * do. One "no" declines it; it is approved once `need` people said yes.
@@ -484,6 +490,8 @@ const Approval = z.strictObject({
   title: z.string().min(1).max(200),
   /** What they decide on, by label: `{ amount: 5000 }`. */
   show: z.record(z.string().min(1).max(64), z.json()).optional(),
+  /** Where they see what it is about: a path of this app. */
+  link: AppPath.optional(),
   /** Who may answer: people, and those who are in a team when they answer. */
   to: z
     .array(z.union([z.strictObject({ person: PersonId }), z.strictObject({ team: TeamId })]))
@@ -815,6 +823,9 @@ export const operations = {
           name: z.string(),
           title: z.string(),
           show: z.record(z.string(), z.json()),
+          link: z.string().nullable(),
+          /** Who started the workflow; null when nobody did (a cron, a webhook). */
+          asked_by: z.string().nullable(),
           asked_at: Timestamp,
           /** After it, it is too late to answer. */
           until: Timestamp.nullable(),
@@ -1330,11 +1341,9 @@ export const operations = {
       title: z.string().min(1).max(200),
       body: z.string().max(1000).optional(),
       /** Where it opens: a path of this app (`/deals/dl_1`), never another address. */
-      link: z
-        .string()
-        .max(1024)
-        .regex(/^\/([^\s/\\][^\s\\]*)?$/)
-        .optional(),
+      link: AppPath.optional(),
+      /** Whose action it comes from, as the app says; left out: nobody's (a job). */
+      by: PersonId.optional(),
       /** The message of the app it comes from (`deal.stale`): never a person's data. */
       tag: z
         .string()

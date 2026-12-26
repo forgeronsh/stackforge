@@ -1533,10 +1533,11 @@ export class Engine {
             {},
           );
           return approvals.map((found): PendingApproval => {
-            const { name, asked_at, until, answers, sign: _, sign_at, ...asked } = found;
+            const { name, asked_at, asked_by, until, answers, sign: _, sign_at, ...asked } = found;
             return {
               ...asked,
               workflow: name,
+              askedBy: asked_by,
               askedAt: new Date(asked_at),
               until: until === null ? null : new Date(until),
               answers: answers.map(answerOf),
@@ -1943,6 +1944,7 @@ export class Engine {
         this.#notifyInApp(scope, {
           person: to,
           ...text,
+          ...(scope.caller.person.kind === "user" ? { by: scope.caller.person.id } : {}),
           tag: tagOf(message.name),
           message: said.id,
           ...(device && {

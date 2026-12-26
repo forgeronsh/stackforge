@@ -145,6 +145,7 @@ const ADDED = [
   // Whether a yes is signed, and what the person signed with their passkey, to check it later.
   ["_sf_approval", "sign", "INTEGER NOT NULL DEFAULT 0"],
   ["_sf_answer", "signature", "TEXT"],
+  ["_sf_approval", "link", "TEXT"],
   ["_sf_step", "kind", "TEXT NOT NULL DEFAULT 'run'"],
   ["_sf_step", "failed", "INTEGER NOT NULL DEFAULT 0"],
 ] as const;
@@ -203,6 +204,10 @@ function matches(match: SqlCell, payload: unknown): boolean {
 
 /** Who started a run: their ticket said so, else the app did (a run that a job started). */
 const STARTER = "coalesce(r.starter, r.person ->> '$.id')";
+
+/** The same, when it is a person: a run that nobody started has the name of its job there. */
+const ASKER = `coalesce(r.starter, CASE WHEN r.person ->> '$.kind' = 'user'
+  THEN r.person ->> '$.id' END)`;
 
 /** Why a person may not answer an approval, or null. */
 function mayAnswer(by: Member, who: SqlCell, self: SqlCell, starter: SqlCell): string | null {
@@ -375,15 +380,15 @@ export class WorkStore {
       at === undefined ? null : Date.parse(at),
     ]);
     if (approval !== undefined) {
-      const { title, show = {}, to, need = 1, self, sign } = approval;
+      const { title, show = {}, link = null, to, need = 1, self, sign } = approval;
       const text = JSON.stringify(show);
       if (byteLength(text) > limits.queue_message_bytes)
         throw new Failure(
           hostError("too_large", `An approval shows at most ${limits.queue_message_bytes} bytes.`),
         );
       this.#sql.exec(
-        `INSERT INTO _sf_approval (run, step, title, show, who, need, self, asked_at, until, state, sign)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)`,
+        `INSERT INTO _sf_approval (run, step, title, show, who, need, self, asked_at, until, state, sign, link)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)`,
         [
           run,
           step,
@@ -395,6 +400,7 @@ export class WorkStore {
           now,
           at === undefined ? null : Date.parse(at),
           sign === true ? 1 : 0,
+          link,
         ],
       );
     }
@@ -499,7 +505,7 @@ export class WorkStore {
   approvals(by: Member): OpResult<"approval.list"> {
     const open = this.#sql.exec(
       `SELECT a.run, a.step, r.name, a.title, a.show, a.asked_at, a.until, a.need, a.who, a.self,
-         ${STARTER}, a.sign FROM _sf_approval a JOIN _sf_run r ON r.id = a.run
+         ${STARTER}, a.sign, ${ASKER}, a.link FROM _sf_approval a JOIN _sf_run r ON r.id = a.run
        WHERE a.state = 'open' AND NOT EXISTS (SELECT 1 FROM _sf_answer
          WHERE run = a.run AND step = a.step AND person = ?) ORDER BY a.asked_at, a.rowid`,
       [by.person],
@@ -507,12 +513,14 @@ export class WorkStore {
     return {
       approvals: open
         .filter((row) => mayAnswer(by, row[8]!, row[9]!, row[10]!) === null)
-        .map(([run, step, name, title, show, asked, until, need, , , , sign]) => ({
+        .map(([run, step, name, title, show, asked, until, need, , , , sign, asker, link]) => ({
           run: String(run),
           step: String(step),
           name: String(name),
           title: String(title),
           show: parse(show),
+          link: link == null ? null : String(link),
+          asked_by: asker == null ? null : String(asker),
           asked_at: iso(Number(asked)),
           until: until === null ? null : iso(Number(until)),
           need: Number(need),
