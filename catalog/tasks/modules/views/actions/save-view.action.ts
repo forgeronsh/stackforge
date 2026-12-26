@@ -7,7 +7,7 @@ export const saveView = action(
   {
     name: "views.save",
     description:
-      "Create a view (no viewId) or change one: name, description, team (null for the whole app), shared (the team, or everyone, sees it), filter (conditions all met; 'any' adds groups of which one is met; 'me' is whoever looks), display (layout, grouping, order, completed issues, properties). archive: true archives it.",
+      "Create a view (no viewId) or change one: name, description, team (null for the whole app), shared (the team, or everyone, sees it), filter (conditions all met; 'any' adds groups of which one is met; 'me' is whoever looks), display (layout, grouping, order, completed issues, properties). archive: true archives it, false restores it.",
     access: "write",
     input: ViewFields.partial().extend({
       viewId: z.string().optional(),
@@ -27,7 +27,7 @@ export const saveView = action(
     if (viewId) {
       const before = await views.get(viewId);
       authorize("view.edit", before);
-      view = View.edit(before, fields);
+      view = View.edit(archive === false ? View.restore(before) : before, fields);
     } else {
       view = View.create({
         id: ids.next("vw"),
