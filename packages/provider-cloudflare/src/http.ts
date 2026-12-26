@@ -1,4 +1,5 @@
 /** What the front door and the sign-in share: cookies, redirects, the platform's mails. */
+import { isControl } from "./oauth.ts";
 
 /** The cookie of an app session: host-only, so each app address has its own. */
 export const APP_COOKIE = "__Host-sf_session";
@@ -34,7 +35,12 @@ export function cookieIn(header: string | null, name: string): string | undefine
 
 /** A path of the same address to go back to: never another site. */
 export const safeReturn = (value: string | null): string =>
-  value !== null && value.startsWith("/") && !value.startsWith("//") && !value.includes("\\")
+  value !== null &&
+  value.startsWith("/") &&
+  !value.startsWith("//") &&
+  !value.includes("\\") &&
+  // A browser drops a tab or a new line from an address before it reads it.
+  ![...value].some(isControl)
     ? value
     : "/";
 

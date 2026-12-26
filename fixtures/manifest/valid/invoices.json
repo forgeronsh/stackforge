@@ -70,14 +70,7 @@
   "jobs": {},
   "events": {
     "emits": {},
-    "handlers": {
-      "draft-on-won": {
-        "module": "invoice",
-        "event": "deal.moved",
-        "from": "moreau.crm",
-        "mode": "queue"
-      }
-    }
+    "handlers": {}
   },
   "messages": {},
   "resources": {
@@ -95,6 +88,10 @@
     "connectors.use": {
       "level": "sensitive",
       "why": "Saves each invoice PDF in the accounting Google Drive."
+    },
+    "bridges.unattended": {
+      "level": "sensitive",
+      "why": "Reads the deal when it is won, with nobody signed in."
     }
   },
   "connectors": {
@@ -125,7 +122,22 @@
         "app": "moreau.crm",
         "operation": "deal-get",
         "major": 1,
-        "hash": "sha256:477b2071ce9f3f5abf405c9465b68c067a4fdcee55f9191d19c2037114bdc060"
+        "hash": "sha256:477b2071ce9f3f5abf405c9465b68c067a4fdcee55f9191d19c2037114bdc060",
+        "unattended": true
+      },
+      "deal-moved": {
+        "app": "moreau.crm",
+        "operation": "deal-moved",
+        "major": 1,
+        "hash": "sha256:f8a4a891ff28158034d2a903677349d9c4857d231c9241314f4d1c90f8100d18",
+        "event": true
+      }
+    },
+    "handlers": {
+      "draft-on-won": {
+        "module": "invoice",
+        "description": "Draft the invoice of a won deal",
+        "on": "deal-moved"
       }
     }
   },

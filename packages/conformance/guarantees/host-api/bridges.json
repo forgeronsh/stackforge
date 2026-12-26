@@ -1,7 +1,7 @@
 {
   "suite": "host-api/1",
   "group": "bridges",
-  "title": "Calls between apps: a consumed operation, a person, a contract that still matches",
+  "title": "Between apps: calls, by a person or by the app itself, and events, while the contract still matches",
   "header": {
     "now": "2026-12-24T09:00:00Z",
     "app": {
@@ -52,6 +52,27 @@
         "operation": "get",
         "major": 1,
         "hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "sync-issue": {
+        "app": "forgeron.tasks",
+        "operation": "sync-issue",
+        "major": 1,
+        "hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "unattended": true
+      },
+      "closed-to-apps": {
+        "app": "forgeron.tasks",
+        "operation": "file-issue",
+        "major": 1,
+        "hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "unattended": true
+      },
+      "issue-filed": {
+        "app": "forgeron.tasks",
+        "operation": "issue-filed",
+        "major": 1,
+        "hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "event": true
       }
     },
     "providers": {
@@ -75,6 +96,17 @@
             "code": "FORBIDDEN",
             "message": "You cannot close it."
           }
+        },
+        "sync-issue": {
+          "version": "1.0.0",
+          "hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "action": "issues.sync",
+          "unattended": true
+        },
+        "issue-filed": {
+          "version": "1.0.0",
+          "hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "event": "issue.filed"
         }
       }
     },
@@ -100,9 +132,32 @@
       "tkt_sync": {
         "kind": "job",
         "id": "sync"
+      },
+      "tkt_far": {
+        "kind": "job",
+        "id": "sync",
+        "hops": 8
+      },
+      "tkt_near": {
+        "kind": "job",
+        "id": "sync",
+        "hops": 7
+      },
+      "tkt_marie_far": {
+        "kind": "user",
+        "id": "usr_marie",
+        "hops": 8
+      },
+      "tkt_app": {
+        "kind": "app",
+        "id": "forgeron.tasks"
       }
     },
-    "integrity": "official"
+    "integrity": "official",
+    "publishes": {
+      "deal-won": 2,
+      "deal-lost": 0
+    }
   },
   "guarantees": [
     {
@@ -671,6 +726,604 @@
             "error": {
               "kind": "too_large",
               "code": "SF4008"
+            }
+          },
+          "audit": []
+        }
+      ]
+    },
+    {
+      "id": "HA-BRIDGE-13",
+      "title": "A job calls an operation both apps open to it, as the app itself",
+      "header": {
+        "grants": ["bridges.consume", "bridges.unattended"]
+      },
+      "steps": [
+        {
+          "call": {
+            "op": "bridge.call",
+            "resource": "sync-issue",
+            "args": {
+              "input": {
+                "title": "x"
+              }
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_sync"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "output": {
+                "input": {
+                  "title": "x"
+                },
+                "person": "moreau.crm"
+              }
+            }
+          },
+          "audit": [
+            {
+              "op": "bridge.call",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": null,
+              "actor_id": "sync"
+            }
+          ]
+        },
+        {
+          "call": {
+            "op": "bridge.call",
+            "resource": "sync-issue",
+            "args": {
+              "input": {
+                "title": "x"
+              }
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "output": {
+                "input": {
+                  "title": "x"
+                },
+                "person": "usr_marie"
+              }
+            }
+          },
+          "audit": [
+            {
+              "op": "bridge.call",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": null,
+              "actor_id": "usr_marie"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-BRIDGE-14",
+      "title": "Without bridges.unattended a job reaches no other app, a person still does",
+      "steps": [
+        {
+          "call": {
+            "op": "bridge.call",
+            "resource": "sync-issue",
+            "args": {
+              "input": {
+                "title": "x"
+              }
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_sync"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "permission_denied"
+            }
+          },
+          "audit": [
+            {
+              "op": "bridge.call",
+              "decision": "deny",
+              "reason": "permission_denied",
+              "data_domain": null,
+              "actor_id": "sync"
+            }
+          ]
+        },
+        {
+          "call": {
+            "op": "bridge.call",
+            "resource": "sync-issue",
+            "args": {
+              "input": {
+                "title": "x"
+              }
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "output": {
+                "input": {
+                  "title": "x"
+                },
+                "person": "usr_marie"
+              }
+            }
+          },
+          "audit": [
+            {
+              "op": "bridge.call",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": null,
+              "actor_id": "usr_marie"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-BRIDGE-15",
+      "title": "An operation its app does not open to other apps by themselves is refused",
+      "header": {
+        "grants": ["bridges.consume", "bridges.unattended"]
+      },
+      "steps": [
+        {
+          "call": {
+            "op": "bridge.call",
+            "resource": "closed-to-apps",
+            "args": {
+              "input": {
+                "title": "x"
+              }
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_sync"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "precondition_failed"
+            }
+          },
+          "audit": [
+            {
+              "op": "bridge.call",
+              "decision": "deny",
+              "reason": "precondition_failed",
+              "data_domain": null,
+              "actor_id": "sync"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-BRIDGE-16",
+      "title": "An app called by another one calls no further in the same request",
+      "header": {
+        "grants": ["bridges.consume", "bridges.unattended"]
+      },
+      "steps": [
+        {
+          "call": {
+            "op": "bridge.call",
+            "resource": "sync-issue",
+            "args": {
+              "input": {
+                "title": "x"
+              }
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_app"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "person_unknown"
+            }
+          },
+          "audit": [
+            {
+              "op": "bridge.call",
+              "decision": "deny",
+              "reason": "person_unknown",
+              "data_domain": null,
+              "actor_id": "forgeron.tasks"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-BRIDGE-17",
+      "title": "An event is not called",
+      "steps": [
+        {
+          "call": {
+            "op": "bridge.call",
+            "resource": "issue-filed",
+            "args": {
+              "input": {
+                "title": "x"
+              }
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "precondition_failed"
+            }
+          },
+          "audit": [
+            {
+              "op": "bridge.call",
+              "decision": "deny",
+              "reason": "precondition_failed",
+              "data_domain": null,
+              "actor_id": "usr_marie"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-BRIDGE-18",
+      "title": "A published event reaches the apps that listen; the audit keeps the ones that were told",
+      "steps": [
+        {
+          "call": {
+            "op": "bridge.publish",
+            "resource": "deal-won",
+            "args": {
+              "id": "evt_1",
+              "at": "2026-12-24T09:00:00Z",
+              "data": {
+                "id": "d1"
+              }
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "delivered": 2
+            }
+          },
+          "audit": [
+            {
+              "op": "bridge.publish",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": null,
+              "actor_id": "usr_marie"
+            }
+          ]
+        },
+        {
+          "call": {
+            "op": "bridge.publish",
+            "resource": "deal-lost",
+            "args": {
+              "id": "evt_1",
+              "at": "2026-12-24T09:00:00Z",
+              "data": {
+                "id": "d1"
+              }
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_sync"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "delivered": 0
+            }
+          },
+          "audit": []
+        }
+      ]
+    },
+    {
+      "id": "HA-BRIDGE-19",
+      "title": "An event the manifest does not publish is refused",
+      "steps": [
+        {
+          "call": {
+            "op": "bridge.publish",
+            "resource": "deal-moved",
+            "args": {
+              "id": "evt_1",
+              "at": "2026-12-24T09:00:00Z",
+              "data": {
+                "id": "d1"
+              }
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "resource_not_declared"
+            }
+          },
+          "audit": [
+            {
+              "op": "bridge.publish",
+              "decision": "deny",
+              "reason": "resource_not_declared",
+              "data_domain": null,
+              "actor_id": "usr_marie"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-BRIDGE-20",
+      "title": "A modified host tells no other app",
+      "header": {
+        "integrity": "modified"
+      },
+      "steps": [
+        {
+          "call": {
+            "op": "bridge.publish",
+            "resource": "deal-won",
+            "args": {
+              "id": "evt_1",
+              "at": "2026-12-24T09:00:00Z",
+              "data": {
+                "id": "d1"
+              }
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "integrity_degraded"
+            }
+          },
+          "audit": [
+            {
+              "op": "bridge.publish",
+              "decision": "deny",
+              "reason": "integrity_degraded",
+              "data_domain": null,
+              "actor_id": "usr_marie"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-BRIDGE-21",
+      "title": "Eight apps that led each other to a work stop there, whoever it is for",
+      "header": {
+        "grants": ["bridges.consume", "bridges.unattended"]
+      },
+      "steps": [
+        {
+          "call": {
+            "op": "bridge.call",
+            "resource": "sync-issue",
+            "args": {
+              "input": {
+                "title": "x"
+              }
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_near"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "output": {
+                "input": {
+                  "title": "x"
+                },
+                "person": "moreau.crm"
+              }
+            }
+          },
+          "audit": [
+            {
+              "op": "bridge.call",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": null,
+              "actor_id": "sync"
+            }
+          ]
+        },
+        {
+          "call": {
+            "op": "bridge.call",
+            "resource": "sync-issue",
+            "args": {
+              "input": {
+                "title": "x"
+              }
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_far"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "precondition_failed"
+            }
+          },
+          "audit": [
+            {
+              "op": "bridge.call",
+              "decision": "deny",
+              "reason": "precondition_failed",
+              "data_domain": null,
+              "actor_id": "sync"
+            }
+          ]
+        },
+        {
+          "call": {
+            "op": "bridge.call",
+            "resource": "file-issue",
+            "args": {
+              "input": {
+                "title": "x"
+              }
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie_far"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "precondition_failed"
+            }
+          },
+          "audit": [
+            {
+              "op": "bridge.call",
+              "decision": "deny",
+              "reason": "precondition_failed",
+              "data_domain": null,
+              "actor_id": "usr_marie"
+            }
+          ]
+        },
+        {
+          "call": {
+            "op": "bridge.publish",
+            "resource": "deal-won",
+            "args": {
+              "id": "evt_1",
+              "at": "2026-12-24T09:00:00Z",
+              "data": {
+                "id": "d1"
+              }
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_far"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "precondition_failed"
+            }
+          },
+          "audit": [
+            {
+              "op": "bridge.publish",
+              "decision": "deny",
+              "reason": "precondition_failed",
+              "data_domain": null,
+              "actor_id": "sync"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-BRIDGE-22",
+      "title": "An event of more than queue_message_bytes is refused",
+      "steps": [
+        {
+          "call": {
+            "op": "bridge.publish",
+            "resource": "deal-won",
+            "args": {
+              "id": "evt_1",
+              "at": "2026-12-24T09:00:00Z",
+              "data": "<x*131073>"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "too_large"
+            }
+          },
+          "audit": []
+        }
+      ]
+    },
+    {
+      "id": "HA-BRIDGE-23",
+      "title": "The app does not say how far it is: hops in the arguments is malformed",
+      "steps": [
+        {
+          "call": {
+            "op": "bridge.publish",
+            "resource": "deal-won",
+            "args": {
+              "id": "e",
+              "at": "2026-12-24T09:00:00Z",
+              "data": {},
+              "hops": 0
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_far"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call"
             }
           },
           "audit": []

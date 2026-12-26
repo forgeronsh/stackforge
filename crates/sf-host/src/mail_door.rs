@@ -229,7 +229,7 @@ impl Host {
             },
         )?;
         let run = json!({ "id": run_id, "kind": "mail", "name": name, "key": id, "input": input });
-        self.work(|work, now| work.start(&run, now, None))?;
+        self.work(|work, now| work.start(&run, now, crate::work::Starter::default()))?;
         Ok(MailAnswer::Accepted)
     }
 

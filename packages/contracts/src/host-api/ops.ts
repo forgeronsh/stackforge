@@ -352,6 +352,23 @@ const AdminPerson = z.strictObject({
   kind: z.enum(["member", "guest"]),
   teams: z.array(TeamId),
   disabled: z.boolean(),
+  /** When one of their sessions was last used, to the hour; null when they never signed in. */
+  last_seen_at: Timestamp.nullable().optional(),
+  /** Whether a Forgeron account is linked, which signs them in. */
+  linked: z.boolean().optional(),
+  /** How many passkeys they made here. */
+  passkeys: z.int().nonnegative().optional(),
+});
+
+/** The ways to sign in besides a passkey and a mailed code. */
+const SignInSettings = z.strictObject({
+  /** Sign in with Forgeron; null where there is none (a server of one's own). */
+  forgeron: z.boolean().nullable(),
+  /**
+   * The company's own accounts, once declared (`stackforge sign-in company`). `required`: everyone
+   * but the admins signs in with them only.
+   */
+  company: z.strictObject({ name: z.string(), required: z.boolean() }).nullable(),
 });
 
 const AdminInvitation = z.strictObject({
@@ -362,8 +379,8 @@ const AdminInvitation = z.strictObject({
   expires_at: Timestamp,
 });
 
-/** Who an app's access line is for: `team:<id>` (or `everyone`, `admins`, the built-in teams). */
-const AccessSubject = z.string().min(1).max(64);
+/** Who an app's access line is for: `everyone`, `team:<id>` or `person:<id>`. */
+const AccessSubject = z.string().min(1).max(135);
 
 /** What a subject gets in an app: every level, a profile the app declares, chosen levels, nothing. */
 const AccessGrant = z.discriminatedUnion("kind", [
@@ -435,9 +452,16 @@ const PermissionChange = z.strictObject({
 /** admin.audit.search: events per page. Not in `limits`: only Administration calls it. */
 const AUDIT_SEARCH_LIMIT = 500;
 
+/**
+ * How many times one app may lead another to work: past it, an app calls and tells no other, so
+ * that two apps that answer each other stop. The host counts, in its tickets and its runs: an app
+ * neither says nor sees where it is.
+ */
+export const BRIDGE_HOPS = 8;
+
 /** The person a run is for, as the app wrote it when it started the run. */
 export const RunPerson = z.strictObject({
-  kind: z.enum(["user", "job", "none"]),
+  kind: z.enum(["user", "job", "app", "none"]),
   id: z.string(),
   levels: z.array(z.string()),
   name: z.string().nullable(),
@@ -476,6 +500,12 @@ const RunStart = z.strictObject({
   person: RunPerson.optional(),
 });
 
+/** A path of the app itself (`/deals/dl_1`), never another address. */
+const AppPath = z
+  .string()
+  .max(1024)
+  .regex(/^\/([^\s/\\][^\s\\]*)?$/);
+
 /**
  * A question to people, kept by the host and not by the app: who may answer is checked when they
  * do. One "no" declines it; it is approved once `need` people said yes.
@@ -484,6 +514,8 @@ const Approval = z.strictObject({
   title: z.string().min(1).max(200),
   /** What they decide on, by label: `{ amount: 5000 }`. */
   show: z.record(z.string().min(1).max(64), z.json()).optional(),
+  /** Where they see what it is about: a path of this app. */
+  link: AppPath.optional(),
   /** Who may answer: people, and those who are in a team when they answer. */
   to: z
     .array(z.union([z.strictObject({ person: PersonId }), z.strictObject({ team: TeamId })]))
@@ -815,6 +847,9 @@ export const operations = {
           name: z.string(),
           title: z.string(),
           show: z.record(z.string(), z.json()),
+          link: z.string().nullable(),
+          /** Who started the workflow; null when nobody did (a cron, a webhook). */
+          asked_by: z.string().nullable(),
           asked_at: Timestamp,
           /** After it, it is too late to answer. */
           until: Timestamp.nullable(),
@@ -1330,11 +1365,9 @@ export const operations = {
       title: z.string().min(1).max(200),
       body: z.string().max(1000).optional(),
       /** Where it opens: a path of this app (`/deals/dl_1`), never another address. */
-      link: z
-        .string()
-        .max(1024)
-        .regex(/^\/([^\s/\\][^\s\\]*)?$/)
-        .optional(),
+      link: AppPath.optional(),
+      /** Whose action it comes from, as the app says; left out: nobody's (a job). */
+      by: PersonId.optional(),
       /** The message of the app it comes from (`deal.stale`): never a person's data. */
       tag: z
         .string()
@@ -1590,7 +1623,10 @@ export const operations = {
    * Calls an operation another app publishes (Bridges v1). The resource is the name under which
    * the manifest consumes it (`bridges.consumes`); the op is guarded by the Trust permission
    * `bridges.consume` and needs the ticket of a person, since the provider runs the operation
-   * with that person's own access. The server finds the provider in the Organization and checks
+   * with that person's own access. With the ticket of a job, the app calls by itself: both apps
+   * must say so (`unattended`), under the Trust permission `bridges.unattended`, and the provider
+   * runs the operation for the app, with the one access level it asks for. An app called this way
+   * calls no other in turn. The server finds the provider in the Organization and checks
    * its major version and hash first: absent, `unavailable`; changed, `precondition_failed`.
    * A refusal of the provider itself (its access, its input, a rule of its domain) comes back
    * as `error`, with the provider's code. Input and output hold at most step_value_bytes of JSON.
@@ -1608,6 +1644,22 @@ export const operations = {
         })
         .optional(),
     }),
+  },
+  /**
+   * Tells the other apps of an event the app publishes. The resource is its name in
+   * `bridges.provides`. Each installed app that consumes it with the same contract gets a run of
+   * its own, once for one `id`: calling again is safe. No permission: the app gives, and each app
+   * that receives was granted `bridges.consume`. `data` holds at most queue_message_bytes.
+   */
+  "bridge.publish": {
+    kind: "bridge",
+    args: z.strictObject({
+      id: z.string().min(1).max(128),
+      at: Timestamp,
+      data: z.json(),
+    }),
+    /** How many apps are told. */
+    result: z.strictObject({ delivered: z.int().nonnegative() }),
   },
   /** The teams of the Organization, by id, under `directory.teams.read`. */
   "teams.list": {
@@ -1781,6 +1833,24 @@ export const operations = {
     args: z.strictObject({ person: PersonId, disabled: z.boolean() }),
     result: z.strictObject({}),
   },
+  /** Withdraws a waiting invitation: its link stops working. */
+  "admin.members.cancel_invitation": {
+    kind: "admin",
+    args: z.strictObject({ invitation: z.string().min(1).max(64) }),
+    result: z.strictObject({}),
+  },
+  /** Mails a new link, valid 7 days, in place of a waiting invitation's. */
+  "admin.members.renew_invitation": {
+    kind: "admin",
+    args: z.strictObject({ invitation: z.string().min(1).max(64) }),
+    result: z.strictObject({ invitation: AdminInvitation }),
+  },
+  /** Ends every session of a person, on every device: they sign in again. */
+  "admin.members.sign_out": {
+    kind: "admin",
+    args: z.strictObject({ person: PersonId }),
+    result: z.strictObject({}),
+  },
   /** Every team with its people. */
   "admin.teams.list": {
     kind: "admin",
@@ -1795,10 +1865,47 @@ export const operations = {
     args: z.strictObject({ id: TeamId, name: z.string().min(1).max(64) }),
     result: z.strictObject({}),
   },
+  /** Deletes a team: its people stay, what it opened closes. Never a built-in one. */
+  "admin.teams.delete": {
+    kind: "admin",
+    args: z.strictObject({ id: TeamId }),
+    result: z.strictObject({}),
+  },
   /** Puts a person in a team (`member: true`) or takes them out. */
   "admin.teams.set_member": {
     kind: "admin",
     args: z.strictObject({ team: TeamId, person: PersonId, member: z.boolean() }),
+    result: z.strictObject({}),
+  },
+  /** The ways to sign in besides a passkey and a mailed code, under `system.members.manage`. */
+  "admin.sign_in.get": { kind: "admin", args: z.strictObject({}), result: SignInSettings },
+  /** Turns Sign in with Forgeron on or off. The accounts already linked are kept. */
+  "admin.sign_in.set": {
+    kind: "admin",
+    args: z.strictObject({ forgeron: z.boolean() }),
+    result: SignInSettings,
+  },
+  /** The assistants people connected to the Organization's MCP address, the latest first. */
+  "admin.assistants.list": {
+    kind: "admin",
+    args: z.strictObject({}),
+    result: z.strictObject({
+      connections: z.array(
+        z.strictObject({
+          id: z.string(),
+          person: PersonId,
+          /** The name the assistant gave itself. */
+          client: z.string(),
+          created_at: Timestamp,
+          last_used_at: Timestamp,
+        }),
+      ),
+    }),
+  },
+  /** Ends one of them: it stops working at once, and its person can connect it again. */
+  "admin.assistants.disconnect": {
+    kind: "admin",
+    args: z.strictObject({ connection: z.string().min(1).max(64) }),
     result: z.strictObject({}),
   },
   /** The apps of the Organization, their roles and who gets which, under `system.roles.manage`. */
@@ -1824,7 +1931,14 @@ export const operations = {
               default: z.boolean(),
             }),
           ),
-          access: z.array(z.strictObject({ subject: AccessSubject, grant: AccessGrant })),
+          access: z.array(
+            z.strictObject({
+              subject: AccessSubject,
+              grant: AccessGrant,
+              /** When it ends by itself; absent when it does not. */
+              until: Timestamp.optional(),
+            }),
+          ),
           /** Installed from sealed bundles: it has versions, and can wait for approval. */
           installed: z.boolean(),
           waiting: z.boolean(),
@@ -1832,10 +1946,15 @@ export const operations = {
       ),
     }),
   },
-  /** Gives a subject a role (or levels, or nothing) in an app. */
+  /** Gives a subject a role (or levels, or nothing) in an app, for good or `until` a time. */
   "admin.apps.set_access": {
     kind: "admin",
-    args: z.strictObject({ app: AppId, subject: AccessSubject, grant: AccessGrant }),
+    args: z.strictObject({
+      app: AppId,
+      subject: AccessSubject,
+      grant: AccessGrant,
+      until: Timestamp.optional(),
+    }),
     result: z.strictObject({}),
   },
   /** The versions of an installed app, and the one waiting with its permission diff. */
@@ -2323,8 +2442,16 @@ export const permissionOps = {
   "admin.members.list": "system.members.manage",
   "admin.members.invite": "system.members.manage",
   "admin.members.set_disabled": "system.members.manage",
+  "admin.members.cancel_invitation": "system.members.manage",
+  "admin.members.renew_invitation": "system.members.manage",
+  "admin.members.sign_out": "system.members.manage",
+  "admin.sign_in.get": "system.members.manage",
+  "admin.sign_in.set": "system.members.manage",
+  "admin.assistants.list": "system.members.manage",
+  "admin.assistants.disconnect": "system.members.manage",
   "admin.teams.list": "system.members.manage",
   "admin.teams.put": "system.members.manage",
+  "admin.teams.delete": "system.members.manage",
   "admin.teams.set_member": "system.members.manage",
   "admin.apps.list": "system.roles.manage",
   "admin.apps.set_access": "system.roles.manage",

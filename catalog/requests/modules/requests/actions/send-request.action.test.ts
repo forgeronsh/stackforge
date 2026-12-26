@@ -21,6 +21,7 @@ test("numbers the request, asks the manager and tells them", async () => {
   expect(app.outbox["in-app"].map((m) => [m.message, m.to])).toEqual([["approval", "ines"]]);
   expect(app.outbox["in-app"][0]!.content).toMatchObject({
     title: expect.stringMatching(/^Léa Martin: /),
+    link: `/r/${id}`,
   });
   expect((await sent(app)).num).toBe("PUR-2");
 });

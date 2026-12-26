@@ -208,9 +208,16 @@ where
 #[must_use]
 pub fn admin_op_permission(op: &str) -> Option<&'static str> {
     Some(match op {
-        "admin.members.list" | "admin.teams.list" => "members.read",
-        "admin.members.invite" | "admin.members.set_disabled" => "members.write",
-        "admin.teams.put" | "admin.teams.set_member" => "teams.write",
+        "admin.members.list" | "admin.teams.list" | "admin.assistants.list" => "members.read",
+        "admin.members.invite"
+        | "admin.members.set_disabled"
+        | "admin.members.cancel_invitation"
+        | "admin.members.renew_invitation"
+        | "admin.members.sign_out"
+        | "admin.assistants.disconnect" => "members.write",
+        "admin.sign_in.get" => "settings.read",
+        "admin.sign_in.set" => "settings.write",
+        "admin.teams.put" | "admin.teams.delete" | "admin.teams.set_member" => "teams.write",
         "admin.apps.list" => "access.read",
         "admin.apps.set_access" => "access.write",
         "admin.apps.versions" | "admin.trust.get" | "admin.trust.check" => "apps.read",

@@ -104,6 +104,8 @@ export interface SealedRelease {
   version: string;
   distribution: Distribution;
   sealedBy: string[];
+  /** Whose app it is ({@link Sealed.developer}); absent too in versions kept from before it was. */
+  developer?: string;
   /** Official, Partner or Developer (C9). Versions kept before the levels existed read as Developer. */
   trustLevel?: TrustLevel;
   /** SF6017 or SF6018 when a Partner approval did not apply. */
@@ -128,6 +130,12 @@ export interface Sealed {
   sealedBy: string[];
   /** The developer whose device sealed it, when their Identity certificate proves it. */
   publisher: Publisher | null;
+  /**
+   * Whose app it is, so that another one that takes its identifier is told apart: `official`,
+   * `organization:<handle>` or `person:<account>`. Absent when no seal proves it (a bundle nobody
+   * sealed, or one of a person that a service key sent).
+   */
+  developer?: string;
   /**
    * What the release stands on, as revocations name it (`<kind>:<subject>`): the bundle, the
    * authorities, the certificate, the device, the Clearances. One of them revoked, and it no
@@ -469,11 +477,22 @@ export async function verifySeals(
     distribution: predicate.distribution,
     sealedBy,
     publisher,
+    ...developerOf(predicate.owner, official, publisher),
     relies: [...relies].sort(),
     partner,
     expiresAt: expiresAt === null ? null : new Date(expiresAt).toISOString().replace(".000Z", "Z"),
     ...(builtAt === undefined ? {} : { builtAt }),
   };
+}
+
+function developerOf(
+  owner: ReleaseStatement["predicate"]["owner"],
+  official: boolean,
+  publisher: Publisher | null,
+): { developer?: string } {
+  if (official) return { developer: "official" };
+  if (owner.kind === "organization") return { developer: `organization:${owner.handle}` };
+  return publisher === null ? {} : { developer: `person:${publisher.account}` };
 }
 
 /** What makes a seal good: the key, who it is, and what revoking takes it down. */

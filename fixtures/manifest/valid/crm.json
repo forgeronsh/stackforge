@@ -275,7 +275,14 @@
         "action": "deal.get",
         "version": "1.0.0",
         "hash": "sha256:083ca2c5b788b8bc39cd6b9b7f4d330ffc81770919a6864ede38d225f9a626a2",
-        "description": "Read a deal from another app"
+        "description": "Read a deal from another app",
+        "unattended": true
+      },
+      "deal-moved": {
+        "event": "deal.moved",
+        "version": "1.0.0",
+        "hash": "sha256:f8a4a891ff28158034d2a903677349d9c4857d231c9241314f4d1c90f8100d18",
+        "description": "A deal changed stage"
       }
     },
     "consumes": {}

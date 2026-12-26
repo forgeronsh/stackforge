@@ -1,0 +1,17 @@
+{
+  "name": "@stackforge/app-kit",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    "./conditions": "./src/conditions.ts",
+    "./hours": "./src/hours.ts"
+  },
+  "dependencies": {
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@stackforge/tsconfig": "workspace:*"
+  }
+}

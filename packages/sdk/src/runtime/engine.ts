@@ -523,6 +523,7 @@ export class Engine {
     if (run.kind === "webhook")
       return this.runWebhook(run.name, run.input as never, at, caller, own);
     if (run.kind === "mail") return this.runMail(run.name, run.input as never, at, caller, own);
+    if (run.kind === "bridge") return this.#told(run.name, run.input, at, caller, own);
     const theirs = { ...caller, person: run.person ?? caller.person };
     if (run.name === SEND_RUN) return this.#sendKept(run.input, theirs, own);
     if (run.kind === "workflow") return this.#workflow(run, steps, theirs, own);
@@ -780,6 +781,33 @@ export class Engine {
       () => this.#scope(name, caller, "batch", undefined, own),
       async (scoped) =>
         definition.run({ data, run: this.#jobRun(scoped, name, run) }, this.context(scoped)),
+    );
+    await this.#after(scope);
+  }
+
+  /** Runs the trigger of an event another app published. */
+  async #told(
+    name: string,
+    input: unknown,
+    run: { runId: string; scheduledAt: Date },
+    caller: Caller,
+    own: OwnRun,
+  ): Promise<void> {
+    const definition = this.registry.bridgeHandlers.get(name);
+    if (definition === undefined)
+      throw new StackforgeError("NOT_FOUND", `No trigger of another app named \`${name}\`.`);
+    this.#require("bridges.consume", `bridge.${name}`, caller);
+    const { id, at, data } = TOLD.parse(input);
+    const { payload } = definition;
+    const value = payload.parse(decode(data, payload));
+    const { scope } = await this.#transact(
+      name,
+      () => this.#scope(name, caller, "batch", undefined, own),
+      async (scoped) =>
+        definition.run(
+          { id, at: new Date(at), data: value, run: this.#jobRun(scoped, name, run) },
+          this.context(scoped),
+        ),
     );
     await this.#after(scope);
   }
@@ -1056,7 +1084,7 @@ export class Engine {
   }
 
   /**
-   * One call of an operation of another app (Bridges v1): the input checked against this app's
+   * One call of an operation of another app: the input checked against this app's
    * copy of the contract, the call through the host, the output checked on the way back. The
    * provider runs at once, outside this action's batch: its writes are its own.
    */
@@ -1412,17 +1440,36 @@ export class Engine {
               call("admin.members.invite", { email, teams: [...teams] }),
             setDisabled: (person: string, disabled: boolean) =>
               call("admin.members.set_disabled", { person, disabled }),
+            cancelInvitation: (invitation: string) =>
+              call("admin.members.cancel_invitation", { invitation }),
+            renewInvitation: (invitation: string) =>
+              call("admin.members.renew_invitation", { invitation }),
+            signOut: (person: string) => call("admin.members.sign_out", { person }),
+          },
+          signIn: {
+            get: () => call("admin.sign_in.get"),
+            set: ({ forgeron }: { forgeron: boolean }) => call("admin.sign_in.set", { forgeron }),
+          },
+          assistants: {
+            list: () => call("admin.assistants.list"),
+            disconnect: (connection: string) => call("admin.assistants.disconnect", { connection }),
           },
           teams: {
             list: () => call("admin.teams.list"),
             put: (id: string, name: string) => call("admin.teams.put", { id, name }),
+            delete: (id: string) => call("admin.teams.delete", { id }),
             setMember: (team: string, person: string, member: boolean) =>
               call("admin.teams.set_member", { team, person, member }),
           },
           apps: {
             list: () => call("admin.apps.list"),
-            setAccess: (app: string, subject: string, grant: unknown) =>
-              call("admin.apps.set_access", { app, subject, grant }),
+            setAccess: (app: string, subject: string, grant: unknown, until?: string) =>
+              call("admin.apps.set_access", {
+                app,
+                subject,
+                grant,
+                ...(until === undefined ? {} : { until }),
+              }),
             versions: (app: string) => call("admin.apps.versions", { app }),
             trust: () => call("admin.trust.get"),
             setTrust: (
@@ -1533,10 +1580,11 @@ export class Engine {
             {},
           );
           return approvals.map((found): PendingApproval => {
-            const { name, asked_at, until, answers, sign: _, sign_at, ...asked } = found;
+            const { name, asked_at, asked_by, until, answers, sign: _, sign_at, ...asked } = found;
             return {
               ...asked,
               workflow: name,
+              askedBy: asked_by,
               askedAt: new Date(asked_at),
               until: until === null ? null : new Date(until),
               answers: answers.map(answerOf),
@@ -1797,7 +1845,7 @@ export class Engine {
         payload: toJson(value) ?? null,
       });
     for (const handler of this.registry.handlers.values()) {
-      if (handler.options.event !== name || handler.options.from !== undefined) continue;
+      if (handler.options.event !== name) continue;
       if (handler.options.mode === "sync") {
         scope.syncWork.push(
           Promise.resolve(handler.run(value, this.context({ ...scope, emits: undefined }))),
@@ -1806,6 +1854,24 @@ export class Engine {
         this.#queue(scope, handler, value);
       }
     }
+    for (const [published, op] of this.registry.provides)
+      if ("event" in op && op.event === name) this.#tell(scope, published, value, event.at);
+  }
+
+  /** Tells the apps that consume an event, once the writes are saved. */
+  #tell(scope: Scope, name: string, value: unknown, at: string): void {
+    const parsed = operations["bridge.publish"].args.safeParse({
+      id: this.#runId("evt"),
+      at,
+      data: toStored(value),
+    });
+    const bytes = new TextEncoder().encode(JSON.stringify(parsed.data?.data)).length;
+    if (!parsed.success || bytes > limits.queue_message_bytes)
+      throw new StackforgeError(
+        "INVALID_INPUT",
+        `The event \`${name}\` told to other apps holds at most ${limits.queue_message_bytes} bytes of JSON: publish an id, and let them read the rest.`,
+      );
+    this.#send(scope, "bridge.publish", parsed.data, name);
   }
 
   /** The handler runs later, on its own: the event is saved with the writes that emit it. */
@@ -1943,6 +2009,7 @@ export class Engine {
         this.#notifyInApp(scope, {
           person: to,
           ...text,
+          ...(scope.caller.person.kind === "user" ? { by: scope.caller.person.id } : {}),
           tag: tagOf(message.name),
           message: said.id,
           ...(device && {
@@ -2090,9 +2157,9 @@ export class Engine {
    * process that stops in between loses nothing, and a send that fails is tried again. One too big
    * to be kept (a mail with files) leaves from here, right after the writes.
    */
-  #send(scope: Scope, op: SendOp, given: unknown): void {
+  #send(scope: Scope, op: SendOp, given: unknown, resource: string | null = null): void {
     const args = JSON.parse(JSON.stringify(given)) as Record<string, Json>;
-    const input = { op, args };
+    const input = { op, args, ...(resource === null ? {} : { resource }) };
     const bytes = new TextEncoder().encode(JSON.stringify(input)).length;
     if (this.#options.queued === "host" && bytes <= limits.queue_message_bytes) {
       const id = this.#runId("evt");
@@ -2110,7 +2177,7 @@ export class Engine {
       args["message"] = { ...(args["message"] as Record<string, Json>), wait: false };
     scope.afterCommit.push(async () => {
       try {
-        const sent = await scope.session.call<Sent | null>(op, null, args);
+        const sent = await scope.session.call<Sent | null>(op, resource, args);
         this.#weigh(scope, sent);
         if (op !== "webhook.send") return;
         await Promise.all(
@@ -2124,11 +2191,11 @@ export class Engine {
 
   /** Does what {@link #send} left with the writes. A refusal that would stay the same ends it. */
   async #sendKept(input: unknown, caller: Caller, own: OwnRun): Promise<void> {
-    const { op, args } = KEPT.parse(input);
+    const { op, args, resource } = KEPT.parse(input);
     const scope = this.#scope(SEND_RUN, caller, "batch", undefined, own);
     try {
-      // The mail carries its id: one whose answer was lost does not leave twice.
-      const sent = await scope.session.call<Sent | null>(op, null, args);
+      // It carries its id: a mail or an event whose answer was lost does not leave twice.
+      const sent = await scope.session.call<Sent | null>(op, resource, args);
       this.#weigh(scope, sent);
       if (sent?.status === "held" && sent.retry_at !== undefined) {
         const waits = [{ step: `held-${Date.parse(sent.retry_at)}`, at: sent.retry_at }];
@@ -2165,6 +2232,7 @@ interface Sent {
 const NOT_SENT = {
   "email.send": "A mail could not be sent.",
   "notification.send": "A notification could not be delivered.",
+  "bridge.publish": "An event could not be told to the other apps.",
   "webhook.send": "A webhook could not be sent.",
   "chat.send": "A chat message could not be posted.",
   "sms.send": "A text message could not be sent.",
@@ -2173,9 +2241,20 @@ type SendOp = keyof typeof NOT_SENT;
 
 /** What a run of the name `SEND_RUN` carries. */
 const KEPT = z.object({
-  op: z.enum(["email.send", "notification.send", "webhook.send", "chat.send", "sms.send"]),
+  op: z.enum([
+    "email.send",
+    "notification.send",
+    "webhook.send",
+    "chat.send",
+    "sms.send",
+    "bridge.publish",
+  ]),
+  resource: z.string().nullable().default(null),
   args: z.record(z.string(), z.unknown()),
 });
+
+/** What a run of the kind `bridge` carries. */
+const TOLD = z.object({ id: z.string(), at: z.string(), data: z.unknown() });
 
 /** A message's name as the short label a host keeps with what it sends. */
 export const tagOf = (name: string) =>
