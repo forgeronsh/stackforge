@@ -1,5 +1,5 @@
 /**
- * Releases a system app of Forgeron Cloud (catalog/hub, catalog/admin) to every Organization, or a base app (catalog/tasks, catalog/requests) to the Marketplace:
+ * Releases a system app of Forgeron Cloud (catalog/hub, catalog/admin) to every Organization, or a base app (catalog/tasks, catalog/people, catalog/requests) to the Marketplace:
  * makes a project that stands alone (the Stackforge packages it imports copied under `vendor/`,
  * since they are not published), locks its dependencies, sends its source to the operator API,
  * which has the Builds service build it and the Seal Worker seal it, then follows the build.
@@ -137,7 +137,7 @@ if (import.meta.main) {
   }
   const app = args[0];
   if (app === undefined || app.startsWith("--")) {
-    console.error("Name the app: hub, admin or tasks.");
+    console.error("Name the app: hub, admin, tasks, people or requests.");
     process.exit(2);
   }
   const source = pack(app);
