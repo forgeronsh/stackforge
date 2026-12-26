@@ -1,104 +1,71 @@
-// Saved views: the person's own and the shared ones. Opening one lists its issues; "Save as
-// view" on a filter is in the list of issues.
-import { Badge } from "@stackforge/ui/badge";
+// The saved views: those everyone or a team sees, then one's own.
+import { ViewIcon } from "@forgeron/icons";
+import { EmptyView, ListGroup, ListRow } from "@stackforge/ui/blocks/app-view";
+import { Button } from "@stackforge/ui/button";
+import { Icon } from "@stackforge/ui/icon";
 import { page } from "@stackforge/sdk";
-import { Link, useLocation, useQuery } from "@stackforge/sdk/pages";
-
-import { Explorer } from "../../../../shared/ui/explorer.tsx";
-import type { Grouping, Ordering } from "../../../../shared/ui/model.ts";
-import { Empty, Loading, Shell } from "../../../../shared/ui/shell.tsx";
+import { navigate, type ResultOf } from "@stackforge/sdk/pages";
+import { useContext } from "react";
+import { CatalogContext } from "../../../../shared/ui/catalog.ts";
+import { filterWords } from "../../../../shared/ui/filter-words.ts";
+import { PeopleContext, Who } from "../../../../shared/ui/people.tsx";
+import { useRead } from "../../../../shared/ui/read.ts";
+import { Frame, inTasks, Loading } from "../../../../shared/ui/shell.tsx";
 import type { listViews } from "../../../views/index.ts";
-import type { listIssues } from "../../queries/list-issues.query.ts";
 
-const GROUPINGS: readonly Grouping[] = ["status", "assignee", "project", "priority", "none"];
-const ORDERINGS: readonly Ordering[] = ["priority", "due", "title", "manual"];
+type Saved = ResultOf<typeof listViews>[number];
 
-/** The choice of a view when the pages can show it (an assistant can save others), or the first. */
-const oneOf = <T extends string>(known: readonly T[], value: string): T =>
-  known.find((k) => k === value) ?? known[0]!;
-
-function Views() {
-  const views = useQuery<typeof listViews>("views.list", {});
-  const open = useLocation().search.get("view");
-  const view = views.data?.find((v) => v.id === open);
-  const issues = useQuery<typeof listIssues>("issues.list", {
-    ...(open ? { viewId: open } : { families: ["triage"], limit: 1 }),
-    ...(view ? { orderBy: view.display.orderBy, limit: 500 } : {}),
-  });
+function Part(props: { label: string; views: readonly Saved[] }) {
+  const catalog = useContext(CatalogContext);
+  const people = useContext(PeopleContext);
+  if (props.views.length === 0) return null;
   return (
-    <Shell
-      title={
-        view ? (
-          <>
-            <Link to="/views">Views</Link>
-            <span className="fg-faint">/</span>
-            <b>{view.name}</b>
-          </>
-        ) : (
-          <b>Views</b>
-        )
-      }
-      flush
-      people={issues.data?.map((i) => i.assigneeId) ?? []}
-    >
-      <div className="fg-list">
-        <Loading error={views.error} loading={views.loading && !views.data} />
-        {view ? (
-          issues.data ? (
-            <Explorer
-              key={view.id}
-              saved
-              issues={issues.data}
-              teamId={view.teamId}
-              display={{
-                layout: view.display.layout,
-                grouping: oneOf(GROUPINGS, view.display.groupBy),
-                ordering: oneOf(ORDERINGS, view.display.orderBy),
-                completed: view.display.showCompleted !== "none",
-                subIssues: view.display.showSubIssues,
-              }}
-              empty={
-                <Empty
-                  scene="search"
-                  title="Nothing matches this view"
-                  description="Issues show here as soon as they meet its filters."
-                />
-              }
-            />
-          ) : null
-        ) : (
-          <>
-            {views.data?.length === 0 ? (
-              <Empty
-                scene="tray"
-                title="No saved views"
-                description="A view keeps a filter and a layout, for you or your team."
-              />
-            ) : null}
-            {(views.data ?? []).map((v) => (
-              <Link key={v.id} to={`/views?view=${v.id}`} className="fg-irow">
-                <span aria-hidden="true" />
-                <span aria-hidden="true" />
-                <span className="fg-irow-id">{v.display.layout}</span>
-                <span aria-hidden="true" />
-                <span className="fg-irow-t">{v.name}</span>
-                <span className="fg-irow-meta">
-                  {v.shared ? (
-                    <Badge variant="outline">Shared</Badge>
-                  ) : (
-                    <Badge variant="outline">Private</Badge>
-                  )}
-                </span>
-              </Link>
-            ))}
-          </>
-        )}
-      </div>
-    </Shell>
+    <ListGroup label={props.label} count={props.views.length}>
+      {props.views.map((view) => (
+        <ListRow
+          key={view.id}
+          title={view.name}
+          href={`/views/${view.id}`}
+          onOpen={() => navigate(`/views/${view.id}`)}
+          start={
+            <span className="fg-ap-none fg-mline">
+              <Icon icon={ViewIcon} size={12} variant="mono" />
+            </span>
+          }
+        >
+          <span className="tk-vf">{filterWords(view.filter, catalog, people, view.teamId)}</span>
+          <Who id={view.ownerId} size={20} />
+        </ListRow>
+      ))}
+    </ListGroup>
+  );
+}
+
+/** Inside the frame, where the owners' names are known. */
+function Views() {
+  const found = useRead<typeof listViews>("views.list", {});
+  return (
+    <Frame people={found.data?.map((v) => v.ownerId) ?? []} title={<b>Views</b>}>
+      {!found.data ? (
+        <Loading error={found.error} loading={found.loading} />
+      ) : found.data.length === 0 ? (
+        <EmptyView
+          scene="parts"
+          title="No view yet"
+          text="Filter a list, then save it as a view."
+          action={<Button onClick={() => navigate("/")}>Go to My work</Button>}
+        />
+      ) : (
+        <div className="fg-ap-scroll">
+          <Part label="Shared" views={found.data.filter((v) => v.shared)} />
+          <Part label="Only you" views={found.data.filter((v) => !v.shared)} />
+        </div>
+      )}
+    </Frame>
   );
 }
 
 export const viewsPage = page(
   { name: "views", path: "/views", title: "Views", access: "read" },
-  Views,
+  inTasks(Views),
 );

@@ -12,6 +12,10 @@ nodejs_als = "nodejs_als"
 [default.extend-words]
 # COSE: CBOR Object Signing and Encryption (RFC 9052), the key format of WebAuthn.
 cose = "cose"
+# Inès, a person of the examples.
+ines = "ines"
+# French words the search of Requests understands.
+avance = "avance"
 # The prefix of the id of a machine.
 mch = "mch"
 # The first command of SMTP, before EHLO (RFC 5321).
@@ -20,4 +24,5 @@ helo = "helo"
 loosy = "loosy"
 
 [files]
-extend-exclude = ["LICENSE", "bun.lock", "Cargo.lock", "packages/provider-cloudflare/src/kit-css.ts", "packages/host-core/src/images/module.ts", "packages/host-core/src/documents/module.ts", "packages/ui/src/components/forgeron", "crates/sf-serve/src/codemode-runner.mjs", "fixtures/install/*.json", "fixtures/oidc/identity.json", "fixtures/oidc/machines.json", "fixtures/sql/conversations.json"]
+# Among them, the pixel drawings of the stamps: a letter there is a colour, not a word.
+extend-exclude = ["LICENSE", "bun.lock", "Cargo.lock", "packages/provider-cloudflare/src/kit-css.ts", "packages/provider-cloudflare/src/stamp-art.ts", "packages/host-core/src/images/module.ts", "packages/host-core/src/documents/module.ts", "packages/ui/src/components/forgeron", "crates/sf-serve/src/codemode-runner.mjs", "fixtures/install/*.json", "fixtures/oidc/identity.json", "fixtures/oidc/machines.json", "fixtures/sql/conversations.json"]

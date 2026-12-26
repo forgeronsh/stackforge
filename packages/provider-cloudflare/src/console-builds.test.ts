@@ -1,21 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { Deploy, DeployEvent } from "@stackforge/contracts/deploy";
 
-import { buildPage, buildsPage, duration, type OrganizationView } from "./console-page.tsx";
-
-const account = { handle: "ely", name: "Ely", email: "ely@forgeron.test", devices: [] };
-const org: OrganizationView = {
-  handle: "acme",
-  name: "Acme",
-  signIn: "https://acme.forgeron.test",
-  joined: true,
-  forgeron: true,
-  defaultApp: null,
-  apps: [],
-  members: [],
-  invitations: [],
-  mcp: { classic: false, connections: [], log: [] },
-};
+import { here } from "../test/console.ts";
+import { buildPage, buildsPage } from "./console-builds.tsx";
+import { duration } from "./console-facts.ts";
 
 const deploy = (over: Partial<Deploy>): Deploy => ({
   id: "dep_0123456789ABCDEFGHJKMNPQRS",
@@ -66,31 +54,24 @@ describe("the Builds pages of the console", () => {
 
   it("lists the builds, newest first, with the cause of a failure", () => {
     const now = Date.parse("2026-12-19T20:10:00Z");
-    const { html } = buildsPage(
-      account,
-      [{ handle: "acme", name: "Acme" }],
-      org,
-      [
-        {
-          id: "dep_0123456789ABCDEFGHJKMNPQRS",
-          app: "acme.tasks",
-          state: "failed",
-          createdAt: "2026-12-19T20:00:00Z",
-          updatedAt: "2026-12-19T20:00:20Z",
-          error: "SF1004 The app does not compile.",
-        },
-        {
-          id: "dep_1123456789ABCDEFGHJKMNPQRS",
-          app: "acme.crm",
-          state: "live",
-          version: "1.2.0",
-          createdAt: "2026-12-19T19:00:00Z",
-          updatedAt: "2026-12-19T19:00:30Z",
-        },
-      ],
-      "nonce",
-      now,
-    );
+    const { html } = buildsPage(here({}, now), [
+      {
+        id: "dep_0123456789ABCDEFGHJKMNPQRS",
+        app: "acme.tasks",
+        state: "failed",
+        createdAt: "2026-12-19T20:00:00Z",
+        updatedAt: "2026-12-19T20:00:20Z",
+        error: "SF1004 The app does not compile.",
+      },
+      {
+        id: "dep_1123456789ABCDEFGHJKMNPQRS",
+        app: "acme.crm",
+        state: "live",
+        version: "1.2.0",
+        createdAt: "2026-12-19T19:00:00Z",
+        updatedAt: "2026-12-19T19:00:30Z",
+      },
+    ]);
     expect(html).toContain("/orgs/acme/builds/dep_0123456789ABCDEFGHJKMNPQRS");
     expect(html).toContain("SF1004 The app does not compile.");
     expect(html).toContain("10 min ago");
@@ -98,51 +79,38 @@ describe("the Builds pages of the console", () => {
   });
 
   it("draws a running build: open step with its logs, and reloads itself", () => {
-    const { html, status } = buildPage(
-      account,
-      [{ handle: "acme", name: "Acme" }],
-      org,
-      {
-        deploy: deploy({}),
-        events: [log(1, "build", "compiling <app>"), log(2, "build", "warning: slow", "stderr")],
-      },
-      "nonce",
-      Date.parse("2026-12-19T20:00:10Z"),
-    );
+    const { html, status } = buildPage(here({}, Date.parse("2026-12-19T20:00:10Z")), {
+      deploy: deploy({}),
+      events: [log(1, "build", "compiling <app>"), log(2, "build", "warning: slow", "stderr")],
+    });
     expect(status).toBe(200);
     expect(html).toContain('http-equiv="refresh"');
     expect(html).toContain("compiling &lt;app&gt;");
-    expect(html).toContain('class="err"');
+    expect(html).toContain('data-level="warn"');
     expect(html).toContain("Upload");
     expect(html).toContain("2.0 s");
-    expect(html).toContain('<details class="fc-step" open="">');
+    expect(html).toContain('<details class="fg-build-phase" data-state="current" open="">');
   });
 
   it("shows why a build failed, and stops reloading", () => {
-    const { html } = buildPage(
-      account,
-      [{ handle: "acme", name: "Acme" }],
-      org,
-      {
-        deploy: deploy({
-          state: "failed",
-          steps: [
-            {
-              name: "build",
-              state: "failed",
-              startedAt: "2026-12-19T20:00:02Z",
-              endedAt: "2026-12-19T20:00:05Z",
-            },
-          ],
-          error: { code: "SF3001", message: "The build failed." },
-        }),
-        events: [],
-      },
-      "nonce",
-    );
+    const { html } = buildPage(here({}, Date.parse("2026-12-19T20:00:10Z")), {
+      deploy: deploy({
+        state: "failed",
+        steps: [
+          {
+            name: "build",
+            state: "failed",
+            startedAt: "2026-12-19T20:00:02Z",
+            endedAt: "2026-12-19T20:00:05Z",
+          },
+        ],
+        error: { code: "SF3001", message: "The build failed." },
+      }),
+      events: [],
+    });
     expect(html).not.toContain('http-equiv="refresh"');
     expect(html).toContain("SF3001");
     expect(html).toContain("The build failed.");
-    expect(buildPage(account, [], org, null, "nonce").status).toBe(404);
+    expect(buildPage(here({}), null).status).toBe(404);
   });
 });

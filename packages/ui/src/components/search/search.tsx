@@ -165,7 +165,11 @@ export function AppSearch(props: AppSearchProps) {
         onClick={() => {
           // On a phone the glass is in the shell's drawer, which only Escape or a link closes:
           // a result must not open behind it.
-          document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+          if (document.querySelector('[data-drawer="open"]')) {
+            document.body.dispatchEvent(
+              new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+            );
+          }
           setOpen(true);
         }}
       />
