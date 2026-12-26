@@ -1,0 +1,272 @@
+{
+  "about": "Pictures made smaller: crates/sf-image and its WebAssembly module (packages/host-core/src/images) give these very bytes.",
+  "cases": [
+    {
+      "name": "a photo from a phone, turned upright",
+      "file": "phone.jpg",
+      "ask": {
+        "fit": "inside",
+        "quality": 80,
+        "width": 60
+      },
+      "expect": {
+        "width": 60,
+        "height": 80,
+        "type": "image/jpeg",
+        "bytes": 3092,
+        "sha256": "1d630790af9e746f254f016010f996914173981ec4275bc8299a3cfc7803ce29"
+      }
+    },
+    {
+      "name": "a square cut from its middle",
+      "file": "phone.jpg",
+      "ask": {
+        "fit": "cover",
+        "quality": 80,
+        "width": 32,
+        "height": 32
+      },
+      "expect": {
+        "width": 32,
+        "height": 32,
+        "type": "image/jpeg",
+        "bytes": 1730,
+        "sha256": "127f7066e8ed28ae2e3c7950237e569afa55e9050a5a7769d94aeb454cdcdcfa"
+      }
+    },
+    {
+      "name": "a height alone, as a PNG",
+      "file": "phone.jpg",
+      "ask": {
+        "fit": "inside",
+        "quality": 80,
+        "height": 40,
+        "format": "png"
+      },
+      "expect": {
+        "width": 30,
+        "height": 40,
+        "type": "image/png",
+        "bytes": 3054,
+        "sha256": "f61c10e6a397014cf8be656ce070e7373dc2ab165eadeac0e85a8d74e9e7e049"
+      }
+    },
+    {
+      "name": "never larger than it is",
+      "file": "phone.jpg",
+      "ask": {
+        "fit": "inside",
+        "quality": 95,
+        "width": 4000,
+        "format": "jpeg"
+      },
+      "expect": {
+        "width": 240,
+        "height": 320,
+        "type": "image/jpeg",
+        "bytes": 25732,
+        "sha256": "6ceb27ea60c175e84106ace5c1f387b9387c6c1a5957fff34445e9d3d3446cc3"
+      }
+    },
+    {
+      "name": "a progressive JPEG",
+      "file": "progressive.jpg",
+      "ask": {
+        "fit": "inside",
+        "quality": 80,
+        "width": 50
+      },
+      "expect": {
+        "width": 50,
+        "height": 38,
+        "type": "image/jpeg",
+        "bytes": 1594,
+        "sha256": "cd5086a49cd85bf0f8215110a41593bc4f3c40f58b86aa669e0b2a7887d01285"
+      }
+    },
+    {
+      "name": "a grey JPEG",
+      "file": "grey.jpg",
+      "ask": {
+        "fit": "inside",
+        "quality": 80,
+        "width": 50
+      },
+      "expect": {
+        "width": 50,
+        "height": 38,
+        "type": "image/jpeg",
+        "bytes": 1044,
+        "sha256": "7b76dfaf28ddc6dabb444a2ae16fc8330455410d42e176ced5eb169b5e2a3dd9"
+      }
+    },
+    {
+      "name": "a JPEG for printing (CMYK)",
+      "file": "inks.jpg",
+      "ask": {
+        "fit": "inside",
+        "quality": 60,
+        "width": 50
+      },
+      "expect": {
+        "width": 50,
+        "height": 38,
+        "type": "image/jpeg",
+        "bytes": 1291,
+        "sha256": "0ee02bb7323a383fd4fa868fef88d6ffe574faf92d5c34320af2513481586ae3"
+      }
+    },
+    {
+      "name": "what shows through stays so",
+      "file": "clear.png",
+      "ask": {
+        "fit": "inside",
+        "quality": 80,
+        "width": 40
+      },
+      "expect": {
+        "width": 40,
+        "height": 30,
+        "type": "image/png",
+        "bytes": 2847,
+        "sha256": "433250244143fc08680983c65dbcf139f6b82b7b66de9402eb69b8d4ef02bfce"
+      }
+    },
+    {
+      "name": "what shows through is white in a JPEG",
+      "file": "clear.png",
+      "ask": {
+        "fit": "inside",
+        "quality": 80,
+        "width": 40,
+        "format": "jpeg"
+      },
+      "expect": {
+        "width": 40,
+        "height": 30,
+        "type": "image/jpeg",
+        "bytes": 1330,
+        "sha256": "bb5db00b089b259fb7a529ec64cc9e78773ef3157a0244bf48a918ddd4d528d0"
+      }
+    },
+    {
+      "name": "a WebP that lets something show through",
+      "file": "clear.webp",
+      "ask": {
+        "fit": "inside",
+        "quality": 80,
+        "width": 40,
+        "format": "webp"
+      },
+      "expect": {
+        "width": 40,
+        "height": 30,
+        "type": "image/webp",
+        "bytes": 2944,
+        "sha256": "f6582f4695e22cb4ccbb504985e051465066a4b15de29d7ef2694bc4b599bfd8"
+      }
+    },
+    {
+      "name": "a WebP photo",
+      "file": "photo.webp",
+      "ask": {
+        "fit": "inside",
+        "quality": 80,
+        "width": 40,
+        "height": 20
+      },
+      "expect": {
+        "width": 27,
+        "height": 20,
+        "type": "image/jpeg",
+        "bytes": 1031,
+        "sha256": "3b00d9d31e5ae4dff2cb3a0ffffc35170f75b3425d06660fe992f17f33b9a2d7"
+      }
+    },
+    {
+      "name": "a PNG with a palette",
+      "file": "palette.png",
+      "ask": {
+        "fit": "inside",
+        "quality": 80,
+        "width": 40,
+        "format": "webp"
+      },
+      "expect": {
+        "width": 40,
+        "height": 30,
+        "type": "image/webp",
+        "bytes": 2278,
+        "sha256": "4b078b11e2263d9cf5e80044fd5634d128cafc27564bd3f7e3eafa93f67bcd31"
+      }
+    },
+    {
+      "name": "a PNG of 16 bits a colour",
+      "file": "deep.png",
+      "ask": {
+        "fit": "inside",
+        "quality": 80,
+        "width": 20
+      },
+      "expect": {
+        "width": 20,
+        "height": 15,
+        "type": "image/png",
+        "bytes": 303,
+        "sha256": "bf588f078285345d1f6ce07ea6d8e10fae94bb3b5b3fa7ada2ec599cdc4d5d91"
+      }
+    },
+    {
+      "name": "a file cut short",
+      "file": "cut.jpg",
+      "ask": {
+        "fit": "inside",
+        "quality": 80,
+        "width": 40
+      },
+      "expect": {
+        "refused": "constraint_failed",
+        "message": "This picture is damaged."
+      }
+    },
+    {
+      "name": "what is not a picture",
+      "file": "text.jpg",
+      "ask": {
+        "fit": "inside",
+        "quality": 80,
+        "width": 40
+      },
+      "expect": {
+        "refused": "constraint_failed",
+        "message": "This file is not a JPEG, PNG or WebP picture."
+      }
+    },
+    {
+      "name": "more pixels than are read",
+      "file": "huge.png",
+      "ask": {
+        "fit": "inside",
+        "quality": 80,
+        "width": 40
+      },
+      "expect": {
+        "refused": "too_large",
+        "message": "This picture is 60000 by 60000: 12 million pixels at most are read in a PNG or a WebP."
+      }
+    },
+    {
+      "name": "more pixels than are read, of 16 bits",
+      "file": "huge-deep.png",
+      "ask": {
+        "fit": "inside",
+        "quality": 80,
+        "width": 40
+      },
+      "expect": {
+        "refused": "too_large",
+        "message": "This picture is 2500 by 2000: 4 million pixels at most are read with 16 bits a colour."
+      }
+    }
+  ]
+}

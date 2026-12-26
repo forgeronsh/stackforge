@@ -43,6 +43,7 @@ export { CallContext, HostCall, HostReply, parseResult } from "./envelope.ts";
 export { HostError, HostErrorKind, hostError, hostErrors } from "./errors.ts";
 export { hostApiBasePath, hostEnv } from "./http.ts";
 export {
+  ComputeAnswer,
   HostOps,
   MailStatus,
   OpName,

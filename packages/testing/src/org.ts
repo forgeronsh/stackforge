@@ -13,6 +13,7 @@ import {
 } from "@stackforge/contracts/host-api";
 import type { SettingChange } from "@stackforge/contracts/settings";
 import {
+  newestFirst,
   Accounts,
   BUILT_IN_TEAMS,
   CONNECTED_PATH,
@@ -443,11 +444,10 @@ export class OrgFake {
               e.app_id === (this.apps.get(args.app)?.appId ?? `forgeron.${args.app}`),
           )
           .filter((e) => args.person === undefined || e.actor.id === args.person)
-          .filter((e) => args.decision === undefined || e.decision === args.decision)
-          .filter((e) => args.before === undefined || e.at < args.before)
-          .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : b.seq - a.seq));
+          .filter((e) => args.decision === undefined || e.decision === args.decision);
+        const events = newestFirst(matching, args.before);
         const limit = (args.limit as number | undefined) ?? 100;
-        return { events: matching.slice(0, limit), more: matching.length > limit };
+        return { events: events.slice(0, limit), more: events.length > limit };
       }
       case "admin.logs.search":
         return this.#telemetryOf(args.app).search(RunFilter.parse(without(args, "app")));

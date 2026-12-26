@@ -1,12 +1,12 @@
 /**
  * The ids of the directory: a prefix and a ULID, as the ticket (C9) carries them: `per_` a
  * person, `ses_` a session, `inv_` an invitation,
- * `mch_` a machine, `key_` one of its keys.
+ * `mch_` a machine, `key_` one of its keys, `trs_` a service it trusts.
  */
 
 const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
-export type IdPrefix = "per_" | "ses_" | "inv_" | "mch_" | "key_";
+export type IdPrefix = "per_" | "ses_" | "inv_" | "mch_" | "key_" | "trs_";
 
 /** Whether `id` is `prefix` followed by a ULID. */
 export function isId(prefix: IdPrefix, id: string): boolean {

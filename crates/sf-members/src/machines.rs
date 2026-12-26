@@ -6,9 +6,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
-use sf_core::access::ids::{MACHINE, MACHINE_KEY};
+use serde_json::json;
+use sf_core::access::ids::{MACHINE, MACHINE_KEY, MACHINE_TRUST};
 use sf_core::access::machine::{
-    KEY_DAYS, KEY_DAYS_MAX, KEYS_PER_MACHINE, MACHINES_MAX, is_machine_name, key_hint, machine_key,
+    KEY_DAYS, KEY_DAYS_MAX, KEYS_PER_MACHINE, MACHINES_MAX, PASS_SECONDS, TRUSTS_PER_MACHINE,
+    is_machine_name, key_hint, machine_key,
 };
 
 use crate::store::{MemberError, Members, json_list, strings};
@@ -19,6 +21,8 @@ CREATE TABLE IF NOT EXISTS app_level (app TEXT PRIMARY KEY, levels TEXT NOT NULL
 CREATE TABLE IF NOT EXISTS machine (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, disabled INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL, created_by TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS machine_access (machine TEXT NOT NULL REFERENCES machine(id) ON DELETE CASCADE, app TEXT NOT NULL, levels TEXT NOT NULL, PRIMARY KEY (machine, app));
 CREATE TABLE IF NOT EXISTS machine_key (id TEXT PRIMARY KEY, machine TEXT NOT NULL REFERENCES machine(id) ON DELETE CASCADE, key_sha256 TEXT NOT NULL UNIQUE, hint TEXT NOT NULL, created INTEGER NOT NULL, created_by TEXT NOT NULL, expires INTEGER NOT NULL, used INTEGER);
+CREATE TABLE IF NOT EXISTS machine_trust (id TEXT PRIMARY KEY, machine TEXT NOT NULL REFERENCES machine(id) ON DELETE CASCADE, issuer TEXT NOT NULL, audience TEXT, claims TEXT NOT NULL, pinned TEXT, keys TEXT NOT NULL, created INTEGER NOT NULL, used INTEGER);
+CREATE TABLE IF NOT EXISTS machine_pass (id TEXT PRIMARY KEY, trust TEXT NOT NULL REFERENCES machine_trust(id) ON DELETE CASCADE, key_sha256 TEXT NOT NULL UNIQUE, expires INTEGER NOT NULL);
 ";
 
 /// The last use of a key is written once an hour at most: a busy one would write on each call.
@@ -27,6 +31,18 @@ const DAY: i64 = 24 * 60 * 60;
 
 /// Levels by app, named by the first label of its address.
 pub type MachineAccess = BTreeMap<String, Vec<String>>;
+
+/// A service whose signed tokens stand for a key. A token is taken when it says every one of
+/// `claims`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Trust {
+    pub issuer: String,
+    /// Whom the tokens are made for, unless it is the address of the Organization.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audience: Option<String>,
+    pub claims: BTreeMap<String, String>,
+}
 
 const fn days() -> u32 {
     KEY_DAYS
@@ -41,6 +57,9 @@ pub enum MachineChange {
         access: MachineAccess,
         #[serde(default = "days")]
         days: u32,
+        /// With it, the machine is made without a key.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        trust: Option<Trust>,
     },
     /// The levels in each app named; none takes the app back.
     Access {
@@ -65,6 +84,26 @@ pub enum MachineChange {
         name: String,
         key: String,
     },
+    Trust {
+        name: String,
+        trust: Trust,
+    },
+    EndTrust {
+        name: String,
+        id: String,
+    },
+}
+
+impl MachineChange {
+    /// The service this change makes a machine trust.
+    #[must_use]
+    pub const fn trust(&self) -> Option<&Trust> {
+        match self {
+            Self::Create { trust, .. } => trust.as_ref(),
+            Self::Trust { trust, .. } => Some(trust),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -75,6 +114,29 @@ pub struct MachineView {
     pub created: i64,
     pub access: MachineAccess,
     pub keys: Vec<KeyView>,
+    pub trusts: Vec<TrustView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TrustView {
+    pub id: String,
+    pub issuer: String,
+    pub audience: Option<String>,
+    pub claims: BTreeMap<String, String>,
+    pub created: i64,
+    pub used: Option<i64>,
+}
+
+/// What a machine trusts, for the check of a token.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeldTrust {
+    pub id: String,
+    pub audience: Option<String>,
+    pub claims: BTreeMap<String, String>,
+    /// The id of the repository `claims` names, once a token told it.
+    pub pinned: Option<String>,
+    /// Where the service keeps its keys.
+    pub keys: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -101,6 +163,10 @@ pub struct Holder {
     pub name: String,
     pub key: String,
     pub levels: Vec<String>,
+}
+
+fn claims(json: &str) -> BTreeMap<String, String> {
+    serde_json::from_str(json).unwrap_or_default()
 }
 
 fn refused<T>(message: String) -> Result<T, MemberError> {
@@ -166,6 +232,9 @@ impl Members {
         let mut keys = self.conn.prepare(
             "SELECT id, hint, created, expires, used FROM machine_key WHERE machine = ?1 ORDER BY created, id",
         )?;
+        let mut trusts = self.conn.prepare(
+            "SELECT id, issuer, audience, claims, created, used FROM machine_trust WHERE machine = ?1 ORDER BY created, id",
+        )?;
         let mut views: Vec<MachineView> = machines
             .query_map([], |row| {
                 Ok(MachineView {
@@ -175,6 +244,7 @@ impl Members {
                     created: row.get(3)?,
                     access: MachineAccess::new(),
                     keys: Vec::new(),
+                    trusts: Vec::new(),
                 })
             })?
             .collect::<Result<_, _>>()?;
@@ -195,23 +265,37 @@ impl Members {
                     })
                 })?
                 .collect::<Result<_, _>>()?;
+            view.trusts = trusts
+                .query_map(params![view.id], |row| {
+                    Ok(TrustView {
+                        id: row.get(0)?,
+                        issuer: row.get(1)?,
+                        audience: row.get(2)?,
+                        claims: claims(&row.get::<_, String>(3)?),
+                        created: row.get(4)?,
+                        used: row.get(5)?,
+                    })
+                })?
+                .collect::<Result<_, _>>()?;
         }
         Ok(views)
     }
 
     /// Makes one change, all of it or nothing; the key it makes is told here and never again.
+    /// `keys`: where the service of a trust keeps its keys, asked by the caller.
     ///
     /// # Errors
     /// `Machine`, in a sentence for whoever asked; or when the store fails.
     pub fn change_machine(
         &self,
         change: &MachineChange,
+        keys: &str,
         by: &str,
         now: i64,
     ) -> Result<Option<NewKey>, MemberError> {
         // Dropped before its commit, it takes everything back.
-        let whole = self.conn.unchecked_transaction()?;
-        let made = self.apply(change, by, now)?;
+        let whole = self.writing()?;
+        let made = self.apply(change, keys, by, now)?;
         whole.commit()?;
         Ok(made)
     }
@@ -219,13 +303,23 @@ impl Members {
     fn apply(
         &self,
         change: &MachineChange,
+        keys: &str,
         by: &str,
         now: i64,
     ) -> Result<Option<NewKey>, MemberError> {
         match change {
-            MachineChange::Create { name, access, days } => {
+            MachineChange::Create {
+                name,
+                access,
+                days,
+                trust,
+            } => {
                 self.create_machine(name, by, now)?;
                 self.give(name, access)?;
+                if let Some(trust) = trust {
+                    self.add_trust(name, trust, keys, now)?;
+                    return Ok(None);
+                }
                 return self.add_key(name, *days, by, now).map(Some);
             }
             MachineChange::Access { name, access } => self.give(name, access)?,
@@ -246,6 +340,17 @@ impl Members {
                 )?;
                 if ended == 0 {
                     return refused(format!("{name} has no key {key}."));
+                }
+            }
+            MachineChange::Trust { name, trust } => self.add_trust(name, trust, keys, now)?,
+            // The keys given for it end with it.
+            MachineChange::EndTrust { name, id } => {
+                let ended = self.conn.execute(
+                    "DELETE FROM machine_trust WHERE id = ?1 AND machine = ?2",
+                    params![id, self.machine_id(name)?],
+                )?;
+                if ended == 0 {
+                    return refused(format!("{name} does not trust {id}."));
                 }
             }
         }
@@ -349,6 +454,92 @@ impl Members {
         Ok(made)
     }
 
+    fn add_trust(
+        &self,
+        name: &str,
+        trust: &Trust,
+        keys: &str,
+        now: i64,
+    ) -> Result<(), MemberError> {
+        let machine = self.machine_id(name)?;
+        let said = |name: &String| !["iss", "aud"].contains(&name.as_str());
+        if !(1..=10).contains(&trust.claims.len()) || !trust.claims.keys().all(said) {
+            return refused("Say 1 to 10 claims of the token, other than iss and aud.".to_owned());
+        }
+        let held: usize = self.conn.query_row(
+            "SELECT count(*) FROM machine_trust WHERE machine = ?1",
+            params![machine],
+            |row| row.get(0),
+        )?;
+        if held >= TRUSTS_PER_MACHINE {
+            return refused(format!(
+                "A machine trusts {TRUSTS_PER_MACHINE} services at most."
+            ));
+        }
+        self.conn.execute(
+            "INSERT INTO machine_trust (id, machine, issuer, audience, claims, keys, created) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![new_id(MACHINE_TRUST, now)?, machine, trust.issuer, trust.audience, json!(trust.claims).to_string(), keys, now],
+        )?;
+        Ok(())
+    }
+
+    /// What a machine, by its name or its id, trusts of an issuer; nothing while it is stopped.
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub fn trusts(&self, machine: &str, issuer: &str) -> Result<Vec<HeldTrust>, MemberError> {
+        let mut found = self.conn.prepare(
+            "SELECT t.id, t.audience, t.claims, t.pinned, t.keys FROM machine_trust t
+             JOIN machine m ON m.id = t.machine
+             WHERE (m.name = ?1 OR m.id = ?1) AND m.disabled = 0 AND t.issuer = ?2 ORDER BY t.id",
+        )?;
+        let trusts = found.query_map(params![machine, issuer], |row| {
+            Ok(HeldTrust {
+                id: row.get(0)?,
+                audience: row.get(1)?,
+                claims: claims(&row.get::<_, String>(2)?),
+                pinned: row.get(3)?,
+                keys: row.get(4)?,
+            })
+        })?;
+        Ok(trusts.collect::<Result<_, _>>()?)
+    }
+
+    /// A key of one hour for a token taken; `None` when the trust ended meanwhile.
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub fn machine_pass(
+        &self,
+        trust: &str,
+        pinned: Option<&str>,
+        now: i64,
+    ) -> Result<Option<String>, MemberError> {
+        let whole = self.writing()?;
+        let kept = whole.execute(
+            "UPDATE machine_trust SET used = ?2, pinned = coalesce(pinned, ?3) WHERE id = ?1",
+            params![trust, now, pinned],
+        )?;
+        if kept == 0 {
+            return Ok(None);
+        }
+        whole.execute("DELETE FROM machine_pass WHERE expires <= ?1", params![now])?;
+        let mut random = [0_u8; 32];
+        getrandom::fill(&mut random)?;
+        let key = machine_key(random);
+        whole.execute(
+            "INSERT INTO machine_pass (id, trust, key_sha256, expires) VALUES (?1, ?2, ?3, ?4)",
+            params![
+                new_id(MACHINE_KEY, now)?,
+                trust,
+                fingerprint(&key),
+                now + PASS_SECONDS
+            ],
+        )?;
+        whole.commit()?;
+        Ok(Some(key))
+    }
+
     /// Whose key this is, with the levels it was given in `app` that its version still has;
     /// `None` when it opens nothing.
     ///
@@ -358,7 +549,11 @@ impl Members {
         let found = self
             .conn
             .query_row(
-                "SELECT m.id, m.name, k.id, a.levels, k.used FROM machine_key k
+                "SELECT m.id, m.name, k.id, a.levels, k.used FROM (
+                   SELECT id, machine, key_sha256, expires, used FROM machine_key
+                   UNION ALL
+                   SELECT p.id, t.machine, p.key_sha256, p.expires, p.expires FROM machine_pass p
+                   JOIN machine_trust t ON t.id = p.trust) k
                  JOIN machine m ON m.id = k.machine
                  LEFT JOIN machine_access a ON a.machine = m.id AND a.app = ?2
                  WHERE k.key_sha256 = ?1 AND k.expires > ?3 AND m.disabled = 0",
@@ -391,7 +586,6 @@ impl Members {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
     use sf_core::access::{AppAccess, SessionPolicy};
 
     use super::*;
@@ -414,7 +608,7 @@ mod tests {
     fn change(members: &Members, value: serde_json::Value) -> Result<Option<NewKey>, String> {
         let change: MachineChange = serde_json::from_value(value).unwrap();
         members
-            .change_machine(&change, "cli", T0)
+            .change_machine(&change, "https://id.example/keys", "cli", T0)
             .map_err(|e| e.to_string())
     }
 
@@ -470,9 +664,11 @@ mod tests {
         m.install_app("notes", &notes(&[])).unwrap();
         assert!(levels(&m, &second.key, T0).unwrap().is_empty());
 
-        // A restore brings back a machine, never a key.
+        // A restore brings back a machine, never a key nor what stands for one.
+        change(&m, json!({ "do": "trust", "name": "nightly", "trust": { "issuer": "https://id.example", "claims": { "sub": "x" } } })).unwrap();
         m.end_every_session().unwrap();
         assert_eq!(levels(&m, &second.key, T0), None);
+        assert!(m.machines().unwrap()[0].trusts.is_empty());
         assert_eq!(m.machines().unwrap().len(), 1);
         change(&m, json!({ "do": "remove", "name": "nightly" })).unwrap();
         assert!(m.machines().unwrap().is_empty());

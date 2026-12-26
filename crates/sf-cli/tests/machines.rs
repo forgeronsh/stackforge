@@ -50,6 +50,13 @@ fn an_admin_gives_a_program_a_key_and_takes_it_back() {
     let (_, found, _) = machines(root, &["access", "nightly", "notes="]);
     assert_eq!(found["machines"][0]["access"], serde_json::json!({}));
 
+    let (code, _, text) = machines(root, &["trust", "nightly", "--github", "acme"]);
+    assert_eq!(code, 1);
+    assert!(text.contains("not a repository"), "{text}");
+    let (code, _, text) = machines(root, &["end-trust", "nightly", "trs_x"]);
+    assert_eq!(code, 1);
+    assert!(text.contains("does not trust trs_x"), "{text}");
+
     assert_eq!(machines(root, &["end-key", "nightly", id]).0, 0);
     assert!(members.holder(&key, "notes", made).unwrap().is_none());
 }

@@ -109,7 +109,8 @@
                           "run",
                           "sleep",
                           "event",
-                          "approval"
+                          "approval",
+                          "compute"
                         ]
                       }
                     },

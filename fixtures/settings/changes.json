@@ -18,7 +18,8 @@
         "scope": "team",
         "schema": {
           "type": "number",
-          "default": 500
+          "default": 500,
+          "maximum": 100000
         },
         "required": false,
         "was": "purchase.limit"
@@ -38,7 +39,6 @@
         "label": "Theme",
         "scope": "person",
         "schema": {
-          "type": "string",
           "default": "light"
         },
         "required": false
@@ -64,6 +64,23 @@
           "default": 500
         },
         "required": false
+      }
+    },
+    "flags": {}
+  },
+  "after": {
+    "settings": {
+      "approval.above": {
+        "module": "purchases",
+        "label": "Approve from",
+        "scope": "team",
+        "schema": {
+          "type": "number",
+          "default": 500,
+          "maximum": 300
+        },
+        "required": false,
+        "was": "purchase.limit"
       }
     },
     "flags": {}
@@ -191,6 +208,25 @@
         "to": "everyone"
       },
       "changed": false
+    },
+    {
+      "title": "A value of another type, or out of its bounds: each host says why in its own words",
+      "change": {
+        "do": "set",
+        "name": "approval.above",
+        "to": "everyone",
+        "value": "1000"
+      },
+      "refused": "approval.above does not take this value"
+    },
+    {
+      "change": {
+        "do": "set",
+        "name": "approval.above",
+        "to": "everyone",
+        "value": 100001
+      },
+      "refused": "approval.above does not take this value"
     },
     {
       "change": {
@@ -392,5 +428,10 @@
         }
       ]
     }
+  ],
+  "lost": [
+    "setting approval.above: 350 given to team:sales is no longer accepted",
+    "setting erp.id: it is gone, and what was given to it no longer counts",
+    "setting theme: it is gone, and what was given to it no longer counts"
   ]
 }

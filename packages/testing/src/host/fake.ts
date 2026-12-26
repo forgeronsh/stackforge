@@ -1,6 +1,7 @@
 import {
   RecordingHeader,
   type AuditEvent,
+  type ComputeAnswer,
   type HostReply,
   type QuotaName,
   type QuotaView,
@@ -9,6 +10,7 @@ import type { MailTrigger } from "@stackforge/contracts/manifest";
 import {
   answerFile,
   aiLines,
+  checkFile,
   AppDatabase,
   Guests,
   invitationMail,
@@ -29,7 +31,9 @@ import {
   recordedOutside,
   recordedWebhooks,
   scalar,
+  typeOfName,
   type Actor,
+  type LeasedCompute,
   type FileLimits,
   type FileUrlGrant,
   type HostDeps,
@@ -43,8 +47,19 @@ import {
   type SmsState,
   type MailChoice,
   type OutgoingNotification,
+  type Retention,
+  type HoldReason,
+  holdPeople,
+  holdRow,
+  releaseRow,
+  recordedAgreement,
+  retentionOf,
+  setRetention,
   type SqlDriver,
 } from "@stackforge/host-core";
+import { writeHere } from "@stackforge/host-core/documents";
+import { resizeHere } from "@stackforge/host-core/images";
+import type { Json } from "@stackforge/contracts/realtime";
 import type { z } from "zod";
 
 import { Faults } from "./faults.ts";
@@ -70,6 +85,12 @@ export interface CapturedMail {
   request_id: string | null;
   actor: Actor;
 }
+
+/** What a script would leave: its `output.json`, and its files by name. */
+export type ComputeRun = (
+  asked: LeasedCompute,
+  files: Record<string, Uint8Array>,
+) => Promise<{ output: Json; files: Record<string, Uint8Array> }>;
 
 /** The quotas of one app, as an admin reads and sets them. */
 export interface AppQuotas {
@@ -108,12 +129,34 @@ export class HostFake {
   readonly notifications: (OutgoingNotification & { id: string; at: string })[] = [];
   /** When the mails of the messages leave: by person, or by person and message (`lea late`). */
   readonly mailChoices = new Map<string, MailChoice>();
+  /** Whether the devices of a person show the pushes, by person, or by person and message. */
+  readonly pushChoices = new Map<string, "on" | "off">();
   /** The notifications their person saw. */
   readonly #read = new Set<string>();
+  /** What the devices show, in the order it was sent; `at` is when they do. */
+  readonly #pushes: { of: HostFake["notifications"][number]; at: number }[] = [];
   /** The person opens their inbox: every notification there is read. */
   readInbox(person: string): void {
     for (const n of this.notifications)
       if (n.person === person && n.message !== null) this.#read.add(`${person} ${n.message}`);
+    const now = Date.parse(this.#now());
+    for (let i = this.#pushes.length - 1; i >= 0; i -= 1)
+      if (this.#pushes[i]!.of.person === person && this.#pushes[i]!.at > now)
+        this.#pushes.splice(i, 1);
+  }
+  /** What the devices of the people show by now: a push waits a minute, unless it is urgent. */
+  get pushes() {
+    const now = Date.parse(this.#now());
+    return this.#pushes
+      .filter(({ at }) => at <= now)
+      .map(({ of: { id, person, tag, link, push }, at }) => ({
+        ...push!,
+        id,
+        person,
+        message: tag,
+        link,
+        at: new Date(at).toISOString(),
+      }));
   }
   /** Every message posted in a chat tool, oldest first. */
   readonly chats: (OutgoingChat & { at: string })[] = [];
@@ -142,10 +185,12 @@ export class HostFake {
   readonly #host: Host;
   /** The addresses that sent a mail back: the next ones do not leave for them. */
   readonly #blocked = new Set<string>();
+  readonly #heldPeople = new Map<string, HoldReason>();
   /** The database that keeps the app's runs, beside its tables. */
   #work: SqlDriver | undefined;
   #runs: WorkStore | undefined;
   readonly #files: FileLimits | undefined;
+  readonly #now: () => string;
   /** Tickets issued by `ticket`, beside the header's. */
   readonly #tickets = new Map<string, Actor>();
   /** The request ids the test itself calls the host with. */
@@ -188,6 +233,8 @@ export class HostFake {
       connection?: NonNullable<HostDeps["connection"]>;
       /** The events that may leave, and who listens to them; absent, what the header says. */
       leaving?: readonly string[];
+      /** The computes the app declares: whoever holds the fake runs them (`runs.leaseComputes`). */
+      computes?: readonly string[];
       webhooks?: NonNullable<HostDeps["webhooks"]>;
       /** What was given to its settings and flags; absent, the header's `settings`. */
       settings?: NonNullable<HostDeps["settings"]>;
@@ -199,6 +246,7 @@ export class HostFake {
     const h = RecordingHeader.parse(header);
     this.#files = options.files;
     const now = options.now ?? (() => h.now);
+    this.#now = now;
     const person = options.person ?? (() => undefined);
     let counter = 0;
     const nextId = (prefix: string) => {
@@ -214,7 +262,7 @@ export class HostFake {
       if (resource.kind !== "database") continue;
       const driver = memorySqlite();
       if (resource.name === WORK_DATABASE) this.#work = driver;
-      AppDatabase.migrate(driver, resource.migrations ?? [], resource.history);
+      AppDatabase.migrate(driver, resource.migrations ?? [], resource.history, resource.retain);
       drivers.push(driver);
       databases.set(
         resource.name,
@@ -258,6 +306,7 @@ export class HostFake {
         hostVersion: "0.0.0-fake",
         resources: h.resources,
         agreements: h.agreements,
+        enclave: h.enclave,
         grants: h.grants,
         integrity: h.integrity,
         ...(options.files === undefined ? {} : { files: options.files }),
@@ -265,13 +314,20 @@ export class HostFake {
         bridges: options.bridges ?? h.bridges,
         leaving: options.leaving ?? h.leaving,
         mail: options.mail ?? {},
+        computes: options.computes ?? h.computes,
       },
       {
         state,
         quotas,
         telemetry: this.telemetry,
         ...(options.fileUrl === undefined ? {} : { fileUrl: options.fileUrl }),
+        picture: async (file, ask) => resizeHere(await file.read(), ask),
+        document: writeHere,
         databases: localDatabases(databases, now),
+        enclave: {
+          key: () => new Uint8Array(32).fill(7),
+          agreement: recordedAgreement(h.enclave, h.agreements),
+        },
         audit: {
           lastHash: () => audit.at(-1)?.hash ?? null,
           nextSeq: () => audit.length,
@@ -322,7 +378,12 @@ export class HostFake {
         }),
         notify: (n) => {
           const id = nextId("ntf");
-          this.notifications.push({ ...n, id, at: now() });
+          const kept = { ...n, id, at: now() };
+          this.notifications.push(kept);
+          const choice =
+            this.pushChoices.get(`${n.person} ${n.tag}`) ?? this.pushChoices.get(n.person);
+          if (n.push !== undefined && choice !== "off")
+            this.#pushes.push({ of: kept, at: Date.parse(kept.at) + (n.push.urgent ? 0 : 60_000) });
           return id;
         },
         chat: (message) => {
@@ -437,6 +498,87 @@ export class HostFake {
   get runs(): WorkStore {
     if (this.#work === undefined) throw new TypeError("This host has no database to keep runs.");
     return (this.#runs ??= new WorkStore(this.#work));
+  }
+
+  /** How long the tables keep their rows, as an admin reads and sets it. */
+  get retention(): {
+    list(): Retention[];
+    set(table: string, days: number | null | "declared"): number | null;
+  } {
+    const driver = this.#work;
+    if (driver === undefined) throw new TypeError("This host has no database.");
+    const now = Date.parse(this.#now());
+    return {
+      list: () => retentionOf(driver, now),
+      set: (table, days) => setRetention(driver, table, days, { now, sure: true }),
+    };
+  }
+
+  /** Holds a row, or a person, as an admin does; gives what ends it. Throws when there is no such row. */
+  hold(what: { table: string; row: string } | { person: string }, why: string): () => void {
+    const driver = this.#work;
+    if (driver === undefined) throw new TypeError("This host has no database.");
+    const reason: HoldReason = { why, at: this.#now(), by: "admin" };
+    if ("person" in what) {
+      const held = this.#heldPeople;
+      held.set(what.person, reason);
+      const tell = () =>
+        driver.transaction(() =>
+          holdPeople(
+            driver,
+            [...held].map(([person, given]) => ({ person, ...given })),
+          ),
+        );
+      tell();
+      return () => {
+        held.delete(what.person);
+        tell();
+      };
+    }
+    if (!driver.transaction(() => holdRow(driver, { ...what, ...reason })))
+      throw new TypeError(`\`${what.table}\` has no row \`${what.row}\`.`);
+    return () => void driver.transaction(() => releaseRow(driver, what.table, what.row));
+  }
+
+  /**
+   * Does the computes that are due, as `run` says, and says how many there were. The files are
+   * those of the app; what `run` throws is a script that failed.
+   */
+  async compute(run: ComputeRun): Promise<number> {
+    const now = () => Date.parse(this.#now());
+    const due = this.runs.leaseComputes(now());
+    for (const one of due) {
+      let answer: ComputeAnswer;
+      try {
+        answer = await this.#computed(one, run);
+      } catch (error) {
+        const why = error instanceof Error ? error.message : String(error);
+        answer = { status: "failed", error: why, log: "" };
+      }
+      this.runs.endCompute(one, answer, now());
+    }
+    return due.length;
+  }
+
+  async #computed(one: LeasedCompute, run: ComputeRun): Promise<ComputeAnswer> {
+    const { files } = this.#host;
+    const given: Record<string, Uint8Array> = {};
+    for (const [name, key] of Object.entries(one.files)) {
+      const found = await files.get(WORK_DATABASE, key);
+      if (found === null) throw new Error(`The file \`${key}\` does not exist.`);
+      given[name] = found.body;
+    }
+    const left = await run(one, given);
+    const saved = Object.entries(one.save).map(([name, key]) => {
+      const body = left.files[name];
+      if (body === undefined) throw new Error(`it left no \`${name}\``);
+      checkFile(this.#files, body.length, typeOfName(name));
+      return { name, file: { key, body, contentType: typeOfName(name), metadata: {} } };
+    });
+    // All of them, or none.
+    for (const { file } of saved) await files.put(WORK_DATABASE, file);
+    const sizes = saved.map(({ name, file }) => [name, file.body.length]);
+    return { status: "done", output: left.output, files: Object.fromEntries(sizes) };
   }
 
   /** Answers one call. Never rejects for a refusal: every failure is a HostReply. */

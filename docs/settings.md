@@ -79,7 +79,8 @@ stackforge flags purchases --unset new.editor                          # back to
 
 Run on your server, they change it while it runs. With `--cloud --org acme`, they change an
 Organization on Forgeron Cloud. The app reads the new value at its next request. A team and a person
-are given by id. A value takes 2 KiB at most.
+are given by id. A value takes 2 KiB at most, and one the schema refuses is not kept: the command
+says why. Only a rule between two fields (`refine`) waits for the app to read the value.
 
 An app with the permission `system.apps.manage` does the same for the person who uses it:
 `admin.settings.list`, `admin.settings.set`, `admin.settings.delete` and `admin.settings.order`.
@@ -87,9 +88,14 @@ An app with the permission `system.apps.manage` does the same for the person who
 ## When the code changes
 
 - A value the new schema refuses is passed over, with a line in the logs, and the next one in the list
-  counts. It is not erased: going back to the version before finds it again.
+  counts. `stackforge settings` shows it, with the reason. It is not erased: going back to the version
+  before finds it again.
+- Before such a version installs, an admin approves it, as when it asks for more access: they read
+  which values it no longer accepts, or which settings are gone. If nothing given is lost, nobody is
+  asked.
 - To rename a setting or a flag, give its old name: `was: "approval.above"`. What was given under the
   old name still counts.
+- A flag is meant to go: past its `until`, `stackforge flags` says so.
 
 ## In `stackforge dev`
 

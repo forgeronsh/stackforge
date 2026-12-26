@@ -5,6 +5,7 @@
 //! Local Runtime (sf-serve).
 
 mod agent;
+mod agreements;
 mod ai;
 mod audit;
 mod build;
@@ -16,6 +17,7 @@ mod deploy;
 mod dev;
 mod domain;
 mod failure;
+mod holds;
 mod host;
 mod hostfile;
 mod identity;
@@ -29,12 +31,14 @@ mod org_place;
 mod person;
 mod pipeline;
 mod project;
+mod retention;
 mod runtime;
 mod sandbox;
 mod seal;
 mod secrets;
 mod serve;
 mod settings;
+mod sign_in;
 mod simulate;
 mod sms;
 mod submit;
@@ -107,6 +111,7 @@ fn main() -> ExitCode {
         Command::Secrets(SecretsCommand::Rm(args)) => secrets::rm(&term, &args),
         Command::Ai(args) => ai::run(&term, &args),
         Command::Machines(args) => machines::run(&term, &args),
+        Command::SignIn(args) => sign_in::run(&term, &args),
         Command::Webhooks(args) => webhooks::run(&term, &args),
         Command::Settings(args) => settings::settings(&term, &args),
         Command::Flags(args) => settings::flags(&term, &args),
@@ -124,6 +129,14 @@ fn main() -> ExitCode {
         Command::Org(OrgCommand::Remove(args)) => org::remove(&term, &args),
         Command::Org(OrgCommand::Removed(args)) => org::removed(&term, &args),
         Command::Org(OrgCommand::PutBack(args)) => org::put_back(&term, &args),
+        Command::Org(OrgCommand::Retention(args)) => retention::org(&term, &args),
+        Command::Org(OrgCommand::Agreements(args)) => agreements::org_list(&term, &args),
+        Command::Org(OrgCommand::Agree(args)) => agreements::org_agree(&term, &args),
+        Command::Org(OrgCommand::EndAgreement(args)) => agreements::org_end(&term, &args),
+        Command::Org(OrgCommand::AuditRetention(args)) => retention::org_audit(&term, &args),
+        Command::Org(OrgCommand::Holds(at)) => holds::org_list(&term, &at),
+        Command::Org(OrgCommand::Hold(args)) => holds::org_hold(&term, &args),
+        Command::Org(OrgCommand::EndHold(args)) => holds::org_end(&term, &args),
         Command::Org(OrgCommand::ExportPerson(args)) => person::org_export(&term, &args),
         Command::Org(OrgCommand::ErasePerson(args)) => person::org_erase(&term, &args),
         Command::Org(OrgCommand::Backups(args)) => org::backups(&term, &args),

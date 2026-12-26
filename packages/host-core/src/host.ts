@@ -32,9 +32,11 @@ import { byteLength, fromBase64, toBase64 } from "./bytes.ts";
 import { canonicalJson } from "./canonical.ts";
 import type { AppDatabase } from "./database.ts";
 import { sha256 } from "./digest.ts";
-import { checkFile, fileOp } from "./file-ops.ts";
+import { checkFile, fileOp, putFile } from "./file-ops.ts";
 import { Failure } from "./failure.ts";
-import type { FileLimits, FileStore } from "./files.ts";
+import { typeOfName, type FileLimits, type FileStore } from "./files.ts";
+import type { DocumentAsk, DocumentFiles, DocumentRefusal } from "./documents/engine.ts";
+import type { Picture, PictureAsk, PictureRefusal } from "./images/engine.ts";
 import type { Guests } from "./guests.ts";
 import {
   AUTO_ANSWERS_A_DAY,
@@ -69,6 +71,7 @@ import {
   type HttpHeader,
   type Outside,
 } from "./http.ts";
+import { Enclave, type EnclaveSource, leaves, Opened, sealedIn } from "./enclave.ts";
 import { webhookRequest, type WebhookTargets } from "./webhooks-out.ts";
 import type { Quotas } from "./quotas.ts";
 import type { HostState } from "./state.ts";
@@ -81,6 +84,9 @@ export type Resource = RecordingHeader["resources"][number];
 export type Actor = AuditEvent["actor"];
 export type Integrity = RecordingHeader["integrity"];
 type Call = z.infer<typeof HostCall>;
+type EnclaveUse = Pick<RecordingHeader["enclave"][number], "domain" | "mode" | "fields">;
+
+const quoted = (name: string) => `"${name.replaceAll('"', '""')}"`;
 
 /** A person the directory lists, disabled ones too (the recording header's shape). */
 export type ListedPerson = RecordingHeader["people"][string];
@@ -126,6 +132,15 @@ export interface OutgoingNotification {
   tag: string | null;
   /** The message it tells (`msg_…`): its mail leaves only if this stays unread. */
   message: string | null;
+  /** What the devices of the person show, when the app asked for it. */
+  push?: OutgoingPush;
+}
+
+export interface OutgoingPush {
+  title: string;
+  body: string | null;
+  tag: string | null;
+  urgent: boolean;
 }
 
 /** When the mail of a message leaves: once the notification stayed unread, at once, or never. */
@@ -151,6 +166,8 @@ export interface HostSetup {
   resources: Resource[];
   /** Signed agreements of the organization, by data domain. */
   agreements: string[];
+  /** Its Enclave fields, by data domain (`data` of the manifest). */
+  enclave?: readonly EnclaveUse[];
   /** Trust permissions granted to the app (`email.send`). */
   grants: string[];
   integrity: Integrity;
@@ -162,6 +179,8 @@ export interface HostSetup {
   network?: string[];
   /** The events that may leave as webhooks (`events.emits` of the manifest, marked `webhook`). */
   leaving?: readonly string[];
+  /** The computes the app may ask for (`resources.computes`); absent, this host runs none. */
+  computes?: readonly string[];
   /** The triggers of its mails (`mail` of the manifest): the addresses it receives at. */
   mail?: Readonly<Record<string, MailTrigger>>;
 }
@@ -235,9 +254,21 @@ export interface HostDeps {
    * the expiry and the app's declared limits. Absent, the host hands out no address.
    */
   fileUrl?(grant: FileUrlGrant): string | Promise<string>;
+  /**
+   * Makes a picture smaller (`blob.resize`), given how to read the file. Absent: this host works
+   * on none.
+   */
+  picture?(
+    file: { resource: string; key: string; size: number; read(): Promise<Uint8Array> },
+    ask: PictureAsk,
+  ): Promise<Picture | PictureRefusal>;
+  /** Writes a PDF (`blob.pdf`). Absent: this host writes none. */
+  document?(ask: DocumentAsk, files: DocumentFiles): Promise<Uint8Array | DocumentRefusal>;
   /** Where the files (`blob.*`) are kept; absent, `state` keeps them in its SQLite. */
   files?: FileStore;
   databases: DatabaseAccess;
+  /** Who keeps its Enclave fields; absent, nobody does. */
+  enclave?: EnclaveSource;
   audit: AuditLog;
   now(): string;
   nextId(prefix: string): string;
@@ -430,6 +461,8 @@ const writes = new Set([
   "kv.put",
   "kv.delete",
   "blob.put",
+  "blob.resize",
+  "blob.pdf",
   "blob.delete",
   "blob.upload",
   "blob.upload_part",
@@ -438,6 +471,7 @@ const writes = new Set([
 ]);
 
 export class Host {
+  readonly #opened = new Opened();
   readonly #setup: HostSetup;
   readonly #deps: HostDeps;
   /** The files themselves, behind no check: the platform serves the signed addresses from it. */
@@ -536,6 +570,17 @@ export class Host {
       return ok({});
     }
 
+    // What was opened stays here: a mail or a request would carry it out.
+    if (leaves(call) && this.#opened.has(call.ctx?.ticket))
+      return deny(
+        fail(
+          "permission_denied",
+          "This run opened Enclave fields: it sends nothing outside any more.",
+        ),
+        actor,
+      );
+    if (call.op === "enclave.seal" || call.op === "enclave.open") return this.#enclave(call, actor);
+
     if (call.op === "webhook.send") return this.#webhook(call, actor);
 
     // A limit the app declares on itself: nothing to allow, only to count.
@@ -571,13 +616,16 @@ export class Host {
     // An op without resource is guarded by its Trust permission, and is a sensitive access.
     const permission = (permissionOps as Record<string, string | undefined>)[call.op];
     if (permission !== undefined) {
-      if (!this.#setup.grants.includes(permission)) {
+      const pushes =
+        call.op === "notification.send" && (call.args as { push?: unknown }).push !== undefined;
+      const missing = [permission, ...(pushes ? ["notifications.push"] : [])].find(
+        (needed) => !this.#setup.grants.includes(needed),
+      );
+      if (missing !== undefined) {
         return deny(
-          fail(
-            "permission_denied",
-            `The permission \`${permission}\` is not granted to this app.`,
-            { permission },
-          ),
+          fail("permission_denied", `The permission \`${missing}\` is not granted to this app.`, {
+            permission: missing,
+          }),
           actor,
         );
       }
@@ -867,6 +915,26 @@ export class Host {
       throw new Failure(
         hostError("malformed_call", `Work goes with the database \`${WORK_DATABASE}\` only.`),
       );
+    for (const { compute } of work.waits ?? []) {
+      if (compute === undefined) continue;
+      if (this.#setup.computes?.includes(compute.name) !== true)
+        throw new Failure(
+          hostError(
+            "resource_not_declared",
+            `The compute \`${compute.name}\` is not declared in the manifest.`,
+            { permission: `compute:${compute.name}` },
+          ),
+        );
+      const files = Object.keys(compute.files).length + Object.keys(compute.save).length;
+      if (files > 0 && this.#setup.files === undefined)
+        throw new Failure(
+          hostError(
+            "resource_not_declared",
+            "The files of the app (`resources.blob`) are not declared in the manifest.",
+            { permission: `blob:${WORK_DATABASE}` },
+          ),
+        );
+    }
     for (const { kind, name } of work.start ?? []) {
       if (kind === "event" && name === SEND_RUN) continue;
       // The events of an app wait in its queue, which is one for all its handlers.
@@ -881,6 +949,124 @@ export class Host {
         ),
       );
     }
+  }
+
+  /** `enclave.seal` and `enclave.open`: the checks, then the audit event, then the work. */
+  async #enclave(call: Call, actor: Actor): Promise<HostReply> {
+    const open =
+      call.op === "enclave.open" ? operations["enclave.open"].args.parse(call.args) : null;
+    const seal = open === null ? operations["enclave.seal"].args.parse(call.args) : null;
+    const table = (open ?? seal)!.table;
+    const fields = open?.fields ?? Object.keys(seal!.values);
+    const of = { ...call, resource: table };
+    const details = open === null ? { fields } : { fields, row: open.id, why: open.why };
+    const { reply, uses } = this.#mayUse(table, fields, open === null, actor);
+    const domains = uses.length === 0 ? [null] : uses.map((use) => use.domain);
+    for (const domain of domains)
+      this.#record(
+        of,
+        reply === null ? "allow" : "deny",
+        reply === null || reply.ok ? null : reply.error.kind,
+        actor,
+        undefined,
+        null,
+        canonicalJson(details),
+        domain,
+      );
+    if (reply !== null) return reply;
+    const { enclave: source, databases, state } = this.#deps;
+    return this.#guard(call, async () => {
+      if (source === undefined)
+        throw new Failure(hostError("unavailable", "This host keeps no Enclave fields."));
+      const enclave = await Enclave.with(await source.key());
+      const name = (field: string) => [this.#setup.app.id, table, field];
+      if (seal !== null) {
+        const sealed: Record<string, string> = {};
+        for (const [field, value] of Object.entries(seal.values))
+          sealed[field] = await enclave.seal(name(field), value);
+        return { sealed };
+      }
+      const ticket = call.ctx?.ticket;
+      if (ticket !== undefined) this.#opened.add(ticket);
+      for (const { domain } of uses) {
+        const max = source.agreement(domain)?.per_day;
+        if (max === undefined) continue;
+        const taken = state.takeRate({ key: `enclave:${domain}`, max, window_seconds: 86_400 });
+        if (!taken.allowed)
+          throw new Failure(
+            hostError(
+              "rate_limited",
+              `The agreement on \`${domain}\` opens ${max} rows a day at most.`,
+            ),
+          );
+      }
+      const found = (await databases.query("main", {
+        sql: `SELECT ${open!.fields.map(quoted).join(", ")} FROM ${quoted(table)} WHERE "id" = ?`,
+        params: [open!.id],
+      })) as { rows: unknown[][] };
+      const values: Record<string, string | null> = {};
+      for (const [index, cell] of (found.rows[0] ?? []).entries()) {
+        const field = open!.fields[index]!;
+        values[field] = cell === null ? null : await enclave.open(name(field), sealedIn(cell));
+      }
+      return { values };
+    });
+  }
+
+  /** The agreements these fields come under, or why they are not used. */
+  #mayUse(
+    table: string,
+    fields: readonly string[],
+    write: boolean,
+    actor: Actor,
+  ): { reply: HostReply | null; uses: EnclaveUse[] } {
+    const uses = new Map<string, EnclaveUse>();
+    for (const field of fields) {
+      const use = this.#setup.enclave?.find((one) => one.fields.includes(`${table}.${field}`));
+      if (use === undefined)
+        return {
+          reply: fail(
+            "resource_not_declared",
+            `\`${table}.${field}\` is in no \`data\` of the manifest.`,
+          ),
+          uses: [],
+        };
+      uses.set(use.domain, use);
+    }
+    const all = [...uses.values()];
+    const refuse = (reply: HostReply) => ({ reply, uses: all });
+    const now = this.#deps.now();
+    for (const { domain, mode } of all) {
+      const given = this.#deps.enclave?.agreement(domain) ?? null;
+      const asked = fields.map((field) => `${table}.${field}`);
+      if (
+        given === null ||
+        (given.until !== undefined && given.until <= now) ||
+        asked.some(
+          (name) => uses.get(domain)!.fields.includes(name) && !given.fields.includes(name),
+        )
+      )
+        return refuse(
+          fail(
+            "data_agreement_missing",
+            `No agreement of the Organization covers these fields of the data domain \`${domain}\`.`,
+            { data_domain: domain },
+          ),
+        );
+      if (write && (mode === "read" || given.mode === "read"))
+        return refuse(
+          fail("permission_denied", `The data domain \`${domain}\` is granted for reading only.`, {
+            data_domain: domain,
+          }),
+        );
+    }
+    if (!write && (actor.kind !== "user" || actor.id === null || this.#active(actor.id) === null))
+      return refuse(fail("person_unknown", "Enclave fields open for a person who is signed in."));
+    if (this.#setup.integrity === "modified")
+      return refuse(
+        fail("integrity_degraded", "This installation was modified: sensitive data is paused."),
+      );
+    return { reply: null, uses: all };
   }
 
   /** The value of a secret from the Vault: the app's, or the person's when `person` is given. */
@@ -1471,6 +1657,10 @@ export class Host {
         return this.#fileUrl(resource, a);
       case "blob.put":
         return this.#putFile(resource, a);
+      case "blob.resize":
+        return this.#resize(resource, a);
+      case "blob.pdf":
+        return this.#writePdf(resource, a);
       case "blob.delete":
         this.#deps.quotas.filesChanged();
         return fileOp(this.files, this.#setup.files, op, name, a);
@@ -1524,6 +1714,97 @@ export class Host {
     checkFile(this.#setup.files, length, a.content_type as string | undefined);
     await this.#deps.quotas.files(length, () => this.fileBytes());
     return fileOp(this.files, this.#setup.files, "blob.put", resource.name, a);
+  }
+
+  async #resize({ name }: Resource, a: Record<string, unknown>): Promise<unknown> {
+    const { picture, quotas } = this.#deps;
+    if (picture === undefined)
+      throw new Failure(hostError("unavailable", "This host works on no picture."));
+    const key = a.key as string;
+    const found = await this.files.head(name, key);
+    if (found === null)
+      throw new Failure(hostError("precondition_failed", `The blob \`${key}\` does not exist.`));
+    if (found.size > limits.image_bytes)
+      throw new Failure(
+        hostError(
+          "too_large",
+          `A picture is read up to ${limits.image_bytes} bytes: this one is ${found.size}.`,
+        ),
+      );
+    const read = async () => (await this.files.get(name, key))?.body ?? new Uint8Array();
+    const small = await picture(
+      { resource: name, key, size: found.size, read },
+      {
+        width: a.width as number | undefined,
+        height: a.height as number | undefined,
+        fit: a.fit as PictureAsk["fit"],
+        format: a.format as PictureAsk["format"],
+        quality: a.quality as number,
+      },
+    );
+    if ("refused" in small) throw new Failure(hostError(small.refused, small.message));
+    const { bytes, contentType, width, height } = small;
+    checkFile(this.#setup.files, bytes.length, contentType);
+    await quotas.files(bytes.length, () => this.fileBytes());
+    const { object } = await putFile(this.files, this.#setup.files, name, a.to as string, bytes, {
+      content_type: contentType,
+      metadata: a.metadata,
+    });
+    return { object, width, height };
+  }
+
+  async #writePdf({ name }: Resource, a: Record<string, unknown>): Promise<unknown> {
+    const { document, quotas, now } = this.#deps;
+    if (document === undefined)
+      throw new Failure(hostError("unavailable", "This host writes no PDF."));
+    const { to, metadata, images, fonts, ...asked } = a as Omit<DocumentAsk, "at"> & {
+      to: string;
+      metadata?: unknown;
+      images: string[];
+      fonts: string[];
+    };
+    const contentType = "application/pdf";
+    // What the app declared, before the work: a type it does not accept is never written.
+    checkFile(this.#setup.files, 0, contentType);
+    let left: number = limits.document_files_bytes;
+    const read = async (keys: string[]) => {
+      const files: DocumentFiles["images"] = [];
+      for (const key of keys) {
+        const found = await this.files.head(name, key);
+        if (found === null)
+          throw new Failure(
+            hostError("precondition_failed", `The blob \`${key}\` does not exist.`),
+          );
+        left -= found.size;
+        if (left < 0)
+          throw new Failure(
+            hostError(
+              "too_large",
+              `The images and the fonts of a document hold ${limits.document_files_bytes} bytes at most.`,
+            ),
+          );
+        files.push([key, (await this.files.get(name, key))?.body ?? new Uint8Array()]);
+      }
+      return files;
+    };
+    const at = Math.floor(Date.parse(now()) / 1000);
+    const files = { images: await read(images), fonts: await read(fonts) };
+    const pdf = await document({ ...asked, at }, files);
+    if ("refused" in pdf) throw new Failure(hostError(pdf.refused, pdf.message));
+    checkFile(this.#setup.files, pdf.length, contentType);
+    await quotas.files(pdf.length, () => this.fileBytes());
+    const { object } = await putFile(this.files, this.#setup.files, name, to, pdf, {
+      content_type: contentType,
+      metadata,
+    });
+    return { object };
+  }
+
+  /** Refuses files a compute left: the size and type the app declared, and the room it has. */
+  async checkComputed(files: { name: string; size: number }[]): Promise<void> {
+    for (const { name, size } of files) checkFile(this.#setup.files, size, typeOfName(name));
+    const bytes = files.reduce((sum, { size }) => sum + size, 0);
+    await this.#deps.quotas.files(bytes, () => this.fileBytes());
   }
 
   /** The bytes of every file the app keeps, added up one by one. */
@@ -1644,7 +1925,21 @@ export class Host {
       );
     }
     const { person, title, body = null, link = null, tag = null, message = null } = a;
-    const id = await this.#deps.notify?.({ person, title, body, link, tag, message });
+    const push = a.push && {
+      title: a.push.title,
+      body: a.push.body ?? null,
+      tag: a.push.tag ?? null,
+      urgent: a.push.urgent ?? false,
+    };
+    const id = await this.#deps.notify?.({
+      person,
+      title,
+      body,
+      link,
+      tag,
+      message,
+      ...(push && { push }),
+    });
     return id === undefined
       ? { id: this.#deps.nextId("ntf"), status: "captured" }
       : { id, status: "delivered" };
@@ -1953,6 +2248,7 @@ export class Host {
     resource: Resource | undefined,
     permission: string | null,
     details?: string,
+    domain: string | null = resource?.data_domain ?? null,
   ) {
     const { audit } = this.#deps;
     const body = {
@@ -1966,7 +2262,7 @@ export class Host {
       reason,
       actor,
       request_id: call.ctx?.request_id ?? null,
-      data_domain: resource?.data_domain ?? null,
+      data_domain: domain,
       permission,
       ...(details === undefined ? {} : { details }),
       prev_hash: audit.lastHash(),

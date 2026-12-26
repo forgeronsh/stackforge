@@ -66,6 +66,31 @@ fn text<'a>(of: &'a Value, key: &str) -> Option<&'a str> {
     of.get(key).and_then(Value::as_str)
 }
 
+/// What a JSON Schema says of a value: why it is refused, or `None`. What Zod checks and a JSON
+/// Schema cannot say (a rule between two fields) is left to the app, which passes the value over.
+struct Judge(Option<jsonschema::Validator>);
+
+impl Judge {
+    fn of(setting: &Value) -> Self {
+        let read = |schema| {
+            let options = jsonschema::options().should_validate_formats(true);
+            options.build(schema).ok()
+        };
+        Self(setting.get("schema").and_then(read))
+    }
+
+    fn problem(&self, value: &Value) -> Option<String> {
+        let error = self.0.as_ref()?.validate(value).err()?;
+        let at = error.instance_path().to_string();
+        let at = if at.is_empty() {
+            at
+        } else {
+            format!(" (at {})", at.trim_start_matches('/').replace('/', "."))
+        };
+        Some(format!("{error}{at}"))
+    }
+}
+
 /// `{ settings, flags }` of a manifest, each setting with its schema in place of its name; `None`
 /// for an app that has none.
 #[must_use]
@@ -195,6 +220,13 @@ impl Members {
                     if values.is_empty() {
                         values = text(of, "was").map(under).unwrap_or_default();
                     }
+                    let judge = Judge::of(of);
+                    for value in values.iter_mut().filter_map(Value::as_object_mut) {
+                        let problem = value.get("value").and_then(|v| judge.problem(v));
+                        if let Some(problem) = problem {
+                            value.insert("problem".into(), problem.into());
+                        }
+                    }
                     let mut view = Map::new();
                     view.insert("name".into(), name.clone().into());
                     for field in fields {
@@ -210,6 +242,63 @@ impl Members {
             "settings": section("settings", &["label", "description", "scope", "required", "schema"]),
             "flags": section("flags", &["description", "default", "until"]),
         }))
+    }
+
+    /// What an admin gave that counts in the running version and would not in `next`, a
+    /// manifest: they decide before it installs. A flag is not here: it is meant to go.
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub fn settings_lost(&self, app: &str, next: &Value) -> Result<Vec<String>, MemberError> {
+        let Ok(running) = self.settings(app, |_| String::new()) else {
+            return Ok(Vec::new());
+        };
+        let next = declared_settings(next).unwrap_or(Value::Null);
+        let next = next.get("settings").and_then(Value::as_object);
+        let mut lost = Vec::new();
+        for setting in running
+            .get("settings")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let name = text(setting, "name").unwrap_or_default();
+            let values = setting.get("values").and_then(Value::as_array).into_iter();
+            let mut given = values
+                .flatten()
+                .filter(|v| v.get("problem").is_none())
+                .peekable();
+            if given.peek().is_none() {
+                continue;
+            }
+            let renamed = |all: &'_ Map<String, Value>| {
+                all.values().find(|s| text(s, "was") == Some(name)).cloned()
+            };
+            let now = next.and_then(|all| all.get(name).cloned().or_else(|| renamed(all)));
+            let Some(now) = now else {
+                lost.push(format!(
+                    "setting {name}: it is gone, and what was given to it no longer counts"
+                ));
+                continue;
+            };
+            let judge = Judge::of(&now);
+            for row in given {
+                let value = row.get("value").unwrap_or(&Value::Null);
+                if judge.problem(value).is_some() {
+                    let shown = value.to_string();
+                    let shown = if shown.len() > 60 {
+                        "the value"
+                    } else {
+                        &shown
+                    };
+                    let to = text(row, "to").unwrap_or_default();
+                    lost.push(format!(
+                        "setting {name}: {shown} given to {to} is no longer accepted"
+                    ));
+                }
+            }
+        }
+        Ok(lost)
     }
 
     /// Makes one change at `now`, in seconds; gives whether something changed.
@@ -232,6 +321,11 @@ impl Members {
         };
         let scope = setting.map_or("flag", |s| text(s, "scope").unwrap_or("instance"));
         self.check_setting(change, scope)?;
+        if let (Some(setting), SettingChange::Set { value, .. }) = (setting, change)
+            && let Some(problem) = Judge::of(setting).problem(value)
+        {
+            return refused(format!("{name} does not take this value: {problem}"));
+        }
         let was = text(found, "was");
         let tx = self.conn.unchecked_transaction()?;
         if let SettingChange::Unset { to, .. } = change {
@@ -375,7 +469,14 @@ mod tests {
                 let by = case["by"].as_str().unwrap();
                 let made = m.change_setting(app, &change, by, case["now"].as_i64().unwrap());
                 match step.get("refused") {
-                    Some(why) => assert_eq!(json!(made.unwrap_err().to_string()), *why),
+                    Some(why) => {
+                        let mut said = made.unwrap_err().to_string();
+                        let cut = "does not take this value";
+                        if let Some(at) = said.find(cut) {
+                            said.truncate(at + cut.len());
+                        }
+                        assert_eq!(json!(said), *why);
+                    }
                     None => {
                         assert_eq!(made.unwrap(), step["changed"].as_bool().unwrap_or(true));
                     }
@@ -393,6 +494,20 @@ mod tests {
             view["flags"][0]["values"][0],
             json!({ "to": "everyone", "value": true, "percent": 20, "updated_at": "1798189200", "updated_by": "per_ada" })
         );
+        // A later version takes less: its manifest names the schemas.
+        let mut next = case["after"].clone();
+        let mut schemas = Map::new();
+        for (name, setting) in next["settings"].as_object_mut().unwrap() {
+            schemas.insert(name.clone(), setting["schema"].take());
+            setting["schema"] = json!(name);
+        }
+        next["schemas"] = schemas.into();
+        assert_eq!(json!(m.settings_lost(app, &next).unwrap()), case["lost"]);
+        m.keep_settings(app, Some(&case["after"])).unwrap();
+        let view = m.settings(app, |at| at.to_string()).unwrap();
+        let values = &view["settings"][0]["values"];
+        assert_eq!(values[0]["problem"], Value::Null);
+        assert!(values[1]["problem"].as_str().unwrap().contains("300"));
         // Removed, then erased.
         m.undeclare_settings(app).unwrap();
         assert!(m.settings(app, |at| at.to_string()).is_err());

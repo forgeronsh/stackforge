@@ -54,6 +54,10 @@ fn refused(error: IdentityError) -> Failure {
             "Your account owns no Organization with this handle.",
             "`stackforge org list` lists yours",
         ),
+        "held" => (
+            "Something in this Organization is held, so it was not deleted.",
+            "`stackforge org holds` lists what is: end these holds first",
+        ),
         "unknown_backup" => (
             "There is no such backup of this Organization, or it no longer opens.",
             "`stackforge org backups <handle>` lists them",
@@ -315,7 +319,7 @@ pub fn pause_lines(term: &Term, app: &str, view: &Value) {
 }
 
 /// The address in the API of what a command does to one app: its `pause`, its `removal`.
-fn app_path(args: &OrgAppArgs, what: &str) -> Result<(Cloud, String), Failure> {
+pub fn app_path(args: &OrgAppArgs, what: &str) -> Result<(Cloud, String), Failure> {
     let cloud = Cloud::new()?;
     let org =
         crate::instance::target(&cloud, args.org.org.as_deref(), &args.instance, None)?.address;

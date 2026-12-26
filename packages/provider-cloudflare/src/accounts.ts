@@ -15,7 +15,7 @@ import {
   type Identity,
   type TrustRoot,
 } from "@stackforge/contracts/trust";
-import { sha256, toBase64Url, ulid } from "@stackforge/host-core";
+import { canonicalJson, sha256, toBase64Url, ulid } from "@stackforge/host-core";
 
 import { Attestations, type Attestation, type Owned } from "./attestations.ts";
 
@@ -24,6 +24,7 @@ import {
   fromBase64Url,
   verifyAssertion,
   verifyRegistration,
+  type AgreementProof,
   type AssertionResponse,
   type PasskeyRefusal,
   type RegistrationResponse,
@@ -57,6 +58,24 @@ const SKEW_SECONDS = 5 * 60;
 /** The browser session of `console.<domain>`. */
 const SESSION_SECONDS = 12 * 60 * 60;
 const CHALLENGE_SECONDS = 5 * 60;
+/** What a passkey is asked to sign, or what waits for one. */
+type Purpose = "create" | "sign-in" | "agreement-asked" | "agreement";
+
+/** What the owner of an Organization is asked to agree to. */
+export interface AskedAgreement {
+  /** The address of the instance. */
+  org: string;
+  app: string;
+  domain: string;
+  mode: "read" | "write";
+  fields: string[];
+  why: string;
+  days: number | null;
+  perDay: number | null;
+}
+
+/** How long an agreement asked for by the CLI waits for its signature. */
+const AGREEMENT_SECONDS = 10 * 60;
 
 /**
  * The code that proves an account's mail address: 6 digits, 10 minutes, burned after 5 wrong
@@ -284,8 +303,12 @@ export class AccountsObject extends DurableObject<AccountBindings> {
 
   // --- passkey ceremonies ---
 
-  #challenge(purpose: "create" | "sign-in", data: unknown): string {
-    const challenge = toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
+  #challenge(
+    purpose: Purpose,
+    data: unknown,
+    challenge = toBase64Url(crypto.getRandomValues(new Uint8Array(32))),
+    seconds = CHALLENGE_SECONDS,
+  ): string {
     const now = nowSeconds();
     this.ctx.storage.sql.exec("DELETE FROM challenge WHERE expires <= ?", now);
     this.ctx.storage.sql.exec(
@@ -293,15 +316,12 @@ export class AccountsObject extends DurableObject<AccountBindings> {
       sha256(challenge),
       purpose,
       JSON.stringify(data ?? null),
-      now + CHALLENGE_SECONDS,
+      now + seconds,
     );
     return challenge;
   }
 
-  #redeem(
-    clientDataJSON: string,
-    purpose: "create" | "sign-in",
-  ): { challenge: string; data: unknown } | null {
+  #redeem(clientDataJSON: string, purpose: Purpose): { challenge: string; data: unknown } | null {
     const raw = fromBase64Url(clientDataJSON);
     if (!raw) return null;
     let challenge: unknown;
@@ -444,6 +464,18 @@ export class AccountsObject extends DurableObject<AccountBindings> {
   > {
     const taken = this.#redeem(credential?.response?.clientDataJSON ?? "", "sign-in");
     if (!taken) return { ok: false, reason: "wrong_challenge" };
+    const used = await this.#assert(credential, at, taken.challenge);
+    return used.ok ? { ok: true, ...this.#session(used.account) } : used;
+  }
+
+  /** Checks what a passkey signed over `challenge`, and says whose it is. */
+  async #assert(
+    credential: AssertionResponse,
+    at: RelyingParty,
+    challenge: string,
+  ): Promise<
+    { ok: true; account: string } | { ok: false; reason: PasskeyRefusal | "unknown_passkey" }
+  > {
     const row = this.#rows(
       "SELECT account, alg, jwk, counter FROM account_passkey WHERE id = ?",
       String(credential?.id ?? ""),
@@ -455,10 +487,7 @@ export class AccountsObject extends DurableObject<AccountBindings> {
       jwk: JSON.parse(String(row[2])) as JsonWebKey,
       counter: Number(row[3]),
     };
-    const checked = await verifyAssertion(credential, stored, {
-      ...at,
-      challenge: taken.challenge,
-    });
+    const checked = await verifyAssertion(credential, stored, { ...at, challenge });
     if (!checked.ok) return checked;
     this.ctx.storage.sql.exec(
       "UPDATE account_passkey SET counter = ?, used = ? WHERE id = ?",
@@ -466,7 +495,74 @@ export class AccountsObject extends DurableObject<AccountBindings> {
       nowSeconds(),
       stored.id,
     );
-    return { ok: true, ...this.#session(String(row[0])) };
+    return { ok: true, account: String(row[0]) };
+  }
+
+  // --- the agreement to an app's Enclave fields, signed by its owner's passkey ---
+
+  /** The CLI asks: what it wants signed waits for the passkey of `account`, once. */
+  askAgreement(account: string, asked: AskedAgreement): { id: string; expiresIn: number } {
+    const id = this.#challenge("agreement-asked", { account, asked }, undefined, AGREEMENT_SECONDS);
+    return { id, expiresIn: AGREEMENT_SECONDS };
+  }
+
+  /** What waits under `id` for the person of this session; `null` for anyone else. */
+  askedAgreement(token: string, id: string): AskedAgreement | null {
+    const row = this.#rows(
+      "SELECT data FROM challenge WHERE challenge = ? AND purpose = 'agreement-asked' AND expires > ?",
+      sha256(id),
+      nowSeconds(),
+    )[0];
+    const found = row && (JSON.parse(String(row[0])) as { account: string; asked: AskedAgreement });
+    return found && found.account === this.whoIs(token)?.id ? found.asked : null;
+  }
+
+  /** The challenge is the hash of what is agreed to: the passkey signs these terms and no others. */
+  async agreementOptions(token: string, id: string): Promise<PasskeyOptions | null> {
+    const asked = this.askedAgreement(token, id);
+    const account = this.whoIs(token)?.id;
+    if (asked === null || account === undefined) return null;
+    const nonce = toBase64Url(crypto.getRandomValues(new Uint8Array(16)));
+    const statement = canonicalJson({
+      format: "stackforge.agreement/1",
+      ...{ ...asked, account, nonce, at: iso(nowSeconds()) },
+    });
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(statement));
+    const passkeys = this.#rows("SELECT id FROM account_passkey WHERE account = ?", account);
+    return {
+      challenge: this.#challenge(
+        "agreement",
+        { id, statement },
+        toBase64Url(new Uint8Array(digest)),
+      ),
+      allow: passkeys.map(([passkey]) => String(passkey)),
+      algorithms: ALGORITHMS,
+    };
+  }
+
+  /** The agreement, signed. It serves once. */
+  async signAgreement(
+    token: string,
+    credential: AssertionResponse,
+    at: RelyingParty,
+  ): Promise<
+    | { ok: true; account: string; asked: AskedAgreement; proof: AgreementProof }
+    | { ok: false; reason: PasskeyRefusal | "unknown_passkey" }
+  > {
+    const taken = this.#redeem(credential?.response?.clientDataJSON ?? "", "agreement");
+    const { id, statement } = (taken?.data ?? {}) as { id?: string; statement?: string };
+    const asked = id === undefined ? null : this.askedAgreement(token, id);
+    if (!taken || !asked || id === undefined || statement === undefined)
+      return { ok: false, reason: "wrong_challenge" };
+    const used = await this.#assert(credential, at, taken.challenge);
+    if (!used.ok) return used;
+    if (used.account !== this.whoIs(token)?.id) return { ok: false, reason: "unknown_passkey" };
+    // Two signatures of the same request: the second one finds nothing.
+    if (this.askedAgreement(token, id) === null) return { ok: false, reason: "wrong_challenge" };
+    this.ctx.storage.sql.exec("DELETE FROM challenge WHERE challenge = ?", sha256(id));
+    const { clientDataJSON, authenticatorData, signature } = credential.response;
+    const signed = { passkey: credential.id, clientDataJSON, authenticatorData, signature };
+    return { ok: true, account: used.account, asked, proof: { statement, ...signed } };
   }
 
   /** The mail address of an account, `null` when it gave none. */

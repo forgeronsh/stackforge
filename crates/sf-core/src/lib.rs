@@ -1,5 +1,8 @@
 //! The domain of Stackforge: projects, phases, error codes, access. No I/O.
 
+// `host::limits` is one long `json!`.
+#![recursion_limit = "256"]
+
 pub mod access;
 pub mod exit;
 pub mod project;

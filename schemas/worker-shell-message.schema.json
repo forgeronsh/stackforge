@@ -121,6 +121,7 @@
                           "webhook",
                           "mail",
                           "workflow",
+                          "compute",
                           "bridge"
                         ]
                       },

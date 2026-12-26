@@ -172,7 +172,7 @@ export function handler(options: HandlerOptions, run: HandlerDefinition["run"]):
 
 // Messages
 
-export type Channel = "in-app" | "email" | "sms" | "chat";
+export type Channel = "in-app" | "push" | "email" | "sms" | "chat";
 
 /**
  * What a chat channel shows (Slack, Teams): a title, a text or both, then short facts and where
@@ -189,6 +189,11 @@ export interface Renders<P> {
   sms?: (payload: P) => { text: string };
   chat?: (payload: P) => ChatText;
   "in-app"?: (payload: P) => { title: string; body?: string; link?: string };
+  /**
+   * What the devices of the person show, beside the notification in the app, whose link it opens:
+   * `true` for the same text. With a `tag`, a device shows the last one only of those who have it.
+   */
+  push?: true | ((payload: P) => { title: string; body?: string; tag?: string });
 }
 
 export type MessageDefinition<P extends z.ZodType = z.ZodType> = Branded & {
@@ -201,10 +206,12 @@ export type MessageDefinition<P extends z.ZodType = z.ZodType> = Branded & {
 
 /**
  * A message written once, rendered per channel. The channels are the keys of `renders`; each
- * needs its permission (notifications.in-app, email.send, sms.send, chat.send).
+ * needs its permission (notifications.in-app, notifications.push, email.send, sms.send,
+ * chat.send).
  *
- * `urgent`: what cannot wait for the person to come back. It alone may have a `sms` text, which
- * leaves if the notification is still unread after 15 minutes.
+ * `urgent`: what cannot wait for the person to come back. Its `push` leaves at once, where another
+ * waits a minute to see the notification read. It alone may have a `sms` text, which leaves if
+ * the notification is still unread after 15 minutes.
  */
 export function message<P extends z.ZodType>(
   options: { name: string; description?: string; payload: P; urgent?: boolean },
@@ -213,6 +220,10 @@ export function message<P extends z.ZodType>(
   if (renders.sms !== undefined && options.urgent !== true)
     throw new TypeError(
       `The message \`${options.name}\` has a \`sms\` text: say \`urgent: true\`, or leave it out.`,
+    );
+  if (renders.push !== undefined && renders["in-app"] === undefined)
+    throw new TypeError(
+      `The message \`${options.name}\` has a \`push\`: give it an \`in-app\` text too, which it opens.`,
     );
   const { literal, schemas } = splitOptions({ ...options }, ["payload"]);
   const channels = Object.keys(renders) as Channel[];
@@ -227,6 +238,7 @@ export function message<P extends z.ZodType>(
 /** The Trust permission each channel needs, as the manifest's rules say it. */
 export const CHANNEL_PERMISSIONS: Readonly<Record<Channel, string>> = {
   "in-app": "notifications.in-app",
+  push: "notifications.push",
   email: "email.send",
   sms: "sms.send",
   chat: "chat.send",

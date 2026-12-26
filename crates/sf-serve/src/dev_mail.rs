@@ -171,7 +171,7 @@ fn typed(
         let bytes = STANDARD.decode(file.content).map_err(bad)?;
         size += bytes.len();
         attachments.push(Attachment {
-            content_type: type_of(&file.filename).to_owned(),
+            content_type: sf_host::type_of(&file.filename).to_owned(),
             filename: file.filename,
             bytes,
             inline_id: None,
@@ -194,25 +194,6 @@ fn typed(
         attachments,
         size,
     })
-}
-
-/// The type a mail program gives a file, for those met most.
-fn type_of(filename: &str) -> &'static str {
-    let extension = filename.rsplit('.').next().unwrap_or_default();
-    match extension.to_ascii_lowercase().as_str() {
-        "csv" => "text/csv",
-        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        "gif" => "image/gif",
-        "jpg" | "jpeg" => "image/jpeg",
-        "json" => "application/json",
-        "pdf" => "application/pdf",
-        "png" => "image/png",
-        "txt" => "text/plain",
-        "webp" => "image/webp",
-        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        "zip" => "application/zip",
-        _ => "application/octet-stream",
-    }
 }
 
 /// What the server of a recipient says of a mail of the app.

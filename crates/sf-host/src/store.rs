@@ -220,6 +220,63 @@ impl Store {
         Ok(event)
     }
 
+    /// Takes from the log the events of more than `days` days, the last one never, and gives how
+    /// many; `count` alone takes nothing. A cut waits until a day of events is due, for it is an
+    /// event too (`packages/host-core/src/audit-cut.ts` does the same).
+    pub fn cut_audit(&self, days: u32, now: &str, count: bool) -> Result<i64, rusqlite::Error> {
+        let transaction = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
+        let read = |rest: &str, given: &[&str]| {
+            self.conn
+                .query_row(
+                    &format!("SELECT seq, event FROM audit {rest} LIMIT 1"),
+                    rusqlite::params_from_iter(given),
+                    |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+                )
+                .optional()
+        };
+        let event = |text: &str| AuditEvent(serde_json::from_str(text).unwrap_or(Value::Null));
+        let before = |ago: u32| add_seconds(now, i64::from(ago) * -86_400).unwrap_or_default();
+        let part = |of: &AuditEvent, key: &str| {
+            let text = of.0.get(key).and_then(Value::as_str);
+            text.unwrap_or_default().to_owned()
+        };
+        let (Some(first), Some(last)) =
+            (read("ORDER BY seq", &[])?, read("ORDER BY seq DESC", &[])?)
+        else {
+            return Ok(0);
+        };
+        // Nothing is a day late yet.
+        let late = before(if count { days } else { days + 1 });
+        if part(&event(&first.1), "at") >= late {
+            return Ok(0);
+        }
+        let kept = "WHERE json_extract(event, '$.at') >= ?1 ORDER BY seq";
+        let start = read(kept, &[before(days).as_str()])?.unwrap_or_else(|| last.clone());
+        let gone = start.0 - first.0;
+        if count || gone == 0 {
+            return Ok(gone);
+        }
+        let last = event(&last.1);
+        self.append_audit_locked(&Entry {
+            at: now.to_owned(),
+            app_id: &part(&last, "app_id"),
+            app_version: &part(&last, "app_version"),
+            op: audit::CUT,
+            resource: None,
+            decision: "allow",
+            reason: None,
+            actor: &sf_core::host::Actor::Job(audit::CUT_BY.to_owned()),
+            request_id: None,
+            data_domain: None,
+            permission: None,
+            details: Some(&audit::cut_details(days, &event(&start.1))),
+        })?;
+        self.conn
+            .execute("DELETE FROM audit WHERE seq < ?1", [start.0])?;
+        transaction.commit()?;
+        Ok(gone)
+    }
+
     pub fn audit_events(&self) -> Result<Vec<AuditEvent>, rusqlite::Error> {
         let mut statement = self.conn.prepare("SELECT event FROM audit ORDER BY seq")?;
         let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
@@ -1150,6 +1207,40 @@ fn object_json(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_audit_log_is_cut_as_with_host_core() {
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/audit/cut.json");
+        let case: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+        let store = Store::memory().unwrap();
+        for event in case["log"].as_array().unwrap() {
+            let row = params![
+                event["seq"].as_i64(),
+                event.to_string(),
+                event["hash"].as_str()
+            ];
+            let sql = "INSERT INTO audit (seq, event, hash) VALUES (?1, ?2, ?3)";
+            store.conn.execute(sql, row).unwrap();
+        }
+        for step in case["steps"].as_array().unwrap() {
+            let days = u32::try_from(step["days"].as_u64().unwrap()).unwrap();
+            let count = step["count"].as_bool().unwrap();
+            let gone = store.cut_audit(days, step["now"].as_str().unwrap(), count);
+            assert_eq!(Some(gone.unwrap()), step["gives"].as_i64(), "{step}");
+            assert!(audit::verify(&store.audit_events().unwrap()), "{step}");
+        }
+        let left = store.audit_events().unwrap();
+        let expected: Vec<_> = case["left"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .cloned()
+            .map(AuditEvent)
+            .collect();
+        assert_eq!(left, expected);
+        // What the host did not cut itself still shows.
+        assert!(!audit::verify(left.get(1..).unwrap()));
+    }
 
     #[test]
     fn expired_keys_go_for_good_as_others_are_written() {

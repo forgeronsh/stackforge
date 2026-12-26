@@ -40,6 +40,11 @@ pub trait Runtime {
     /// A sentence for the person, when a migration fails or the version cannot start.
     fn resume(&mut self, release: &Path, version: &Release) -> Result<Vec<String>, String>;
 
+    /// What an admin gave to the settings that a version, by its manifest, would no longer count.
+    fn lost_settings(&self, _next: &Value) -> Vec<String> {
+        Vec::new()
+    }
+
     /// The versions, by digest, that work not over yet still needs: they are not cleared away.
     fn in_use(&self) -> Vec<String> {
         Vec::new()
@@ -418,9 +423,13 @@ impl Installer {
             None => Vec::new(),
         };
         // A promise of the live version that this one breaks (an action gone, an input stricter,
-        // an output or an event giving less, a Bridge changed): an admin decides, as for access.
+        // an output or an event giving less, a Bridge changed): an admin decides, as for access,
+        // and as for what they gave to a setting that this version no longer takes.
         let mut added = added;
         added.extend(self.broken_promises(&parsed.manifest));
+        if self.state.current.is_some() {
+            added.extend(runtime.lost_settings(&parsed.manifest));
+        }
         if !added.is_empty() && update.approval.is_none() {
             if let Some(old) = self.state.pending.take() {
                 self.log(

@@ -15,6 +15,10 @@ interface Case {
   by: string;
   declared: DeclaredSettings;
   before: DeclaredSettings;
+  /** A later version, which takes less. */
+  after: DeclaredSettings;
+  /** What an admin is asked before that version installs. */
+  lost: string[];
   steps: {
     declared?: "before";
     change?: SettingChange;
@@ -40,7 +44,8 @@ it("changes what was given as fixtures/settings/changes.json says", () => {
         const changed = store.change(c.app, change, { ...by, called: c.app, by: c.by, now: c.now });
         made = { changed };
       } catch (error) {
-        made = { refused: (error as Error).message };
+        const { message } = error as Error;
+        made = { refused: message.replace(/(does not take this value): .+/, "$1") };
       }
     }
     return { ...made, ...(given === undefined ? {} : { given: store.given(c.app) }) };
@@ -65,6 +70,13 @@ it("changes what was given as fixtures/settings/changes.json says", () => {
     updated_by: "per_ada",
   });
   expect(store.view(c.app, c.before).settings[0]!.values.map((v) => v.value)).toEqual([300]);
+  expect(store.view(c.app, c.after).settings[0]!.values.map((v) => [v.value, v.problem])).toEqual([
+    [200, undefined],
+    [350, expect.stringContaining("300")],
+  ]);
+  expect(store.lost(c.app, c.declared, c.after)).toEqual(c.lost);
+  // Renamed, nothing is lost.
+  expect(store.lost(c.app, c.before, c.declared)).toEqual([]);
   store.forget(c.app);
   expect(store.given(c.app)).toEqual([]);
 });

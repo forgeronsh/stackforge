@@ -1,0 +1,1326 @@
+[
+  {
+    "name": "RS256",
+    "issuer": "https://id.moreau.example",
+    "client": "stackforge",
+    "domain": null,
+    "nonce": "n-1",
+    "now": 1798176000,
+    "header": "{\"alg\":\"RS256\",\"kid\":\"rs\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":\"stackforge\",\"exp\":1798176300,\"iat\":1798175995,\"nonce\":\"n-1\",\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "G9VGAFkdD9VRtMY2-_5czLRq8TgdjaJ9hORF5SLegIveR5aMc0_F6E7OdX_s39uyYeh9Qk8pwBPBOJya7zjpaBlXHTOW-suZSlJ51jtccf2cBqli6N9cFZUIt5_bKF5ABmjUn2x8oFCbf_hveD-Acsv_wxT2ykY9eRG-zo9UVJiOi0roOxcbwDGpxnfJHrKvLlsMPiE4aZDaZZ336_tRt_bmCeG_Nky3j1IXc_6k6IXogJUAITxYOcmhGApIZUExBThJ-OKNbea3KdLK_OdMg6KIiQx3h_6M7XrGQK4Y60iO7mdQYFdUSAo_u-de-oTP83zEJ0SUrvkPo8zgMwUNkQ",
+    "keys": [
+      {
+        "kid": "rs",
+        "kty": "RSA",
+        "use": "sig",
+        "n": "tgTVlWf0NpNIAaKkIQ141PpsQJkDnH_RaNYHFLpPdz-kKqJ6GtcIE1gV3uDXRyVd8KVMKC1U6rl4AHBLZwUUl_tLcdGezjj9E9jclwkqkxKcHR80qf9Fms_dlWynvkG4XdI_Wwo_j72-3iSksneYSK02vNZhx2X2qEuN2HbjJ_13SujBfuSpl2lq7OQtY_LUmswRQ-g1-ZFbvezwFfwpY86RTUyw2kHzzea6rlzOf0WKHy6HqqDnG25FUUS4V49Cp8BuIHJSg7hNlEv_dTR6AJoYzOyyQ0hA8ee2R-DaIrIW8C7DOFgsRKsiVePGxIF4EzGRriBBps-us5i9wL4tGQ",
+        "e": "AQAB"
+      },
+      {
+        "kid": "ps",
+        "kty": "RSA",
+        "use": "sig",
+        "n": "pAfpCxYeCMzs8lqGMlI2Z-3f3pbJzREyoz0Ea64lhLQ7xgBm3GI5ENN5khPL-UUnSLrWSS74-rENDhWhtTVrvj0sjqnb5I7Khw3Qs8Qo8z1cmKrKrjQdyUzDZJJbhNgKlenADoG6uhQmdv3MZifOalpBqn8cK-8_A1wfMyNm2KP0v1K8kV61kOVHExDC2i-hpVBcstQS8Fl9tdKOJyTjqBAJ4VTvq0TIlUvweRNP4AMMs0uPKIVu8dFjSJdIcAzwzblTB0ZjIH2J_JT9uJKBSryGlH1vmxpKR30zYofEvR8r1EmEjoNrrMCE0sIkNYMw_8eJDN1a4_ahMe7Z6Ka2eQ",
+        "e": "AQAB"
+      },
+      {
+        "kid": "es",
+        "kty": "EC",
+        "use": "sig",
+        "crv": "P-256",
+        "x": "nRksY2YFXkZtXq5-6VbXnlg8hxl2h1WaW2IkgKH4ooY",
+        "y": "RONJHdBTApJa_9mFlJ7MwY-oBDCpMxo-ddh_AIqLoBg"
+      },
+      {
+        "kid": "ed",
+        "kty": "OKP",
+        "use": "sig",
+        "crv": "Ed25519",
+        "x": "p7lVTmigErZ-HOMC0OHya_4zO_Ft_ddEZYgZ10gwBqM"
+      }
+    ],
+    "expect": {
+      "subject": "u-1",
+      "email": "marie@moreau.example",
+      "name": "Marie Petit",
+      "at": 1798175995
+    }
+  },
+  {
+    "name": "PS256",
+    "issuer": "https://id.moreau.example",
+    "client": "stackforge",
+    "domain": null,
+    "nonce": "n-1",
+    "now": 1798176000,
+    "header": "{\"alg\":\"PS256\",\"kid\":\"ps\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":\"stackforge\",\"exp\":1798176300,\"iat\":1798175995,\"nonce\":\"n-1\",\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "P3ktzjHZTDluynFCsa495V2K89Or9ndzyYFejiXAwFFmy6YX5Ab7js7pcOVFRy6VfGIjwVG99lo9Yko2VF1aXjP9sJLMdBzzWT8R2pJ7XZoCNgB0KR7nr3OOTcnLbk68Th4YGwJGmJhzpKOJ_m1fyU7HxJ5ha_DI_P5Z1ZvWaIZSFOckGLO3570uYCtL7ElSYBYWhuDXrlRB1IN7LJj3GBDgyjLvgl1i2n3QswR6SatLx8pdCceCCvNVv8ALasKJ1wBQwoMR8RxzDkMWnGzMbXSkLHMxJcP8IDmjZzwP9ltFoeuRK4ZxXiT-4YFYnjvxAplsOFDLeTPSR-nBwJHHUA",
+    "keys": [
+      {
+        "kid": "rs",
+        "kty": "RSA",
+        "use": "sig",
+        "n": "tgTVlWf0NpNIAaKkIQ141PpsQJkDnH_RaNYHFLpPdz-kKqJ6GtcIE1gV3uDXRyVd8KVMKC1U6rl4AHBLZwUUl_tLcdGezjj9E9jclwkqkxKcHR80qf9Fms_dlWynvkG4XdI_Wwo_j72-3iSksneYSK02vNZhx2X2qEuN2HbjJ_13SujBfuSpl2lq7OQtY_LUmswRQ-g1-ZFbvezwFfwpY86RTUyw2kHzzea6rlzOf0WKHy6HqqDnG25FUUS4V49Cp8BuIHJSg7hNlEv_dTR6AJoYzOyyQ0hA8ee2R-DaIrIW8C7DOFgsRKsiVePGxIF4EzGRriBBps-us5i9wL4tGQ",
+        "e": "AQAB"
+      },
+      {
+        "kid": "ps",
+        "kty": "RSA",
+        "use": "sig",
+        "n": "pAfpCxYeCMzs8lqGMlI2Z-3f3pbJzREyoz0Ea64lhLQ7xgBm3GI5ENN5khPL-UUnSLrWSS74-rENDhWhtTVrvj0sjqnb5I7Khw3Qs8Qo8z1cmKrKrjQdyUzDZJJbhNgKlenADoG6uhQmdv3MZifOalpBqn8cK-8_A1wfMyNm2KP0v1K8kV61kOVHExDC2i-hpVBcstQS8Fl9tdKOJyTjqBAJ4VTvq0TIlUvweRNP4AMMs0uPKIVu8dFjSJdIcAzwzblTB0ZjIH2J_JT9uJKBSryGlH1vmxpKR30zYofEvR8r1EmEjoNrrMCE0sIkNYMw_8eJDN1a4_ahMe7Z6Ka2eQ",
+        "e": "AQAB"
+      },
+      {
+        "kid": "es",
+        "kty": "EC",
+        "use": "sig",
+        "crv": "P-256",
+        "x": "nRksY2YFXkZtXq5-6VbXnlg8hxl2h1WaW2IkgKH4ooY",
+        "y": "RONJHdBTApJa_9mFlJ7MwY-oBDCpMxo-ddh_AIqLoBg"
+      },
+      {
+        "kid": "ed",
+        "kty": "OKP",
+        "use": "sig",
+        "crv": "Ed25519",
+        "x": "p7lVTmigErZ-HOMC0OHya_4zO_Ft_ddEZYgZ10gwBqM"
+      }
+    ],
+    "expect": {
+      "subject": "u-1",
+      "email": "marie@moreau.example",
+      "name": "Marie Petit",
+      "at": 1798175995
+    }
+  },
+  {
+    "name": "ES256",
+    "issuer": "https://id.moreau.example",
+    "client": "stackforge",
+    "domain": null,
+    "nonce": "n-1",
+    "now": 1798176000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"es\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":\"stackforge\",\"exp\":1798176300,\"iat\":1798175995,\"nonce\":\"n-1\",\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "E40I04Lh2neS5cHkCZciM5bHBGmRltEo-d5-0C8VL63ORDxMzd6aZ7LdNDy1Yl04S5K54i9YBWoAdAQ9G3Y6UA",
+    "keys": [
+      {
+        "kid": "rs",
+        "kty": "RSA",
+        "use": "sig",
+        "n": "tgTVlWf0NpNIAaKkIQ141PpsQJkDnH_RaNYHFLpPdz-kKqJ6GtcIE1gV3uDXRyVd8KVMKC1U6rl4AHBLZwUUl_tLcdGezjj9E9jclwkqkxKcHR80qf9Fms_dlWynvkG4XdI_Wwo_j72-3iSksneYSK02vNZhx2X2qEuN2HbjJ_13SujBfuSpl2lq7OQtY_LUmswRQ-g1-ZFbvezwFfwpY86RTUyw2kHzzea6rlzOf0WKHy6HqqDnG25FUUS4V49Cp8BuIHJSg7hNlEv_dTR6AJoYzOyyQ0hA8ee2R-DaIrIW8C7DOFgsRKsiVePGxIF4EzGRriBBps-us5i9wL4tGQ",
+        "e": "AQAB"
+      },
+      {
+        "kid": "ps",
+        "kty": "RSA",
+        "use": "sig",
+        "n": "pAfpCxYeCMzs8lqGMlI2Z-3f3pbJzREyoz0Ea64lhLQ7xgBm3GI5ENN5khPL-UUnSLrWSS74-rENDhWhtTVrvj0sjqnb5I7Khw3Qs8Qo8z1cmKrKrjQdyUzDZJJbhNgKlenADoG6uhQmdv3MZifOalpBqn8cK-8_A1wfMyNm2KP0v1K8kV61kOVHExDC2i-hpVBcstQS8Fl9tdKOJyTjqBAJ4VTvq0TIlUvweRNP4AMMs0uPKIVu8dFjSJdIcAzwzblTB0ZjIH2J_JT9uJKBSryGlH1vmxpKR30zYofEvR8r1EmEjoNrrMCE0sIkNYMw_8eJDN1a4_ahMe7Z6Ka2eQ",
+        "e": "AQAB"
+      },
+      {
+        "kid": "es",
+        "kty": "EC",
+        "use": "sig",
+        "crv": "P-256",
+        "x": "nRksY2YFXkZtXq5-6VbXnlg8hxl2h1WaW2IkgKH4ooY",
+        "y": "RONJHdBTApJa_9mFlJ7MwY-oBDCpMxo-ddh_AIqLoBg"
+      },
+      {
+        "kid": "ed",
+        "kty": "OKP",
+        "use": "sig",
+        "crv": "Ed25519",
+        "x": "p7lVTmigErZ-HOMC0OHya_4zO_Ft_ddEZYgZ10gwBqM"
+      }
+    ],
+    "expect": {
+      "subject": "u-1",
+      "email": "marie@moreau.example",
+      "name": "Marie Petit",
+      "at": 1798175995
+    }
+  },
+  {
+    "name": "EdDSA",
+    "issuer": "https://id.moreau.example",
+    "client": "stackforge",
+    "domain": null,
+    "nonce": "n-1",
+    "now": 1798176000,
+    "header": "{\"alg\":\"EdDSA\",\"kid\":\"ed\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":\"stackforge\",\"exp\":1798176300,\"iat\":1798175995,\"nonce\":\"n-1\",\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "HV1_Jg0ckm7BMUtIAtEJ1WhpZZAHBbslShjsb3g6mbF0Mc5gOEYJmHejVPWy--CdvONKqD-Z1Va_WsOZwJBBAg",
+    "keys": [
+      {
+        "kid": "rs",
+        "kty": "RSA",
+        "use": "sig",
+        "n": "tgTVlWf0NpNIAaKkIQ141PpsQJkDnH_RaNYHFLpPdz-kKqJ6GtcIE1gV3uDXRyVd8KVMKC1U6rl4AHBLZwUUl_tLcdGezjj9E9jclwkqkxKcHR80qf9Fms_dlWynvkG4XdI_Wwo_j72-3iSksneYSK02vNZhx2X2qEuN2HbjJ_13SujBfuSpl2lq7OQtY_LUmswRQ-g1-ZFbvezwFfwpY86RTUyw2kHzzea6rlzOf0WKHy6HqqDnG25FUUS4V49Cp8BuIHJSg7hNlEv_dTR6AJoYzOyyQ0hA8ee2R-DaIrIW8C7DOFgsRKsiVePGxIF4EzGRriBBps-us5i9wL4tGQ",
+        "e": "AQAB"
+      },
+      {
+        "kid": "ps",
+        "kty": "RSA",
+        "use": "sig",
+        "n": "pAfpCxYeCMzs8lqGMlI2Z-3f3pbJzREyoz0Ea64lhLQ7xgBm3GI5ENN5khPL-UUnSLrWSS74-rENDhWhtTVrvj0sjqnb5I7Khw3Qs8Qo8z1cmKrKrjQdyUzDZJJbhNgKlenADoG6uhQmdv3MZifOalpBqn8cK-8_A1wfMyNm2KP0v1K8kV61kOVHExDC2i-hpVBcstQS8Fl9tdKOJyTjqBAJ4VTvq0TIlUvweRNP4AMMs0uPKIVu8dFjSJdIcAzwzblTB0ZjIH2J_JT9uJKBSryGlH1vmxpKR30zYofEvR8r1EmEjoNrrMCE0sIkNYMw_8eJDN1a4_ahMe7Z6Ka2eQ",
+        "e": "AQAB"
+      },
+      {
+        "kid": "es",
+        "kty": "EC",
+        "use": "sig",
+        "crv": "P-256",
+        "x": "nRksY2YFXkZtXq5-6VbXnlg8hxl2h1WaW2IkgKH4ooY",
+        "y": "RONJHdBTApJa_9mFlJ7MwY-oBDCpMxo-ddh_AIqLoBg"
+      },
+      {
+        "kid": "ed",
+        "kty": "OKP",
+        "use": "sig",
+        "crv": "Ed25519",
+        "x": "p7lVTmigErZ-HOMC0OHya_4zO_Ft_ddEZYgZ10gwBqM"
+      }
+    ],
+    "expect": {
+      "subject": "u-1",
+      "email": "marie@moreau.example",
+      "name": "Marie Petit",
+      "at": 1798175995
+    }
+  },
+  {
+    "name": "no key id, and one key that fits",
+    "issuer": "https://id.moreau.example",
+    "client": "stackforge",
+    "domain": null,
+    "nonce": "n-1",
+    "now": 1798176000,
+    "header": "{\"alg\":\"ES256\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":\"stackforge\",\"exp\":1798176300,\"iat\":1798175995,\"nonce\":\"n-1\",\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "Q9xwjpWUm2kSjplsh9WAuh7xLtW0_mF-xlMW-djQKiiqNqXmxf6zANrPE8zF0ElF94lvPjT_47thjT7nSAp_dw",
+    "keys": [
+      {
+        "kid": "rs",
+        "kty": "RSA",
+        "use": "sig",
+        "n": "tgTVlWf0NpNIAaKkIQ141PpsQJkDnH_RaNYHFLpPdz-kKqJ6GtcIE1gV3uDXRyVd8KVMKC1U6rl4AHBLZwUUl_tLcdGezjj9E9jclwkqkxKcHR80qf9Fms_dlWynvkG4XdI_Wwo_j72-3iSksneYSK02vNZhx2X2qEuN2HbjJ_13SujBfuSpl2lq7OQtY_LUmswRQ-g1-ZFbvezwFfwpY86RTUyw2kHzzea6rlzOf0WKHy6HqqDnG25FUUS4V49Cp8BuIHJSg7hNlEv_dTR6AJoYzOyyQ0hA8ee2R-DaIrIW8C7DOFgsRKsiVePGxIF4EzGRriBBps-us5i9wL4tGQ",
+        "e": "AQAB"
+      },
+      {
+        "kid": "es",
+        "kty": "EC",
+        "use": "sig",
+        "crv": "P-256",
+        "x": "nRksY2YFXkZtXq5-6VbXnlg8hxl2h1WaW2IkgKH4ooY",
+        "y": "RONJHdBTApJa_9mFlJ7MwY-oBDCpMxo-ddh_AIqLoBg"
+      }
+    ],
+    "expect": {
+      "subject": "u-1",
+      "email": "marie@moreau.example",
+      "name": "Marie Petit",
+      "at": 1798175995
+    }
+  },
+  {
+    "name": "no key id, and two keys that fit",
+    "issuer": "https://id.moreau.example",
+    "client": "stackforge",
+    "domain": null,
+    "nonce": "n-1",
+    "now": 1798176000,
+    "header": "{\"alg\":\"RS256\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":\"stackforge\",\"exp\":1798176300,\"iat\":1798175995,\"nonce\":\"n-1\",\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "fDi9eJGyQFQw8axg5cG7OUkwzkx2xgEuZAX1TyhBH1PQhgR3nldSvS4aCaazMKIWdivEZTie624wkAMnjJY2RFFNIrqU8tYY8NveKehtb6-k0cKxYJ5s8hJg5ZqTfR_iKWQNPNOM-RgNFW1hY3F-tJbcm-wxn5EBep86Qi_Twq9L9lGJX-g0Z3xcdurUQEuXwdMXrPS69ZYiHPTxfqlq1E3o7DonJJ_1PjpncmLVA-jD-jmoaldUF_B1UZ0PCWX8z4YfPLIx3yP8iovBPCq0RdWtMpB4JTAS1SYfXTo4hmqACbc99O0eElUCtO2cBeNFsGDHWOUvH1DCYm61EMM7ew",
+    "keys": [
+      {
+        "kid": "rs",
+        "kty": "RSA",
+        "use": "sig",
+        "n": "tgTVlWf0NpNIAaKkIQ141PpsQJkDnH_RaNYHFLpPdz-kKqJ6GtcIE1gV3uDXRyVd8KVMKC1U6rl4AHBLZwUUl_tLcdGezjj9E9jclwkqkxKcHR80qf9Fms_dlWynvkG4XdI_Wwo_j72-3iSksneYSK02vNZhx2X2qEuN2HbjJ_13SujBfuSpl2lq7OQtY_LUmswRQ-g1-ZFbvezwFfwpY86RTUyw2kHzzea6rlzOf0WKHy6HqqDnG25FUUS4V49Cp8BuIHJSg7hNlEv_dTR6AJoYzOyyQ0hA8ee2R-DaIrIW8C7DOFgsRKsiVePGxIF4EzGRriBBps-us5i9wL4tGQ",
+        "e": "AQAB"
+      },
+      {
+        "kid": "ps",
+        "kty": "RSA",
+        "use": "sig",
+        "n": "pAfpCxYeCMzs8lqGMlI2Z-3f3pbJzREyoz0Ea64lhLQ7xgBm3GI5ENN5khPL-UUnSLrWSS74-rENDhWhtTVrvj0sjqnb5I7Khw3Qs8Qo8z1cmKrKrjQdyUzDZJJbhNgKlenADoG6uhQmdv3MZifOalpBqn8cK-8_A1wfMyNm2KP0v1K8kV61kOVHExDC2i-hpVBcstQS8Fl9tdKOJyTjqBAJ4VTvq0TIlUvweRNP4AMMs0uPKIVu8dFjSJdIcAzwzblTB0ZjIH2J_JT9uJKBSryGlH1vmxpKR30zYofEvR8r1EmEjoNrrMCE0sIkNYMw_8eJDN1a4_ahMe7Z6Ka2eQ",
+        "e": "AQAB"
+      }
+    ],
+    "expect": "key"
+  },
+  {
+    "name": "a key the service does not publish",
+    "issuer": "https://id.moreau.example",
+    "client": "stackforge",
+    "domain": null,
+    "nonce": "n-1",
+    "now": 1798176000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"es\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":\"stackforge\",\"exp\":1798176300,\"iat\":1798175995,\"nonce\":\"n-1\",\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "7C0zPAO_jIqsZQIuetyQqlzZ2JoZWPEY2QqrRWmB3loBkCHCSiLB_L9diWgmVXiO_NYLAu5dqQqsSncgxSyung",
+    "keys": [
+      {
+        "kid": "rs",
+        "kty": "RSA",
+        "use": "sig",
+        "n": "tgTVlWf0NpNIAaKkIQ141PpsQJkDnH_RaNYHFLpPdz-kKqJ6GtcIE1gV3uDXRyVd8KVMKC1U6rl4AHBLZwUUl_tLcdGezjj9E9jclwkqkxKcHR80qf9Fms_dlWynvkG4XdI_Wwo_j72-3iSksneYSK02vNZhx2X2qEuN2HbjJ_13SujBfuSpl2lq7OQtY_LUmswRQ-g1-ZFbvezwFfwpY86RTUyw2kHzzea6rlzOf0WKHy6HqqDnG25FUUS4V49Cp8BuIHJSg7hNlEv_dTR6AJoYzOyyQ0hA8ee2R-DaIrIW8C7DOFgsRKsiVePGxIF4EzGRriBBps-us5i9wL4tGQ",
+        "e": "AQAB"
+      },
+      {
+        "kid": "ed",
+        "kty": "OKP",
+        "use": "sig",
+        "crv": "Ed25519",
+        "x": "p7lVTmigErZ-HOMC0OHya_4zO_Ft_ddEZYgZ10gwBqM"
+      }
+    ],
+    "expect": "key"
+  },
+  {
+    "name": "a key published to encrypt",
+    "issuer": "https://id.moreau.example",
+    "client": "stackforge",
+    "domain": null,
+    "nonce": "n-1",
+    "now": 1798176000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"es\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":\"stackforge\",\"exp\":1798176300,\"iat\":1798175995,\"nonce\":\"n-1\",\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "TNaYcCv6SLYnQYESrUk1PEGSy345Bka8Gz2Ts7r5amNgqAHxIyhxgrHZQQuKWgXdqEIMcqcjgx9kRVxKHPVNMA",
+    "keys": [
+      {
+        "kid": "es",
+        "kty": "EC",
+        "use": "enc",
+        "crv": "P-256",
+        "x": "nRksY2YFXkZtXq5-6VbXnlg8hxl2h1WaW2IkgKH4ooY",
+        "y": "RONJHdBTApJa_9mFlJ7MwY-oBDCpMxo-ddh_AIqLoBg"
+      }
+    ],
+    "expect": "key"
+  },
+  {
+    "name": "a key published for another algorithm",
+    "issuer": "https://id.moreau.example",
+    "client": "stackforge",
+    "domain": null,
+    "nonce": "n-1",
+    "now": 1798176000,
+    "header": "{\"alg\":\"RS256\",\"kid\":\"rs\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":\"stackforge\",\"exp\":1798176300,\"iat\":1798175995,\"nonce\":\"n-1\",\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "G9VGAFkdD9VRtMY2-_5czLRq8TgdjaJ9hORF5SLegIveR5aMc0_F6E7OdX_s39uyYeh9Qk8pwBPBOJya7zjpaBlXHTOW-suZSlJ51jtccf2cBqli6N9cFZUIt5_bKF5ABmjUn2x8oFCbf_hveD-Acsv_wxT2ykY9eRG-zo9UVJiOi0roOxcbwDGpxnfJHrKvLlsMPiE4aZDaZZ336_tRt_bmCeG_Nky3j1IXc_6k6IXogJUAITxYOcmhGApIZUExBThJ-OKNbea3KdLK_OdMg6KIiQx3h_6M7XrGQK4Y60iO7mdQYFdUSAo_u-de-oTP83zEJ0SUrvkPo8zgMwUNkQ",
+    "keys": [
+      {
+        "kid": "rs",
+        "kty": "RSA",
+        "use": "sig",
+        "n": "tgTVlWf0NpNIAaKkIQ141PpsQJkDnH_RaNYHFLpPdz-kKqJ6GtcIE1gV3uDXRyVd8KVMKC1U6rl4AHBLZwUUl_tLcdGezjj9E9jclwkqkxKcHR80qf9Fms_dlWynvkG4XdI_Wwo_j72-3iSksneYSK02vNZhx2X2qEuN2HbjJ_13SujBfuSpl2lq7OQtY_LUmswRQ-g1-ZFbvezwFfwpY86RTUyw2kHzzea6rlzOf0WKHy6HqqDnG25FUUS4V49Cp8BuIHJSg7hNlEv_dTR6AJoYzOyyQ0hA8ee2R-DaIrIW8C7DOFgsRKsiVePGxIF4EzGRriBBps-us5i9wL4tGQ",
+        "e": "AQAB",
+        "alg": "PS256"
+      }
+    ],
+    "expect": "key"
+  },
+  {
+    "name": "an RSA key of 1024 bits",
+    "issuer": "https://id.moreau.example",
+    "client": "stackforge",
+    "domain": null,
+    "nonce": "n-1",
+    "now": 1798176000,
+    "header": "{\"alg\":\"RS256\",\"kid\":\"short\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":\"stackforge\",\"exp\":1798176300,\"iat\":1798175995,\"nonce\":\"n-1\",\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "sjB50_0wQ7LyGrl6UW1PhDXwcAOu90WH2URlMMlvdWwVdqnV2zx-rdMg06wNEcZwA9ox090niN_9a344dzF8a8YVZ6NYhCGqOronnhVlV6UT2glSIK1hIraSSAYEH6Ci0Z9ERzW1zlL7R7vqbZOk1YasGPkaUFshEr7sy1OrehE",
+    "keys": [
+      {
+        "kid": "short",
+        "kty": "RSA",
+        "use": "sig",
+        "n": "3MKl8gLWtZclqgCzXQr3TXmwuODzcXncqT8NA3vmtYgonbzEr8nAa3ZMnYhYXfQDfrT9BI5vC7rEd-4mPcFcMhOX6IaP-tIs50_50QgubJ54R3g8WVaeyju6S6ZU7080V6tsU2y1NSP-CiSxBKB63SSv1H18NgHpu0cVoF0eEB8",
+        "e": "AQAB"
+      }
+    ],
+    "expect": "key"
+  },
+  {
+    "name": "a key that does not read",
+    "issuer": "https://id.moreau.example",
+    "client": "stackforge",
+    "domain": null,
+    "nonce": "n-1",
+    "now": 1798176000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"es\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":\"stackforge\",\"exp\":1798176300,\"iat\":1798175995,\"nonce\":\"n-1\",\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "CG0pSdz7RcL6OlZ-4sE-Tb0OQ8r4XVS8pFy80gvxR9fvbFIlkpiVCH04qdCY7Gxqbr1FEwPtOGeAaLkvX02gag",
+    "keys": [
+      {
+        "kid": "es",
+        "kty": "EC",
+        "use": "sig",
+        "crv": "P-256",
+        "x": "AAAA",
+        "y": "RONJHdBTApJa_9mFlJ7MwY-oBDCpMxo-ddh_AIqLoBg"
+      }
+    ],
+    "expect": "key"
+  },
+  {
+    "name": "another key under the same id",
+    "issuer": "https://id.moreau.example",
+    "client": "stackforge",
+    "domain": null,
+    "nonce": "n-1",
+    "now": 1798176000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"es\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":\"stackforge\",\"exp\":1798176300,\"iat\":1798175995,\"nonce\":\"n-1\",\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "-8q-uHUuUcHmh02bBa_6LK7bsmiGwGuDFDmTiyRb6991OPZbn1N7fcsm_ABIXM42nAKOvOg2vfzDYp2U0RX2tQ",
+    "keys": [
+      {
+        "kid": "es",
+        "kty": "EC",
+        "use": "sig",
+        "crv": "P-256",
+        "x": "nRksY2YFXkZtXq5-6VbXnlg8hxl2h1WaW2IkgKH4ooY",
+        "y": "RONJHdBTApJa_9mFlJ7MwY-oBDCpMxo-ddh_AIqLoBg"
+      }
+    ],
+    "expect": "signature"
+  },
+  {
+    "name": "claims changed after the signature",
+    "issuer": "https://id.moreau.example",
+    "client": "stackforge",
+    "domain": null,
+    "nonce": "n-1",
+    "now": 1798176000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"es\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-2\",\"aud\":\"stackforge\",\"exp\":1798176300,\"iat\":1798175995,\"nonce\":\"n-1\",\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "4sNcwuPpxFnHy9fsF0wj9qjdMkm16ZB546CZHF0cBhpoO6nkgBNzRy8foVkGccn8vSy9gvKYAppfRRgdYzE5aw",
+    "keys": [
+      {
+        "kid": "es",
+        "kty": "EC",
+        "use": "sig",
+        "crv": "P-256",
+        "x": "nRksY2YFXkZtXq5-6VbXnlg8hxl2h1WaW2IkgKH4ooY",
+        "y": "RONJHdBTApJa_9mFlJ7MwY-oBDCpMxo-ddh_AIqLoBg"
+      }
+    ],
+    "expect": "signature"
+  },
+  {
+    "name": "no algorithm",
+    "issuer": "https://id.moreau.example",
+    "client": "stackforge",
+    "domain": null,
+    "nonce": "n-1",
+    "now": 1798176000,
+    "header": "{\"alg\":\"none\",\"kid\":\"es\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":\"stackforge\",\"exp\":1798176300,\"iat\":1798175995,\"nonce\":\"n-1\",\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "WbPUAfEOvIQzbA-Ggp9L99CRV8czy0sFsKhIbaiG-m3bqFqCj6kDJQevVzJsOppJ_VUh1Doy8BbeJ62NFQ6EzQ",
+    "keys": [
+      {
+        "kid": "es",
+        "kty": "EC",
+        "use": "sig",
+        "crv": "P-256",
+        "x": "nRksY2YFXkZtXq5-6VbXnlg8hxl2h1WaW2IkgKH4ooY",
+        "y": "RONJHdBTApJa_9mFlJ7MwY-oBDCpMxo-ddh_AIqLoBg"
+      }
+    ],
+    "expect": "algorithm"
+  },
+  {
+    "name": "a signature made with a shared secret",
+    "issuer": "https://id.moreau.example",
+    "client": "stackforge",
+    "domain": null,
+    "nonce": "n-1",
+    "now": 1798176000,
+    "header": "{\"alg\":\"HS256\",\"kid\":\"es\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":\"stackforge\",\"exp\":1798176300,\"iat\":1798175995,\"nonce\":\"n-1\",\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "kAxLKhhco6KXxhxYQSHXOmgpexIGzt6z27Qp863Y9KgpNgGSW5KtkfRqC-DrcLR48J6kHLJumM5oSgwpcdekCQ",
+    "keys": [
+      {
+        "kid": "es",
+        "kty": "EC",
+        "use": "sig",
+        "crv": "P-256",
+        "x": "nRksY2YFXkZtXq5-6VbXnlg8hxl2h1WaW2IkgKH4ooY",
+        "y": "RONJHdBTApJa_9mFlJ7MwY-oBDCpMxo-ddh_AIqLoBg"
+      }
+    ],
+    "expect": "algorithm"
+  },
+  {
+    "name": "an algorithm named as a property of objects",
+    "issuer": "https://id.moreau.example",
+    "client": "stackforge",
+    "domain": null,
+    "nonce": "n-1",
+    "now": 1798176000,
+    "header": "{\"alg\":\"constructor\",\"kid\":\"es\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":\"stackforge\",\"exp\":1798176300,\"iat\":1798175995,\"nonce\":\"n-1\",\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "0ejb-n1tFgGc44mkZITAn06WQujMQ25YlWof8Z412XRGn0VfobV676HbTFtfjVVAVFnBWSgM3FxnxsredKHAVw",
+    "keys": [
+      {
+        "kid": "es",
+        "kty": "EC",
+        "use": "sig",
+        "crv": "P-256",
+        "x": "nRksY2YFXkZtXq5-6VbXnlg8hxl2h1WaW2IkgKH4ooY",
+        "y": "RONJHdBTApJa_9mFlJ7MwY-oBDCpMxo-ddh_AIqLoBg"
+      }
+    ],
+    "expect": "algorithm"
+  },
+  {
+    "name": "an extension the reader has to know",
+    "issuer": "https://id.moreau.example",
+    "client": "stackforge",
+    "domain": null,
+    "nonce": "n-1",
+    "now": 1798176000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"es\",\"crit\":[\"b64\"],\"b64\":false}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":\"stackforge\",\"exp\":1798176300,\"iat\":1798175995,\"nonce\":\"n-1\",\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "MgvJ-2Dh0mL5zfcNJyCqlVjQhhfpF-PPqQVRqyxPWLG20dCAVuZBY3p2FccacR7gDUQ_s5QyRpUw5MQzbsGZ2g",
+    "keys": [
+      {
+        "kid": "es",
+        "kty": "EC",
+        "use": "sig",
+        "crv": "P-256",
+        "x": "nRksY2YFXkZtXq5-6VbXnlg8hxl2h1WaW2IkgKH4ooY",
+        "y": "RONJHdBTApJa_9mFlJ7MwY-oBDCpMxo-ddh_AIqLoBg"
+      }
+    ],
+    "expect": "algorithm"
+  },
+  {
+    "name": "no signature",
+    "issuer": "https://id.moreau.example",
+    "client": "stackforge",
+    "domain": null,
+    "nonce": "n-1",
+    "now": 1798176000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"es\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":\"stackforge\",\"exp\":1798176300,\"iat\":1798175995,\"nonce\":\"n-1\",\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "",
+    "keys": [
+      {
+        "kid": "es",
+        "kty": "EC",
+        "use": "sig",
+        "crv": "P-256",
+        "x": "nRksY2YFXkZtXq5-6VbXnlg8hxl2h1WaW2IkgKH4ooY",
+        "y": "RONJHdBTApJa_9mFlJ7MwY-oBDCpMxo-ddh_AIqLoBg"
+      }
+    ],
+    "expect": "malformed"
+  },
+  {
+    "name": "a signature that is not base64url",
+    "issuer": "https://id.moreau.example",
+    "client": "stackforge",
+    "domain": null,
+    "nonce": "n-1",
+    "now": 1798176000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"es\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":\"stackforge\",\"exp\":1798176300,\"iat\":1798175995,\"nonce\":\"n-1\",\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "a+b=",
+    "keys": [
+      {
+        "kid": "es",
+        "kty": "EC",
+        "use": "sig",
+        "crv": "P-256",
+        "x": "nRksY2YFXkZtXq5-6VbXnlg8hxl2h1WaW2IkgKH4ooY",
+        "y": "RONJHdBTApJa_9mFlJ7MwY-oBDCpMxo-ddh_AIqLoBg"
+      }
+    ],
+    "expect": "malformed"
+  },
+  {
+    "name": "claims that are a list",
+    "issuer": "https://id.moreau.example",
+    "client": "stackforge",
+    "domain": null,
+    "nonce": "n-1",
+    "now": 1798176000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"es\"}",
+    "claims": "[]",
+    "signature": "3e1G4T_gW4LB4AVdKZ50K8z_DYWHWSUGG4OLpUQPfyo6IMMnaLuygsY8el0wPeLhfZ2lKjUSg3XLc8IuFKUyKg",
+    "keys": [
+      {
+        "kid": "es",
+        "kty": "EC",
+        "use": "sig",
+        "crv": "P-256",
+        "x": "nRksY2YFXkZtXq5-6VbXnlg8hxl2h1WaW2IkgKH4ooY",
+        "y": "RONJHdBTApJa_9mFlJ7MwY-oBDCpMxo-ddh_AIqLoBg"
+      }
+    ],
+    "expect": "malformed"
+  },
+  {
+    "name": "another issuer",
+    "issuer": "https://id.moreau.example",
+    "client": "stackforge",
+    "domain": null,
+    "nonce": "n-1",
+    "now": 1798176000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"es\"}",
+    "claims": "{\"iss\":\"https://id.other.example\",\"sub\":\"u-1\",\"aud\":\"stackforge\",\"exp\":1798176300,\"iat\":1798175995,\"nonce\":\"n-1\",\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "DkAzS30kFLtQEjbtEEc45j3vKeb00yZvgnIAiYBJFn_d9cBEXNS0VwFyDIw7FvbfqvmAz2ecxbBocFLOUAi4BA",
+    "keys": [
+      {
+        "kid": "es",
+        "kty": "EC",
+        "use": "sig",
+        "crv": "P-256",
+        "x": "nRksY2YFXkZtXq5-6VbXnlg8hxl2h1WaW2IkgKH4ooY",
+        "y": "RONJHdBTApJa_9mFlJ7MwY-oBDCpMxo-ddh_AIqLoBg"
+      }
+    ],
+    "expect": "issuer"
+  },
+  {
+    "name": "the issuer with a slash more",
+    "issuer": "https://id.moreau.example",
+    "client": "stackforge",
+    "domain": null,
+    "nonce": "n-1",
+    "now": 1798176000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"es\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example/\",\"sub\":\"u-1\",\"aud\":\"stackforge\",\"exp\":1798176300,\"iat\":1798175995,\"nonce\":\"n-1\",\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "a9DUFJ1vgG1oekBuT35ZwKBGch3K4RWJaZLpHPKdbaZ195R7s9C8Mz-wAUBj6B_DAet2uh24WACJt8Hb-qbL6w",
+    "keys": [
+      {
+        "kid": "es",
+        "kty": "EC",
+        "use": "sig",
+        "crv": "P-256",
+        "x": "nRksY2YFXkZtXq5-6VbXnlg8hxl2h1WaW2IkgKH4ooY",
+        "y": "RONJHdBTApJa_9mFlJ7MwY-oBDCpMxo-ddh_AIqLoBg"
+      }
+    ],
+    "expect": "issuer"
+  },
+  {
+    "name": "another application",
+    "issuer": "https://id.moreau.example",
+    "client": "stackforge",
+    "domain": null,
+    "nonce": "n-1",
+    "now": 1798176000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"es\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":\"other\",\"exp\":1798176300,\"iat\":1798175995,\"nonce\":\"n-1\",\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "_mvTb7yxMKvTYGpGke51-HvI5dEBL2hIPKsQE3nMDXldtDF2zIa6w5gotv99PaKZY_SRzTcd2-AJnhPHIQbWhQ",
+    "keys": [
+      {
+        "kid": "es",
+        "kty": "EC",
+        "use": "sig",
+        "crv": "P-256",
+        "x": "nRksY2YFXkZtXq5-6VbXnlg8hxl2h1WaW2IkgKH4ooY",
+        "y": "RONJHdBTApJa_9mFlJ7MwY-oBDCpMxo-ddh_AIqLoBg"
+      }
+    ],
+    "expect": "audience"
+  },
+  {
+    "name": "several applications, given to this one",
+    "issuer": "https://id.moreau.example",
+    "client": "stackforge",
+    "domain": null,
+    "nonce": "n-1",
+    "now": 1798176000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"es\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":[\"other\",\"stackforge\"],\"exp\":1798176300,\"iat\":1798175995,\"nonce\":\"n-1\",\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\",\"azp\":\"stackforge\"}",
+    "signature": "YWIAzsu_p1gGi4p6Ex2sC2Reg-b3nYIZgj3_FOh6brdMBO0ux-fOPPy6v4f5Ixpl9QEaiQziCHp2zveCj_YdqQ",
+    "keys": [
+      {
+        "kid": "es",
+        "kty": "EC",
+        "use": "sig",
+        "crv": "P-256",
+        "x": "nRksY2YFXkZtXq5-6VbXnlg8hxl2h1WaW2IkgKH4ooY",
+        "y": "RONJHdBTApJa_9mFlJ7MwY-oBDCpMxo-ddh_AIqLoBg"
+      }
+    ],
+    "expect": {
+      "subject": "u-1",
+      "email": "marie@moreau.example",
+      "name": "Marie Petit",
+      "at": 1798175995
+    }
+  },
+  {
+    "name": "several applications, given to another",
+    "issuer": "https://id.moreau.example",
+    "client": "stackforge",
+    "domain": null,
+    "nonce": "n-1",
+    "now": 1798176000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"es\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":[\"other\",\"stackforge\"],\"exp\":1798176300,\"iat\":1798175995,\"nonce\":\"n-1\",\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\",\"azp\":\"other\"}",
+    "signature": "KF4Q55nG23cytOrqJ4ShMsCnaT83skv3WvwCkLPjRhdt5VKbB2AuDn2WU1uDYK93zsCljK4ut3QtSDDroxR5rA",
+    "keys": [
+      {
+        "kid": "es",
+        "kty": "EC",
+        "use": "sig",
+        "crv": "P-256",
+        "x": "nRksY2YFXkZtXq5-6VbXnlg8hxl2h1WaW2IkgKH4ooY",
+        "y": "RONJHdBTApJa_9mFlJ7MwY-oBDCpMxo-ddh_AIqLoBg"
+      }
+    ],
+    "expect": "audience"
+  },
+  {
+    "name": "several applications, given to nobody said",
+    "issuer": "https://id.moreau.example",
+    "client": "stackforge",
+    "domain": null,
+    "nonce": "n-1",
+    "now": 1798176000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"es\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":[\"other\",\"stackforge\"],\"exp\":1798176300,\"iat\":1798175995,\"nonce\":\"n-1\",\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "L_HAq5p4dcjwVFrpriGRiCXAFuGSoaf45dU572C8w25OV9BFEHT34ZcTDIvE9gZ_N56DSJ785Zw_gB1vl5Ytxw",
+    "keys": [
+      {
+        "kid": "es",
+        "kty": "EC",
+        "use": "sig",
+        "crv": "P-256",
+        "x": "nRksY2YFXkZtXq5-6VbXnlg8hxl2h1WaW2IkgKH4ooY",
+        "y": "RONJHdBTApJa_9mFlJ7MwY-oBDCpMxo-ddh_AIqLoBg"
+      }
+    ],
+    "expect": "audience"
+  },
+  {
+    "name": "one application, given to another",
+    "issuer": "https://id.moreau.example",
+    "client": "stackforge",
+    "domain": null,
+    "nonce": "n-1",
+    "now": 1798176000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"es\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":\"stackforge\",\"exp\":1798176300,\"iat\":1798175995,\"nonce\":\"n-1\",\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\",\"azp\":\"other\"}",
+    "signature": "iBCZ-1R3cJF-mLFHaxhMNkqRXg3kwnHxpAur3OmQfXQUz3_QqyI2cNs0JMc2niO3PJTI1zZ5LR1WU6BmPbs_fg",
+    "keys": [
+      {
+        "kid": "es",
+        "kty": "EC",
+        "use": "sig",
+        "crv": "P-256",
+        "x": "nRksY2YFXkZtXq5-6VbXnlg8hxl2h1WaW2IkgKH4ooY",
+        "y": "RONJHdBTApJa_9mFlJ7MwY-oBDCpMxo-ddh_AIqLoBg"
+      }
+    ],
+    "expect": "audience"
+  },
+  {
+    "name": "over a minute ago",
+    "issuer": "https://id.moreau.example",
+    "client": "stackforge",
+    "domain": null,
+    "nonce": "n-1",
+    "now": 1798176000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"es\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":\"stackforge\",\"exp\":1798175940,\"iat\":1798175995,\"nonce\":\"n-1\",\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "6RTSBZOp14i2kneTe77VVp2tnXxHIxa98mXWGmlhhlkjRX0zSpI-v3v0ZG1JW8nxbgo3rZiTJwTG8_A0v0sqKg",
+    "keys": [
+      {
+        "kid": "es",
+        "kty": "EC",
+        "use": "sig",
+        "crv": "P-256",
+        "x": "nRksY2YFXkZtXq5-6VbXnlg8hxl2h1WaW2IkgKH4ooY",
+        "y": "RONJHdBTApJa_9mFlJ7MwY-oBDCpMxo-ddh_AIqLoBg"
+      }
+    ],
+    "expect": "time"
+  },
+  {
+    "name": "over, within the minute clocks may be apart",
+    "issuer": "https://id.moreau.example",
+    "client": "stackforge",
+    "domain": null,
+    "nonce": "n-1",
+    "now": 1798176000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"es\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":\"stackforge\",\"exp\":1798175941,\"iat\":1798175995,\"nonce\":\"n-1\",\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "jBcnPj6A2q8Xo8Fb2REBkvN5Yek4gZH5mNupFkVLRKcY37xXyCYpDj37Np_ZpXurOiHhr0t5Thxtk-oQzl4dtA",
+    "keys": [
+      {
+        "kid": "es",
+        "kty": "EC",
+        "use": "sig",
+        "crv": "P-256",
+        "x": "nRksY2YFXkZtXq5-6VbXnlg8hxl2h1WaW2IkgKH4ooY",
+        "y": "RONJHdBTApJa_9mFlJ7MwY-oBDCpMxo-ddh_AIqLoBg"
+      }
+    ],
+    "expect": {
+      "subject": "u-1",
+      "email": "marie@moreau.example",
+      "name": "Marie Petit",
+      "at": 1798175995
+    }
+  },
+  {
+    "name": "no end",
+    "issuer": "https://id.moreau.example",
+    "client": "stackforge",
+    "domain": null,
+    "nonce": "n-1",
+    "now": 1798176000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"es\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":\"stackforge\",\"iat\":1798175995,\"nonce\":\"n-1\",\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "QsRXdJrUqVlOyUMIy4KxDbfl4Q1Ng1GKDtez4eGuT7MbVeTIpJxd9HpprYyocu8eg4wNBOMWhI1Yx50tNgD1Nw",
+    "keys": [
+      {
+        "kid": "es",
+        "kty": "EC",
+        "use": "sig",
+        "crv": "P-256",
+        "x": "nRksY2YFXkZtXq5-6VbXnlg8hxl2h1WaW2IkgKH4ooY",
+        "y": "RONJHdBTApJa_9mFlJ7MwY-oBDCpMxo-ddh_AIqLoBg"
+      }
+    ],
+    "expect": "time"
+  },
+  {
+    "name": "an end that is text",
+    "issuer": "https://id.moreau.example",
+    "client": "stackforge",
+    "domain": null,
+    "nonce": "n-1",
+    "now": 1798176000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"es\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":\"stackforge\",\"exp\":\"1798176300\",\"iat\":1798175995,\"nonce\":\"n-1\",\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "8S4XMVR94SS4fRp3JXvMU2DBLNwHyPet3fMaNJY8c-b2nhWRE81XoTEkVyOlI9rmK2p0sfjAUwfMB3cPhXQ7nA",
+    "keys": [
+      {
+        "kid": "es",
+        "kty": "EC",
+        "use": "sig",
+        "crv": "P-256",
+        "x": "nRksY2YFXkZtXq5-6VbXnlg8hxl2h1WaW2IkgKH4ooY",
+        "y": "RONJHdBTApJa_9mFlJ7MwY-oBDCpMxo-ddh_AIqLoBg"
+      }
+    ],
+    "expect": "time"
+  },
+  {
+    "name": "made in the future",
+    "issuer": "https://id.moreau.example",
+    "client": "stackforge",
+    "domain": null,
+    "nonce": "n-1",
+    "now": 1798176000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"es\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":\"stackforge\",\"exp\":1798176300,\"iat\":1798176061,\"nonce\":\"n-1\",\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "4i_ZgB86iPoAD2r8Q-4T5lke9fdpA3qDOqjOGdnTKNK9qwTqWK1XO84FF4YCH-iiX56zSjREHFmAhSQONf6wqQ",
+    "keys": [
+      {
+        "kid": "es",
+        "kty": "EC",
+        "use": "sig",
+        "crv": "P-256",
+        "x": "nRksY2YFXkZtXq5-6VbXnlg8hxl2h1WaW2IkgKH4ooY",
+        "y": "RONJHdBTApJa_9mFlJ7MwY-oBDCpMxo-ddh_AIqLoBg"
+      }
+    ],
+    "expect": "time"
+  },
+  {
+    "name": "made a little ahead of this clock",
+    "issuer": "https://id.moreau.example",
+    "client": "stackforge",
+    "domain": null,
+    "nonce": "n-1",
+    "now": 1798176000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"es\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":\"stackforge\",\"exp\":1798176300,\"iat\":1798176030,\"nonce\":\"n-1\",\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "Ra-33sZCwkYIjvJVUYN32c2TxzfRCcAp1k4qZQ_HZUzd0Bd3LL4K7EXm8cT1gykH89wpPHU-k560sO9ST4TPgQ",
+    "keys": [
+      {
+        "kid": "es",
+        "kty": "EC",
+        "use": "sig",
+        "crv": "P-256",
+        "x": "nRksY2YFXkZtXq5-6VbXnlg8hxl2h1WaW2IkgKH4ooY",
+        "y": "RONJHdBTApJa_9mFlJ7MwY-oBDCpMxo-ddh_AIqLoBg"
+      }
+    ],
+    "expect": {
+      "subject": "u-1",
+      "email": "marie@moreau.example",
+      "name": "Marie Petit",
+      "at": 1798176000
+    }
+  },
+  {
+    "name": "no time of making",
+    "issuer": "https://id.moreau.example",
+    "client": "stackforge",
+    "domain": null,
+    "nonce": "n-1",
+    "now": 1798176000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"es\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":\"stackforge\",\"exp\":1798176300,\"nonce\":\"n-1\",\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "OeVXi6C9ejEJ1fuWa8h3xdPwyJP7RX-IMl5WPNiFUWYeOYqHzn4GKbkt2X2NQjTSNNvsIMfGNC4DuSUHMbw9QQ",
+    "keys": [
+      {
+        "kid": "es",
+        "kty": "EC",
+        "use": "sig",
+        "crv": "P-256",
+        "x": "nRksY2YFXkZtXq5-6VbXnlg8hxl2h1WaW2IkgKH4ooY",
+        "y": "RONJHdBTApJa_9mFlJ7MwY-oBDCpMxo-ddh_AIqLoBg"
+      }
+    ],
+    "expect": "time"
+  },
+  {
+    "name": "not valid yet",
+    "issuer": "https://id.moreau.example",
+    "client": "stackforge",
+    "domain": null,
+    "nonce": "n-1",
+    "now": 1798176000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"es\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":\"stackforge\",\"exp\":1798176300,\"iat\":1798175995,\"nonce\":\"n-1\",\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\",\"nbf\":1798176061}",
+    "signature": "FqBFZ8YkOTp6KbB4EPptJyBQTmcBPCr6moguDgUlJu8GgBnHxdbw-_5YH4NQQNbjBu_CqPWkMXuh9Jx7OawmOA",
+    "keys": [
+      {
+        "kid": "es",
+        "kty": "EC",
+        "use": "sig",
+        "crv": "P-256",
+        "x": "nRksY2YFXkZtXq5-6VbXnlg8hxl2h1WaW2IkgKH4ooY",
+        "y": "RONJHdBTApJa_9mFlJ7MwY-oBDCpMxo-ddh_AIqLoBg"
+      }
+    ],
+    "expect": "time"
+  },
+  {
+    "name": "another nonce",
+    "issuer": "https://id.moreau.example",
+    "client": "stackforge",
+    "domain": null,
+    "nonce": "n-1",
+    "now": 1798176000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"es\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":\"stackforge\",\"exp\":1798176300,\"iat\":1798175995,\"nonce\":\"n-2\",\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "_368h77ynlo7AMaea9s7Ml1sUCHGOYsf_fN6V9dOiAW2pKhVCN7uwqw5Ypz35gGs9vzFYZ8IUmGw9qJ_L3BJQQ",
+    "keys": [
+      {
+        "kid": "es",
+        "kty": "EC",
+        "use": "sig",
+        "crv": "P-256",
+        "x": "nRksY2YFXkZtXq5-6VbXnlg8hxl2h1WaW2IkgKH4ooY",
+        "y": "RONJHdBTApJa_9mFlJ7MwY-oBDCpMxo-ddh_AIqLoBg"
+      }
+    ],
+    "expect": "nonce"
+  },
+  {
+    "name": "no nonce",
+    "issuer": "https://id.moreau.example",
+    "client": "stackforge",
+    "domain": null,
+    "nonce": "n-1",
+    "now": 1798176000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"es\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":\"stackforge\",\"exp\":1798176300,\"iat\":1798175995,\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "UEDUHr55JE9lOBpO-jqYqNpVU3gqOoi3GBayC_8hG-tfs7fw4k98sz2f8sG7WaLxddWEeE06hA2_WLVwE-3OlQ",
+    "keys": [
+      {
+        "kid": "es",
+        "kty": "EC",
+        "use": "sig",
+        "crv": "P-256",
+        "x": "nRksY2YFXkZtXq5-6VbXnlg8hxl2h1WaW2IkgKH4ooY",
+        "y": "RONJHdBTApJa_9mFlJ7MwY-oBDCpMxo-ddh_AIqLoBg"
+      }
+    ],
+    "expect": "nonce"
+  },
+  {
+    "name": "no subject",
+    "issuer": "https://id.moreau.example",
+    "client": "stackforge",
+    "domain": null,
+    "nonce": "n-1",
+    "now": 1798176000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"es\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"aud\":\"stackforge\",\"exp\":1798176300,\"iat\":1798175995,\"nonce\":\"n-1\",\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "lkWU9rbSuLnfZW4LyErg2T8W-pP2UQQ7ELrC4-NpHEMSuA049H2hYLLM440GsgkFsRAjUmphyk1Ai4KQ7z83Jw",
+    "keys": [
+      {
+        "kid": "es",
+        "kty": "EC",
+        "use": "sig",
+        "crv": "P-256",
+        "x": "nRksY2YFXkZtXq5-6VbXnlg8hxl2h1WaW2IkgKH4ooY",
+        "y": "RONJHdBTApJa_9mFlJ7MwY-oBDCpMxo-ddh_AIqLoBg"
+      }
+    ],
+    "expect": "subject"
+  },
+  {
+    "name": "an empty subject",
+    "issuer": "https://id.moreau.example",
+    "client": "stackforge",
+    "domain": null,
+    "nonce": "n-1",
+    "now": 1798176000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"es\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"\",\"aud\":\"stackforge\",\"exp\":1798176300,\"iat\":1798175995,\"nonce\":\"n-1\",\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "N-AehlTd_wikdg7E-TxHSryuiBaTQTgJH__m1rpEN33yxJ-fryDGWg1rw82R0VNSQ7IJ1TsIiHV4XwjUdqgUcw",
+    "keys": [
+      {
+        "kid": "es",
+        "kty": "EC",
+        "use": "sig",
+        "crv": "P-256",
+        "x": "nRksY2YFXkZtXq5-6VbXnlg8hxl2h1WaW2IkgKH4ooY",
+        "y": "RONJHdBTApJa_9mFlJ7MwY-oBDCpMxo-ddh_AIqLoBg"
+      }
+    ],
+    "expect": "subject"
+  },
+  {
+    "name": "signed in at the company an hour ago",
+    "issuer": "https://id.moreau.example",
+    "client": "stackforge",
+    "domain": null,
+    "nonce": "n-1",
+    "now": 1798176000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"es\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":\"stackforge\",\"exp\":1798176300,\"iat\":1798175995,\"nonce\":\"n-1\",\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\",\"auth_time\":1798172400}",
+    "signature": "roA0RYMu3ORmczWrzZalbSdgAu8KaXYl8o1P-gBRS02ToTw_bKtpWvF5wuD3UlXEYxmFb47PmGwTunjgOkl4pQ",
+    "keys": [
+      {
+        "kid": "es",
+        "kty": "EC",
+        "use": "sig",
+        "crv": "P-256",
+        "x": "nRksY2YFXkZtXq5-6VbXnlg8hxl2h1WaW2IkgKH4ooY",
+        "y": "RONJHdBTApJa_9mFlJ7MwY-oBDCpMxo-ddh_AIqLoBg"
+      }
+    ],
+    "expect": {
+      "subject": "u-1",
+      "email": "marie@moreau.example",
+      "name": "Marie Petit",
+      "at": 1798172400
+    }
+  },
+  {
+    "name": "an address the company did not prove",
+    "issuer": "https://id.moreau.example",
+    "client": "stackforge",
+    "domain": null,
+    "nonce": "n-1",
+    "now": 1798176000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"es\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":\"stackforge\",\"exp\":1798176300,\"iat\":1798175995,\"nonce\":\"n-1\",\"email\":\"marie@moreau.example\",\"email_verified\":false,\"name\":\"Marie Petit\"}",
+    "signature": "1I79r-qOPacjDfijxzZsonX1ifcGjOwtU8xl9_4gYZWulUl3c_7xChMv0wX5ui4Ubp770eQgs5gBfUfAHF0xxg",
+    "keys": [
+      {
+        "kid": "es",
+        "kty": "EC",
+        "use": "sig",
+        "crv": "P-256",
+        "x": "nRksY2YFXkZtXq5-6VbXnlg8hxl2h1WaW2IkgKH4ooY",
+        "y": "RONJHdBTApJa_9mFlJ7MwY-oBDCpMxo-ddh_AIqLoBg"
+      }
+    ],
+    "expect": {
+      "subject": "u-1",
+      "email": null,
+      "name": "Marie Petit",
+      "at": 1798175995
+    }
+  },
+  {
+    "name": "an address the company says nothing of",
+    "issuer": "https://id.moreau.example",
+    "client": "stackforge",
+    "domain": null,
+    "nonce": "n-1",
+    "now": 1798176000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"es\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":\"stackforge\",\"exp\":1798176300,\"iat\":1798175995,\"nonce\":\"n-1\",\"email\":\"marie@moreau.example\",\"name\":\"Marie Petit\"}",
+    "signature": "7YjaFFahXkVg_piL4MkefuRyohHUrxlClu4vZyTgBIWMKH0T_GK7k-CINbBXo14m_tUIiC_MIb0WF5NcQy0QgQ",
+    "keys": [
+      {
+        "kid": "es",
+        "kty": "EC",
+        "use": "sig",
+        "crv": "P-256",
+        "x": "nRksY2YFXkZtXq5-6VbXnlg8hxl2h1WaW2IkgKH4ooY",
+        "y": "RONJHdBTApJa_9mFlJ7MwY-oBDCpMxo-ddh_AIqLoBg"
+      }
+    ],
+    "expect": {
+      "subject": "u-1",
+      "email": null,
+      "name": "Marie Petit",
+      "at": 1798175995
+    }
+  },
+  {
+    "name": "an address proven, in text",
+    "issuer": "https://id.moreau.example",
+    "client": "stackforge",
+    "domain": null,
+    "nonce": "n-1",
+    "now": 1798176000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"es\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":\"stackforge\",\"exp\":1798176300,\"iat\":1798175995,\"nonce\":\"n-1\",\"email\":\"marie@moreau.example\",\"email_verified\":\"true\",\"name\":\"Marie Petit\"}",
+    "signature": "q05jiCmi3oheHFJB1thqqv1vM8vv1Lc6St5o-adqIo5m8wS5Ujgkw1PCbvlBGLS_eSA72nDpuX9WWoartXlC7w",
+    "keys": [
+      {
+        "kid": "es",
+        "kty": "EC",
+        "use": "sig",
+        "crv": "P-256",
+        "x": "nRksY2YFXkZtXq5-6VbXnlg8hxl2h1WaW2IkgKH4ooY",
+        "y": "RONJHdBTApJa_9mFlJ7MwY-oBDCpMxo-ddh_AIqLoBg"
+      }
+    ],
+    "expect": {
+      "subject": "u-1",
+      "email": "marie@moreau.example",
+      "name": "Marie Petit",
+      "at": 1798175995
+    }
+  },
+  {
+    "name": "an address that is none",
+    "issuer": "https://id.moreau.example",
+    "client": "stackforge",
+    "domain": null,
+    "nonce": "n-1",
+    "now": 1798176000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"es\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":\"stackforge\",\"exp\":1798176300,\"iat\":1798175995,\"nonce\":\"n-1\",\"email\":\"marie\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "BM1Cestr9HgEuaIg-2-GgG9WYuGmRxOFVa26OFst8IDxGnUOb9QYKSLxlC-JkrHcfjB4jIpmPkDCVW0fXwI_bA",
+    "keys": [
+      {
+        "kid": "es",
+        "kty": "EC",
+        "use": "sig",
+        "crv": "P-256",
+        "x": "nRksY2YFXkZtXq5-6VbXnlg8hxl2h1WaW2IkgKH4ooY",
+        "y": "RONJHdBTApJa_9mFlJ7MwY-oBDCpMxo-ddh_AIqLoBg"
+      }
+    ],
+    "expect": {
+      "subject": "u-1",
+      "email": null,
+      "name": "Marie Petit",
+      "at": 1798175995
+    }
+  },
+  {
+    "name": "no name",
+    "issuer": "https://id.moreau.example",
+    "client": "stackforge",
+    "domain": null,
+    "nonce": "n-1",
+    "now": 1798176000,
+    "header": "{\"alg\":\"ES256\",\"kid\":\"es\"}",
+    "claims": "{\"iss\":\"https://id.moreau.example\",\"sub\":\"u-1\",\"aud\":\"stackforge\",\"exp\":1798176300,\"iat\":1798175995,\"nonce\":\"n-1\",\"email\":\"marie@moreau.example\",\"email_verified\":true}",
+    "signature": "_XVYvRpPM0tv1jXyZkQNY-0sDsZV5x-_cDaN6GKKnoREJyaGtjZfcFQ0m_h7HhBl29abiyC9VC8Z0Bpmdombqg",
+    "keys": [
+      {
+        "kid": "es",
+        "kty": "EC",
+        "use": "sig",
+        "crv": "P-256",
+        "x": "nRksY2YFXkZtXq5-6VbXnlg8hxl2h1WaW2IkgKH4ooY",
+        "y": "RONJHdBTApJa_9mFlJ7MwY-oBDCpMxo-ddh_AIqLoBg"
+      }
+    ],
+    "expect": {
+      "subject": "u-1",
+      "email": "marie@moreau.example",
+      "name": null,
+      "at": 1798175995
+    }
+  },
+  {
+    "name": "Microsoft: the person of the tenant, by their sign-in name",
+    "issuer": "https://login.microsoftonline.com/6f1c1f0e-2f53-4a53-9b7e-0d3f6f7f1a11/v2.0",
+    "client": "stackforge",
+    "domain": null,
+    "nonce": "n-1",
+    "now": 1798176000,
+    "header": "{\"alg\":\"RS256\",\"kid\":\"rs\"}",
+    "claims": "{\"iss\":\"https://login.microsoftonline.com/6f1c1f0e-2f53-4a53-9b7e-0d3f6f7f1a11/v2.0\",\"sub\":\"u-1\",\"aud\":\"stackforge\",\"exp\":1798176300,\"iat\":1798175995,\"nonce\":\"n-1\",\"email\":\"boss@moreau.example\",\"name\":\"Marie Petit\",\"oid\":\"0b0f0c55-8a4c-4a57-a2a8-6d1d1c2f0001\",\"tid\":\"6f1c1f0e-2f53-4a53-9b7e-0d3f6f7f1a11\",\"preferred_username\":\"marie@moreau.example\"}",
+    "signature": "doHRTFEP2SUdY5CJlaNSFbwTryTG8cxjikqT9KM8uMXTGb9xMFRC8HCjPjj5y6dowQ_JXMCyjelB51E0wcs9ii2cSekriM5cgA4dn-eWzSU8KeAcTclOC1D2KIzqP2hmNdegHZZwbZGaX-ELw1ncAVWg-pSwXLqDzDUeZEp2OAT9tec8AWITstpaSFhNDcaMlXr50kco392uW-ifKb-7gfiIHVkobO9lM4YR575bgV2R8NgbqGApPme9p9SbS0qxP7Dv6KVoby2lSmMY_xYBc05Ps2cDy49vOiV9v3LbaojK7zSEHz4hfQx4lROmwUrk06Yo51IXk8ZC0YySswC66g",
+    "keys": [
+      {
+        "kid": "rs",
+        "kty": "RSA",
+        "use": "sig",
+        "n": "tgTVlWf0NpNIAaKkIQ141PpsQJkDnH_RaNYHFLpPdz-kKqJ6GtcIE1gV3uDXRyVd8KVMKC1U6rl4AHBLZwUUl_tLcdGezjj9E9jclwkqkxKcHR80qf9Fms_dlWynvkG4XdI_Wwo_j72-3iSksneYSK02vNZhx2X2qEuN2HbjJ_13SujBfuSpl2lq7OQtY_LUmswRQ-g1-ZFbvezwFfwpY86RTUyw2kHzzea6rlzOf0WKHy6HqqDnG25FUUS4V49Cp8BuIHJSg7hNlEv_dTR6AJoYzOyyQ0hA8ee2R-DaIrIW8C7DOFgsRKsiVePGxIF4EzGRriBBps-us5i9wL4tGQ",
+        "e": "AQAB"
+      }
+    ],
+    "expect": {
+      "subject": "0b0f0c55-8a4c-4a57-a2a8-6d1d1c2f0001",
+      "email": "marie@moreau.example",
+      "name": "Marie Petit",
+      "at": 1798175995
+    }
+  },
+  {
+    "name": "Microsoft: a guest keeps no address",
+    "issuer": "https://login.microsoftonline.com/6f1c1f0e-2f53-4a53-9b7e-0d3f6f7f1a11/v2.0",
+    "client": "stackforge",
+    "domain": null,
+    "nonce": "n-1",
+    "now": 1798176000,
+    "header": "{\"alg\":\"RS256\",\"kid\":\"rs\"}",
+    "claims": "{\"iss\":\"https://login.microsoftonline.com/6f1c1f0e-2f53-4a53-9b7e-0d3f6f7f1a11/v2.0\",\"sub\":\"u-1\",\"aud\":\"stackforge\",\"exp\":1798176300,\"iat\":1798175995,\"nonce\":\"n-1\",\"email\":\"boss@moreau.example\",\"name\":\"Marie Petit\",\"oid\":\"0b0f0c55-8a4c-4a57-a2a8-6d1d1c2f0001\",\"tid\":\"6f1c1f0e-2f53-4a53-9b7e-0d3f6f7f1a11\",\"preferred_username\":\"marie@moreau.example\",\"idp\":\"https://sts.windows.net/9188040d-6c67-4c5b-b112-36a304b66dad/\"}",
+    "signature": "lRWAUS1GhhQNXI9RfTdDWDXOwARr-nc4qRYglLJDBWA1Gjfc3RaWJilDvTMCknX4HnTxptjFD3jHoz5_RhcKKtmtxDVJ59btAEdX-mYNtk22MwreQ0GGRY1X7TzU1bcmaPoPXhTHpN6eHWtBWUr686LmrpmvOZ5sp3iekTybeQsLZ9SRi_c0owONI96_27qVwETYpbvx-98cdN-IxrCnQ0gqQtivBcbx0YvkLEVnqSTBwCcu50rFHbZRRMQ_832eB7ebDa7Sa_cCr5Rc3Vhm_QaoZTrs90EjCwrn4K-orIDuYcZ6HGpovC0_ymCjUCbDIYt6ilRlQn-RDhpaz9j4kA",
+    "keys": [
+      {
+        "kid": "rs",
+        "kty": "RSA",
+        "use": "sig",
+        "n": "tgTVlWf0NpNIAaKkIQ141PpsQJkDnH_RaNYHFLpPdz-kKqJ6GtcIE1gV3uDXRyVd8KVMKC1U6rl4AHBLZwUUl_tLcdGezjj9E9jclwkqkxKcHR80qf9Fms_dlWynvkG4XdI_Wwo_j72-3iSksneYSK02vNZhx2X2qEuN2HbjJ_13SujBfuSpl2lq7OQtY_LUmswRQ-g1-ZFbvezwFfwpY86RTUyw2kHzzea6rlzOf0WKHy6HqqDnG25FUUS4V49Cp8BuIHJSg7hNlEv_dTR6AJoYzOyyQ0hA8ee2R-DaIrIW8C7DOFgsRKsiVePGxIF4EzGRriBBps-us5i9wL4tGQ",
+        "e": "AQAB"
+      }
+    ],
+    "expect": {
+      "subject": "0b0f0c55-8a4c-4a57-a2a8-6d1d1c2f0001",
+      "email": null,
+      "name": "Marie Petit",
+      "at": 1798175995
+    }
+  },
+  {
+    "name": "Microsoft: no person of the tenant",
+    "issuer": "https://login.microsoftonline.com/6f1c1f0e-2f53-4a53-9b7e-0d3f6f7f1a11/v2.0",
+    "client": "stackforge",
+    "domain": null,
+    "nonce": "n-1",
+    "now": 1798176000,
+    "header": "{\"alg\":\"RS256\",\"kid\":\"rs\"}",
+    "claims": "{\"iss\":\"https://login.microsoftonline.com/6f1c1f0e-2f53-4a53-9b7e-0d3f6f7f1a11/v2.0\",\"sub\":\"u-1\",\"aud\":\"stackforge\",\"exp\":1798176300,\"iat\":1798175995,\"nonce\":\"n-1\",\"email\":\"boss@moreau.example\",\"name\":\"Marie Petit\",\"tid\":\"6f1c1f0e-2f53-4a53-9b7e-0d3f6f7f1a11\",\"preferred_username\":\"marie@moreau.example\"}",
+    "signature": "IYt8FQVdBPHEBUbzgUoKv_vltHorrQyUaAkoI7T2LBPPV9VZV-lBjVzr67p6Pd4c7r9Saf24c-5cKHJpcuue4Zf4vzBkrMEbhMbOB0nMU5M6iiDdXpvdrs5bb0-shvj57idyZkG5Rq9Jr3787tZv2BpIyFFFfrJpyVNSPeuVuHSPX0E_h3XrTFewHCBRllWc9IAgmmTUdi5j19bRML7gu5BYZ9Duiix4KC1lU5gftB4wAh3wDjsOiLCkd6AFkjg6TOELxd5sd2iacySa1qLe2K_eVpwiSPQuAopMtrbAWxAsRl-YO9LbB5SZLv5QaGBsjLzMDL1le4BC2MlCZVfjzQ",
+    "keys": [
+      {
+        "kid": "rs",
+        "kty": "RSA",
+        "use": "sig",
+        "n": "tgTVlWf0NpNIAaKkIQ141PpsQJkDnH_RaNYHFLpPdz-kKqJ6GtcIE1gV3uDXRyVd8KVMKC1U6rl4AHBLZwUUl_tLcdGezjj9E9jclwkqkxKcHR80qf9Fms_dlWynvkG4XdI_Wwo_j72-3iSksneYSK02vNZhx2X2qEuN2HbjJ_13SujBfuSpl2lq7OQtY_LUmswRQ-g1-ZFbvezwFfwpY86RTUyw2kHzzea6rlzOf0WKHy6HqqDnG25FUUS4V49Cp8BuIHJSg7hNlEv_dTR6AJoYzOyyQ0hA8ee2R-DaIrIW8C7DOFgsRKsiVePGxIF4EzGRriBBps-us5i9wL4tGQ",
+        "e": "AQAB"
+      }
+    ],
+    "expect": "subject"
+  },
+  {
+    "name": "Microsoft: another tenant",
+    "issuer": "https://login.microsoftonline.com/6f1c1f0e-2f53-4a53-9b7e-0d3f6f7f1a11/v2.0",
+    "client": "stackforge",
+    "domain": null,
+    "nonce": "n-1",
+    "now": 1798176000,
+    "header": "{\"alg\":\"RS256\",\"kid\":\"rs\"}",
+    "claims": "{\"iss\":\"https://login.microsoftonline.com/6f1d1f0e-2f53-4a53-9b7e-0d3f6f7f1a11/v2.0\",\"sub\":\"u-1\",\"aud\":\"stackforge\",\"exp\":1798176300,\"iat\":1798175995,\"nonce\":\"n-1\",\"email\":\"boss@moreau.example\",\"name\":\"Marie Petit\",\"oid\":\"0b0f0c55-8a4c-4a57-a2a8-6d1d1c2f0001\",\"tid\":\"6f1c1f0e-2f53-4a53-9b7e-0d3f6f7f1a11\",\"preferred_username\":\"marie@moreau.example\"}",
+    "signature": "hGvqzv-wI5dhz2yfPR8aIjOy9cU3loFHXMtm7X5S1m2mzKchmkyrer9WXGdu0lLfaaPuuec_WU5tttzYDmLKl9to8RvjsbWPqIEgB3JTeNwR4QbDTZhS6FTV4xmaq9SDRd6CuPFcxCR0Y2Ahi0k-dtKZ7K5rv8kSSdRClXjx288eIbtoeHe9grcwrGlPWBSLwCUc7A4lIUSMtez10Tt4PgROiiU6WEqGRizTi8eidSyzqPWWXXmclcUOgfsB6XLhEXG6lonGp8JYBbYAbmzyrRkrd39XabjVH7DxxAFzRn6HCcYYpS2W2qYUNBn4rT1RSJgzze_XLv8yZk8HQHUs8w",
+    "keys": [
+      {
+        "kid": "rs",
+        "kty": "RSA",
+        "use": "sig",
+        "n": "tgTVlWf0NpNIAaKkIQ141PpsQJkDnH_RaNYHFLpPdz-kKqJ6GtcIE1gV3uDXRyVd8KVMKC1U6rl4AHBLZwUUl_tLcdGezjj9E9jclwkqkxKcHR80qf9Fms_dlWynvkG4XdI_Wwo_j72-3iSksneYSK02vNZhx2X2qEuN2HbjJ_13SujBfuSpl2lq7OQtY_LUmswRQ-g1-ZFbvezwFfwpY86RTUyw2kHzzea6rlzOf0WKHy6HqqDnG25FUUS4V49Cp8BuIHJSg7hNlEv_dTR6AJoYzOyyQ0hA8ee2R-DaIrIW8C7DOFgsRKsiVePGxIF4EzGRriBBps-us5i9wL4tGQ",
+        "e": "AQAB"
+      }
+    ],
+    "expect": "issuer"
+  },
+  {
+    "name": "Google: an account of the Workspace",
+    "issuer": "https://accounts.google.com",
+    "client": "stackforge",
+    "domain": "moreau.example",
+    "nonce": "n-1",
+    "now": 1798176000,
+    "header": "{\"alg\":\"RS256\",\"kid\":\"rs\"}",
+    "claims": "{\"iss\":\"https://accounts.google.com\",\"sub\":\"u-1\",\"aud\":\"stackforge\",\"exp\":1798176300,\"iat\":1798175995,\"nonce\":\"n-1\",\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\",\"hd\":\"moreau.example\"}",
+    "signature": "Mbd_JcfMWux3BTFUeMgDgmf1GdzfN8bca0fzhk70AzXU1S5k2Z0Gl3ZdCUpkRotQIWPouz1byDVu9f0I2LUoAm3Quh2-UWlr1qN8eiohNQGc3SvsbwBDYyiF3uJpNiQ9AQiHoFz8SCsq34DDtCWPWzIcHk8A1vLDOBnDFfV8EF59pCmlQwv7s7SrztFdGK3170JErW1j1JUtrynSEvlskh0FeCN9cawicTxoipAz8wiCr2HepbClCZNUEPrUWhtnlj4-4Rwp2GxVL-Yi7mgvheTghxyQuUKfPKvccwhk9IZG62_ePSLOyyD6tC7aH83GHDwj8HusA4RsUmN0ag_khw",
+    "keys": [
+      {
+        "kid": "rs",
+        "kty": "RSA",
+        "use": "sig",
+        "n": "tgTVlWf0NpNIAaKkIQ141PpsQJkDnH_RaNYHFLpPdz-kKqJ6GtcIE1gV3uDXRyVd8KVMKC1U6rl4AHBLZwUUl_tLcdGezjj9E9jclwkqkxKcHR80qf9Fms_dlWynvkG4XdI_Wwo_j72-3iSksneYSK02vNZhx2X2qEuN2HbjJ_13SujBfuSpl2lq7OQtY_LUmswRQ-g1-ZFbvezwFfwpY86RTUyw2kHzzea6rlzOf0WKHy6HqqDnG25FUUS4V49Cp8BuIHJSg7hNlEv_dTR6AJoYzOyyQ0hA8ee2R-DaIrIW8C7DOFgsRKsiVePGxIF4EzGRriBBps-us5i9wL4tGQ",
+        "e": "AQAB"
+      }
+    ],
+    "expect": {
+      "subject": "u-1",
+      "email": "marie@moreau.example",
+      "name": "Marie Petit",
+      "at": 1798175995
+    }
+  },
+  {
+    "name": "Google: an account of another Workspace",
+    "issuer": "https://accounts.google.com",
+    "client": "stackforge",
+    "domain": "moreau.example",
+    "nonce": "n-1",
+    "now": 1798176000,
+    "header": "{\"alg\":\"RS256\",\"kid\":\"rs\"}",
+    "claims": "{\"iss\":\"https://accounts.google.com\",\"sub\":\"u-1\",\"aud\":\"stackforge\",\"exp\":1798176300,\"iat\":1798175995,\"nonce\":\"n-1\",\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\",\"hd\":\"other.example\"}",
+    "signature": "swPF7_cKshNdAYHW1BMLuRxp-HC1NIMlSu0VKgXbXT9zc474TVFIej4uA5ux2GL3hODBekKOeZu2_W97BExAlheTpWhZbFxNiKGtqHemL5jnp4XmJ0J9HjORQSZHzVe1OUskInhwB6ovtvGCWspjNCRlIXoujoIqteUtldSp5_4z7wxbXtTzxPptHBrNzzPPtLwz1WfI5fGVg3BW_QuLchOFNk_DwKSSbM7wOMCQV0clbwZnSlMacbMt2-qWtyy3rtEEockvzhjN90DW-boDuuCSgRu6gjmeKGm6E9oKuG9P_Jxv8p4ErSyNUhgTZTiaepjKc_hDsRN51KMbHCkn-Q",
+    "keys": [
+      {
+        "kid": "rs",
+        "kty": "RSA",
+        "use": "sig",
+        "n": "tgTVlWf0NpNIAaKkIQ141PpsQJkDnH_RaNYHFLpPdz-kKqJ6GtcIE1gV3uDXRyVd8KVMKC1U6rl4AHBLZwUUl_tLcdGezjj9E9jclwkqkxKcHR80qf9Fms_dlWynvkG4XdI_Wwo_j72-3iSksneYSK02vNZhx2X2qEuN2HbjJ_13SujBfuSpl2lq7OQtY_LUmswRQ-g1-ZFbvezwFfwpY86RTUyw2kHzzea6rlzOf0WKHy6HqqDnG25FUUS4V49Cp8BuIHJSg7hNlEv_dTR6AJoYzOyyQ0hA8ee2R-DaIrIW8C7DOFgsRKsiVePGxIF4EzGRriBBps-us5i9wL4tGQ",
+        "e": "AQAB"
+      }
+    ],
+    "expect": "directory"
+  },
+  {
+    "name": "Google: an account of nobody's Workspace",
+    "issuer": "https://accounts.google.com",
+    "client": "stackforge",
+    "domain": "moreau.example",
+    "nonce": "n-1",
+    "now": 1798176000,
+    "header": "{\"alg\":\"RS256\",\"kid\":\"rs\"}",
+    "claims": "{\"iss\":\"https://accounts.google.com\",\"sub\":\"u-1\",\"aud\":\"stackforge\",\"exp\":1798176300,\"iat\":1798175995,\"nonce\":\"n-1\",\"email\":\"marie@moreau.example\",\"email_verified\":true,\"name\":\"Marie Petit\"}",
+    "signature": "Wkh5C9tDlg5oAClistH4sfgWDxAfQDFddrNcMY7XnBpNGU5Mt7Kudy4VqGdCueON2TBqYiptNEyDThzQggfjJI3ljXKqGXTNwHRQ1LcQ6iCCR7STj46M9426WmY2CaLFESDSmAygghQBdchigEHyn4XpXK4QT4rGcXpnniAxvgLNsUy65MxddJEX92Eyd22GnMcMC4KqB6ygAUmQpX3ALDsod_fdcNgv2gf6HwXMpPY3hF1cDJxzcgXM-3yD1rp6oZBCGE0eXBpG-fCdMsQcTPJcF5p161HYhEOJf-w63PUdTXhXMcAr8J-p-Yl1ITuwtoranJavejTjtuPVwJDBCA",
+    "keys": [
+      {
+        "kid": "rs",
+        "kty": "RSA",
+        "use": "sig",
+        "n": "tgTVlWf0NpNIAaKkIQ141PpsQJkDnH_RaNYHFLpPdz-kKqJ6GtcIE1gV3uDXRyVd8KVMKC1U6rl4AHBLZwUUl_tLcdGezjj9E9jclwkqkxKcHR80qf9Fms_dlWynvkG4XdI_Wwo_j72-3iSksneYSK02vNZhx2X2qEuN2HbjJ_13SujBfuSpl2lq7OQtY_LUmswRQ-g1-ZFbvezwFfwpY86RTUyw2kHzzea6rlzOf0WKHy6HqqDnG25FUUS4V49Cp8BuIHJSg7hNlEv_dTR6AJoYzOyyQ0hA8ee2R-DaIrIW8C7DOFgsRKsiVePGxIF4EzGRriBBps-us5i9wL4tGQ",
+        "e": "AQAB"
+      }
+    ],
+    "expect": "directory"
+  }
+]

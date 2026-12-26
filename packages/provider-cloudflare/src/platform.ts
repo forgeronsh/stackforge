@@ -11,7 +11,7 @@ import type { TrustEnvelope } from "@stackforge/contracts/trust";
 import { euStub } from "./jurisdiction.ts";
 import { AccountsObject, type AccountBindings } from "./accounts.ts";
 import { r2BackupStore, type BackupStore } from "./backup.ts";
-import { appCode, codeMode, type CodeBindings } from "./code.ts";
+import { appCode, codeMode, readCode, type CodeBindings } from "./code.ts";
 import { ControlObject, type ControlBindings } from "./control.ts";
 import type { BuildObject } from "./builds.ts";
 import { DeployObject, r2BlobStore, type DeployOrgHost } from "./deploys.ts";
@@ -104,6 +104,14 @@ export class AppHostObject extends BaseAppHost {
 
   protected override appCode(digest = this.codeDigest()): AppCode | null {
     return digest === null ? null : appCode(this.env as PlatformBindings, this.codeStore(), digest);
+  }
+
+  protected override async computeScript(path: string): Promise<Uint8Array<ArrayBuffer> | null> {
+    const digest = this.codeDigest();
+    const store = this.codeStore();
+    if (digest === null || store === null) return null;
+    const module = (await readCode(store, digest)).modules[path.slice("worker/".length)];
+    return typeof module === "object" && "data" in module ? new Uint8Array(module.data) : null;
   }
 
   protected override platformMail(org: string, message: PlatformMail): Promise<void> {

@@ -4,7 +4,18 @@ import { AppDatabase, Failure, WorkStore, keepHistory } from "@stackforge/host-c
 import { HostFake, memorySqlite } from "@stackforge/testing";
 import { describe, expect, it } from "vitest";
 
-import { app, domainError, exporter, importer, one, table, tableSql, z } from "./index.ts";
+import {
+  app,
+  domainError,
+  exporter,
+  importer,
+  one,
+  readSheet,
+  table,
+  tableSql,
+  writeSheet,
+  z,
+} from "./index.ts";
 import type { Branded } from "./definition.ts";
 import { Engine } from "./runtime/engine.ts";
 
@@ -75,6 +86,12 @@ const contactsOut = exporter({
 });
 
 class Crash extends Error {}
+
+const cellsOf = async (file: Uint8Array) => {
+  const all: unknown[][] = [];
+  for await (const { cells } of readSheet(file)) all.push(cells);
+  return all;
+};
 
 function serve(definitions: Branded[] = []) {
   let now = T;
@@ -174,10 +191,24 @@ function serve(definitions: Branded[] = []) {
       return id;
     },
     status: (id: string) => run("companies.import", { do: "status", id }),
-    async file(url: string): Promise<string> {
+    async bytes(url: string): Promise<Uint8Array> {
       const { key } = files.get(url) as { key: string };
       const reply = await store.call({ op: "blob.get", resource: "main", args: { key } } as never);
-      return Buffer.from((reply as any).result.body, "base64").toString("utf8");
+      return Buffer.from((reply as any).result.body, "base64");
+    },
+    async file(url: string): Promise<string> {
+      return Buffer.from(await this.bytes(url)).toString("utf8");
+    },
+    /** Sends an Excel file as a browser does; gives the id of the import. */
+    async send(file: ReadableStream<Uint8Array>): Promise<string> {
+      const bytes = Buffer.from(await new Response(file).arrayBuffer());
+      const { id } = await run("companies.import", {
+        ...{ do: "upload", name: "clients.xlsx", size: bytes.length },
+      });
+      const args = { key: `imports/${id}/source`, body: bytes.toString("base64") };
+      const reply = await store.call({ op: "blob.put", resource: "main", args } as never);
+      expect(reply).toMatchObject({ ok: true });
+      return id;
     },
     async keys(): Promise<string[]> {
       const reply = await store.call({ op: "blob.list", resource: "main", args: {} } as never);
@@ -248,6 +279,53 @@ describe("importer()", () => {
     expect(t.audit.map((a) => a.event)).toEqual(["companies.import"]);
     await expect(t.imports({ do: "start", id })).rejects.toThrow("already");
     expect((await t.imports({ do: "list" })).imports).toHaveLength(1);
+  });
+
+  it("reads an Excel file, and gives the refused rows back in one", async () => {
+    const t = serve();
+    const since = new Date("2025-12-31T00:00:00Z");
+    const id = await t.send(
+      writeSheet([
+        { name: "Notes", columns: ["Read me"], rows: [["Nothing here."]] },
+        {
+          name: "Clients",
+          columns: ["Société", "Domain", "Montant (€)", "Client depuis"],
+          rows: [
+            ["Moreau", "moreau.fr", 1234.567, since],
+            [],
+            [75001, "paris.fr", "1 200,5", "2026-01-02"],
+            ["Banned", "banned.fr", 1, since],
+          ],
+        },
+      ]),
+    );
+    expect(await t.imports({ do: "read", id })).toMatchObject({
+      sheets: ["Notes", "Clients"],
+      columns: [{ title: "Read me", field: null }],
+    });
+    const { columns, questions } = await t.imports({ do: "read", id, sheet: "Clients" });
+    expect(columns).toMatchObject([
+      { samples: ["Moreau", "75001", "Banned"], field: "name" },
+      { field: "domain" },
+      { samples: ["1234.567", "1 200,5", "1"], field: "revenue" },
+      { samples: ["2025-12-31", "2026-01-02", "2025-12-31"], field: "since" },
+    ]);
+    expect(questions).toEqual([]);
+    await expect(t.imports({ do: "read", id, sheet: "Other" })).rejects.toThrow("`Clients`");
+
+    await t.imports({ do: "start", id, sheet: "Clients" });
+    await t.drain();
+    const done = await t.status(id);
+    expect(done).toMatchObject({ state: "done", total: 3, created: 2, refused: 1 });
+    expect(done.reasons).toEqual([{ line: 5, reason: "This company is banned." }]);
+    expect(t.sql("SELECT name, revenue, since FROM companies ORDER BY id")).toEqual([
+      ["75001", 1200.5, "2026-01-02T00:00:00.000Z"],
+      ["Moreau", 1234.567, "2025-12-31T00:00:00.000Z"],
+    ]);
+    expect(await cellsOf(await t.bytes(done.report))).toEqual([
+      ["Société", "Domain", "Montant (€)", "Client depuis", "Line", "Reason"],
+      ["Banned", "banned.fr", 1, since, 5, "This company is banned."],
+    ]);
   });
 
   it("asks once when a date can be read in two ways", async () => {
@@ -394,6 +472,9 @@ describe("exporter()", () => {
     const some = await t.run("companies.export", {
       ...{ do: "start", format: "jsonl", where: { name: { in: ["C1", "C2"] } } },
     });
+    const sheet = await t.run("companies.export", {
+      ...{ do: "start", format: "xlsx", where: { name: { in: ["C1", "C2"] } } },
+    });
     const other = await t.run("contacts.export", { do: "start" });
     await t.drain();
     const { url } = await t.run("companies.export", { do: "status", id: some.id });
@@ -401,6 +482,12 @@ describe("exporter()", () => {
       "",
       '{"Name":"C1","Revenue":1,"Since":null}',
       '{"Name":"C2","Revenue":2,"Since":null}',
+    ]);
+    const { url: third } = await t.run("companies.export", { do: "status", id: sheet.id });
+    expect((await cellsOf(await t.bytes(third))).toSorted()).toEqual([
+      ["C1", 1],
+      ["C2", 2],
+      ["Name", "Revenue", "Since"],
     ]);
     const { url: second } = await t.run("contacts.export", { do: "status", id: other.id });
     expect(await t.file(second)).toBe("\ufeffId,Company\r\n'=1,C7\r\n");

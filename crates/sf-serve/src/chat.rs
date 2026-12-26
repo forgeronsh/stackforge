@@ -746,8 +746,9 @@ mod tests {
             *posted.borrow_mut() += 1;
             Answer::Posted
         };
-        let start = now();
         say("cht_1");
+        // Read after: what is said is due at once, not a millisecond later.
+        let start = now();
         queue.pause(("billing", "sha256:1"), Some(false)).unwrap();
         queue.post_due(start, &post).unwrap();
         assert_eq!(*posted.borrow(), 0);

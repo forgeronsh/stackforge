@@ -77,13 +77,45 @@ pub struct Break {
     pub at: usize,
 }
 
-/// Checks a chain from its first event: numbered from 0 with no gap, each hash right and naming
-/// the one before it.
+/// The op of the event a cut leaves, and who writes it.
+pub(crate) const CUT: &str = "audit.cut";
+pub(crate) const CUT_BY: &str = "_sf.audit";
+
+/// What a cut says of the log it leaves: the first event it kept, and what came before.
+pub(crate) fn cut_details(days: u32, start: &AuditEvent) -> String {
+    canonical_json(&json!({
+        "days": days,
+        "prev_hash": start.0.get("prev_hash"),
+        "start": start.0.get("seq"),
+    }))
+}
+
+/// Where the log says it starts, and the hash before: at 0 after nothing, unless it was cut
+/// (`packages/host-core/src/audit-cut.ts`), as the last `audit.cut` event says.
+fn start_of(events: &[AuditEvent]) -> (u64, Option<String>) {
+    let cut = events.iter().rev().find(|event| {
+        let actor = event.0.get("actor");
+        event.0.get("op").and_then(Value::as_str) == Some(CUT)
+            && actor.and_then(|a| a.get("id")).and_then(Value::as_str) == Some(CUT_BY)
+    });
+    let details = cut
+        .and_then(|event| event.0.get("details"))
+        .and_then(Value::as_str)
+        .and_then(|text| serde_json::from_str::<Value>(text).ok());
+    let start = |details: &Value| {
+        let hash = details.get("prev_hash").and_then(Value::as_str);
+        Some((details.get("start")?.as_u64()?, hash.map(str::to_owned)))
+    };
+    details.as_ref().and_then(start).unwrap_or_default()
+}
+
+/// Checks a chain from its first event: numbered from 0, or from where the last cut says, with no
+/// gap, each hash right and naming the one before it.
 ///
 /// # Errors
 /// The first event that breaks it.
 pub fn verify_chain(events: &[AuditEvent]) -> Result<(), Break> {
-    let mut prev: Option<String> = None;
+    let (start, mut prev) = start_of(events);
     for (at, event) in events.iter().enumerate() {
         let broken = Break { at };
         let mut body = event.0.clone();
@@ -91,7 +123,7 @@ pub fn verify_chain(events: &[AuditEvent]) -> Result<(), Break> {
         let Some(Value::String(hash)) = map.remove("hash") else {
             return Err(broken);
         };
-        if map.get("seq").and_then(Value::as_u64) != u64::try_from(at).ok() {
+        if map.get("seq").and_then(Value::as_u64) != u64::try_from(at).ok().map(|at| start + at) {
             return Err(broken);
         }
         if map
@@ -176,7 +208,7 @@ pub struct ExportSummary {
 }
 
 /// Checks an export offline (`stackforge audit verify`): every line an event, the chain whole from
-/// `seq` 0, the last line a checkpoint that meets the chain's end and is signed by its key, and,
+/// its start, the last line a checkpoint that meets the chain's end and is signed by its key, and,
 /// when `expected_key` is given, that this key is the instance's.
 ///
 /// # Errors

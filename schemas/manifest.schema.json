@@ -647,6 +647,24 @@
           ],
           "additionalProperties": false
         },
+        "retain": {
+          "type": "object",
+          "properties": {
+            "days": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 36500
+            },
+            "after": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "days"
+          ],
+          "additionalProperties": false
+        },
         "customFields": {
           "type": "boolean",
           "const": true
@@ -1033,6 +1051,7 @@
             "type": "string",
             "enum": [
               "in-app",
+              "push",
               "email",
               "sms",
               "chat"
@@ -1148,6 +1167,15 @@
             "additionalProperties": false
           }
         },
+        "computes": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/ActionName"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/Compute"
+          }
+        },
         "secrets": {
           "type": "object",
           "propertyNames": {
@@ -1221,6 +1249,58 @@
         "realtime"
       ],
       "additionalProperties": false
+    },
+    "Compute": {
+      "type": "object",
+      "properties": {
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "tools": {
+          "type": "string",
+          "enum": [
+            "python"
+          ]
+        },
+        "script": {
+          "type": "string",
+          "pattern": "^worker\\/compute\\/[A-Za-z0-9_@-][A-Za-z0-9._@-]*$"
+        },
+        "size": {
+          "type": "string",
+          "enum": [
+            "small",
+            "medium",
+            "large"
+          ]
+        },
+        "timeoutSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 21600
+        },
+        "outputs": {
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ComputeFile"
+          }
+        }
+      },
+      "required": [
+        "tools",
+        "script",
+        "size",
+        "timeoutSeconds",
+        "outputs"
+      ],
+      "additionalProperties": false
+    },
+    "ComputeFile": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$"
     },
     "RealtimeChannel": {
       "type": "object",

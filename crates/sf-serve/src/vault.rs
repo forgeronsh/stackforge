@@ -60,7 +60,30 @@ pub struct SecretInfo {
 /// The Vault of a server. Cheap to share: one connection behind a lock.
 pub struct Vault {
     key: LessSafeKey,
+    /// What the keys of the Enclave fields come from.
+    root: ring::hkdf::Prk,
     db: Mutex<Connection>,
+}
+
+fn enclave_root(bytes: &[u8]) -> ring::hkdf::Prk {
+    ring::hkdf::Salt::new(ring::hkdf::HKDF_SHA256, &[]).extract(bytes)
+}
+
+/// The key of the Enclave fields of `app`.
+fn enclave_key(root: &ring::hkdf::Prk, app: &str) -> Result<[u8; 32], VaultError> {
+    let mut key = [0_u8; 32];
+    root.expand(
+        &[b"stackforge-enclave\n", app.as_bytes()],
+        ring::hkdf::HKDF_SHA256,
+    )
+    .and_then(|made| made.fill(&mut key))
+    .map_err(|_| VaultError::BadKey)?;
+    Ok(key)
+}
+
+/// The key of the Enclave fields in the Local Runtime, kept with the data it closes.
+pub(crate) fn dev_enclave_key(data: &Path, app: &str) -> Result<[u8; 32], VaultError> {
+    enclave_key(&enclave_root(&key_file(&data.join("enclave.key"))?), app)
 }
 
 impl std::fmt::Debug for Vault {
@@ -140,8 +163,17 @@ impl Vault {
         )?;
         Ok(Self {
             key: LessSafeKey::new(key),
+            root: enclave_root(&bytes),
             db: Mutex::new(db),
         })
+    }
+
+    /// The key of the Enclave fields of `app`.
+    ///
+    /// # Errors
+    /// Never with a key of 32 bytes, which [`Vault::open`] made sure of.
+    pub(crate) fn enclave_key(&self, app: &str) -> Result<[u8; 32], VaultError> {
+        enclave_key(&self.root, app)
     }
 
     /// Forgets every secret of an app that is erased, its people's included.

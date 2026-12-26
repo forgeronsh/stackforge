@@ -1,0 +1,89 @@
+{
+  "endpoints": [
+    { "address": "https://fcm.googleapis.com/fcm/send/abc", "known": true },
+    { "address": "https://updates.push.services.mozilla.com/wpush/v2/abc", "known": true },
+    { "address": "https://wns2-par02p.notify.windows.com/w/?token=abc", "known": true },
+    { "address": "https://web.push.apple.com/abc", "known": true },
+    { "address": "http://fcm.googleapis.com/fcm/send/abc", "known": false },
+    { "address": "https://fcm.googleapis.com:8443/fcm/send/abc", "known": false },
+    { "address": "https://someone@fcm.googleapis.com/fcm/send/abc", "known": false },
+    { "address": "https://fcm.googleapis.com.example.org/abc", "known": false },
+    { "address": "https://push.apple.com.example.org/abc", "known": false },
+    { "address": "https://evilpush.apple.com/abc", "known": false },
+    { "address": "https://10.0.0.1/abc", "known": false },
+    { "address": "not an address", "known": false }
+  ],
+  "labels": [
+    {
+      "agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36 Edg/159.0.0.0",
+      "label": "Edge on Windows"
+    },
+    {
+      "agent": "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36",
+      "label": "Chrome on Android"
+    },
+    {
+      "agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148",
+      "label": "Safari on iPhone"
+    },
+    {
+      "agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:161.0) Gecko/20100101 Firefox/161.0",
+      "label": "Firefox on Mac"
+    },
+    { "agent": "", "label": "Browser" }
+  ],
+  "texts": [
+    {
+      "note": {
+        "title": "Quote to follow up",
+        "body": "Roof, « maison Moreau »",
+        "navigate": "https://moreau.forgeron.run/_sf/push/open/12",
+        "tag": "deal-1"
+      },
+      "text": "{\"web_push\":8030,\"notification\":{\"title\":\"Quote to follow up\",\"body\":\"Roof, « maison Moreau »\",\"navigate\":\"https://moreau.forgeron.run/_sf/push/open/12\",\"tag\":\"deal-1\"}}"
+    },
+    {
+      "note": {
+        "title": "Quote",
+        "body": null,
+        "navigate": "https://moreau.forgeron.run/_sf/push/open/13",
+        "tag": null
+      },
+      "text": "{\"web_push\":8030,\"notification\":{\"title\":\"Quote\",\"navigate\":\"https://moreau.forgeron.run/_sf/push/open/13\"}}"
+    }
+  ],
+  "answers": [
+    { "status": 201, "after": null, "answer": { "sent": true } },
+    {
+      "status": 410,
+      "after": null,
+      "answer": { "sent": false, "gone": true, "retry": false, "after": null, "reason": "HTTP 410" }
+    },
+    {
+      "status": 404,
+      "after": null,
+      "answer": { "sent": false, "gone": true, "retry": false, "after": null, "reason": "HTTP 404" }
+    },
+    {
+      "status": 413,
+      "after": null,
+      "answer": { "sent": false, "gone": false, "retry": false, "after": null, "reason": "HTTP 413" }
+    },
+    {
+      "status": 429,
+      "after": "120",
+      "answer": { "sent": false, "gone": false, "retry": true, "after": 120, "reason": "HTTP 429" }
+    },
+    {
+      "status": 429,
+      "after": "99999",
+      "answer": { "sent": false, "gone": false, "retry": true, "after": 3600, "reason": "HTTP 429" }
+    },
+    {
+      "status": 503,
+      "after": null,
+      "answer": { "sent": false, "gone": false, "retry": true, "after": null, "reason": "HTTP 503" }
+    }
+  ],
+  "topics": [{ "app": "crm", "tag": "deal-3", "topic": "vdc4_fHwePTM-Al6ocC_I6r3yCRHlMeD" }]
+}

@@ -52,12 +52,19 @@ function attachmentOf(ws: WebSocket): Attachment | null {
 
 export type SocketPeer = RealtimePeer & { readonly socket: WebSocket; person: SocketPerson };
 
-/** The open sockets of a host as the hub's peers, their channels read from SQLite. */
+/**
+ * The open sockets of a host as the hub's peers. Their channels are read from SQLite once each
+ * time the host wakes, then kept: a message to a hundred sockets reads no row. One of these per
+ * host, since the channels of a socket change here alone; two joins of one socket at once change
+ * the same record, so neither is lost.
+ */
 export function socketPeers(
   sockets: () => WebSocket[],
   sql: SqlStorage,
 ): RealtimePeers & { of(ws: WebSocket): SocketPeer | null; forget(ws: WebSocket): void } {
+  let read: Map<string, Record<string, Joined>> | undefined;
   const joinedOf = (): Map<string, Record<string, Joined>> => {
+    if (read !== undefined) return read;
     const byConn = new Map<string, Record<string, Joined>>();
     for (const row of sql.exec("SELECT conn, topic, ch, key, state FROM sf_rt_joined").raw()) {
       const [conn, topic, ch, key, state] = row as [string, string, string, string | null, string];
@@ -69,30 +76,34 @@ export function socketPeers(
       };
       byConn.set(conn, joined);
     }
+    read = byConn;
     return byConn;
   };
-  const peer = (ws: WebSocket, joined: Record<string, Joined>): SocketPeer | null => {
+  /** The record of a socket that speaks, the same for each of its messages. */
+  const channelsOf = (conn: string): Record<string, Joined> => {
+    const all = joinedOf();
+    let joined = all.get(conn);
+    if (joined === undefined) all.set(conn, (joined = {}));
+    return joined;
+  };
+  const peer = (
+    ws: WebSocket,
+    channels: (conn: string) => Record<string, Joined>,
+  ): SocketPeer | null => {
     const a = attachmentOf(ws);
     if (a === null) return null;
     return {
       id: a.id,
       person: a.person,
       socket: ws,
-      joined,
+      joined: channels(a.id),
       send: (frame) => ws.send(JSON.stringify(frame)),
     };
   };
   return {
     all: () => {
       const joined = joinedOf();
-      const peers: SocketPeer[] = [];
-      for (const ws of sockets()) {
-        const p = peer(ws, {});
-        if (p === null) continue;
-        p.joined = joined.get(p.id) ?? {};
-        peers.push(p);
-      }
-      return peers;
+      return sockets().flatMap((ws) => peer(ws, (conn) => joined.get(conn) ?? {}) ?? []);
     },
     save: (p) => {
       sql.exec("DELETE FROM sf_rt_joined WHERE conn = ?", p.id);
@@ -106,15 +117,12 @@ export function socketPeers(
           JSON.stringify(j.state ?? null),
         );
     },
-    of: (ws) => {
-      const p = peer(ws, {});
-      if (p === null) return null;
-      p.joined = joinedOf().get(p.id) ?? {};
-      return p;
-    },
+    of: (ws) => peer(ws, channelsOf),
     forget: (ws) => {
       const a = attachmentOf(ws);
-      if (a !== null) sql.exec("DELETE FROM sf_rt_joined WHERE conn = ?", a.id);
+      if (a === null) return;
+      joinedOf().delete(a.id);
+      sql.exec("DELETE FROM sf_rt_joined WHERE conn = ?", a.id);
     },
   };
 }

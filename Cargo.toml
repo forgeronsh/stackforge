@@ -24,6 +24,9 @@ sf-jobs = { path = "crates/sf-jobs" }
 sf-supervisor = { path = "crates/sf-supervisor" }
 sf-front = { path = "crates/sf-front" }
 sf-ai = { path = "crates/sf-ai" }
+sf-compute = { path = "crates/sf-compute" }
+sf-image = { path = "crates/sf-image" }
+sf-pdf = { path = "crates/sf-pdf" }
 sf-sql = { path = "crates/sf-sql" }
 sf-migrate = { path = "crates/sf-migrate" }
 sf-install = { path = "crates/sf-install" }
@@ -42,6 +45,7 @@ clap = { version = "=4.6.10", features = ["derive", "env"] }
 cliclack = "=0.5.8"
 ctrlc = { version = "=3.5.4", features = ["termination"] }
 ed25519-dalek = "=3.0.0"
+fast_image_resize = { version = "=6.2.0", default-features = false, features = ["std"] }
 flate2 = { version = "=1.1.11", default-features = false, features = ["rust_backend"] }
 # What drives the WebSocket of an agent; axum already brings both.
 futures-util = { version = "=0.3.34", default-features = false, features = ["sink", "std"] }
@@ -51,7 +55,10 @@ http-body = "=1.1.0"
 http-body-util = "=0.1.5"
 hyper = { version = "=1.13.1", features = ["client", "http1"] }
 hyper-util = { version = "=0.1.22", features = ["client-legacy", "http1", "tokio"] }
+# Without its JPEG decoder: jpeg-decoder reads a big photo at a half, a quarter or an eighth.
+image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
 jiff = "=1.1.1"
+jpeg-decoder = { version = "=0.3.2", default-features = false, features = ["platform_independent"] }
 keyring-core = "=1.1.0"
 landlock = "=0.4.8"
 libc = "=0.2.191"
@@ -86,6 +93,9 @@ seccompiler = { version = "=0.5.0", default-features = false }
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
 sha2 = "=0.11.3"
+# The PDFs of the apps (crates/sf-pdf). Four crates under takumi-core are MPL-2.0, by name (deny.toml).
+takumi-core = { version = "=0.40.1", default-features = false, features = ["html"] }
+takumi-pdf = { version = "=0.22.2", default-features = false, features = ["images", "svg"] }
 tempfile = "=3.27.0"
 thiserror = "=2.0.21"
 tokio = { version = "=1.54.2", features = ["rt-multi-thread", "net", "io-util", "process", "sync", "time", "macros", "fs"] }
@@ -109,3 +119,16 @@ panic = "deny"
 indexing_slicing = "deny"
 allow_attributes = "deny"
 let_underscore_must_use = "deny"
+
+# The modules of crates/sf-image-wasm and crates/sf-pdf-wasm (`bun run wasm-modules`).
+[profile.wasm]
+inherits = "release"
+codegen-units = 1
+lto = "fat"
+panic = "abort"
+strip = true
+
+# The PDF engine holds the tables of Unicode: written for size, its module is half as heavy.
+[profile.wasm-small]
+inherits = "wasm"
+opt-level = "s"

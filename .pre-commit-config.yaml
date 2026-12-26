@@ -23,6 +23,8 @@ repos:
       - id: check-shebang-scripts-are-executable
       - id: check-added-large-files
         args: [--maxkb=1024]
+        # The PDF engine in WebAssembly, written by scripts/wasm-modules.ts, which fails when it is stale.
+        exclude: ^packages/host-core/src/documents/module\.ts$
       - id: check-yaml
       - id: check-json
       - id: check-toml

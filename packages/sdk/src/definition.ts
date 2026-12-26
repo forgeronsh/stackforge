@@ -15,6 +15,7 @@ export type DefinitionKind =
   | "job"
   | "schedule"
   | "workflow"
+  | "compute"
   | "handler"
   | "webhook"
   | "mail"
@@ -98,3 +99,6 @@ export function splitOptions(
   }
   return { literal, schemas };
 }
+
+/** `30s`, `10m`, `6h`, `7d`, `2w`, or milliseconds. */
+export type Duration = number | `${number}${"s" | "m" | "h" | "d" | "w"}`;

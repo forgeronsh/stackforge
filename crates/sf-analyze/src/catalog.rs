@@ -7,6 +7,7 @@ pub use sf_contract::permissions::{PERMISSIONS, level, needs_targets};
 pub fn channel_permission(channel: &str) -> Option<&'static str> {
     match channel {
         "in-app" => Some("notifications.in-app"),
+        "push" => Some("notifications.push"),
         "email" => Some("email.send"),
         "sms" => Some("sms.send"),
         "chat" => Some("chat.send"),

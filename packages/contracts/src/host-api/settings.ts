@@ -25,6 +25,8 @@ export const GivenSetting = z.strictObject({
 export const SetValue = GivenSetting.omit({ name: true }).extend({
   updated_at: Timestamp,
   updated_by: z.string(),
+  /** Why the running version refuses it: the app passes it over, and the next one counts. */
+  problem: z.string().optional(),
 });
 export type SetValue = z.infer<typeof SetValue>;
 

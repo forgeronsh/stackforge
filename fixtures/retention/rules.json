@@ -1,0 +1,56 @@
+{
+  "now": "2027-01-01T00:00:00.000Z",
+  "tables": [
+    "CREATE TABLE staff (id TEXT PRIMARY KEY, \"leftAt\" TEXT, \"createdAt\" TEXT NOT NULL)",
+    "CREATE TABLE logs (id TEXT PRIMARY KEY, \"createdAt\" TEXT NOT NULL)",
+    "INSERT INTO staff VALUES ('s1', NULL, '2020-01-01T00:00:00.000Z'), ('s2', '2026-10-01', '2020-01-01T00:00:00.000Z'), ('s3', '', '2020-01-01T00:00:00.000Z')",
+    "INSERT INTO logs VALUES ('l1', '2026-12-31T00:00:00.000Z'), ('l2', '2026-12-01T00:00:00.000Z')"
+  ],
+  "steps": [
+    {
+      "keep": {
+        "staff": { "days": 30, "after": "leftAt" },
+        "logs": { "days": 365 },
+        "gone": { "days": 1 },
+        "none": { "days": 1, "after": "nothing" }
+      },
+      "view": [
+        { "table": "logs", "after": "createdAt", "declared": 365, "days": 365, "chosen": false, "waiting": 0 },
+        { "table": "staff", "after": "leftAt", "declared": 30, "days": null, "chosen": false, "waiting": 1 }
+      ]
+    },
+    {
+      "set": ["staff", 60, false],
+      "gives": 1,
+      "view": [
+        { "table": "logs", "after": "createdAt", "declared": 365, "days": 365, "chosen": false, "waiting": 0 },
+        { "table": "staff", "after": "leftAt", "declared": 30, "days": null, "chosen": false, "waiting": 1 }
+      ]
+    },
+    { "set": ["staff", 60, true], "gives": 1 },
+    { "set": ["logs", null, false], "gives": 0 },
+    { "set": ["other", 1, true], "gives": null },
+    {
+      "keep": { "staff": { "days": 10, "after": "leftAt" }, "logs": { "days": 7 } },
+      "view": [
+        { "table": "logs", "after": "createdAt", "declared": 7, "days": null, "chosen": true, "waiting": 0 },
+        { "table": "staff", "after": "leftAt", "declared": 10, "days": 60, "chosen": true, "waiting": 0 }
+      ]
+    },
+    { "set": ["logs", "declared", false], "gives": 1 },
+    {
+      "set": ["logs", "declared", true],
+      "gives": 1,
+      "view": [
+        { "table": "logs", "after": "createdAt", "declared": 7, "days": 7, "chosen": false, "waiting": 0 },
+        { "table": "staff", "after": "leftAt", "declared": 10, "days": 60, "chosen": true, "waiting": 0 }
+      ]
+    },
+    {
+      "keep": { "staff": { "days": 10 } },
+      "view": [
+        { "table": "staff", "after": "createdAt", "declared": 10, "days": null, "chosen": false, "waiting": 3 }
+      ]
+    }
+  ]
+}

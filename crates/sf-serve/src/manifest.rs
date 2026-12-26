@@ -53,6 +53,8 @@ pub struct AppBundle {
     pub crons: Vec<CronJob>,
     /// What other services may post to it, by name (`webhooks`): none without the permission.
     pub webhooks: BTreeMap<String, sf_host::Webhook>,
+    /// The heavy work it may ask for, by name: none without the permission.
+    pub computes: BTreeMap<String, sf_host::Compute>,
     /// The events that leave the app for the addresses an owner gives (`events.emits`, marked
     /// `webhook`).
     pub leaving: Vec<String>,
@@ -83,6 +85,8 @@ pub struct AppBundle {
     pub connectors: Vec<ConnectorDecl>,
     /// Its settings and flags (`declared_settings`); `None` when it has none.
     pub settings: Option<Value>,
+    /// The Enclave fields it asks for (`data`); null when it has none.
+    pub data: Value,
 }
 
 /// The guests of an app, as its manifest says.
@@ -292,6 +296,7 @@ impl AppBundle {
         let mut database = Resource::new(ResourceKind::Database, SINGLE);
         database.migrations = migrations;
         database.history = history_rules(&manifest);
+        database.retain = retain_rules(&manifest);
         resources.push(database);
         if declared("kv") {
             resources.push(Resource::new(ResourceKind::Kv, SINGLE));
@@ -374,6 +379,26 @@ impl AppBundle {
             .transpose()
             .map_err(|e| invalid(&manifest_path, &format!("webhooks: {e}")))?
             .unwrap_or_default();
+        let mut computes: BTreeMap<String, sf_host::Compute> = manifest
+            .pointer("/resources/computes")
+            .filter(|_| manifest.pointer("/permissions/compute.run").is_some())
+            .map(|computes| serde_json::from_value(computes.clone()))
+            .transpose()
+            .map_err(|e| invalid(&manifest_path, &format!("computes: {e}")))?
+            .unwrap_or_default();
+        for compute in computes.values_mut() {
+            let inside = compute
+                .script
+                .components()
+                .all(|part| matches!(part, std::path::Component::Normal(_)));
+            compute.script = dir.join(&compute.script);
+            if !inside || !compute.script.is_file() {
+                return Err(invalid(
+                    &compute.script,
+                    "the script of a compute is missing",
+                ));
+            }
+        }
         let leaving = manifest
             .pointer("/events/emits")
             .and_then(Value::as_object)
@@ -412,7 +437,7 @@ impl AppBundle {
                 .and_then(Value::as_object)
                 .is_some_and(|tables| {
                     tables.values().any(|t| {
-                        ["trash", "history", "customFields"]
+                        ["trash", "retain", "history", "customFields"]
                             .iter()
                             .any(|k| t.get(k).is_some())
                     })
@@ -452,6 +477,7 @@ impl AppBundle {
             resources,
             crons,
             webhooks,
+            computes,
             leaving,
             mail_triggers,
             permissions,
@@ -459,6 +485,7 @@ impl AppBundle {
             secrets: secret_decls(resources_of),
             connectors,
             settings: sf_members::declared_settings(&manifest),
+            data: manifest.get("data").cloned().unwrap_or_default(),
             consumes,
             provides,
             realtime,
@@ -509,6 +536,24 @@ fn history_rules(manifest: &Value) -> sf_host::HistoryRules {
                     .filter_map(Value::as_str)
                     .map(str::to_owned)
                     .collect(),
+            ))
+        })
+        .collect()
+}
+
+/// How long the tables that say so keep their rows.
+fn retain_rules(manifest: &Value) -> sf_host::RetainRules {
+    let tables = manifest.get("tables").and_then(Value::as_object);
+    tables
+        .into_iter()
+        .flatten()
+        .filter_map(|(name, table)| {
+            let retain = table.get("retain")?;
+            let after = retain.get("after").and_then(Value::as_str);
+            let days = retain.get("days").and_then(Value::as_i64)?;
+            Some((
+                name.clone(),
+                (after.unwrap_or("createdAt").to_owned(), days),
             ))
         })
         .collect()
@@ -599,9 +644,12 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         for table in manifest["tables"].as_object_mut().unwrap().values_mut() {
             table["trash"] = serde_json::json!({ "days": 30 });
+            table["retain"] = serde_json::json!({ "days": 9, "after": "leftAt" });
         }
         std::fs::write(&path, manifest.to_string()).unwrap();
         let bundle = AppBundle::read(&dir).unwrap();
+        let rules = super::retain_rules(&manifest);
+        assert_eq!(rules.values().next().unwrap(), &("leftAt".to_owned(), 9));
         assert_eq!(
             bundle
                 .crons

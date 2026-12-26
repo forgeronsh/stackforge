@@ -120,6 +120,8 @@ export interface Version {
   bridges?: unknown;
   /** The manifest's `mail`: the triggers of its mails. */
   mail?: unknown;
+  /** The manifest's `data`: the Enclave fields it asks for. */
+  data?: unknown[];
 }
 
 /** A bundle sealed by the organization and the build, its files in base64 by path. */
@@ -137,6 +139,7 @@ export async function sealedBundle(
         permissions: v.permissions ?? {},
         ...(v.bridges === undefined ? {} : { bridges: v.bridges }),
         ...(v.mail === undefined ? {} : { mail: v.mail }),
+        ...(v.data === undefined ? {} : { data: v.data }),
       }),
     ),
   );

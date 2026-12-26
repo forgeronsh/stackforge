@@ -1,0 +1,55 @@
+// The boxes of `compute()` on Forgeron Cloud (src/computes-worker.ts): one Durable Object per
+// compute, with its container, a fresh machine without Internet that runs one script.
+//
+// The workflow `deploy-computes.yml` deploys it, by hand: after a change to the image, to the server
+// in it (`crates/sf-compute/python`) or to `src/computes.ts`. The platform reaches it by the bindings
+// SF_COMPUTE_SMALL, _MEDIUM and _LARGE of wrangler.jsonc, so this Worker comes first; without them, it
+// refuses to install an app that has a compute.
+//
+// What bounds the cost: `compute_seconds` in src/quotas.ts (one hour a day for each app, one compute at
+// a time), and `max_instances` here for all of them. A container is paid by the second. It runs in the
+// European Union, like the objects that ask for it.
+{
+  "name": "forgeron-computes",
+  "main": "src/computes-worker.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "containers": [
+    {
+      "class_name": "SmallCompute",
+      "image": "../../crates/sf-compute/python/cloud.Dockerfile",
+      "image_build_context": "../../crates/sf-compute/python",
+      "instance_type": "standard-1",
+      "max_instances": 3,
+      "constraints": { "jurisdiction": "eu" },
+    },
+    {
+      "class_name": "MediumCompute",
+      "image": "../../crates/sf-compute/python/cloud.Dockerfile",
+      "image_build_context": "../../crates/sf-compute/python",
+      "instance_type": "standard-3",
+      "max_instances": 3,
+      "constraints": { "jurisdiction": "eu" },
+    },
+    {
+      "class_name": "LargeCompute",
+      "image": "../../crates/sf-compute/python/cloud.Dockerfile",
+      "image_build_context": "../../crates/sf-compute/python",
+      "instance_type": "standard-4",
+      "max_instances": 3,
+      "constraints": { "jurisdiction": "eu" },
+    },
+  ],
+  "durable_objects": {
+    "bindings": [
+      { "name": "SF_COMPUTE_SMALL", "class_name": "SmallCompute" },
+      { "name": "SF_COMPUTE_MEDIUM", "class_name": "MediumCompute" },
+      { "name": "SF_COMPUTE_LARGE", "class_name": "LargeCompute" },
+    ],
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["SmallCompute", "MediumCompute", "LargeCompute"] },
+  ],
+  "observability": { "enabled": true },
+}

@@ -28,6 +28,7 @@ beforeAll(async () => {
   worker = await startWorkerd({
     entry,
     durableObjects: { SF_APP_HOST: "AppHostObject", SF_DATABASE: "DatabaseObject" },
+    loaders: ["SF_LOADER"],
   });
 }, 60_000);
 afterAll(async () => {

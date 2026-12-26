@@ -8,6 +8,7 @@ const WHAT: Record<QuotaName, string> = {
   http_calls: "calls outside in 24 hours",
   mail_recipients: "mail recipients in 24 hours",
   jobs: "jobs in 24 hours",
+  compute_seconds: "seconds of compute() in 24 hours",
   database_bytes: "of database",
   file_bytes: "of files",
 };

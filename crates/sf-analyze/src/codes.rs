@@ -166,6 +166,7 @@ pub const CODES: &[Code] = &[
         "SF1041",
         "A migration checks a foreign key only when the transaction ends",
     ),
+    error("SF1042", "A compute cannot run as written"),
 ];
 
 /// The registry entry of a code this crate emits.

@@ -236,6 +236,8 @@ pub enum ShellMessageVariant1SkeletonDefinitionsItemKind {
     Mail,
     #[serde(rename = "workflow")]
     Workflow,
+    #[serde(rename = "compute")]
+    Compute,
     #[serde(rename = "bridge")]
     Bridge,
 }
@@ -274,6 +276,7 @@ impl ::std::fmt::Display for ShellMessageVariant1SkeletonDefinitionsItemKind {
             Self::Webhook => f.write_str("webhook"),
             Self::Mail => f.write_str("mail"),
             Self::Workflow => f.write_str("workflow"),
+            Self::Compute => f.write_str("compute"),
             Self::Bridge => f.write_str("bridge"),
         }
     }
@@ -298,6 +301,7 @@ impl ::std::str::FromStr for ShellMessageVariant1SkeletonDefinitionsItemKind {
             "webhook" => Ok(Self::Webhook),
             "mail" => Ok(Self::Mail),
             "workflow" => Ok(Self::Workflow),
+            "compute" => Ok(Self::Compute),
             "bridge" => Ok(Self::Bridge),
             _ => Err("invalid value".into()),
         }

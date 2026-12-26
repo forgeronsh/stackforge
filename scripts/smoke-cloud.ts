@@ -132,7 +132,7 @@ export async function runSmoke(config: SmokeConfig): Promise<Check[]> {
       });
     });
   }
-  await check("files: a file in parts on the real bucket", async () => {
+  await check("files: a file in parts on the real bucket, and a PDF", async () => {
     const reply = await get(`${consoleOrigin}/v1/operator/smoke-files`, {
       method: "POST",
       headers: {

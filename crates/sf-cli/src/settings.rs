@@ -174,6 +174,18 @@ pub fn flags(term: &Term, args: &FlagsArgs) -> Result<Exit, Failure> {
             let on = flag.get("default") == Some(&Value::Bool(true));
             format!("{}, the default", if on { "on" } else { "off" })
         });
+        let until = text(flag, "until");
+        if !until.is_empty()
+            && until
+                < chrono::DateTime::from(std::time::SystemTime::now())
+                    .format("%Y-%m-%d")
+                    .to_string()
+                    .as_str()
+        {
+            term.line(&format!(
+                "    Its developer meant to remove it by {until}: ask them for a version without it."
+            ));
+        }
     }
     if args.percent.is_some_and(|percent| percent < 50) {
         term.line("");
@@ -203,6 +215,9 @@ fn show(term: &Term, of: &Value, about: &str, default: &dyn Fn() -> String) {
             pad(text(value, "to"), 22),
             if locked { ", locked" } else { "" }
         ));
+        if let Some(problem) = value.get("problem").and_then(Value::as_str) {
+            term.line(&format!("      passed over by this version: {problem}"));
+        }
     }
     if !everyone {
         term.line(&format!("    {}{}", pad("everyone", 22), default()));

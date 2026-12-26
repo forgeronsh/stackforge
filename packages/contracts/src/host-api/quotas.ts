@@ -20,6 +20,8 @@ export const quotaWindows = {
   mail_recipients: 86_400,
   /** Queue messages, timers and crons handed to the app. Past the quota they wait. */
   jobs: 86_400,
+  /** Seconds the computes of the app run, whatever their size. Past the quota they wait. */
+  compute_seconds: 86_400,
   database_bytes: null,
   file_bytes: null,
 } as const;

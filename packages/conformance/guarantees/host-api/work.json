@@ -45,7 +45,8 @@
         "kind": "job",
         "id": "purchase"
       }
-    }
+    },
+    "computes": ["reports.sum"]
   },
   "guarantees": [
     {
@@ -1668,6 +1669,224 @@
             "ok": true,
             "result": {
               "rows": [["good"]]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-WORK-21",
+      "title": "A run waits only for a compute of the manifest, without a time, with files the app may keep",
+      "steps": [
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [],
+              "work": {
+                "run": {
+                  "id": "wf_1",
+                  "attempt": 1
+                },
+                "waits": [
+                  {
+                    "step": "sum",
+                    "compute": {
+                      "name": "reports.other",
+                      "input": {
+                        "n": 1
+                      },
+                      "files": {},
+                      "save": {}
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "resource_not_declared"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [],
+              "work": {
+                "run": {
+                  "id": "wf_1",
+                  "attempt": 1
+                },
+                "waits": [
+                  {
+                    "step": "sum",
+                    "compute": {
+                      "name": "reports.sum",
+                      "input": {
+                        "n": 1
+                      },
+                      "files": {
+                        "in.csv": "in.csv"
+                      },
+                      "save": {}
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "resource_not_declared"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [],
+              "work": {
+                "run": {
+                  "id": "wf_1",
+                  "attempt": 1
+                },
+                "waits": [
+                  {
+                    "step": "sum",
+                    "compute": {
+                      "name": "reports.sum",
+                      "input": {
+                        "n": 1
+                      },
+                      "files": {},
+                      "save": {}
+                    },
+                    "at": "2026-12-18T09:00:00Z"
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [],
+              "work": {
+                "run": {
+                  "id": "wf_1",
+                  "attempt": 1
+                },
+                "waits": [
+                  {
+                    "step": "sum",
+                    "compute": {
+                      "name": "reports.sum",
+                      "input": {
+                        "n": 1
+                      },
+                      "files": {},
+                      "save": {}
+                    },
+                    "event": {
+                      "name": "paid"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [],
+              "work": {
+                "run": {
+                  "id": "wf_1",
+                  "attempt": 1
+                },
+                "waits": [
+                  {
+                    "step": "sum",
+                    "compute": {
+                      "name": "reports.sum",
+                      "input": {
+                        "n": 1
+                      },
+                      "files": {},
+                      "save": {
+                        "../out.csv": "out.csv"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [],
+              "work": {
+                "run": {
+                  "id": "wf_1",
+                  "attempt": 1
+                },
+                "waits": [
+                  {
+                    "step": "sum",
+                    "compute": {
+                      "name": "reports.sum",
+                      "input": {
+                        "n": 1
+                      },
+                      "files": {},
+                      "save": {}
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "unavailable"
             }
           }
         }

@@ -31,6 +31,7 @@ rustls.workspace = true
 rustls-native-certs.workspace = true
 serde_json.workspace = true
 sf-ai.workspace = true
+sf-compute.workspace = true
 sf-contract.workspace = true
 sf-core.workspace = true
 sf-front.workspace = true

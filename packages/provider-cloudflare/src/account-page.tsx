@@ -10,6 +10,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "@stackforge/ui/inp
 import { StepsBar } from "@stackforge/ui/trame-marks";
 import type { ReactNode } from "react";
 import { RegionPicker, REGION_CSS, type Region } from "./region.tsx";
+import type { AskedAgreement } from "./accounts.ts";
 import { CONSOLE_CSS } from "./console-css.ts";
 import { CONSOLE_LAYOUT } from "./console-ui.tsx";
 import {
@@ -99,6 +100,19 @@ document.getElementById("passkey-sign-in")?.addEventListener("click", async () =
         authenticatorData: b64(c.response.authenticatorData), signature: b64(c.response.signature),
         userHandle: c.response.userHandle ? b64(c.response.userHandle) : null } } });
     if (r.ok) location.assign(next); else fail("This passkey did not sign you in.");
+  } catch { fail("No passkey was used."); }
+});
+document.getElementById("agreement-sign")?.addEventListener("click", async (event) => {
+  try {
+    const o = await post("/agree/options", { request: event.currentTarget.dataset.request });
+    if (!o.challenge) return fail("This request is over. Run the command again.");
+    const c = await navigator.credentials.get({ publicKey: { challenge: bytes(o.challenge),
+      rpId: o.rpId, userVerification: "required", timeout: 120000,
+      allowCredentials: o.allow.map((id) => ({ type: "public-key", id: bytes(id) })) } });
+    const r = await post("/agree/sign", { credential: { id: c.id, type: c.type,
+      response: { clientDataJSON: b64(c.response.clientDataJSON),
+        authenticatorData: b64(c.response.authenticatorData), signature: b64(c.response.signature) } } });
+    if (r.ok) location.assign("/agree?done"); else fail("Nothing was agreed. Run the command again.");
   } catch { fail("No passkey was used."); }
 });
 `;
@@ -393,6 +407,56 @@ export const deviceCodePage = (nonce: string, typed = "", error?: string): Rende
     </>,
     nonce,
   ),
+});
+
+/** What an app would open of its closed fields, for the owner's passkey to sign. */
+export const agreementPage = (
+  id: string,
+  asked: AskedAgreement | null,
+  nonce: string,
+): Rendered => {
+  if (asked === null)
+    return {
+      status: 404,
+      html: frame(
+        "Nothing to sign",
+        <Lead>
+          This request is over, or another account made it. Run{" "}
+          <code className="fg-mono">stackforge org agree</code> again.
+        </Lead>,
+        nonce,
+      ),
+    };
+  const { org, app, mode, fields, why, days, perDay } = asked;
+  return {
+    status: 200,
+    html: frame(
+      "Open protected fields",
+      <>
+        <PasskeyError />
+        <Lead>
+          In {org}, {app} asks to {mode === "write" ? "open and change" : "open"}{" "}
+          <strong>{fields.join(", ")}</strong>.
+        </Lead>
+        <Hint>Why: {why}</Hint>
+        <Hint>
+          {days === null ? "Until you end it" : days === 1 ? "For 1 day" : `For ${days} days`}
+          {perDay === null ? "." : `, ${perDay} ${perDay === 1 ? "row" : "rows"} a day at most.`}
+        </Hint>
+        <Key type="button" id="agreement-sign" data-request={id}>
+          Agree with a passkey
+        </Key>
+      </>,
+      nonce,
+      "/",
+      `Let ${app} open protected fields?`,
+    ),
+  };
+};
+
+export const agreedPage = (nonce: string): Rendered => ({
+  status: 200,
+  html: frame("Agreed", <Lead>Go back to your terminal: it goes on by itself.</Lead>, nonce),
 });
 
 /** The device asking: its name and code, to approve or deny. */

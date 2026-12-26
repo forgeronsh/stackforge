@@ -40,7 +40,7 @@ import {
   type Operation,
   type ToolResult,
 } from "@stackforge/codemode";
-import { sha256, type Assurance } from "@stackforge/host-core";
+import { APPROVAL_GRANT, APPROVAL_PROFILE, sha256, type Assurance } from "@stackforge/host-core";
 
 import { orgOrigin, type Place } from "./address.ts";
 import type { AssetReader } from "./assets.ts";
@@ -164,7 +164,7 @@ export async function mcpService(
     if (request.method !== "GET") return new Response(null, { status: 405 });
     return path.includes("protected-resource")
       ? jsonReply(200, await site.resourceMetadata())
-      : jsonReply(200, site.serverMetadata());
+      : jsonReply(200, await site.serverMetadata());
   }
   if (path === "/authorize") {
     if (request.method === "GET") return site.authorize(request, url, url.searchParams, false);
@@ -223,8 +223,9 @@ class McpSite {
     };
   }
 
-  serverMetadata() {
+  async serverMetadata() {
     const issuer = this.issuer;
+    const approves = await this.host.companyApproves();
     return {
       issuer,
       authorization_endpoint: `${issuer}/authorize`,
@@ -234,7 +235,12 @@ class McpSite {
       scopes_supported: [SCOPE],
       response_types_supported: ["code"],
       response_modes_supported: ["query"],
-      grant_types_supported: ["authorization_code", "refresh_token"],
+      grant_types_supported: [
+        "authorization_code",
+        "refresh_token",
+        ...(approves ? [APPROVAL_GRANT] : []),
+      ],
+      ...(approves ? { authorization_grant_profiles_supported: [APPROVAL_PROFILE] } : {}),
       code_challenge_methods_supported: ["S256"],
       token_endpoint_auth_methods_supported: ["none"],
       revocation_endpoint_auth_methods_supported: ["none"],
@@ -404,6 +410,8 @@ class McpSite {
           ? this.resource
           : asked;
     const client = field("client_id");
+    if (field("grant_type") === APPROVAL_GRANT)
+      return this.#approved(field("assertion"), client, resource);
     if (client === "" || (await this.host.oauthClient(client)) === null)
       return oauthError(401, "invalid_client", "unknown client");
     let tokens: Awaited<ReturnType<typeof this.host.oauthRedeem>>;
@@ -424,6 +432,22 @@ class McpSite {
         return oauthError(400, "unsupported_grant_type");
     }
     if (!tokens.ok) return oauthError(400, (tokens as Refused).error);
+    return jsonReply(200, { ...tokens.value, token_type: "Bearer" });
+  }
+
+  /**
+   * What the company approved, for a token. The client need not be known here: the company says
+   * which it is. Its description is read for the name the member sees in their connections.
+   */
+  async #approved(assertion: string, client: string, resource: string | null): Promise<Response> {
+    if (resource !== null && resource !== this.resource) return oauthError(400, "invalid_target");
+    const asks = { client, issuer: this.issuer, resource: this.resource };
+    const tokens = await this.host.oauthApproved(assertion, asks, SCOPE);
+    if (!tokens.ok) {
+      const { error, description } = tokens as Refused;
+      return oauthError(error === "temporarily_unavailable" ? 503 : 400, error, description);
+    }
+    if (client.startsWith("https://")) await this.#client(client);
     return jsonReply(200, { ...tokens.value, token_type: "Bearer" });
   }
 

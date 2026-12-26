@@ -1,12 +1,13 @@
 //! The ids of the directory: a prefix and a ULID (26 characters of Crockford's base 32), as the
 //! ticket (C9) carries them: `per_` a person, `ses_` a session, `inv_` an invitation,
-//! `mch_` a machine, `key_` one of its keys.
+//! `mch_` a machine, `key_` one of its keys, `trs_` a service it trusts.
 
 pub const PERSON: &str = "per_";
 pub const SESSION: &str = "ses_";
 pub const INVITATION: &str = "inv_";
 pub const MACHINE: &str = "mch_";
 pub const MACHINE_KEY: &str = "key_";
+pub const MACHINE_TRUST: &str = "trs_";
 pub const WEBHOOK: &str = "whk_";
 
 /// Whether `id` is `prefix` followed by a ULID.

@@ -10,6 +10,8 @@ import type { GivenSetting, OpResult, SetValue } from "@stackforge/contracts/hos
 import type { FlagDeclaration, SettingDeclaration } from "@stackforge/contracts/manifest";
 import type { SettingChange } from "@stackforge/contracts/settings";
 
+import { z } from "zod";
+
 import { byteLength } from "./bytes.ts";
 import type { SqlDriver, SqlParam } from "./driver.ts";
 
@@ -106,14 +108,51 @@ export class SettingStore {
     return this.#rows(app).map(({ updated_at: _at, updated_by: _by, ...given }) => given);
   }
 
-  /** What the app declares, with what was given to each: `admin.settings.list`. */
-  view(app: string, { settings, flags }: DeclaredSettings): OpResult<"admin.settings.list"> {
+  /** What was given under a name, or else under the one it had before. */
+  #values(app: string): (name: string, was?: string) => SetValue[] {
     const rows = this.#rows(app);
     const under = (name: string) =>
       rows.filter((r) => r.name === name).map(({ name: _name, ...value }) => value);
-    const values = (name: string, was?: string) => {
+    return (name, was) => {
       const own = under(name);
       return own.length === 0 && was !== undefined ? under(was) : own;
+    };
+  }
+
+  /**
+   * What an admin gave that counts in the version `from` and would not in `next`: they decide
+   * before it installs. A flag is not here: it is meant to go.
+   */
+  lost(app: string, from: DeclaredSettings, next: DeclaredSettings): string[] {
+    const values = this.#values(app);
+    return Object.entries(from.settings).flatMap(([name, old]) => {
+      const judgeOld = judgeOf(old.schema);
+      const given = values(name, old.was).filter((v) => judgeOld(v.value) === null);
+      const now =
+        next.settings[name] ?? Object.values(next.settings).find(({ was }) => was === name);
+      if (given.length === 0) return [];
+      if (now === undefined)
+        return [`setting ${name}: it is gone, and what was given to it no longer counts`];
+      const judge = judgeOf(now.schema);
+      return given
+        .filter((v) => judge(v.value) !== null)
+        .map((v) => {
+          const text = JSON.stringify(v.value);
+          const value = byteLength(text) > 60 ? "the value" : text;
+          return `setting ${name}: ${value} given to ${v.to} is no longer accepted`;
+        });
+    });
+  }
+
+  /** What the app declares, with what was given to each: `admin.settings.list`. */
+  view(app: string, { settings, flags }: DeclaredSettings): OpResult<"admin.settings.list"> {
+    const values = this.#values(app);
+    const judged = (all: SetValue[], schema: unknown) => {
+      const judge = judgeOf(schema);
+      return all.map((v) => {
+        const problem = judge(v.value);
+        return problem === null ? v : { ...v, problem };
+      });
     };
     return {
       settings: Object.entries(settings).map(([name, s]) => ({
@@ -123,7 +162,7 @@ export class SettingStore {
         scope: s.scope,
         required: s.required,
         schema: s.schema as SetValue["value"],
-        values: values(name, s.was),
+        values: judged(values(name, s.was), s.schema),
       })),
       flags: Object.entries(flags).map(([name, f]) => ({
         name,
@@ -157,7 +196,12 @@ export class SettingStore {
     const flag = Object.hasOwn(of.declared.flags, name) ? of.declared.flags[name] : undefined;
     if (setting === undefined && flag === undefined)
       throw new SettingRefused(`${of.called} declares no setting or flag ${name}.`);
-    if (change.do === "set") check(change, setting?.scope ?? "flag", of.known);
+    if (change.do === "set") {
+      check(change, setting?.scope ?? "flag", of.known);
+      const problem = setting === undefined ? null : judgeOf(setting.schema)(change.value);
+      if (problem !== null)
+        throw new SettingRefused(`${name} does not take this value: ${problem}`);
+    }
     const was = (setting ?? flag)?.was;
     return this.#sql.transaction(() => {
       const run = (sql: string, ...params: SqlParam[]) => this.#sql.exec(sql, params).rows;
@@ -229,6 +273,25 @@ export class SettingStore {
   forget(app: string): void {
     this.#sql.exec("DELETE FROM app_setting WHERE app = ?", [app]);
   }
+}
+
+/**
+ * Says why a value does not follow a JSON Schema; `null` when it does. What Zod checks and a JSON
+ * Schema cannot say (a rule between two fields) is left to the app, which passes the value over.
+ */
+function judgeOf(schema: unknown): (value: unknown) => string | null {
+  let read: z.ZodType;
+  try {
+    read = z.fromJSONSchema(schema as Parameters<typeof z.fromJSONSchema>[0]);
+  } catch {
+    return () => null;
+  }
+  return (value) => {
+    const found = read.safeParse(value).error?.issues[0];
+    if (found === undefined) return null;
+    const at = found.path.length === 0 ? "" : ` (at ${found.path.join(".")})`;
+    return `${found.message}${at}`;
+  };
 }
 
 function check(

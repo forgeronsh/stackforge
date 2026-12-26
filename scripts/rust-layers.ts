@@ -16,6 +16,14 @@ export const LAYERS: Readonly<Record<string, Layer>> = {
   "sf-migrate": "contract",
   // The bundle format (C1) is a contract: the CLI writes it, the runtime reads it (sf-install).
   "sf-bundle": "contract",
+  // Pictures: bytes in, bytes out, for the host and for the module the cloud runs.
+  "sf-image": "contract",
+  "sf-image-wasm": "host-intention",
+  // PDFs, the same way.
+  "sf-pdf": "contract",
+  "sf-pdf-wasm": "host-intention",
+  // The boxes of compute(): Docker, and what a job leaves in its folder.
+  "sf-compute": "host-intention",
   "sf-term": "cli-intention",
   "sf-analyze": "cli-intention",
   "sf-worker": "cli-intention",

@@ -74,6 +74,30 @@ impl FileLimits {
     }
 }
 
+/// The type of a file by its name, for those met most.
+#[must_use]
+pub fn type_of(filename: &str) -> &'static str {
+    let extension = filename.rsplit('.').next().unwrap_or_default();
+    match extension.to_ascii_lowercase().as_str() {
+        "csv" => "text/csv",
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "jsonl" => "application/x-ndjson",
+        "gif" => "image/gif",
+        "jpg" | "jpeg" => "image/jpeg",
+        "json" => "application/json",
+        "pdf" => "application/pdf",
+        "mp4" => "video/mp4",
+        "parquet" => "application/vnd.apache.parquet",
+        "png" => "image/png",
+        "svg" => "image/svg+xml",
+        "txt" => "text/plain",
+        "webp" => "image/webp",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "zip" => "application/zip",
+        _ => "application/octet-stream",
+    }
+}
+
 /// The bytes a base64 text decodes to, without decoding it.
 pub(crate) fn decoded_len(base64: &str) -> u64 {
     let padding = base64.bytes().rev().take_while(|b| *b == b'=').count();

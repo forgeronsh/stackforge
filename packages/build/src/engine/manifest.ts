@@ -185,6 +185,20 @@ async function fromDefinitions(
     (d) => d.name,
   );
 
+  const computes = named(
+    "compute",
+    ({ options }) =>
+      optional({
+        description: text(options["description"]),
+        tools: options["tools"],
+        script: `worker/${String(options["script"])}`,
+        size: text(options["size"]) ?? "small",
+        timeoutSeconds: secondsOf(options["timeout"] ?? "10m"),
+        outputs: strings(options["outputs"], []),
+      }),
+    (d) => d.name,
+  );
+
   // An importer or an exporter is an action, and the workflow behind it.
   const transfers = defs.filter(
     (d) => d.kind === "action" && text(d.options["work"]) !== undefined,
@@ -335,6 +349,7 @@ async function fromDefinitions(
       ...(Object.keys(tables).length > 0 ? { database: {} } : {}),
       schedules,
       ...(Object.keys(workflows).length > 0 ? { workflows } : {}),
+      ...(Object.keys(computes).length > 0 ? { computes } : {}),
       ...(transfers.length > 0 ? { blob: withTransfers(ownResources["blob"]) } : {}),
       secrets: recordOf(o["secrets"]),
       personSecrets: isRecord(o["personSecrets"]) ? o["personSecrets"] : {},
@@ -362,6 +377,13 @@ async function fromDefinitions(
     data: Array.isArray(o["data"]) ? o["data"] : [],
     bridges,
   };
+}
+
+/** The seconds of `30s`, `30m`, `2h`, or of a number of milliseconds. */
+function secondsOf(duration: unknown): number {
+  if (typeof duration === "number") return Math.ceil(duration / 1000);
+  const [, count, unit] = /^([\d.]+)([smh])$/.exec(String(duration)) ?? [];
+  return Math.ceil(Number(count) * { s: 1, m: 60, h: 3600 }[unit as "s" | "m" | "h"]);
 }
 
 /** Imports and exports go through the files of the app, which then takes their types. */

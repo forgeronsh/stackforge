@@ -12,6 +12,7 @@ export const CLOUD_QUOTAS: QuotaLimits = {
   http_calls: 20_000,
   mail_recipients: 500,
   jobs: 50_000,
+  compute_seconds: 3_600,
   database_bytes: 2 * 1024 ** 3,
   file_bytes: 20 * 1024 ** 3,
 };

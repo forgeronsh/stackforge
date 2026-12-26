@@ -170,6 +170,18 @@ expect(t.outbox.email).toHaveLength(1);
 
 `stackforge dev` has no inbox: it keeps such a mail at once.
 
+A `push` text shows on the devices of the person when the notification stayed unread for a minute, or at
+once when the message is `urgent`. In a test, each person has one device:
+
+```ts
+await t.run(remind, { invoice: "F-204" });
+await t.clock.advance("1m");
+expect(t.outbox.push).toMatchObject([{ to: "lea", content: { title: "F-204 is late" } }]);
+```
+
+`t.notifications.push("lea", "off")` turns them off for her, for the whole app or for one message. See
+[Notifications](notifications.md).
+
 ## Chat channels
 
 A message with a `chat` text can go to a channel of Slack or Teams. The code gives the channel a name

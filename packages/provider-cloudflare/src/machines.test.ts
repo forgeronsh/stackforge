@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
 import { bundle, root } from "../test/bundle.ts";
+import { COMPANY_ISSUER } from "../test/company-service.ts";
 import { machineHeader } from "./actor.ts";
 import type { MachineView, NewKey } from "./machines.ts";
 import { startWorkerd, type Workerd } from "./testing.ts";
@@ -155,4 +156,76 @@ it("refuses a change that makes no sense, and keeps nothing of it", async () => 
   expect(await seen("typo")).toBeUndefined();
   await created("twice", {});
   expect((await created("twice", {})).refused).toBe("There is already a machine twice.");
+});
+
+const HOME = "https://acme.forgeron.test";
+const REPOSITORY = { repository: "Acme/site", repository_id: "42", ref: "refs/heads/main" };
+/** What a program gets with a token of the service it runs on. */
+const exchange = async (machine: string, claims: object): Promise<Response> => {
+  const token = await org("runForTest", { aud: HOME, ...claims });
+  return worker.fetch("/", {
+    method: "POST",
+    headers: { "x-test-url": `${HOME}/machines/token` },
+    body: new URLSearchParams({ client_id: machine, client_assertion: token }),
+  });
+};
+const passed = async (reply: Response) =>
+  ((await reply.json()) as { access_token: string }).access_token;
+
+it("takes the token of the service a program runs on, with no key to keep", async () => {
+  const trust = {
+    issuer: COMPANY_ISSUER,
+    claims: { repository: "acme/site", ref: "refs/heads/main" },
+  };
+  const made = await change({ do: "create", name: "ci", access: { crm: ["read"] }, trust });
+  expect(made).toEqual({ key: null });
+  expect(await seen("ci")).toMatchObject({ keys: [], trusts: [{ ...trust, used: null }] });
+
+  const reply = await exchange("ci", REPOSITORY);
+  expect([reply.status, reply.headers.get("cache-control")]).toEqual([200, "no-store"]);
+  const key = await passed(reply);
+  const { id, trusts } = await seen("ci");
+  expect(await (await post("crm.who", key)).json()).toMatchObject({
+    result: { kind: "machine", id, levels: ["read"] },
+  });
+  expect(trusts[0]).toMatchObject({ used: expect.any(Number) });
+
+  const refused = async (machine: string, claims: object, why: string) => {
+    const no = await exchange(machine, { ...REPOSITORY, ...claims });
+    expect(no.status).toBe(401);
+    expect(await no.json()).toEqual({
+      error: "invalid_client",
+      error_description: expect.stringContaining(why),
+    });
+  };
+  await refused("ci", { ref: "refs/heads/other" }, "trusts: ref");
+  await refused("ci", { aud: "https://other.forgeron.test" }, "trusts: audience");
+  await refused("ci", { exp: 1 }, "trusts: time");
+  await refused("ci", { iss: "https://elsewhere.example" }, "No machine");
+  await refused("nobody", {}, "No machine");
+  // The name was freed and somebody else took it: the id tells them apart. A new name of the
+  // same repository changes nothing.
+  await refused("ci", { repository_id: "43" }, "trusts: repository_id");
+  expect((await exchange("ci", { ...REPOSITORY, repository: "acme/web" })).status).toBe(200);
+
+  await change({ do: "stop", name: "ci" });
+  expect((await post("crm.who", key)).status).toBe(401);
+  await refused("ci", {}, "No machine");
+  await change({ do: "start", name: "ci" });
+  expect((await post("crm.who", key)).status).toBe(200);
+  // The keys given for it end with it.
+  await change({ do: "end-trust", name: "ci", id: trusts[0]?.id });
+  expect((await post("crm.who", key)).status).toBe(401);
+  await refused("ci", {}, "No machine");
+});
+
+it("trusts only a service that answers, at a public address", async () => {
+  await change({ do: "create", name: "trusting", access: {}, days: 30 });
+  const trust = (issuer: string) =>
+    change({ do: "trust", name: "trusting", trust: { issuer, claims: { sub: "x" } } });
+  expect((await trust("https://nobody.example")).refused).toContain("No service");
+  expect((await trust("https://ci.internal")).refused).toContain("public name");
+  expect((await trust("http://id.acme.example")).refused).toContain("public name");
+  expect(await trust(COMPANY_ISSUER)).toEqual({ key: null });
+  expect((await seen("trusting")).trusts).toHaveLength(1);
 });

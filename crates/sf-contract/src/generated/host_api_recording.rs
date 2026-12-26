@@ -152,12 +152,16 @@ pub enum HostRecordingLine {
             HostRecordingLineVariant0BridgesKey,
             HostRecordingLineVariant0BridgesValue,
         >,
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        computes: ::std::vec::Vec<::std::string::String>,
         #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
         connections: ::std::collections::HashMap<
             HostRecordingLineVariant0ConnectionsKey,
             HostRecordingLineVariant0ConnectionsValue,
         >,
         description: ::std::string::String,
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        enclave: ::std::vec::Vec<HostRecordingLineVariant0EnclaveItem>,
         #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
         grants: ::std::vec::Vec<::std::string::String>,
         #[serde(
@@ -2030,6 +2034,87 @@ impl<'de> ::serde::Deserialize<'de> for HostRecordingLineVariant0ConnectionsValu
             })
     }
 }
+#[doc = "`HostRecordingLineVariant0EnclaveItem`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostRecordingLineVariant0EnclaveItem {
+    pub domain: ::std::string::String,
+    pub fields: ::std::vec::Vec<::std::string::String>,
+    pub mode: HostRecordingLineVariant0EnclaveItemMode,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub per_day: ::std::option::Option<::std::num::NonZeroU64>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub until: ::std::option::Option<::chrono::DateTime<::chrono::offset::Utc>>,
+}
+#[doc = "`HostRecordingLineVariant0EnclaveItemMode`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum HostRecordingLineVariant0EnclaveItemMode {
+    #[serde(rename = "read")]
+    Read,
+    #[serde(rename = "write")]
+    Write,
+}
+impl ::std::convert::TryFrom<&str> for HostRecordingLineVariant0EnclaveItemMode {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HostRecordingLineVariant0EnclaveItemMode {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for HostRecordingLineVariant0EnclaveItemMode {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Read => f.write_str("read"),
+            Self::Write => f.write_str("write"),
+        }
+    }
+}
+impl ::std::str::FromStr for HostRecordingLineVariant0EnclaveItemMode {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "read" => Ok(Self::Read),
+            "write" => Ok(Self::Write),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
 #[doc = "`HostRecordingLineVariant0Integrity`"]
 #[derive(
     :: serde :: Deserialize,
@@ -3418,6 +3503,8 @@ pub enum HostRecordingLineVariant0QuotasKey {
     MailRecipients,
     #[serde(rename = "jobs")]
     Jobs,
+    #[serde(rename = "compute_seconds")]
+    ComputeSeconds,
     #[serde(rename = "database_bytes")]
     DatabaseBytes,
     #[serde(rename = "file_bytes")]
@@ -3446,6 +3533,7 @@ impl ::std::fmt::Display for HostRecordingLineVariant0QuotasKey {
             Self::HttpCalls => f.write_str("http_calls"),
             Self::MailRecipients => f.write_str("mail_recipients"),
             Self::Jobs => f.write_str("jobs"),
+            Self::ComputeSeconds => f.write_str("compute_seconds"),
             Self::DatabaseBytes => f.write_str("database_bytes"),
             Self::FileBytes => f.write_str("file_bytes"),
         }
@@ -3461,6 +3549,7 @@ impl ::std::str::FromStr for HostRecordingLineVariant0QuotasKey {
             "http_calls" => Ok(Self::HttpCalls),
             "mail_recipients" => Ok(Self::MailRecipients),
             "jobs" => Ok(Self::Jobs),
+            "compute_seconds" => Ok(Self::ComputeSeconds),
             "database_bytes" => Ok(Self::DatabaseBytes),
             "file_bytes" => Ok(Self::FileBytes),
             _ => Err("invalid value".into()),
@@ -3539,6 +3628,11 @@ pub struct HostRecordingLineVariant0ResourcesItem {
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub migrations: ::std::vec::Vec<::std::string::String>,
     pub name: ::std::string::String,
+    #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
+    pub retain: ::std::collections::HashMap<
+        ::std::string::String,
+        HostRecordingLineVariant0ResourcesItemRetainValue,
+    >,
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -3701,6 +3795,28 @@ impl ::std::str::FromStr for HostRecordingLineVariant0ResourcesItemKind {
             _ => Err("invalid value".into()),
         }
     }
+}
+#[doc = "`HostRecordingLineVariant0ResourcesItemRetainValue`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct HostRecordingLineVariant0ResourcesItemRetainValue {
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub after: ::std::option::Option<::std::string::String>,
+    pub days: ::std::num::NonZeroU64,
 }
 #[doc = "`HostRecordingLineVariant0ResourcesItemScope`"]
 #[derive(

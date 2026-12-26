@@ -35,6 +35,7 @@ import { applyTheme } from "./theme.ts";
 
 export { withBase } from "./base.ts";
 export { ApiError, action, query, type InputOf, type ResultOf, type Wire } from "./client.ts";
+export { usePush, type PushState } from "./push.ts";
 export { href } from "./router.ts";
 export { searchApps, type AppAnswer, type FoundHit, type SearchAppsOptions } from "./search.ts";
 export {

@@ -11,7 +11,15 @@ import { REALTIME_PATH } from "@stackforge/contracts/realtime";
 import {
   AGENT_PATH,
   CONNECT_PATH,
+  COMPANY_PATH,
+  MACHINE_TOKEN_PATH,
+  PASS_BODY_MAX,
+  PASS_SECONDS,
+  SCIM_BODY_MAX,
+  SCIM_PATH,
+  ScimRefusal,
   CONNECTED_PATH,
+  PUSH_PATH,
   WEBHOOK_BYTES,
   WEBHOOKS_PATH,
   bearerKey,
@@ -171,6 +179,11 @@ export async function frontDoor(request: Request, door: Door): Promise<Response>
   if (address.kind === "org") {
     // An agent calls from the Organization's network (agents.ts); it gives a token, no cookie.
     if (url.pathname === AGENT_PATH) return org.fetch(request);
+    // The company's directory keeps the members; it gives a token, no cookie.
+    if (url.pathname === SCIM_PATH || url.pathname.startsWith(`${SCIM_PATH}/`))
+      return directoryService(request, url, org);
+    // A program shows what the service it runs on says of it; no cookie counts.
+    if (url.pathname === MACHINE_TOKEN_PATH) return machinePass(request, url, org);
     // The MCP address of the Organization: its tools, and the OAuth that opens them.
     if (isMcpPath(url.pathname))
       return mcpService(
@@ -287,7 +300,10 @@ const SIGN_IN_PATHS = new Set([
   "/sign-out",
   "/forgeron/start",
   "/forgeron/callback",
+  "/company/start",
+  COMPANY_PATH,
   CONNECTED_PATH,
+  PUSH_PATH,
 ]);
 
 /** The body of a request, read no further than just past `most` bytes. */
@@ -309,11 +325,72 @@ async function bodyUpTo(request: Request, most: number): Promise<Uint8Array> {
   return body;
 }
 
+/** Gives a machine a key of one hour for a token it trusts (RFC 6749 section 4.4, RFC 7523). */
+async function machinePass(
+  request: Request,
+  url: URL,
+  org: ReturnType<Door["orgHost"]>,
+): Promise<Response> {
+  const answer = (status: number, body: object) =>
+    Response.json(body, { status, headers: NO_STORE });
+  const refused = (status: number, error: string, description: string) =>
+    answer(status, { error, error_description: description });
+  if (request.method !== "POST") return refused(405, "invalid_request", "POST a form.");
+  const body = await bodyUpTo(request, PASS_BODY_MAX);
+  if (body.length > PASS_BODY_MAX)
+    return refused(413, "invalid_request", "The request is too big.");
+  const form = new URLSearchParams(new TextDecoder().decode(body));
+  if ((form.get("grant_type") ?? "client_credentials") !== "client_credentials")
+    return refused(400, "unsupported_grant_type", "Only client_credentials.");
+  const [machine, token] = [form.get("client_id"), form.get("client_assertion")];
+  if (!machine || !token)
+    return refused(400, "invalid_request", "Give client_id, the machine, and client_assertion.");
+  const given = await org.machinePass(machine, token, url.origin);
+  if ("key" in given)
+    return answer(200, { access_token: given.key, token_type: "Bearer", expires_in: PASS_SECONDS });
+  return given.later
+    ? refused(503, "temporarily_unavailable", given.refused)
+    : refused(401, "invalid_client", given.refused);
+}
+
+/** Answers the company's directory (SCIM 2.0). */
+async function directoryService(
+  request: Request,
+  url: URL,
+  org: ReturnType<Door["orgHost"]>,
+): Promise<Response> {
+  const [, token] = /^Bearer +(\S+)$/i.exec(request.headers.get("authorization") ?? "") ?? [];
+  const refused = (status: number, detail: string, headers: Record<string, string> = {}) =>
+    new Response(JSON.stringify(new ScimRefusal(status, null, detail).reply().body), {
+      status,
+      headers: { ...SCIM_HEADERS, ...headers },
+    });
+  const nobody = () =>
+    refused(401, "This is not the token of this Organization's directory.", {
+      "www-authenticate": "Bearer",
+    });
+  if (token === undefined) return nobody();
+  const body = await bodyUpTo(request, SCIM_BODY_MAX);
+  if (body.length > SCIM_BODY_MAX) return refused(413, "The request is too big.");
+  const answer = await org.directoryAsks(token, {
+    method: request.method,
+    path: url.pathname.slice(SCIM_PATH.length),
+    search: url.search,
+    body: new TextDecoder().decode(body),
+    base: `${url.origin}${SCIM_PATH}`,
+  });
+  if (answer === null) return nobody();
+  return new Response(answer.body, { status: answer.status, headers: SCIM_HEADERS });
+}
+
+const SCIM_HEADERS = { "content-type": "application/scim+json", "cache-control": "no-store" };
+
 /** The paths a browser asks for a tab icon at, when the page names none. */
 const FAVICON = /^\/favicon\.(?:ico|png|svg)$/;
 
 function signInPath(url: URL): boolean {
-  if (SIGN_IN_PATHS.has(url.pathname) || /^\/(?:passkey|approve)\//.test(url.pathname)) return true;
+  if (SIGN_IN_PATHS.has(url.pathname) || /^\/(?:passkey|approve|_sf\/push)\//.test(url.pathname))
+    return true;
   // The handshake's first half: `/?app=<slug>` hands a code to an app.
   return url.pathname === "/" && url.searchParams.has("app");
 }

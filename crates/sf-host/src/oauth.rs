@@ -45,7 +45,7 @@ pub struct OAuthService {
     /// Asked on top of the app's scopes: to be told whose account it is, and to be renewed.
     scopes: &'static [&'static str],
     /// What this service needs in the address a person says yes at.
-    params: &'static [(&'static str, &'static str)],
+    params: Vec<(&'static str, String)>,
     /// Whether its answer names the scopes as they were asked, so that a missing one shows.
     names_scopes: bool,
 }
@@ -63,7 +63,7 @@ impl OAuthService {
             url: String::new(),
             hosts: Vec::new(),
             scopes: &[],
-            params: &[],
+            params: Vec::new(),
             names_scopes: true,
         };
         match provider {
@@ -74,7 +74,10 @@ impl OAuthService {
                 hosts: vec!["*.googleapis.com".into()],
                 scopes: &["openid", "email"],
                 // Google gives a token to renew with only when it asks again.
-                params: &[("access_type", "offline"), ("prompt", "consent")],
+                params: vec![
+                    ("access_type", "offline".into()),
+                    ("prompt", "consent".into()),
+                ],
                 ..service
             }),
             "microsoft" => {
@@ -87,7 +90,7 @@ impl OAuthService {
                     url: "https://graph.microsoft.com/v1.0".into(),
                     hosts: vec!["graph.microsoft.com".into()],
                     scopes: &["openid", "email", "profile", "offline_access"],
-                    params: &[("prompt", "select_account")],
+                    params: vec![("prompt", "select_account".into())],
                     ..service
                 })
             }
@@ -117,9 +120,30 @@ impl OAuthService {
             url: connection.url,
             hosts: Vec::new(),
             scopes: &[],
-            params: &[],
+            params: Vec::new(),
             names_scopes: false,
         })
+    }
+
+    /// The company's own service, which people sign in at: it gives no address to call.
+    pub(crate) fn of_company(
+        (authorize, token): (&str, &str),
+        (client_id, client_secret): (&str, &str),
+        client_auth: ClientAuth,
+        params: Vec<(&'static str, String)>,
+    ) -> Self {
+        Self {
+            authorize: authorize.to_owned(),
+            token: token.to_owned(),
+            client_id: client_id.to_owned(),
+            client_secret: client_secret.to_owned(),
+            client_auth,
+            url: String::new(),
+            hosts: Vec::new(),
+            scopes: &["openid", "email", "profile"],
+            params,
+            names_scopes: false,
+        }
     }
 
     /// Where a person says yes. `challenge`: the S256 of the verifier that stays here. `None`:
@@ -154,7 +178,11 @@ impl OAuthService {
             ("code_challenge", challenge),
             ("code_challenge_method", "S256"),
         ];
-        params.extend(self.params);
+        params.extend(
+            self.params
+                .iter()
+                .map(|(name, value)| (*name, value.as_str())),
+        );
         params.retain(|(_, value)| !value.is_empty());
         let own: Vec<(String, String)> = url
             .query_pairs()
