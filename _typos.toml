@@ -12,6 +12,8 @@ nodejs_als = "nodejs_als"
 [default.extend-words]
 # COSE: CBOR Object Signing and Encryption (RFC 9052), the key format of WebAuthn.
 cose = "cose"
+# French for a company: a column name the import of the CRM recognises.
+entreprise = "entreprise"
 # The prefix of the id of a machine.
 mch = "mch"
 # The first command of SMTP, before EHLO (RFC 5321).
