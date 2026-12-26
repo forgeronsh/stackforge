@@ -14,6 +14,9 @@ use crate::types::TYPES_FILE;
 pub const ENV_FILE: &str = ".env.local";
 /// The people of the project in dev, read again when the file changes.
 pub const PEOPLE_FILE: &str = ".stackforge/people.json";
+/// What is given to the settings and flags of the app: read at each request, so the app needs no
+/// reload, but a name it does not declare is told.
+pub const SETTINGS_FILE: &str = ".stackforge/settings.json";
 
 /// What changed since the last look.
 pub enum Look {
@@ -90,7 +93,7 @@ pub fn relevant(root: &Path, path: &Path) -> Option<String> {
 
 /// A file the runtime reads and the bundle does not hold: a change needs no build.
 pub fn is_setting(path: &str) -> bool {
-    path == ENV_FILE || path == PEOPLE_FILE
+    [ENV_FILE, PEOPLE_FILE, SETTINGS_FILE].contains(&path)
 }
 
 #[cfg(test)]

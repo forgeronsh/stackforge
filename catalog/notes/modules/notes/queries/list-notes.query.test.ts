@@ -31,6 +31,17 @@ test("a private note is listed for its author only", async () => {
   ]);
 });
 
+test("a program lists the team's notes, and writes its own", async () => {
+  const app = mount();
+  await app.run(createNote, { title: "Team plan" });
+  await app.run(createNote, { title: "My diary", visibility: "private" });
+  const robot = app.machine({ levels: ["read", "write"] });
+  const { id, authorId } = await robot.run(createNote, { title: "Nightly report" });
+  expect(authorId).toMatch(/^mch_/);
+  await robot.run(pinNote, { noteId: id });
+  expect(titles(await robot.run(listNotes, {}))).toEqual(["Nightly report", "Team plan"]);
+});
+
 test("filters by tag and by words, case aside", async () => {
   const app = mount();
   await app.run(createNote, { title: "Budget", body: "Numbers for Q1", tags: ["finance"] });

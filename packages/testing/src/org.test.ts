@@ -38,6 +38,18 @@ function setup() {
           manager: { levels: ["read", "write", "delete", "admin"] },
         },
         live: { version: "1.0.0", permissions: { "mcp.expose": { level: "sensitive" } } },
+        settings: {
+          settings: {
+            "page.size": {
+              module: "notes",
+              label: "Notes a page",
+              scope: "team",
+              schema: { type: "number", default: 20 },
+              required: false,
+            },
+          },
+          flags: {},
+        },
         waiting: {
           version: "1.1.0",
           added: ["email.send"],
@@ -58,6 +70,19 @@ function setup() {
 }
 
 describe("an Organization in memory", () => {
+  it("gives a setting for whoever may change the apps, and lists it", async () => {
+    const { call } = setup();
+    const set = { app: "notes", name: "page.size", to: "everyone", value: 50 };
+    expect(await call("admin.settings.set", set)).toMatchObject({ ok: true });
+    expect(await call("admin.settings.list", { app: "notes" })).toMatchObject({
+      result: { settings: [{ name: "page.size", values: [{ to: "everyone", value: 50 }] }] },
+    });
+    expect(await call("admin.settings.set", set, "jules")).toMatchObject({
+      ok: false,
+      error: { kind: "permission_denied" },
+    });
+  });
+
   it("lets an admin limit an app, and nobody else", async () => {
     const { call } = setup();
     const limit = { app: "notes", name: "http_calls", limit: 3 };
@@ -69,6 +94,21 @@ describe("an Organization in memory", () => {
     const read = await call("admin.quotas.get", { app: "notes" });
     expect(read).toMatchObject({ ok: true });
     expect(JSON.stringify(read)).toContain('"name":"http_calls","limit":3');
+  });
+
+  it("keeps the sites that may show an app in a frame", async () => {
+    const { call } = setup();
+    const set = { app: "notes", sites: ["https://www.example.com"] };
+    expect(await call("admin.embeds.set", set, "jules")).toMatchObject({ ok: false });
+    for (const wrong of ["*", "https://a.test; script-src *", "http://example.com"])
+      expect(await call("admin.embeds.set", { ...set, sites: [wrong] })).toMatchObject({
+        ok: false,
+        error: { kind: "malformed_call" },
+      });
+    expect(await call("admin.embeds.set", set)).toMatchObject({ ok: true });
+    expect(await call("admin.embeds.get", { app: "notes" })).toMatchObject({
+      result: { sites: set.sites },
+    });
   });
 
   it("lets an admin invite, make a team and give it a role in Notes", async () => {

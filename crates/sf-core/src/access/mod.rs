@@ -16,6 +16,7 @@ pub mod app;
 pub mod catalog;
 pub mod ids;
 pub mod invitation;
+pub mod machine;
 pub mod platform;
 pub mod session;
 pub mod subject;

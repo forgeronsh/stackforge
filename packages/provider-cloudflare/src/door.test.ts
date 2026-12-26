@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { create, get } from "../test/authenticator.ts";
 import { bundle, entryOf, root } from "../test/bundle.ts";
+import { trustRoot } from "../test/sealed.ts";
 import { startWorkerd, type Workerd } from "./testing.ts";
 
 const hello = join(root, "examples/hello");
@@ -25,7 +26,11 @@ beforeAll(async () => {
       SF_DATABASE: "DatabaseObject",
       SF_ORG_HOST: "OrgHostObject",
     },
-    text: { APP: await bundle({ "sf-entry": entryOf(files) }) },
+    text: {
+      APP: await bundle({ "sf-entry": entryOf(files) }),
+      SF_DOMAIN: "forgeron.test",
+      SF_BACKUP_KEY: btoa(String.fromCharCode(...new Uint8Array(32).fill(7))),
+    },
     loaders: ["LOADER"],
   });
   const migrations = readdirSync(join(hello, "migrations"))
@@ -40,7 +45,7 @@ beforeAll(async () => {
       description: "hello behind the front door",
       app: { id: "local.hello", version: "0.1.0" },
       resources: [{ kind: "database", name: "main", migrations }],
-      grants: ["notifications.in-app"],
+      grants: ["notifications.in-app", "email.send"],
     }),
   });
 }, 60_000);
@@ -161,6 +166,67 @@ describe("the front door of an Organization", () => {
       cookie,
     });
     expect(read.status).toBe(200);
+  });
+
+  it("lets a person connect an account of theirs to an app, and nobody else's", async () => {
+    await org("configureOrganization", { handle: "acme", root: trustRoot("acme") });
+    await org("installApp", "local.hello", {});
+    const agenda = {
+      name: "agenda",
+      type: "google",
+      mode: "delegated",
+      scopes: ["https://www.googleapis.com/auth/calendar"],
+      why: "Books the visits.",
+    };
+    await org("declareForTest", "local.hello", [agenda]);
+    const open = async (name: string) => {
+      const id = (await org("addPerson", { name, email: `${name}@acme.test` })) as string;
+      await org("addToTeam", id, "admin");
+      const { token } = (await org("startSession", id, "passkey")) as { token: string };
+      const orgCookie = `__Host-sf_org=${token}`;
+      const coded = await at(`${SIGN_IN}/?app=hello&return=/`, { cookie: orgCookie });
+      const cookie = setCookie(await at(coded.headers.get("location") ?? ""));
+      return { id, orgCookie, cookie };
+    };
+    const [lea, max] = [await open("lea"), await open("max")];
+    const start = () => at(`${APP}/_sf/connect/agenda?return=/greetings`, { cookie: lea.cookie });
+
+    // Nothing to connect to until an admin gave the Organization's client.
+    expect((await start()).status).toBe(409);
+    const admin = (op: string, args: unknown) => org("admin", op, args, lea.id, "local.admin");
+    await admin("admin.oauth.set", { provider: "google", client_id: "g", client_secret: "s-9" });
+    const clients = await admin("admin.oauth.list", {});
+    expect(clients).toMatchObject({
+      value: {
+        callback_url: `${SIGN_IN}/_sf/connect/callback`,
+        clients: [{ provider: "google", client_id: "g" }],
+      },
+    });
+    expect(JSON.stringify(clients)).not.toContain("s-9");
+
+    const back = async (cookie: string) => {
+      const to = new URL((await start()).headers.get("location") ?? "");
+      expect(to.origin).toBe("https://accounts.google.com");
+      expect(to.searchParams.get("redirect_uri")).toBe(`${SIGN_IN}/_sf/connect/callback`);
+      const query = new URLSearchParams({ state: to.searchParams.get("state") ?? "", code: "c" });
+      return at(`${SIGN_IN}/_sf/connect/callback?${query}`, { cookie });
+    };
+    // Someone led to say yes in Lea's place connects nothing.
+    expect((await back(max.orgCookie)).status).toBe(400);
+    expect(await org("connectionOf", "local.hello", "agenda", lea.id)).toMatchObject({
+      result: null,
+    });
+    const done = await back(lea.orgCookie);
+    expect(done.status).toBe(302);
+    expect(done.headers.get("location")).toBe(`${APP}/greetings`);
+    const connection = (person: string) => org("connectionOf", "local.hello", "agenda", person);
+    expect(await connection(lea.id)).toMatchObject({
+      result: { url: "https://www.googleapis.com", auth: { kind: "bearer" } },
+    });
+    expect(await connection(max.id)).toMatchObject({ result: null });
+    expect(await org("accountsOf", lea.id)).toMatchObject([{ app: "hello", connected: true }]);
+    expect(await org("disconnectOwn", lea.id, "hello", "agenda")).toBe(true);
+    expect(await connection(lea.id)).toMatchObject({ result: null });
   });
 
   it("answers a tab icon to a signed-out browser, at the sign-in and at an app's address", async () => {
@@ -317,7 +383,7 @@ describe("the front door of an Organization", () => {
         ).json()) as { result: unknown }
       ).result;
     const person = (await org("addPerson", { name: "Nora", email: "nora@acme.test" })) as string;
-    const ticket = await app(
+    const { ticket } = (await app(
       "issueRequestTicket",
       {
         kind: "user",
@@ -327,7 +393,7 @@ describe("the front door of an Organization", () => {
         assurance: { method: "passkey", at: Math.floor(Date.now() / 1000) },
       },
       "req-directory",
-    );
+    )) as { ticket: string };
     const call = (op: string, args: unknown) =>
       app("call", { op, resource: null, args, ctx: { request_id: "r", ticket } });
     // The person is listed by the Org Host, so their own ops answer.
@@ -388,8 +454,47 @@ describe("the front door of an Organization", () => {
     expect(await mark("read-all")).toBe(200);
     expect((await inbox()).unread).toBe(0);
     expect((await at(`${APP}/_sf/notifications`)).status).toBe(401);
+    // A mail that says the same as a notification waits for it to be read, as each one chose.
+    const told = async (name: string, wait = true) => {
+      const message = `msg_${name}`;
+      await call("notification.send", { person, title: name, tag: "late", message });
+      return async () =>
+        (
+          (await call("email.send", {
+            to: [{ person }],
+            subject: name,
+            text: "Late.",
+            tag: "late",
+            message: { id: message, at: new Date().toISOString(), wait },
+          })) as { result: { status: string; retry_at?: string } }
+        ).result;
+    };
+    const mail = await told("a");
+    const held = await mail();
+    expect(held.status).toBe("held");
+    expect(Date.parse(held.retry_at ?? "")).toBeGreaterThan(Date.now() + 200_000);
+    expect(await mark("read-all")).toBe(200);
+    expect((await mail()).status).toBe("skipped");
+    expect((await (await told("b", false))()).status).toBe("captured");
+    expect(await mark("mail/never")).toBe(200);
+    expect(await mark("mail/now?app=hello&message=late")).toBe(200);
+    expect((await (await told("c"))()).status).toBe("captured");
+    expect(await mark("mail/later")).toBe(404);
+    expect(await mark("mail/now?app=nowhere")).toBe(404);
+    // An admin decides over them.
+    await org("chooseMail", null, { app: "hello", message: null, mail: "never" });
+    expect((await (await told("d"))()).status).toBe("skipped");
+    const choices = await (await at(`${APP}/_sf/notifications/mail`, { cookie })).json();
+    expect(choices).toEqual({
+      choices: [
+        { app: "hello", message: null, mail: "never", imposed: true },
+        { app: null, message: null, mail: "never", imposed: false },
+        { app: "hello", message: "late", mail: "now", imposed: false },
+      ],
+      messages: [{ app: "hello", message: "late" }],
+    });
     // A person it does not list is unknown.
-    const ghost = await app(
+    const { ticket: ghost } = (await app(
       "issueRequestTicket",
       {
         kind: "user",
@@ -399,7 +504,7 @@ describe("the front door of an Organization", () => {
         assurance: { method: "passkey", at: Math.floor(Date.now() / 1000) },
       },
       "req-ghost",
-    );
+    )) as { ticket: string };
     expect(
       await app("call", {
         op: "person.preferences.get",
@@ -914,7 +1019,7 @@ describe("the Administration ops of an Organization", () => {
         root,
       ),
     ).toEqual({ ok: true, value: {} });
-    expect(await admin("admin.audit.search", { limit: 10 }, root)).toMatchObject({
+    expect(await admin("admin.audit.search", { limit: 50 }, root)).toMatchObject({
       ok: true,
       value: { more: false },
     });
@@ -968,7 +1073,7 @@ describe("the Administration ops of an Organization", () => {
       ).result;
     const boss = (await org("addPerson", { name: "Bea", email: "bea@admin.test" })) as string;
     await org("addToTeam", boss, "admin");
-    const ticket = await app(
+    const { ticket } = (await app(
       "issueRequestTicket",
       {
         kind: "user",
@@ -978,7 +1083,7 @@ describe("the Administration ops of an Organization", () => {
         assurance: { method: "passkey", at: Math.floor(Date.now() / 1000) },
       },
       "req-admin",
-    );
+    )) as { ticket: string };
     const reply = (await app("call", {
       op: "admin.members.list",
       resource: null,

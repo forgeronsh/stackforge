@@ -48,10 +48,23 @@ export function refusedAddress(
     return t.startsWith("*.") ? host.endsWith(t.slice(1)) : host === t;
   });
   if (!declared) return `\`${host}\` is not among the hosts of network.fetch.`;
+  return refusedHost(url, options);
+}
+
+/**
+ * Why no app may reach `url`, whoever chose the address, or null. `anyPort`: an admin chose it,
+ * and says on which port the service listens.
+ */
+export function refusedHost(
+  url: URL,
+  options: { development: boolean; ownDomains?: readonly string[]; anyPort?: boolean },
+): string | null {
+  const host = url.hostname;
   // A developer's own services: only a development host has a machine of its own to call.
   if (options.development && (host === "localhost" || host === "127.0.0.1")) return null;
-  if (url.protocol !== "https:" || url.port !== "")
-    return "An app calls https addresses only, on their usual port.";
+  if (url.protocol !== "https:") return "An app calls https addresses only.";
+  if (url.port !== "" && options.anyPort !== true)
+    return "An app calls an address on its usual port only.";
   if (host.startsWith("[") || /^[\d.]+$/.test(host))
     return "An app calls a host by its name, never by its IP address.";
   // `printer.local.` is `printer.local` for a resolver, not for the checks below.

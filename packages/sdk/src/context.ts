@@ -9,6 +9,8 @@ import type {
 import type { Kysely } from "kysely";
 import type { z } from "zod";
 
+import type { FlagDefinition, SettingDefinition } from "./setting.ts";
+
 /*
  * What the code of an action, query, job or handler receives as its second argument. It is
  * destructured (`{ greetings, clock, events }`): only the names read are built, and a name that
@@ -73,6 +75,24 @@ export interface Person {
     get<T = unknown>(): Promise<T | null>;
     put(value: unknown): Promise<void>;
   };
+}
+
+/**
+ * Who calls, a member or not. `person` is a member, or a job of the app. For a visitor it is
+ * `none`; for a machine (a program with a key of its own) reading it is refused, so that nothing
+ * is ever written in the name of a person who did not ask.
+ */
+export interface CallerInfo {
+  readonly kind: Person["kind"] | "anyone" | "guest" | "machine";
+  /** For a `guest`, their id in this app. For `anyone`, a name the host gives them for the day: not who they are, but not twice counted. For `machine`, its `mch_` id. */
+  readonly id: string;
+  readonly levels: readonly string[];
+  has(level: string): boolean;
+  /**
+   * What the link they came with opens (`ctx.guests.link`): the parameters of `page`. Refused with
+   * `UNAUTHENTICATED` to whoever holds no link to this page, or one that ended.
+   */
+  link(page: string): Readonly<Record<string, string>>;
 }
 
 /** A person of the Organization as an app sees them: never an address (mail them with `{ person }`). */
@@ -203,6 +223,12 @@ export interface Administration {
       name: OpArgs<"admin.quotas.set">["name"],
       limit: number | null,
     ): Admin<"admin.quotas.set">;
+  };
+  /** The sites that may show the `embed` pages of an app in a frame. */
+  readonly embeds: {
+    get(app: string): Admin<"admin.embeds.get">;
+    /** Replaces the list of origins (`https://www.example.com`). */
+    set(app: string, sites: string[]): Admin<"admin.embeds.set">;
   };
   /** The addresses the apps no longer write to: they do not exist, or their owner complained. */
   readonly mail: {
@@ -371,6 +397,9 @@ export interface RelatedOptions<Row = any, Rel = unknown> {
  * `stackforge.d.ts` they write. Each table of the context then has the type of its rows.
  */
 export interface AppTables {}
+
+/** The connectors of app.ts, by name: filled as `AppTables` is. */
+export interface AppConnectors {}
 
 export type RowIn<T> = T extends keyof AppTables
   ? AppTables[T] extends { readonly row: infer S extends z.ZodType<{ id: string }> }
@@ -634,6 +663,12 @@ export interface TableRepo<Row extends { id: string }, Rel = unknown> {
   /** Deletes every row that matches; how many did. An empty `where` is refused. */
   deleteMany(options: { where: Where<Row, Rel>; forever?: boolean | undefined }): Promise<number>;
   /**
+   * Erases the row for real, with those that point at it with `onDelete: "cascade"`: it leaves the
+   * table or its trash, and the history, and a backup put back later does not bring it back. A row
+   * deleted before is erased from what is left of it. CONFLICT when another row still points at it.
+   */
+  erase(id: string): Promise<void>;
+  /**
    * Takes a row out of the trash, with what was deleted along with it. NOT_FOUND when it is not
    * there, CONFLICT when what it points at is still there or its unique fields were taken since.
    */
@@ -704,6 +739,20 @@ export interface Secrets {
   get(name: string): Promise<string>;
 }
 
+export interface Settings {
+  /**
+   * The value of a `setting()` for whoever calls: the closest one given to them, or the default
+   * of the code. It does not change during a request. A job, which has no person, reads the value
+   * of everyone; a workflow that must keep one for days reads it in a step.
+   */
+  get<S extends z.ZodType>(setting: SettingDefinition<S>): z.output<S>;
+}
+
+export interface Flags {
+  /** Whether a `flag()` is on for whoever calls. It does not change during a request. */
+  on(flag: FlagDefinition): boolean;
+}
+
 export interface Http {
   /**
    * fetch, limited to the hosts app.ts lists under `network.fetch` (`api.stripe.com`,
@@ -713,6 +762,67 @@ export interface Http {
    */
   fetch(url: string | URL, init?: RequestInit): Promise<Response>;
 }
+
+/** One connector of app.ts: an API reached with an account the app never sees. */
+export interface Connector {
+  /**
+   * fetch, from the address the connector leads to: `fetch("/orders?status=open")`. Also takes a
+   * whole address under it, as an API gives for its next page. The host adds what proves who
+   * calls, in the place of anything the app would write there. `json`: a body, sent as JSON.
+   * For Google and Microsoft, also a whole address of theirs. NOT_CONNECTED until an admin said
+   * where it leads, or until the person connected their account (`delegated`). A redirect to
+   * another place comes back as it is.
+   */
+  fetch(path: string, init?: ConnectorInit): Promise<Response>;
+  status(): Promise<ConnectorStatus>;
+}
+
+/** What a statement of a database takes: a list is an array of PostgreSQL, an object is JSON. */
+export type SqlInput =
+  | null
+  | boolean
+  | number
+  | string
+  | bigint
+  | Date
+  | Uint8Array
+  | readonly unknown[]
+  | { readonly [key: string]: unknown };
+
+/**
+ * One connector of app.ts to a database the Organization already has. Statements only read,
+ * unless app.ts says `write: true`. Its values always go apart: `$1` for PostgreSQL, `?` for
+ * MySQL.
+ */
+export interface SqlConnector {
+  /**
+   * The rows of a statement: `query<Order>("select * from orders where id = $1", [id])`. Whole
+   * numbers past 2^53 and decimals are strings, an instant is ISO 8601, bytes are a Uint8Array.
+   * More than 10 000 rows or 8 MiB is an error, never a part of the answer.
+   */
+  query<Row = Record<string, unknown>>(sql: string, params?: readonly SqlInput[]): Promise<Row[]>;
+  /** Runs a statement for what it changes: how many rows, and the id MySQL gave the first one. */
+  execute(sql: string, params?: readonly SqlInput[]): Promise<SqlExecution>;
+  status(): Promise<ConnectorStatus>;
+}
+
+export interface SqlExecution {
+  affected: number;
+  insertId: number | string | null;
+}
+
+export interface ConnectorStatus {
+  connected: boolean;
+  /** The address of the account, when its service tells it. */
+  account: string | null;
+  /**
+   * For an account of each person's own: the link where they connect it, or another one. Add
+   * `?return=/deals` for the page they come back to. Null for what an admin connects.
+   */
+  connectUrl: string | null;
+}
+
+export type ConnectorInit = Omit<RequestInit, "redirect"> & { json?: unknown };
 
 export interface Kv {
   get(key: string): Promise<string | null>;
@@ -872,8 +982,13 @@ export interface Mail {
   attachments?: readonly MailAttachment[];
   /** A short label for the reports (`invitation`): never a person's data. */
   tag?: string;
-  /** What the mail is about, in the app's own words: the id of an invoice, of a ticket. */
+  /**
+   * What the mail is about, in the app's own words: the id of an invoice, of a ticket. In an app
+   * that receives mail, the answer comes back with it (`mail.thread` of `on.mail`).
+   */
   thread?: string;
+  /** Sends from an address the app receives mail at (`on.mail`): `billing`. */
+  from?: string;
   /** Two sends with the same key within 24 hours send one mail (a retried job). */
   idempotencyKey?: string;
 }
@@ -914,6 +1029,51 @@ export interface SentMail {
   }[];
 }
 
+/** A mail received at an address of the app. */
+export interface ReceivedMail {
+  /** The same when the same mail comes twice. */
+  id: string;
+  receivedAt: string;
+  /** The address of the trigger: `support`. */
+  address: string;
+  /** What followed `+` in the address. */
+  tag?: string;
+  /** What the app said the mail answered is about (`thread` of `email.send`, `email.address`). */
+  thread?: string;
+  from: { email: string; name?: string };
+  /** The sender's domain proved it sent this mail (DMARC). Without it, `from` proves nothing. */
+  verified: boolean;
+  /** The member of the Organization who wrote it, only when `verified`. */
+  person?: string;
+  auth: { spf: string; dkim: string; dmarc: string };
+  to: { email: string; name?: string }[];
+  cc: { email: string; name?: string }[];
+  replyTo?: { email: string; name?: string };
+  subject: string;
+  /** All the text. */
+  text: string;
+  /** The text without the conversation quoted under it. */
+  reply: string;
+  /** Without script, form, style, nor anything loaded from elsewhere. */
+  html?: string;
+  attachments: {
+    filename: string;
+    contentType: string;
+    size: number;
+    /** The file, for `ctx.files.get`; null when `resources.blob` of the app takes no such file. */
+    key: string | null;
+    /** An image shown inside the HTML, by the name `cid:` gives it there. */
+    inlineId?: string;
+  }[];
+  messageId?: string;
+  /** By lowercase name. */
+  headers: Record<string, string>;
+}
+
+/** An answer to a mail received: `to` its sender, unless told otherwise, `subject` as theirs. */
+export type MailReply = Omit<Mail, "to" | "subject" | "from"> &
+  Partial<Pick<Mail, "to" | "subject">>;
+
 export interface Email {
   /**
    * Sends a mail from the Organization's address; needs `email.send` in app.ts. It leaves once
@@ -922,8 +1082,60 @@ export interface Email {
    * in `outbox.email`. The id can be saved in the same action: `get` follows the mail with it.
    */
   send(mail: Mail): Promise<{ id: string }>;
+  /**
+   * Answers a mail of `on.mail`, in the same conversation and from the address it was written to.
+   * An answer the app gives by itself says so to the other server, and one address gets 20 a day
+   * at most: two robots never write to each other for ever.
+   */
+  reply(
+    mail: Pick<ReceivedMail, "id" | "address" | "from" | "replyTo" | "subject" | "thread">,
+    answer: MailReply,
+  ): Promise<{ id: string }>;
+  /**
+   * An address of its own for a subject of the app, a project or a client: what is written to it
+   * reaches the trigger of `to` with this `thread`. The same two give the same address. Nobody
+   * can guess it, and whoever has it may write. Needs `email.receive`.
+   */
+  address(at: { to: string; thread: string }): Promise<string>;
   /** What became of a mail of the last 30 days; null when it has not left yet or is unknown. */
   get(id: string): Promise<SentMail | null>;
+}
+
+export interface Sms {
+  /**
+   * A number as it is dialled from any country (`+33612345678`), or `{ person }` for a member:
+   * it goes to the number they gave and proved, which the app never sees.
+   */
+  to: string | { person: string };
+  /** A message of 160 characters, or 70 with a letter or a sign outside the GSM alphabet; longer, it is billed as several. */
+  text: string;
+  /** What it is about (`site.down`), for the admins: never a person's data. */
+  tag?: string;
+}
+
+/** What became of a text message. */
+export interface SentSms {
+  id: string;
+  at: Date;
+  /** `sent`: the provider took it; some never say more. */
+  status: "queued" | "sent" | "delivered" | "failed";
+  tag?: string;
+  /** Why it failed: `not_connected`, `country_closed`, `over_limit`, or the provider's own code. */
+  reason?: string;
+}
+
+/**
+ * Text messages, through the account an admin connected at a provider (`stackforge sms connect`).
+ * For what a person needs to know now, never to sell: such a message must say how to stop it.
+ */
+export interface SmsClient {
+  /**
+   * Sends a text message; needs `sms.send` in app.ts. It leaves once the code's writes are saved.
+   * In dev it is kept, not sent: testApp has it in `outbox.sms`.
+   */
+  send(sms: Sms): Promise<{ id: string }>;
+  /** What became of one of the last 30 days; null when it has not left yet or is unknown. */
+  get(id: string): Promise<SentSms | null>;
 }
 
 /** The operations of other apps this app consumes (Bridges v1); needs `bridges.consume` in app.ts. */
@@ -1014,11 +1226,68 @@ export interface Ai {
   models(): Promise<OpResult<"ai.models">["models"]>;
 }
 
+/**
+ * Sends a message to a person, or posts its `chat` text in a channel: `{ channel: "sales" }` is
+ * a name of the app's own, which an admin connects to a channel of Slack or Teams.
+ */
 export type Notify = <P>(
-  personId: string,
+  to: string | { channel: string },
   message: { readonly name: string; readonly __payload?: P },
   payload: P,
 ) => Promise<void>;
+
+/** Somebody who is no member, and signs in to this app alone. */
+export interface Guest {
+  id: string;
+  email: string;
+  createdAt: Date;
+  /** The day of their last visit, or when they were invited. */
+  seenAt: Date;
+}
+
+export interface GuestExport {
+  guest: Guest;
+  /** By table. */
+  rows: Record<string, Record<string, unknown>[]>;
+}
+
+export interface GuestBook {
+  /**
+   * Makes a guest out of an address and mails it the way to `path` of the public address, `/`
+   * without it, at once. The same address gives the same guest, and the mail again: 5 an hour at
+   * most. Keep the id in your rows (`outside: { guests: { own } }`) to show them to this guest.
+   */
+  invite(to: { email: string; path?: string }): Promise<{ id: string }>;
+  /** Null when there is no such guest, or they were removed. */
+  get(id: string): Promise<Guest | null>;
+  /** The guests by id, 50 without `limit` (100 at most); `after`: the id of the last one read. */
+  list(options?: { after?: string; limit?: number }): Promise<Guest[]>;
+  /**
+   * What the app holds about them, for whoever asks for a copy: who they are, and their rows of
+   * each table that says whose they are (`outside: { guests: { own } }`), the trash included.
+   */
+  export(id: string): Promise<GuestExport | null>;
+  /**
+   * Erases them: signed out and unknown once the action is saved, with their rows, what goes with
+   * these, and their history. Says whether there was one. What the app keeps elsewhere, as files,
+   * is its own to delete. The host does the same for those who did not come for as long as `keep`
+   * of `guests` says, each night.
+   */
+  remove(id: string): Promise<boolean>;
+  /**
+   * An address that opens one page for whoever holds it, without an account: a quote to read, a
+   * form to fill in. `to` is a page with `audience: "public"`, as declared (`/quotes/:id`), and
+   * `for` is in `days`, 366 at most. The page and its actions ask `ctx.caller.link(to)` what it
+   * opens. Give it as it is, and keep the id to end it: the address is not shown again.
+   */
+  link(link: {
+    to: string;
+    params?: Record<string, string>;
+    for: `${number} days`;
+  }): Promise<{ id: string; url: string }>;
+  /** Ends a link at once. Says whether there was one. */
+  unlink(id: string): Promise<boolean>;
+}
 
 /** Where the app runs: one of its Organization's instances. */
 export interface Instance {
@@ -1026,6 +1295,15 @@ export interface Instance {
   readonly name: string;
   /** The Organization's main instance; always true with one, and on this computer. */
   readonly main: boolean;
+}
+
+/** The app itself, as its people reach it. */
+export interface AppAddress {
+  /**
+   * The full address of a page of the app, for a mail or another tool: `app.url("/orders/12")`.
+   * It follows the app to its Organization's own domain, so never write an address by hand.
+   */
+  url(path?: string): string;
 }
 
 /** What `workflows` needs of a `workflow()`. */
@@ -1075,6 +1353,8 @@ export interface ApprovalAnswer {
   approved: boolean;
   comment: string | null;
   at: Date;
+  /** Given with the person's passkey. */
+  signed: boolean;
 }
 
 /** What a workflow asks with `step.approval`, as those who may answer see it. */
@@ -1090,6 +1370,8 @@ export interface PendingApproval {
   until: Date | null;
   need: number;
   answers: ApprovalAnswer[];
+  /** Where the person reads it and says yes with their passkey, when it has to be signed. */
+  signAt: string | null;
 }
 
 /** The approvals of the app, for the person who acts: a job has none. */
@@ -1098,7 +1380,8 @@ export interface Approvals {
   list(): Promise<PendingApproval[]>;
   /**
    * This person's answer, given at once and once. Throws FORBIDDEN when they are not asked or
-   * started it themselves, PRECONDITION_FAILED when it is over or they already answered.
+   * started it themselves, PRECONDITION_FAILED when it is over, they already answered, or a yes
+   * has to be signed: send them to `signAt`.
    */
   answer(
     approval: { readonly run: string; readonly step: string },
@@ -1114,8 +1397,13 @@ export interface BaseContext {
   readonly telemetry: AppTelemetry;
   readonly audit: Audit;
   readonly person: Person;
+  readonly caller: CallerInfo;
+  /** The context of the app itself, for an `audience` that is not the members: see `asApp`. */
+  readonly asApp: Context;
   /** The instance this runs in: an app can say that it is not the main one. */
   readonly instance: Instance;
+  /** The app's own address, whoever asks and in a job too: `app.url("/orders/12")`. */
+  readonly app: AppAddress;
   readonly requestId: string;
   /** Throws FORBIDDEN unless the policy rule (`"deal.move"`) allows `subject` for this person. */
   authorize(rule: string, subject?: unknown): void;
@@ -1125,6 +1413,9 @@ export interface BaseContext {
   readonly events: Events;
   readonly notify: Notify;
   readonly email: Email;
+  /** The guests of the app; needs `guests` and the permission `guests.sign-in` in app.ts. */
+  readonly guests: GuestBook;
+  readonly sms: SmsClient;
   readonly bridges: Bridges;
   readonly directory: Directory;
   readonly admin: Administration;
@@ -1132,7 +1423,11 @@ export interface BaseContext {
   readonly workflows: Workflows;
   readonly approvals: Approvals;
   readonly secrets: Secrets;
+  readonly settings: Settings;
+  readonly flags: Flags;
   readonly http: Http;
+  /** The connectors of app.ts, by name: `ctx.connectors.erp.fetch("/orders")`. */
+  readonly connectors: Readonly<AppConnectors & Record<string, Connector & SqlConnector>>;
   readonly kv: Kv;
   readonly files: Files;
   readonly ai: Ai;

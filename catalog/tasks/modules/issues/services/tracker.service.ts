@@ -33,7 +33,7 @@ interface Planning {
 }
 
 export const tracker = service("tracker", (ctx: Context) => {
-  const { issues, identifiers, history, ids, clock, person, authorize, events, realtime } = ctx;
+  const { issues, identifiers, history, ids, clock, caller, authorize, events, realtime } = ctx;
   const teams = (): Teams => ctx.modules.teams as Teams;
   const planning = (): Planning => ctx.modules.planning as Planning;
 
@@ -91,24 +91,24 @@ export const tracker = service("tracker", (ctx: Context) => {
       }
       return issues.get(ref);
     },
-    /** The issue and its team, once the person may read it. */
+    /** The issue and its team, once the caller may read it. */
     async readable(ref: string): Promise<{ issue: IssueRow; team: TeamRow }> {
       const issue = await self.find(ref);
       const team = await teams().team(issue.teamId);
       authorize("team.read", team);
       return { issue, team };
     },
-    /** The issue and its team, once the person may change it. */
+    /** The issue and its team, once the caller may change it. */
     async writable(ref: string): Promise<{ issue: IssueRow; team: TeamRow }> {
       const issue = await self.find(ref);
       const team = await teams().team(issue.teamId);
       authorize("team.file", team);
       return { issue, team };
     },
-    /** Ids of the teams the person can read. */
+    /** Ids of the teams the caller can read. */
     async readableTeamIds(): Promise<string[]> {
       return (await teams().all())
-        .filter((t) => !t.private || t.memberIds.includes(person.id) || person.has("admin"))
+        .filter((t) => !t.private || t.memberIds.includes(caller.id) || caller.has("admin"))
         .map((t) => t.id);
     },
     /** The next free number of a team, and its key, taken for good. */
@@ -201,7 +201,7 @@ export const tracker = service("tracker", (ctx: Context) => {
         HistoryEntry.create({
           id: ids.next("ih"),
           issueId,
-          actorId: person.id,
+          actorId: caller.id,
           at: clock.now(),
           kind,
           changes,
@@ -252,7 +252,7 @@ export const tracker = service("tracker", (ctx: Context) => {
         issueId: saved.id,
         key: saved.key,
         title: saved.title,
-        actorId: person.id,
+        actorId: caller.id,
         changes,
         subscriberIds: saved.subscriberIds,
       });

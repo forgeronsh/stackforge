@@ -2,6 +2,7 @@
 //! project may list people, teams and what the Organization gives the app in
 //! `.stackforge/people.json`; `stackforge dev --as <person>` (an id, an address or a name) then runs every request as that
 //! person, with the levels their teams give (`sf-core::access`, as a server computes them).
+//! `--as machine:read,write` runs them as a machine with these levels.
 //! Without `--as`, requests run as the local developer, an admin with every level.
 //!
 //! ```json
@@ -18,7 +19,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
-use sf_core::access::{AppAccess, Grant, Grants, Subject, subjects_of_person};
+use sf_core::access::{AppAccess, Grant, Grants, Subject, ids, subjects_of_person};
 use sf_core::host::Actor;
 use sf_host::{Directory, Mailbox, People, Person, PersonKind};
 
@@ -37,6 +38,8 @@ pub enum PeopleError {
     Invalid { path: PathBuf, reason: String },
     #[error("no person `{0}` in .stackforge/people.json")]
     UnknownPerson(String),
+    #[error("the app has no access level `{level}`: it has {known}")]
+    UnknownLevel { level: String, known: String },
 }
 
 /// The people of a project, as `.stackforge/people.json` lists them.
@@ -158,11 +161,11 @@ impl DevPeople {
         self.directory.clone().map_or(People::Local, People::Listed)
     }
 
-    /// The ticket's actor and the `x-stackforge-actor` header for `--as <person>`, or for the
-    /// local developer.
+    /// The ticket's actor and the `x-stackforge-actor` header for `--as <person>`,
+    /// `--as machine:<levels>`, or for the local developer.
     ///
     /// # Errors
-    /// When `--as` names no active person of the file.
+    /// When `--as` names no active person of the file, or a level the app does not have.
     pub fn actor(
         &self,
         as_person: Option<&str>,
@@ -178,6 +181,9 @@ impl DevPeople {
             });
             return Ok((Actor::User(LOCAL_DEVELOPER.to_owned()), ascii_json(&header)));
         };
+        if let Some(levels) = wanted.strip_prefix("machine:") {
+            return local_machine(levels, app);
+        }
         let id = self
             .find(wanted)
             .ok_or_else(|| PeopleError::UnknownPerson(wanted.to_owned()))?;
@@ -199,6 +205,29 @@ impl DevPeople {
         });
         Ok((Actor::User(id.to_owned()), ascii_json(&header)))
     }
+}
+
+/// The `x-stackforge-actor` of a machine. It has no `id`, on purpose: an app built before machines
+/// reads any actor with an `id` as a person, and refuses one without.
+pub(crate) fn machine_header(id: &str, name: &str, levels: &[String]) -> String {
+    ascii_json(&json!({ "kind": "machine", "machine": id, "name": name, "levels": levels }))
+}
+
+/// The machine of `--as machine:read,write`, which has no account on a developer's computer.
+fn local_machine(levels: &str, app: &AppAccess) -> Result<(Actor, String), PeopleError> {
+    let known = app.all_levels();
+    let levels: Vec<String> = levels.split(',').map(|l| l.trim().to_owned()).collect();
+    if let Some(level) = levels.iter().find(|level| !known.contains(level)) {
+        return Err(PeopleError::UnknownLevel {
+            level: level.clone(),
+            known: known.join(", "),
+        });
+    }
+    let ulid = ids::ulid(0, [0; 10]);
+    let id = format!("{}{ulid}", ids::MACHINE);
+    let header = machine_header(&id, "local-machine", &levels);
+    let key = format!("{}{ulid}", ids::MACHINE_KEY);
+    Ok((Actor::Machine { id, key }, header))
 }
 
 impl DevPeople {
@@ -304,6 +333,19 @@ mod tests {
             people().actor(Some("per_01JFXZZZ000000000000000000"), &crm()),
             Err(PeopleError::UnknownPerson(_))
         ));
+    }
+
+    #[test]
+    fn runs_as_a_machine_with_the_levels_it_is_told() {
+        let dev = DevPeople::default();
+        let (actor, header) = dev.actor(Some("machine:read, write"), &crm()).unwrap();
+        assert!(matches!(actor, Actor::Machine { .. }));
+        let header: Value = serde_json::from_str(&header).unwrap();
+        assert_eq!(header["kind"], "machine");
+        assert_eq!(header["levels"], json!(["read", "write"]));
+        assert!(header.get("id").is_none());
+        let error = dev.actor(Some("machine:fly"), &crm()).unwrap_err();
+        assert!(error.to_string().contains("no access level `fly`"));
     }
 
     #[test]
