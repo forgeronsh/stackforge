@@ -2,7 +2,7 @@ import { Button } from "@stackforge/ui/button";
 import { CopyBlock } from "@stackforge/ui/copy-block";
 import { Dialog } from "@stackforge/ui/dialog";
 import { Field, Input, Textarea } from "@stackforge/ui/form";
-import { useAction, useQuery } from "@stackforge/sdk/pages";
+import { navigate, useAction, useLocation, useQuery } from "@stackforge/sdk/pages";
 import { useState } from "react";
 
 import { useDesk, type Desk } from "../../../shared/ui/desk.tsx";
@@ -20,9 +20,13 @@ export interface SectionProps {
 
 export function Inboxes({ adding, onAdded }: SectionProps) {
   const desk = useDesk();
-  const [editing, setEditing] = useState<Inbox | null>(null);
+  const { search } = useLocation();
+  const [picked, setEditing] = useState<Inbox | null>(null);
+  // `?edit=` opens one: the first screen leads here with the inbox it just added.
+  const editing = picked ?? desk.inboxes.find((x) => x.id === search.get("edit")) ?? null;
   const close = () => {
     setEditing(null);
+    if (search.has("edit")) navigate("/settings/inboxes", { replace: true });
     onAdded();
   };
   return (

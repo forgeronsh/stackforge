@@ -1,7 +1,7 @@
 // A desk without an inbox cannot receive anything: the first screen adds one, in two fields.
 import { Button } from "@stackforge/ui/button";
 import { Field, Input } from "@stackforge/ui/form";
-import { useAction } from "@stackforge/sdk/pages";
+import { navigate, useAction } from "@stackforge/sdk/pages";
 import { useState } from "react";
 
 import { useDesk } from "../../../shared/ui/desk.tsx";
@@ -21,18 +21,22 @@ export function FirstInbox() {
         text="An admin of Helpdesk adds the first one in the settings."
       />
     );
+  const add = async () => {
+    const inbox = await desk.attempt(() => run({ name, address }), `${name} added`);
+    if (inbox) navigate(`/settings/inboxes?edit=${inbox.id}`);
+  };
   const ready = name.trim() !== "" && address.includes("@") && !pending;
   return (
     <Nothing
       scene="tray"
       title="Where do your customers write?"
-      text="Answers go out with this address, and the replies come back to it."
+      text="Give the address they know. The next step brings its mails here."
     >
       <form
         className="hd-form hd-first"
         onSubmit={(e) => {
           e.preventDefault();
-          if (ready) void desk.attempt(() => run({ name, address }), `${name} is ready`);
+          if (ready) void add();
         }}
       >
         <Field label="Name of the inbox">
