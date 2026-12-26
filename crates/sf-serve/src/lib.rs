@@ -45,6 +45,7 @@ mod push_page;
 pub mod removed;
 pub mod revoke;
 mod runs;
+mod search;
 pub mod serve;
 pub mod server;
 pub mod settings;

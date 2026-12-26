@@ -6,6 +6,7 @@
  * - `GET /_sf/launcher`: the Organization, the person, the hub's address, and the apps where the
  *   person holds at least one level (the hub aside).
  * - `GET /_sf/icons/<app>`: the mark of an app the person may open, from its bundle.
+ * - `POST /_sf/search`: what the person looks for, in every app they may open (search.ts).
  * - `GET /_sf/notifications[?before=<id>]`: the person's inbox across the apps they may open,
  *   newest first, 50 a page, with the number of unread ones (`notification.send`).
  *   `POST /_sf/notifications/<id>/read`, `/<id>/unread` and `POST /_sf/notifications/read-all`
@@ -50,6 +51,7 @@ import type { AppHostObject } from "./hosts.ts";
 import { NO_STORE, redirect, safeReturn } from "./http.ts";
 import type { PhoneRefusal } from "./org.ts";
 import type { InstalledApp, Launcher, OrgHostObject, ResolvedPerson } from "./org.ts";
+import { SEARCH_PATH, searchApps, type AskApp } from "./search.ts";
 
 const LAUNCHER_PATH = "/_sf/launcher";
 const ACCOUNT_PATH = "/_sf/account";
@@ -80,6 +82,7 @@ const ICON_BYTES = 256 * 1024;
 /** Whether the door answers this path itself. */
 export const isHubPath = (path: string) =>
   path === LAUNCHER_PATH ||
+  path === SEARCH_PATH ||
   path === ACCOUNT_PATH ||
   path === NOTIFICATIONS_PATH ||
   path.startsWith(`${NOTIFICATIONS_PATH}/`) ||
@@ -123,6 +126,8 @@ export interface HubContext {
   /** The Organization's name, where the control plane knows it. */
   name: () => Promise<string | null>;
   assets: AssetReader | undefined;
+  /** Runs a request in another app of the Organization, as the person. */
+  ask: AskApp;
 }
 
 /** The answer of one of `isHubPath`'s paths. */
@@ -148,6 +153,20 @@ export async function hubAnswer(request: Request, url: URL, c: HubContext): Prom
         icon: iconOf(a),
       })),
     });
+  }
+  if (path === SEARCH_PATH) {
+    if (request.method !== "POST")
+      return reply(405, {
+        ok: false,
+        error: { code: "BAD_REQUEST", message: "Search with a POST." },
+      });
+    if (!request.headers.has(REQUEST_HEADER)) return notFromAPage();
+    return searchApps(
+      request,
+      await c.host.searchTargets(c.person.id, c.person.session, c.person.assurance),
+      (app) => addressOfApp(app, c.org, c.domain),
+      c.ask,
+    );
   }
   if (path.startsWith(ICONS_PREFIX) && read) {
     const slug = path.slice(ICONS_PREFIX.length);

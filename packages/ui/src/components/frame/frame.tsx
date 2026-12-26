@@ -1,10 +1,12 @@
 // The frame of every app of an Organization: the switcher between the person's apps on top of the
-// menu, their account and the bell at its foot, the app's own places between them, its page in the
+// menu with the search of all of them, their account and the bell at its foot, the app's own places between them, its page in the
 // panel. An app gives its places, its title and its body; what is common comes from here, with
 // what the front door knows of the person (`@stackforge/sdk/pages`), so every app has the same.
 import { BubbleChatIcon, UserCircleIcon } from "@forgeron/icons";
 import {
   Link,
+  navigate,
+  searchApps,
   shortTime,
   useLauncher,
   useNotifications,
@@ -23,12 +25,14 @@ import {
   WorkspaceShell,
   type WorkspaceApp,
   type WorkspaceLink,
+  type WorkspaceNavSection,
   type WorkspaceShellProps,
 } from "../forgeron/blocks/workspace.tsx";
 import {
   NotificationBell,
   type WorkspaceNotification,
 } from "../forgeron/blocks/workspace-notifications.tsx";
+import { AppSearch, type SearchCommand } from "../search/search.tsx";
 
 /** A page of the hub (`account`, `notifications`); null on a server without one. */
 export const hubPage = (launcher: Launcher, path: string): string | null =>
@@ -117,6 +121,38 @@ export function Bell(props: { launcher: Launcher; up?: boolean; state: Notificat
   );
 }
 
+/** The way to each place of an app's menu, as commands of the search window. */
+const placesOf = (nav: readonly WorkspaceNavSection[]): SearchCommand[] =>
+  nav.flatMap((section) =>
+    (section.items ?? []).map((place) => ({
+      id: `go:${place.href}`,
+      label: `Go to ${place.label}`,
+      ...(place.icon ? { icon: place.icon } : {}),
+      run: () => navigate(place.href),
+    })),
+  );
+
+/**
+ * The glass, and the window that looks in all the person's apps. An app hands its `nav`, so that
+ * the window goes to its places, and its own `commands`, which come before them.
+ */
+export function Search(props: {
+  launcher: Launcher;
+  nav?: readonly WorkspaceNavSection[];
+  commands?: readonly SearchCommand[];
+}) {
+  const { launcher, nav = [], commands = [] } = props;
+  return (
+    <AppSearch
+      apps={appsOf(launcher)}
+      {...(launcher.current ? { current: launcher.current } : {})}
+      search={searchApps}
+      navigate={navigate}
+      commands={[...commands, ...placesOf(nav)]}
+    />
+  );
+}
+
 function Foot(props: { launcher: Launcher }) {
   const state = useNotifications();
   return (
@@ -139,10 +175,12 @@ export interface AppFrameProps extends Omit<WorkspaceShellProps, "switcher" | "a
   label: string;
   /** The page belongs to none of the apps of the switcher: its name and mark. */
   place?: Pick<WorkspaceApp, "name" | "icon">;
+  /** What the app can do from the search window, before the way to its places. */
+  commands?: readonly SearchCommand[];
 }
 
 /** The whole frame of an app's page. The shared bar of `mountPages` steps aside for it. */
-export function AppFrame({ place, ...shell }: AppFrameProps): ReactNode {
+export function AppFrame({ place, commands = [], ...shell }: AppFrameProps): ReactNode {
   const launcher = useLauncher();
   return (
     <WorkspaceShell
@@ -154,6 +192,12 @@ export function AppFrame({ place, ...shell }: AppFrameProps): ReactNode {
         ) : (
           <AppSwitcher organization={shell.label} apps={[]} />
         )
+      }
+      tools={
+        <>
+          {shell.tools}
+          {launcher ? <Search launcher={launcher} nav={shell.nav} commands={commands} /> : null}
+        </>
       }
       account={launcher ? <Foot launcher={launcher} /> : null}
     />

@@ -1,5 +1,5 @@
 // The frames of the hub. Its own pages (home, all apps, notifications) sit on a sheet under the
-// top bar: the switcher, the bell, the person. The account has the frame of every app, with its
+// top bar: the switcher, the search, the bell, the person. The account has the frame of every app, with its
 // places in the menu.
 import {
   ArrowLeft01Icon,
@@ -17,7 +17,7 @@ import {
 } from "@stackforge/sdk/pages";
 import { WorkspaceTopBar } from "@stackforge/ui/blocks/workspace";
 import { Blueprint } from "@stackforge/ui/blueprint";
-import { Account, AppFrame, Bell, Switcher } from "@stackforge/ui/frame";
+import { Account, AppFrame, Bell, Search, Switcher } from "@stackforge/ui/frame";
 import { Grain } from "@stackforge/ui/grain";
 import { IconButton } from "@stackforge/ui/identity";
 import { Toaster } from "@stackforge/ui/overlays";
@@ -55,6 +55,7 @@ export function HubFrame(props: {
             switcher={<Switcher launcher={launcher} />}
             end={
               <>
+                <Search launcher={launcher} />
                 <Bell launcher={launcher} state={props.notifications} />
                 <Account launcher={launcher} />
               </>

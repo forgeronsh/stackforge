@@ -75,7 +75,7 @@ export function Frame(props: {
   const me = useLauncher()?.person.id ?? "";
   const catalog = useContext(CatalogContext);
   const people = usePeople(props.people);
-  const { from } = useTools();
+  const { from, create } = useTools();
   const start = props.start ?? {};
   useEffect(() => from(start), [JSON.stringify(start)]);
 
@@ -132,6 +132,15 @@ export function Frame(props: {
           ...(others.length > 0
             ? [{ title: mine.length > 0 ? "Other teams" : "Teams", items: others.map(team) }]
             : []),
+        ]}
+        commands={[
+          {
+            id: "new-issue",
+            label: "New issue",
+            icon: PlusIcon,
+            shortcut: ["C"],
+            run: () => create(),
+          },
         ]}
         title={props.title}
         actions={props.actions}

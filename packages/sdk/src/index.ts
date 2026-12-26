@@ -205,6 +205,7 @@ export {
   isStackforgeError,
   type ErrorCode,
 } from "./errors.ts";
+export { SearchInput, SearchOutput } from "@stackforge/contracts/search";
 export {
   action,
   query,

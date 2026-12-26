@@ -9,6 +9,7 @@
 //!   person holds at least one access level (the hub itself aside).
 //! - `GET /_sf/icons/<app>`: the mark of an app the person may open, from its bundle, so that
 //!   the bar of one app shows the marks of the others without reaching their addresses.
+//! - `POST /_sf/search`: what the person looks for, in every app they may open (search.rs).
 //! - `GET /_sf/notifications/mail`: when the mails that go with the notifications leave, as the
 //!   person and the admins chose. `POST /_sf/notifications/mail/<wait|now|never|default>
 //!   [?app=<app>[&message=<message>]]` chooses it for them, for an app or one of its messages.
@@ -754,7 +755,7 @@ async fn secret_form(org: &Org, info: &SessionInfo, request: Request) -> Respons
     }
 }
 
-fn bad(message: &str) -> Response<Body> {
+pub(crate) fn bad(message: &str) -> Response<Body> {
     reply(
         StatusCode::BAD_REQUEST,
         &json!({ "ok": false, "error": { "code": "BAD_REQUEST", "message": message } }),
@@ -772,6 +773,7 @@ fn failed() -> Response<Body> {
 #[must_use]
 pub fn is_own_path(path: &str) -> bool {
     path == LAUNCHER_PATH
+        || path == crate::search::SEARCH_PATH
         || path == ACCOUNT_PATH
         || path == NOTIFICATIONS_PATH
         || path.starts_with(NOTIFICATIONS_PREFIX)
@@ -799,6 +801,9 @@ pub(crate) fn answer(
     let method = request.method();
     if path == LAUNCHER_PATH && (method == Method::GET || method == Method::HEAD) {
         return reply(StatusCode::OK, &org.launcher_json(&info.person, app));
+    }
+    if path == crate::search::SEARCH_PATH {
+        return crate::search::wrong_method();
     }
     if let Some(label) = path.strip_prefix(ICONS_PREFIX)
         && (method == Method::GET || method == Method::HEAD)
@@ -996,7 +1001,7 @@ fn icon(org: &Org, person: &str, label: &str) -> Response<Body> {
         .into_response()
 }
 
-fn not_from_a_page() -> Response<Body> {
+pub(crate) fn not_from_a_page() -> Response<Body> {
     reply(
         StatusCode::FORBIDDEN,
         &json!({ "ok": false, "error": { "code": "FORBIDDEN", "message": "Send this from a page of the Organization." } }),
@@ -1010,7 +1015,7 @@ fn not_found() -> Response<Body> {
     )
 }
 
-fn reply(status: StatusCode, body: &Value) -> Response<Body> {
+pub(crate) fn reply(status: StatusCode, body: &Value) -> Response<Body> {
     (
         status,
         [

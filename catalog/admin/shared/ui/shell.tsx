@@ -23,6 +23,7 @@ import {
   type WorkspaceNavSection,
 } from "@stackforge/ui/blocks/workspace";
 import { Button } from "@stackforge/ui/button";
+import { Search } from "@stackforge/ui/frame";
 import { Icon } from "@stackforge/ui/icon";
 import { Toaster, useToast } from "@stackforge/ui/overlays";
 import { PixelLoader } from "@stackforge/ui/pixel-loader";
@@ -301,6 +302,7 @@ export function Page<V extends string>({
           hub={launcher?.hub}
         />
       }
+      tools={launcher ? <Search launcher={launcher} nav={nav} /> : null}
       nav={nav}
       account={
         launcher ? (
