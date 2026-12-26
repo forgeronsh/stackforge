@@ -652,7 +652,7 @@ export const refusedPage = (text: string, nonce: string): Rendered => ({
 
 /** The consent of an AI client to use the apps of an Organization, as the member. */
 export const consentPage = (
-  client: { name: string; from: string },
+  client: { name: string; from: string; to: string },
   organization: string,
   apps: string[],
   hidden: Record<string, string>,
@@ -671,6 +671,10 @@ export const consentPage = (
           <strong>{client.name}</strong>
           {client.from === "" ? "" : ` (${client.from})`} asks to use your apps of {organization},
           as you: it will see and do what you can, nothing more.
+        </p>
+        <p>
+          If you allow it, you go back to <strong>{client.to}</strong>. Cancel if you did not start
+          this yourself.
         </p>
         {apps.length === 0 ? (
           <p>You have no app it could use yet.</p>

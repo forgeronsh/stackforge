@@ -1796,6 +1796,17 @@ export class ControlObject extends DurableObject<ControlBindings> {
     const archive = await blobs.get(blobKey(input.bundle));
     if (archive === null)
       return { ok: false, code: "SF7003", message: "The bundle is not uploaded yet." };
+    // An identifier belongs to the account that published it first, whoever has the handle now.
+    const profile = store.profileApp(input.app);
+    if (
+      profile !== null &&
+      !this.#publishers(input.account, input.others).includes(profile.account)
+    )
+      return {
+        ok: false,
+        code: "SF6022",
+        message: `${input.app} is on another developer's profile.`,
+      };
     const [owner = ""] = input.app.split(".");
     const done = await seal.countersign({
       archive: archive as Uint8Array<ArrayBuffer>,

@@ -22,6 +22,7 @@ import {
 } from "@stackforge/contracts/host-api";
 import type { SettingChange } from "@stackforge/contracts/settings";
 import {
+  ADMIN_TEAM,
   newestFirst,
   type AiBook,
   AppAccess,
@@ -372,6 +373,14 @@ const escalation = (org: AdminOrg, by: string, teams: string[]): string | null =
     : null;
 };
 
+const LAST_ADMIN = "The Organization needs at least one admin.";
+
+/** Whether `person` is the only active admin of the Organization. */
+function lastAdmin(org: AdminOrg, person: string): boolean {
+  const admins = org.people().filter((p) => !p.disabled && p.teams.includes(ADMIN_TEAM));
+  return admins.length === 1 && admins[0]?.id === person;
+}
+
 /** The installed app at an address, as the row the Org Host keeps. */
 function find(org: AdminOrg, slug: unknown) {
   const row = org.apps().find((a) => a.slug === slug);
@@ -434,6 +443,7 @@ async function run(
       if (org.person(args.person) === null) return refuse(`No person ${args.person}.`);
       if (args.person === by && args.disabled === true)
         return refuse("You cannot turn yourself off.");
+      if (args.disabled === true && lastAdmin(org, args.person)) return refuse(LAST_ADMIN);
       org.setActive(args.person, args.disabled !== true);
       return ok({});
     }
@@ -460,6 +470,7 @@ async function run(
         if (blocked !== null) return { ok: false, kind: "permission_denied", message: blocked };
         org.addToTeam(args.person, args.team);
       } else {
+        if (args.team === ADMIN_TEAM && lastAdmin(org, args.person)) return refuse(LAST_ADMIN);
         org.removeFromTeam(args.person, args.team);
       }
       return ok({});

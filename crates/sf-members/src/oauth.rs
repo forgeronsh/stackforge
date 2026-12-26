@@ -196,6 +196,21 @@ pub fn address(uri: &str) -> Option<Address<'_>> {
     if port.is_some_and(|p| p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit())) {
         return None;
     }
+    // The characters of a name or of an address, and no other.
+    let valid_host = match host.strip_prefix('[').and_then(|h| h.strip_suffix(']')) {
+        Some(ip) => {
+            !ip.is_empty()
+                && ip
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() || matches!(b, b':' | b'.'))
+        }
+        None => host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-')),
+    };
+    if !valid_host {
+        return None;
+    }
     Some(Address {
         scheme: scheme.to_ascii_lowercase(),
         host: host.to_ascii_lowercase(),
@@ -896,6 +911,15 @@ mod tests {
         assert!(!redirect_uri_allowed("https://claude.ai/cb#x"));
         assert!(!redirect_uri_allowed("https://user@claude.ai/cb"));
         assert!(!redirect_uri_allowed("/relative"));
+        for odd in [
+            "https://a;b/cb",
+            "https://*/cb",
+            "https://a,b/cb",
+            "x://a;b/",
+            "http://[a;b]/",
+        ] {
+            assert!(!redirect_uri_allowed(odd), "{odd}");
+        }
         let registered = vec!["http://localhost:1234/callback".to_owned()];
         assert!(redirect_matches(
             &registered,
