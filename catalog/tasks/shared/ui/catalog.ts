@@ -2,20 +2,35 @@
 // every page reads them once and shares them.
 import { createContext } from "react";
 
-interface TeamInfo {
+export interface TeamInfo {
   id: string;
   key: string;
   name: string;
   memberIds: readonly string[];
+  leadId: string | null;
+  defaultStatusId: string;
   settings: {
-    cycles: { enabled: boolean };
+    timezone: string;
+    cycles: { enabled: boolean; weeks: number; startDay: number };
     estimates: { scale: string; allowZero: boolean };
     triage: { enabled: boolean };
+    sla: {
+      enabled: boolean;
+      rules: readonly {
+        priority: number;
+        labelId: string | null;
+        hours: number | null;
+        businessDays: number | null;
+      }[];
+    };
+    autoArchiveMonths: number;
   };
 }
 
 export interface Catalog {
   ready: boolean;
+  /** The person is an admin of the app: they create teams and manage every one. */
+  admin: boolean;
   teams: readonly TeamInfo[];
   statuses: readonly {
     id: string;
@@ -30,6 +45,7 @@ export interface Catalog {
 
 export const EMPTY_CATALOG: Catalog = {
   ready: false,
+  admin: false,
   teams: [],
   statuses: [],
   labels: [],
@@ -37,3 +53,9 @@ export const EMPTY_CATALOG: Catalog = {
 };
 
 export const CatalogContext = createContext<Catalog>(EMPTY_CATALOG);
+
+/** The statuses an issue of a team can take: triage and duplicate have their own actions. */
+export const statusesOf = (catalog: Catalog, teamId: string, current = "") =>
+  catalog.statuses.filter(
+    (s) => s.teamId === teamId && (!["triage", "duplicate"].includes(s.family) || s.id === current),
+  );

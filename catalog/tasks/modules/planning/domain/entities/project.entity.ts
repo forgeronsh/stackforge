@@ -67,6 +67,12 @@ export const Project = entity("Project", ProjectSchema, {
       canceledAt: status === "canceled" ? now : null,
     });
   },
+  /** Puts the project under these initiatives, and no other. */
+  gatherUnder(project, initiativeIds: readonly string[]): ProjectRow {
+    if (project.archivedAt)
+      throw domainError("CONFLICT", "Restore the project before changing it.");
+    return make({ ...project, initiativeIds: [...new Set(initiativeIds)] });
+  },
   includesTeam(project, teamId: string): boolean {
     return project.teamIds.includes(teamId);
   },

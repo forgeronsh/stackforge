@@ -7,5 +7,7 @@ export const tasksBridge = bridge({
   major: 1,
   provides: {
     "file-issue": { action: "issues.file", version: "1.0.0" },
+    "list-teams": { action: "teams.fileable", version: "1.0.0" },
+    "issue-states": { action: "issues.states", version: "1.0.0" },
   },
 });
