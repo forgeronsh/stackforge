@@ -79,7 +79,7 @@
     },
     "catalog/requests": {
       "name": "requests",
-      "version": "0.1.1",
+      "version": "0.2.0",
       "dependencies": {
         "@forgeron/icons": "https://github.com/forgeronsh/icons/releases/download/v0.2.1/forgeron-icons-0.2.1.tgz",
         "@stackforge/sdk": "workspace:*",

@@ -1,8 +1,10 @@
 // The app mounted in memory for the tests: every declaration of both modules, on HostFake, with
 // the people of a small company and who approves.
+import { domainError } from "@stackforge/sdk";
 import { testApp, type TestApp } from "@stackforge/sdk/testing";
 
 import requestsApp from "./app.ts";
+import { managerOf } from "./bridges/people.consume.ts";
 import { commentRequest } from "./modules/requests/actions/comment-request.action.ts";
 import { decideRequest } from "./modules/requests/actions/decide-request.action.ts";
 import { finishTask } from "./modules/requests/actions/finish-task.action.ts";
@@ -40,6 +42,7 @@ import { catalog } from "./modules/types/services/catalog.service.ts";
 import { book } from "./modules/types/services/directory-book.service.ts";
 
 const definitions = [
+  managerOf,
   commentRequest,
   decideRequest,
   finishTask,
@@ -92,9 +95,13 @@ const members = {
   paul: someone("Paul Girard", "sales"),
 };
 
-const directory = Object.fromEntries(
-  Object.entries(members).map(([id, member]) => [id, { ...member, email: `${id}@moreau.test` }]),
-);
+const directory = {
+  ...Object.fromEntries(
+    Object.entries(members).map(([id, member]) => [id, { ...member, email: `${id}@moreau.test` }]),
+  ),
+  // Left the Organization.
+  gone: { ...someone("Marc Blanc", "workshop"), email: "gone@moreau.test", disabled: true },
+};
 
 const teams = {
   direction: { name: "Direction" },
@@ -111,21 +118,37 @@ export const people = Object.fromEntries(
   Object.keys(members).map((id) => [id, { profile: id === "camille" ? "admin" : "member", id }]),
 ) as Record<keyof typeof members, { profile: string; id: string }>;
 
-/** The app as it is installed: nobody approves yet. */
-export const bare = (now?: string): TestApp =>
+/** What People answers in a test: the managers above each person, nearest first. */
+export type Above = Record<string, string[]>;
+
+/** The app as it is installed: nobody approves yet. People is there when `above` is given. */
+export const bare = (now?: string, above?: Above): TestApp =>
   testApp({
     app: requestsApp,
     definitions,
     people: directory,
     teams,
     ...(now ? { now } : {}),
+    ...(above
+      ? {
+          providers: {
+            "forgeron.people": {
+              "manager-of": ({ person }: { person: string }) => {
+                if (above[person] === undefined)
+                  throw domainError("NOT_FOUND", "This person is not in the directory.");
+                return { managers: above[person] };
+              },
+            },
+          },
+        }
+      : {}),
   }).as(people.camille);
 
 const role = (teamId: string | null, ...named: string[]) => ({ teamId, people: named });
 
 /** The app with its settings: who holds each role, and the manager of each team. */
-export async function mount(now?: string): Promise<TestApp> {
-  const app = bare(now);
+export async function mount(now?: string, above?: Above): Promise<TestApp> {
+  const app = bare(now, above);
   await app.run(saveSetup, {
     roles: {
       direction: role("direction"),
