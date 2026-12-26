@@ -1,4 +1,5 @@
-// "Waiting for you" on the home page: one line for each approval, answered in one click.
+// "Waiting for you" on the home page: one line for each approval, answered in one click,
+// or signed on the Organization's page when a yes takes a passkey.
 import { AppMark } from "@stackforge/ui/blocks/workspace";
 import { Button } from "@stackforge/ui/button";
 import { Dialog } from "@stackforge/ui/dialog";
@@ -73,9 +74,15 @@ function WaitingRow(props: { item: WaitingItem; hold: WaitingState["hold"] }) {
         <Button size="sm" variant="ghost" onClick={() => setDeclining(true)}>
           Decline
         </Button>
-        <Button size="sm" onClick={approve}>
-          Approve
-        </Button>
+        {item.signAt ? (
+          <Button size="sm" href={item.signAt}>
+            Sign
+          </Button>
+        ) : (
+          <Button size="sm" onClick={approve}>
+            Approve
+          </Button>
+        )}
       </span>
       <span className="hub-due" data-late={due.late || undefined}>
         {due.text}

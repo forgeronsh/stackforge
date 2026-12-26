@@ -30,7 +30,11 @@ import { Failure } from "./failure.ts";
 import { WEBHOOK_BYTES } from "./webhooks.ts";
 
 export type Work = NonNullable<z.output<(typeof operations)["database.batch"]["args"]>["work"]>;
-export type Start = Omit<NonNullable<Work["start"]>[number], "kind"> & { kind: DueRun["kind"] };
+export type Start = Omit<NonNullable<Work["start"]>[number], "kind"> & {
+  kind: DueRun["kind"];
+  /** How many apps led each other to this run: the host says it, never the app. */
+  hops?: number;
+};
 
 type Once = NonNullable<OpResult<"database.batch">["once"]>;
 
@@ -39,6 +43,8 @@ export type DueRun = RunAdvance["run"];
 export interface LeasedRun {
   run: DueRun;
   steps: RunAdvance["steps"];
+  /** For the ticket of the run: what it starts, calls or tells is as far. */
+  hops: number;
   /** The version of the app that had it last, as {@link WorkStore.ranBy} kept it. */
   code: string | null;
   /** What it waited for when it rested; `null` when it did not. The last of `steps` may be of them. */
@@ -140,11 +146,14 @@ const ADDED = [
   ["_sf_run", "sequence", "TEXT"],
   // Who started it, as their ticket says: what they started, a run it starts is theirs too.
   ["_sf_run", "starter", "TEXT"],
+  // How many apps led each other to it, as the ticket that started it says.
+  ["_sf_run", "hops", "INTEGER NOT NULL DEFAULT 0"],
   // The version of the app that had it last: a new one takes it only when its code follows.
   ["_sf_run", "code", "TEXT"],
   // Whether a yes is signed, and what the person signed with their passkey, to check it later.
   ["_sf_approval", "sign", "INTEGER NOT NULL DEFAULT 0"],
   ["_sf_answer", "signature", "TEXT"],
+  ["_sf_approval", "link", "TEXT"],
   ["_sf_step", "kind", "TEXT NOT NULL DEFAULT 'run'"],
   ["_sf_step", "failed", "INTEGER NOT NULL DEFAULT 0"],
 ] as const;
@@ -204,6 +213,10 @@ function matches(match: SqlCell, payload: unknown): boolean {
 /** Who started a run: their ticket said so, else the app did (a run that a job started). */
 const STARTER = "coalesce(r.starter, r.person ->> '$.id')";
 
+/** The same, when it is a person: a run that nobody started has the name of its job there. */
+const ASKER = `coalesce(r.starter, CASE WHEN r.person ->> '$.kind' = 'user'
+  THEN r.person ->> '$.id' END)`;
+
 /** Why a person may not answer an approval, or null. */
 function mayAnswer(by: Member, who: SqlCell, self: SqlCell, starter: SqlCell): string | null {
   const asked = (JSON.parse(String(who)) as { person?: string; team?: string }[]).some(
@@ -235,7 +248,7 @@ export class WorkStore {
   }
 
   /** Saves the work of a batch, in the batch's own transaction. */
-  apply(work: Work, now: number, by: string | null = null): Once | undefined {
+  apply(work: Work, now: number, by: string | null = null, hops = 0): Once | undefined {
     const { run, step, waits, park, end, cancel = [], start = [], signal = [] } = work;
     if (run !== undefined) this.#holds(run);
     else if (step !== undefined || waits !== undefined || park === true || end === true)
@@ -267,7 +280,8 @@ export class WorkStore {
       (run === undefined
         ? null
         : scalar(this.#sql.exec("SELECT starter FROM _sf_run WHERE id = ?", [run.id])));
-    this.start(start, now, from === null ? null : String(from));
+    const started = start.map((s) => ({ ...s, hops }));
+    this.start(started, now, from === null ? null : String(from));
     for (const { name, payload } of signal) this.#signal(name, payload, now);
     return work.once === undefined ? undefined : this.#once(work.once, now);
   }
@@ -375,15 +389,15 @@ export class WorkStore {
       at === undefined ? null : Date.parse(at),
     ]);
     if (approval !== undefined) {
-      const { title, show = {}, to, need = 1, self, sign } = approval;
+      const { title, show = {}, link = null, to, need = 1, self, sign } = approval;
       const text = JSON.stringify(show);
       if (byteLength(text) > limits.queue_message_bytes)
         throw new Failure(
           hostError("too_large", `An approval shows at most ${limits.queue_message_bytes} bytes.`),
         );
       this.#sql.exec(
-        `INSERT INTO _sf_approval (run, step, title, show, who, need, self, asked_at, until, state, sign)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)`,
+        `INSERT INTO _sf_approval (run, step, title, show, who, need, self, asked_at, until, state, sign, link)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)`,
         [
           run,
           step,
@@ -395,6 +409,7 @@ export class WorkStore {
           now,
           at === undefined ? null : Date.parse(at),
           sign === true ? 1 : 0,
+          link,
         ],
       );
     }
@@ -499,7 +514,7 @@ export class WorkStore {
   approvals(by: Member): OpResult<"approval.list"> {
     const open = this.#sql.exec(
       `SELECT a.run, a.step, r.name, a.title, a.show, a.asked_at, a.until, a.need, a.who, a.self,
-         ${STARTER}, a.sign FROM _sf_approval a JOIN _sf_run r ON r.id = a.run
+         ${STARTER}, a.sign, ${ASKER}, a.link FROM _sf_approval a JOIN _sf_run r ON r.id = a.run
        WHERE a.state = 'open' AND NOT EXISTS (SELECT 1 FROM _sf_answer
          WHERE run = a.run AND step = a.step AND person = ?) ORDER BY a.asked_at, a.rowid`,
       [by.person],
@@ -507,12 +522,14 @@ export class WorkStore {
     return {
       approvals: open
         .filter((row) => mayAnswer(by, row[8]!, row[9]!, row[10]!) === null)
-        .map(([run, step, name, title, show, asked, until, need, , , , sign]) => ({
+        .map(([run, step, name, title, show, asked, until, need, , , , sign, asker, link]) => ({
           run: String(run),
           step: String(step),
           name: String(name),
           title: String(title),
           show: parse(show),
+          link: link == null ? null : String(link),
+          asked_by: asker == null ? null : String(asker),
           asked_at: iso(Number(asked)),
           until: until === null ? null : iso(Number(until)),
           need: Number(need),
@@ -771,8 +788,8 @@ export class WorkStore {
         ).rows.length > 0;
       this.#sql.exec(
         `INSERT OR IGNORE INTO _sf_run (id, kind, name, key, input, person, state, wake, due_at,
-          sequence, starter, since)
-         VALUES (?, ?, ?, ?, ?, ?, 'ready', ?, ?, ?, ?,
+          sequence, starter, hops, since)
+         VALUES (?, ?, ?, ?, ?, ?, 'ready', ?, ?, ?, ?, ?,
            coalesce((SELECT max(seq) FROM _sf_signal), 0))`,
         [
           run.id,
@@ -785,6 +802,7 @@ export class WorkStore {
           at,
           order,
           by,
+          run.hops ?? 0,
         ],
       );
     }
@@ -815,11 +833,11 @@ export class WorkStore {
   lease(now: number): LeasedRun[] {
     const room = Math.max(0, PARALLEL_RUNS - this.running());
     const due = this.#sql.exec(
-      `SELECT id, kind, name, input, person, attempt, tries, due_at, code, state FROM _sf_run
+      `SELECT id, kind, name, input, person, attempt, tries, due_at, code, state, hops FROM _sf_run
        WHERE wake <= ? ORDER BY wake, seq LIMIT ?`,
       [now, room],
     ).rows;
-    return due.map(([id, kind, name, input, person, last, tries, dueAt, code, state]) => {
+    return due.map(([id, kind, name, input, person, last, tries, dueAt, code, state, hops]) => {
       // Grows even when the database goes back to an older copy: no number serves twice.
       const attempt = Math.max(Number(last) + 1, now);
       this.#sql.exec(
@@ -841,6 +859,7 @@ export class WorkStore {
           tries: Number(tries) + 1,
           scheduled_at: iso(Number(dueAt)),
         },
+        hops: Number(hops),
         steps: this.#sql
           .exec("SELECT name, value, kind, failed FROM _sf_step WHERE run = ? ORDER BY rowid", [
             id ?? null,

@@ -21,9 +21,10 @@ export const AuditEvent = z.strictObject({
   decision: z.enum(["allow", "deny"]),
   /** For a deny: the error kind. */
   reason: z.string().nullable(),
-  /** From the ticket: a person, a job, a machine, or nobody (a call outside any request). */
+  /** From the ticket: a person, a job, an app, a machine, or nobody (a call outside any request). */
   actor: z.strictObject({
-    kind: z.enum(["user", "job", "none", "anyone", "guest", "machine"]),
+    /** `app`: another app that calls by itself, by its id. */
+    kind: z.enum(["user", "job", "app", "none", "anyone", "guest", "machine"]),
     id: z.string().nullable(),
   }),
   request_id: z.string().nullable(),

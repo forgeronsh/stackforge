@@ -111,7 +111,7 @@ function consoleSinks(): Sinks {
   };
 }
 
-const KINDS = ["job", "none", "anyone", "guest"] as const;
+const KINDS = ["job", "app", "none", "anyone", "guest"] as const;
 
 /**
  * A machine comes without `id`, on purpose: an SDK from before machines finds nobody in such a

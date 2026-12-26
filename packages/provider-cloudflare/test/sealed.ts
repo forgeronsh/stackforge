@@ -118,6 +118,12 @@ export interface Version {
   connectors?: Record<string, unknown>;
   /** The manifest's `bridges` (provides and consumes). */
   bridges?: unknown;
+  /** The manifest's `actions`: their access, which a bridge reads. */
+  actions?: Record<string, unknown>;
+  /** The organization whose app it is, by handle; `org` otherwise. */
+  owner?: string;
+  /** The owner is a person no certificate proves, as in a bundle a service key sent. */
+  unproven?: boolean;
   /** The manifest's `mail`: the triggers of its mails. */
   mail?: unknown;
   /** The manifest's `data`: the Enclave fields it asks for. */
@@ -138,6 +144,7 @@ export async function sealedBundle(
         connectors: v.connectors ?? {},
         permissions: v.permissions ?? {},
         ...(v.bridges === undefined ? {} : { bridges: v.bridges }),
+        ...(v.actions === undefined ? {} : { actions: v.actions }),
         ...(v.mail === undefined ? {} : { mail: v.mail }),
         ...(v.data === undefined ? {} : { data: v.data }),
       }),
@@ -176,7 +183,10 @@ export async function sealedBundle(
       predicate: {
         app: { id: v.app, version: v.version },
         distribution: "internal",
-        owner: { kind: "organization", handle: v.org },
+        owner: {
+          kind: v.unproven === true ? "person" : "organization",
+          handle: v.owner ?? v.org,
+        },
         signedFor: v.org,
         signer: { identity: `${v.org}-root`, via: "build-worker" },
         manifest: { digest: digestOf(files.get("manifest.json")!), permissions: digestOf("{}") },

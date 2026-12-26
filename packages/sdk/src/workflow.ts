@@ -106,6 +106,8 @@ export interface ApprovalOptions {
   title: string;
   /** What they decide on, by label: `{ amount: 5000 }`. */
   show?: Readonly<Record<string, string | number | boolean | null>>;
+  /** Where they see what it is about: a path of the app (`/expenses/ex_1`). */
+  link?: string;
   /** How many must say yes; one by default. */
   need?: number;
   within?: Duration;

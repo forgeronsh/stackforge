@@ -23,6 +23,7 @@ pub const PERMISSIONS: &[(&str, &str, bool, bool)] = &[
     ("guests.sign-in", "sensitive", true, false),
     ("mcp.expose", "sensitive", false, false),
     ("bridges.consume", "sensitive", false, false),
+    ("bridges.unattended", "sensitive", false, false),
     ("connectors.use", "sensitive", false, false),
     ("system.settings.write", "system", false, true),
     ("system.members.manage", "system", false, true),

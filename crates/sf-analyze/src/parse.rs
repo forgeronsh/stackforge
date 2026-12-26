@@ -389,7 +389,8 @@ impl Sdk {
 
 /// What a `trigger()` amounts to, by its source: `on.cron(...)` a job, `on.timer(...)` a schedule,
 /// `on.event(...)` a handler, `on.webhook(...)` a webhook, `on.mail(...)` and `on.mailStatus(...)`
-/// triggers of mails, with the fields the source gives.
+/// triggers of mails, `on.bridge(issueClosed)` a handler of another app's event, with the fields the
+/// source gives.
 /// `None` when `on` is not one of these calls, written in place.
 fn trigger_source(
     sdk: &Sdk,
@@ -427,6 +428,11 @@ fn trigger_source(
         "webhook" => ("webhook", None),
         "mail" => ("receivedMail", None),
         "mailStatus" => ("mail", None),
+        // Its argument is the `consume()` itself, which only the app that runs can tell.
+        "bridge" => {
+            let given = source.arguments.len() == 1;
+            return given.then(|| ("bridge_handler", Vec::new()));
+        }
         _ => return None,
     };
     let mut args = source

@@ -20,6 +20,8 @@ pub struct Call {
     pub args: Value,
     pub request_id: Option<String>,
     pub ticket: Option<String>,
+    /// How many apps led each other to this call: the host reads it from the ticket.
+    pub hops: u32,
 }
 
 /// Reads a call, or the refusal the contract asks for.
@@ -74,6 +76,7 @@ pub fn parse(raw: &Value) -> Result<Call, HostError> {
         args,
         request_id,
         ticket,
+        hops: 0,
     })
 }
 
@@ -393,9 +396,25 @@ fn check_args(op: &str, args: &Value) -> Result<(), ()> {
             typed::<ops::HostOpsBridgeCallArgs>(args)?;
             ok(args.get("input").is_some())
         }
+        "bridge.publish" => {
+            typed::<ops::HostOpsBridgePublishArgs>(args)?;
+            ok(args.get("data").is_some())
+        }
         "admin.members.list" => typed::<ops::HostOpsAdminMembersListArgs>(args),
         "admin.members.invite" => typed::<ops::HostOpsAdminMembersInviteArgs>(args),
         "admin.members.set_disabled" => typed::<ops::HostOpsAdminMembersSetDisabledArgs>(args),
+        "admin.members.cancel_invitation" => {
+            typed::<ops::HostOpsAdminMembersCancelInvitationArgs>(args)
+        }
+        "admin.members.renew_invitation" => {
+            typed::<ops::HostOpsAdminMembersRenewInvitationArgs>(args)
+        }
+        "admin.members.sign_out" => typed::<ops::HostOpsAdminMembersSignOutArgs>(args),
+        "admin.sign_in.get" => typed::<ops::HostOpsAdminSignInGetArgs>(args),
+        "admin.sign_in.set" => typed::<ops::HostOpsAdminSignInSetArgs>(args),
+        "admin.assistants.list" => typed::<ops::HostOpsAdminAssistantsListArgs>(args),
+        "admin.assistants.disconnect" => typed::<ops::HostOpsAdminAssistantsDisconnectArgs>(args),
+        "admin.teams.delete" => typed::<ops::HostOpsAdminTeamsDeleteArgs>(args),
         "admin.teams.list" => typed::<ops::HostOpsAdminTeamsListArgs>(args),
         "admin.teams.put" => typed::<ops::HostOpsAdminTeamsPutArgs>(args),
         "admin.teams.set_member" => typed::<ops::HostOpsAdminTeamsSetMemberArgs>(args),

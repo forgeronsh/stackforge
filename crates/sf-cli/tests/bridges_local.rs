@@ -1,6 +1,7 @@
-//! Bridges v1 with the real binary: Notes and Tasks built from their folders and served as one
+//! Bridges with the real binary, between apps built from their folders and served as one
 //! Organization. Notes turns a note into an issue of Tasks through the bridge `file-issue`: the
-//! local server checks the two hashes, then runs Tasks' action as the person who asked.
+//! local server checks the two hashes, then runs Tasks' action as the person who asked. Stock
+//! hears of an order placed in Orders, and tells Orders it is ready with nobody behind.
 //!
 //! It needs Bun, as the CI has: it never skips.
 
@@ -29,12 +30,10 @@ struct Server {
 }
 
 impl Server {
-    fn start(dir: &Path) -> Self {
-        let catalog = repo().join("catalog");
+    fn start(dir: &Path, apps: [&str; 2]) -> Self {
         let mut child = Command::new(BIN)
             .arg("serve")
-            .arg(catalog.join("notes"))
-            .arg(catalog.join("tasks"))
+            .args(apps.map(|app| repo().join(app)))
             .args([
                 "--admin",
                 "camille@acme.test",
@@ -224,7 +223,7 @@ fn notes_files_an_issue_in_tasks_through_the_bridge() {
     let work = tempfile::tempdir().unwrap();
     let dir = work.path();
     let _pinned = std::fs::copy(repo().join(".prototools"), dir.join(".prototools")).is_ok();
-    let mut server = Server::start(dir);
+    let mut server = Server::start(dir, ["catalog/notes", "catalog/tasks"]);
     let ready = server.wait(Duration::from_secs(300), |e| e["event"] == "ready");
     let port = ready["url"]
         .as_str()
@@ -303,5 +302,49 @@ fn notes_files_an_issue_in_tasks_through_the_bridge() {
         issue["result"]["issue"]["creatorId"], ready["admin"],
         "{issue} {ready}"
     );
+    server.stop();
+}
+
+#[test]
+fn stock_reserves_an_order_and_tells_orders_by_itself() {
+    let work = tempfile::tempdir().unwrap();
+    let dir = work.path();
+    let _pinned = std::fs::copy(repo().join(".prototools"), dir.join(".prototools")).is_ok();
+    let mut server = Server::start(dir, ["examples/orders", "examples/stock"]);
+    let ready = server.wait(Duration::from_secs(300), |e| e["event"] == "ready");
+    let port = ready["url"]
+        .as_str()
+        .unwrap()
+        .rsplit(':')
+        .next()
+        .unwrap()
+        .to_owned();
+    let orders_url = ready["apps"]["orders"].as_str().unwrap().to_owned();
+    let sign_in_url = ready["sign_in"].as_str().unwrap().to_owned();
+    let camille = sign_in(&mut server, &port, &sign_in_url, "orders");
+    let call = |op: &str, input: Value| run(&port, &orders_url, &camille, op, &input);
+
+    let placed = call(
+        "orders.place",
+        json!({ "item": "Blue pens", "quantity": 12 }),
+    );
+    assert_eq!(placed["ok"], true, "{placed}");
+    let id = &placed["result"]["id"];
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let order = loop {
+        let list = call("orders.list", json!({}));
+        let order = list["result"]
+            .as_array()
+            .and_then(|orders| orders.iter().find(|o| o["id"] == *id))
+            .cloned()
+            .unwrap_or_default();
+        if order["readyBy"].is_string() {
+            break order;
+        }
+        assert!(Instant::now() < deadline, "never ready: {list}");
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    // Not Camille, who placed it: the app that did it.
+    assert_eq!(order["readyBy"], "local.stock", "{order}");
     server.stop();
 }

@@ -8,7 +8,14 @@ import { runOfPath, type RunEnd, type RunStart } from "@stackforge/host-core";
 
 import { actorHeader, instanceHeader, machineHeader, outsiderHeader } from "./actor.ts";
 import { json } from "./http.ts";
-import type { AppCode, AppHostObject, BridgeTarget, CapabilityProps, Visitor } from "./hosts.ts";
+import type {
+  AppCode,
+  AppHostObject,
+  BridgeTarget,
+  CallingApp,
+  CapabilityProps,
+  Visitor,
+} from "./hosts.ts";
 import { euStub } from "./jurisdiction.ts";
 import type { ResolvedMachine, ResolvedPerson } from "./org.ts";
 
@@ -23,8 +30,13 @@ export interface Dispatch {
   capability(props: CapabilityProps): unknown;
   /** The app's code; read while the ticket is signed, since the two are independent. */
   code: AppCode | Promise<AppCode>;
-  /** Who is asking, as the Org Host resolved their session, or a machine's key, for this app. */
-  person: ResolvedPerson | ResolvedMachine | Visitor;
+  /**
+   * Who is asking: a person, as the Org Host resolved their session for this app, a machine by its
+   * key, a visitor, or another app that calls by itself.
+   */
+  person: ResolvedPerson | ResolvedMachine | Visitor | CallingApp;
+  /** How many apps led each other to this request. */
+  hops?: number;
   /** Reads the session again, for an answer that is still being sent; null once it ended. */
   again?(): Promise<ResolvedPerson | ResolvedMachine | null>;
   /** How often it is read again, in ms: before the ticket ends. */
@@ -52,6 +64,7 @@ function lasting(response: Response, d: Dispatch, requestId: string): Response {
   if (
     again === undefined ||
     "visitor" in asked ||
+    asked.kind === "app" ||
     response.body === null ||
     response.headers.has("content-length")
   )
@@ -96,13 +109,17 @@ export const nothingOpen = (): Response =>
 
 /** The ticket of a request, and what the app is told of who asks. */
 async function ticketFor(
-  { host, person: p }: Dispatch,
+  { host, person: p, hops }: Dispatch,
   requestId: string,
   run: RunStart,
 ): Promise<Issued> {
   if ("visitor" in p) {
     const issued = await host.issueVisitorTicket(p, requestId, run);
     return "ticket" in issued ? { ...issued, actor: outsiderHeader(issued.who) } : issued;
+  }
+  if (p.kind === "app") {
+    const issued = await host.issueRequestTicket({ kind: "app", app: p.id }, requestId, run, hops);
+    return "refused" in issued ? issued : { ...issued, actor: JSON.stringify(p) };
   }
   const { id, session, levels: access } = p;
   const issued = await host.issueRequestTicket(
@@ -111,6 +128,7 @@ async function ticketFor(
       : { kind: "user", person: id, session, access, assurance: p.assurance },
     requestId,
     run,
+    hops,
   );
   // A host still on the version from before a deploy gives the ticket alone.
   const told = typeof issued === "string" ? { ticket: issued as string } : issued;
@@ -240,7 +258,7 @@ export async function dispatch(d: Dispatch): Promise<Response> {
 
 /**
  * A bridge call's request to the provider app (Bridges v1), from an App Host: the provider's own
- * host signs the person's ticket, and its code runs with the capability bound to it.
+ * host signs the ticket of the person or of the calling app, and its code runs with the capability bound to it.
  */
 export function bridgeDispatch(
   target: BridgeTarget,
@@ -258,6 +276,7 @@ export function bridgeDispatch(
     capability: (props) => exports.HostCapability({ props }),
     code,
     person: target.person,
+    hops: target.hops,
     later,
     run: { kind: "bridge", name: target.action },
   });

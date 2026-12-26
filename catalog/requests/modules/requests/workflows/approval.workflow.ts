@@ -61,6 +61,8 @@ export const approval = workflow(
               to: lane.people.map((person) => ({ person })),
               title: plan.title,
               show: plan.show,
+              // Where the Hub and the bell open it.
+              link: `/r/${requestId}`,
               need: lane.need,
             });
             await step.run(`record ${lane.id}`, async ({ desk }: Context) => {
