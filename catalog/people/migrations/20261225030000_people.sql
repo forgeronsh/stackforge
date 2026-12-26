@@ -122,7 +122,7 @@ CREATE TABLE "entries" (
 
 CREATE INDEX "entries_personId_kind" ON "entries" ("personId", "kind");
 
-CREATE TABLE "documents" (
+CREATE TABLE "handbook" (
   "id" TEXT PRIMARY KEY NOT NULL,
   "name" TEXT NOT NULL,
   "text" TEXT NOT NULL,
@@ -138,7 +138,7 @@ CREATE TABLE "documents" (
 
 CREATE TABLE "readings" (
   "id" TEXT PRIMARY KEY NOT NULL,
-  "documentId" TEXT NOT NULL REFERENCES "documents" ("id") ON DELETE CASCADE,
+  "documentId" TEXT NOT NULL REFERENCES "handbook" ("id") ON DELETE CASCADE,
   "version" INTEGER NOT NULL,
   "personId" TEXT NOT NULL REFERENCES "people" ("id") ON DELETE CASCADE,
   "at" TEXT NOT NULL,

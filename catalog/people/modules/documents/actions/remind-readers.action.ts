@@ -11,8 +11,8 @@ export const remindReaders = action(
     input: z.object({ id: z.string() }),
     output: z.object({ told: z.number() }),
   },
-  async ({ id }, { documents, audience, notify }) => {
-    const document = await documents.get(id);
+  async ({ id }, { handbook, audience, notify }) => {
+    const document = await handbook.get(id);
     const missing: PersonRow[] = await audience.missing(document);
     for (const { memberId } of missing)
       await notify(memberId!, documentToRead, { name: document.name, id });

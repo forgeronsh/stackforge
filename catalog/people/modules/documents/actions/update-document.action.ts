@@ -19,14 +19,14 @@ export const updateDocument = action(
     }),
     output: Document,
   },
-  async ({ id, ...changes }, { documents, shelf, clock }) => {
-    const before: DocumentRow = await documents.get(id);
+  async ({ id, ...changes }, { handbook, shelf, clock }) => {
+    const before: DocumentRow = await handbook.get(id);
     const after: DocumentRow = { ...before, ...changes };
     if (isEmpty(after)) throw domainError("CONFLICT", "A document has a text or a file.");
     if (after.fileKey !== null && after.fileKey !== before.fileKey)
       await shelf.check(after.fileKey);
     const same = after.text === before.text && after.fileKey === before.fileKey;
-    return documents.save(
+    return handbook.save(
       same ? after : { ...after, version: before.version + 1, publishedOn: dayOf(clock.now()) },
     );
   },

@@ -29,7 +29,7 @@ import { remindReaders } from "./modules/documents/actions/remind-readers.action
 import { removePaper } from "./modules/documents/actions/remove-paper.action.ts";
 import { startUpload } from "./modules/documents/actions/start-upload.action.ts";
 import { updateDocument } from "./modules/documents/actions/update-document.action.ts";
-import { documents } from "./modules/documents/data/tables/documents.table.ts";
+import { handbook } from "./modules/documents/data/tables/handbook.table.ts";
 import { papers } from "./modules/documents/data/tables/papers.table.ts";
 import { readings } from "./modules/documents/data/tables/readings.table.ts";
 import { documentToRead } from "./modules/documents/messages/document-to-read.message.ts";
@@ -116,7 +116,7 @@ const definitions = [
   removePaper,
   startUpload,
   updateDocument,
-  documents,
+  handbook,
   papers,
   readings,
   documentToRead,

@@ -13,8 +13,8 @@ export const readDocument = action(
     input: z.object({ id: z.string() }),
     output: z.object({ id: z.string() }),
   },
-  async ({ id }, { documents, readings, modules, clock }) => {
-    const document: DocumentRow = await documents.get(id);
+  async ({ id }, { handbook, readings, modules, clock }) => {
+    const document: DocumentRow = await handbook.get(id);
     const me = await (modules.directory as DirectoryApi).me();
     if (me === null)
       throw domainError("CONFLICT", "You are not in the directory yet: ask HR to add you.");

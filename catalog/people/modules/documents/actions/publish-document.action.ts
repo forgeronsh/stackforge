@@ -17,11 +17,11 @@ export const publishDocument = action(
     }),
     output: Document,
   },
-  async (input, { documents, shelf, ids, clock }) => {
+  async (input, { handbook, shelf, ids, clock }) => {
     if (isEmpty(input))
       throw domainError("CONFLICT", "Write the text of the document, or add a file.");
     if (input.fileKey !== null) await shelf.check(input.fileKey);
-    return documents.insert({
+    return handbook.insert({
       ...input,
       id: ids.next("do"),
       version: 1,

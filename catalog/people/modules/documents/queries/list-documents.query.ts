@@ -22,10 +22,10 @@ export const listDocuments = query(
       ),
     }),
   },
-  async (_input, { documents, readings, audience, modules, person }) => {
+  async (_input, { handbook, readings, audience, modules, person }) => {
     const hr = person.has("hr");
     const me = await (modules.directory as DirectoryApi).me();
-    const rows: DocumentRow[] = await documents.list({
+    const rows: DocumentRow[] = await handbook.list({
       where: { archived: false },
       orderBy: { publishedOn: "desc", id: "desc" },
       limit: 500,

@@ -9,7 +9,7 @@ export const readings = table(
     row: Reading,
     indexes: [["documentId", "version"]],
     relations: {
-      document: one("documents", { by: "documentId", onDelete: "cascade" }),
+      document: one("handbook", { by: "documentId", onDelete: "cascade" }),
       person: one("people", { by: "personId", onDelete: "cascade" }),
     },
   },
