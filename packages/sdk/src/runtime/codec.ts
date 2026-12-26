@@ -185,3 +185,11 @@ export function toJson(value: unknown): unknown {
     JSON.stringify(value, (_key, v: unknown) => (typeof v === "bigint" ? v.toString() : v)),
   );
 }
+
+/** Whether a field holds a date, whose text sorts by time: a date, or an ISO day or moment. */
+export const isDate = (schema: z.ZodType): boolean => {
+  const { core } = unwrap(schema);
+  const { type } = def(core);
+  const { format } = core as unknown as { format?: string | null };
+  return type === "date" || (type === "string" && (format === "date" || format === "datetime"));
+};

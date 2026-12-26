@@ -4,6 +4,7 @@
  * `AppBundle::read`.
  */
 import type { ConnectorDeclaration } from "../connectors.ts";
+import type { EnclaveRequest } from "../enclave.ts";
 import { declaredSettings, type DeclaredSettings } from "../settings.ts";
 import {
   BUNDLE_INDEX,
@@ -16,6 +17,7 @@ import {
   MailTriggerSchema,
   WebhookSchema,
   type MailTrigger,
+  type Compute,
   type GuestRules,
   GuestsSchema,
   type Webhook,
@@ -23,6 +25,7 @@ import {
 import type { RealtimeChannelRule } from "@stackforge/contracts/realtime";
 
 import type { HistoryRules } from "../history.ts";
+import type { RetainRules } from "../retention.ts";
 import { NIGHTLY_CRON, type CronJob } from "../state.ts";
 import type { InstallRefusal } from "./seal.ts";
 
@@ -87,10 +90,14 @@ export interface Parsed {
   guests?: GuestRules;
   secrets: SecretDeclaration[];
   connectors: ConnectorDeclaration[];
+  /** Its Enclave fields (`data` of the manifest); absent, it has none. */
+  enclave?: EnclaveRequest[];
   /** Its settings and flags; absent, it has none. */
   settings?: DeclaredSettings;
   /** The realtime channels the manifest declares, by name (`resources.realtime`). */
   realtime: Record<string, RealtimeChannelRule>;
+  /** The heavy work it asks for (`resources.computes`), by name; absent, it has none. */
+  computes?: Record<string, Compute>;
 }
 
 /** The name the host gives the app's single database, kv, blob store and queue. */
@@ -98,7 +105,7 @@ const SINGLE = "main";
 
 const decoder = new TextDecoder();
 
-const objectOr = (value: unknown): Record<string, unknown> =>
+export const objectOr = (value: unknown): Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : {};
@@ -151,6 +158,10 @@ export async function parseRelease(
       leaving: leavingOf(manifest),
       mail: mailOf(manifest),
       ...guestsOf(manifest),
+      ...computesOf(manifest),
+      ...(Array.isArray(manifest.data) && manifest.data.length > 0
+        ? { enclave: manifest.data as EnclaveRequest[] }
+        : {}),
       ...((manifest.settings ?? manifest.flags) === undefined
         ? {}
         : { settings: declaredSettings(manifest) }),
@@ -240,12 +251,20 @@ function resourcesOf(manifest: Record<string, unknown>): {
   // Guests who no longer come are erased each night too.
   if (
     guestsOf(manifest).guests !== undefined ||
-    tables.some((t) => (t.trash ?? t.history ?? t.customFields) !== undefined)
+    tables.some((t) => (t.trash ?? t.retain ?? t.history ?? t.customFields) !== undefined)
   ) {
     resources.push({ kind: "job", name: NIGHTLY_CRON.name });
     crons.push(NIGHTLY_CRON);
   }
   return { resources, crons, secrets, connectors, realtime: realtimeOf(declared.realtime) };
+}
+
+/** The computes of the manifest: none without the permission, which an admin approves. */
+function computesOf(manifest: Record<string, unknown>): { computes?: Record<string, Compute> } {
+  const computes = objectOr(manifest.resources).computes;
+  if (computes === undefined || objectOr(manifest.permissions)["compute.run"] === undefined)
+    return {};
+  return { computes: computes as Record<string, Compute> };
 }
 
 /** The guests of the manifest: none without the permission, which an admin approves. */
@@ -294,6 +313,17 @@ export function historyRules(manifest: Record<string, unknown>): HistoryRules {
       if (history === undefined) return [];
       const { except } = objectOr(history);
       return [[name, { except: Array.isArray(except) ? except.map(String) : [] }]];
+    }),
+  );
+}
+
+/** How long the tables that say so keep their rows (`tables.*.retain`). */
+export function retainRules(manifest: Record<string, unknown>): RetainRules {
+  return Object.fromEntries(
+    Object.entries(objectOr(manifest.tables)).flatMap(([name, table]) => {
+      const { days, after } = objectOr(objectOr(table).retain);
+      if (typeof days !== "number") return [];
+      return [[name, { days, ...(typeof after === "string" ? { after } : {}) }]];
     }),
   );
 }

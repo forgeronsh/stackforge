@@ -15,11 +15,13 @@ import {
   hostError,
   limits,
   operations,
+  type ComputeAnswer,
   type OpArgs,
   type OpResult,
   type RunAdvance,
   type RunReplayReply,
 } from "@stackforge/contracts/host-api";
+import type { Json } from "@stackforge/contracts/realtime";
 import type { z } from "zod";
 
 import { byteLength } from "./bytes.ts";
@@ -41,6 +43,22 @@ export interface LeasedRun {
   code: string | null;
   /** What it waited for when it rested; `null` when it did not. The last of `steps` may be of them. */
   rested: Extract<RunReplayReply, { state: "replayed" }>["next"] | null;
+}
+/** One try of a compute: another try of the same step has another `attempt`. */
+export interface ComputeTry {
+  run: string;
+  step: string;
+  attempt: number;
+}
+
+/** One try of a compute (`compute()`), handed to who runs it. */
+export interface LeasedCompute extends ComputeTry {
+  name: string;
+  input: Json;
+  /** The files of the app it starts with, by the name they have in its folder. */
+  files: Record<string, string>;
+  /** Where the files it leaves go, by the name they had. */
+  save: Record<string, string>;
 }
 /** A person, with the teams they are in now. */
 export interface Member {
@@ -104,6 +122,12 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS _sf_answer (run TEXT NOT NULL, step TEXT NOT NULL,
     person TEXT NOT NULL, approved INTEGER NOT NULL, comment TEXT, at INTEGER NOT NULL,
     PRIMARY KEY (run, step, person))`,
+  // The computes runs ask for, given to whoever has the boxes, and over with their run.
+  `CREATE TABLE IF NOT EXISTS _sf_compute (seq INTEGER PRIMARY KEY, run TEXT NOT NULL,
+    step TEXT NOT NULL, name TEXT NOT NULL, args TEXT NOT NULL, state TEXT NOT NULL,
+    attempt INTEGER NOT NULL DEFAULT 0, tries INTEGER NOT NULL DEFAULT 0, wake INTEGER,
+    UNIQUE (run, step))`,
+  `CREATE INDEX IF NOT EXISTS _sf_compute_wake ON _sf_compute (wake) WHERE wake IS NOT NULL`,
   // The actions asked with a key: who has them (`attempt`, null once done), and their answer.
   `CREATE TABLE IF NOT EXISTS _sf_once (key TEXT PRIMARY KEY, digest TEXT NOT NULL, attempt TEXT,
     result TEXT, until INTEGER NOT NULL)`,
@@ -134,7 +158,8 @@ const ADDED_INDEXES = [
 const LIVE = "ended_at IS NULL";
 /** What a wait `w` is, as its step says it. */
 const WAIT_KIND = `CASE WHEN event IS NOT NULL THEN 'event' WHEN EXISTS (SELECT 1
-  FROM _sf_approval a WHERE a.run = w.run AND a.step = w.step) THEN 'approval' ELSE 'sleep' END`;
+  FROM _sf_approval a WHERE a.run = w.run AND a.step = w.step) THEN 'approval' WHEN EXISTS (SELECT 1
+  FROM _sf_compute c WHERE c.run = w.run AND c.step = w.step) THEN 'compute' ELSE 'sleep' END`;
 
 const SECOND = 1000;
 const DAY = 86_400 * SECOND;
@@ -330,7 +355,7 @@ export class WorkStore {
   /** Keeps what a run waits for. An event that came since the run started may already answer. */
   #wait(
     run: string,
-    { step, at, event, approval }: NonNullable<Work["waits"]>[number],
+    { step, at, event, approval, compute }: NonNullable<Work["waits"]>[number],
     now: number,
   ): void {
     const known = this.#sql.exec(
@@ -371,6 +396,21 @@ export class WorkStore {
           at === undefined ? null : Date.parse(at),
           sign === true ? 1 : 0,
         ],
+      );
+    }
+    if (compute !== undefined) {
+      const { input, files, save } = compute;
+      const args = JSON.stringify({ input, files, save });
+      if (byteLength(args) > limits.queue_message_bytes)
+        throw new Failure(
+          hostError(
+            "too_large",
+            `What a compute is asked with holds at most ${limits.queue_message_bytes} bytes: give it the rest as files.`,
+          ),
+        );
+      this.#sql.exec(
+        "INSERT INTO _sf_compute (run, step, name, args, state, wake) VALUES (?, ?, ?, ?, 'ready', ?)",
+        [run, step, compute.name, args, now],
       );
     }
     if (name === null) return;
@@ -560,6 +600,112 @@ export class WorkStore {
       this.#sql.exec("UPDATE _sf_run SET wake = ? WHERE id = ? AND state = 'waiting'", [now, run]);
     }
     return { status, missing };
+  }
+
+  /** Hands over the computes whose time has come, the first asked first, `max` in hand at most. */
+  leaseComputes(now: number, max?: number): LeasedCompute[] {
+    const room = max === undefined ? -1 : Math.max(0, max - this.computing());
+    const due = this.#sql.exec(
+      `SELECT run, step, name, args, attempt FROM _sf_compute WHERE wake <= ?
+       ORDER BY wake, seq LIMIT ?`,
+      [now, room],
+    ).rows;
+    return due.map(([run, step, name, args, last]) => {
+      const attempt = Math.max(Number(last) + 1, now);
+      this.#sql.exec(
+        `UPDATE _sf_compute SET state = 'running', wake = NULL, attempt = ?, tries = tries + 1
+         WHERE run = ? AND step = ?`,
+        [attempt, run ?? null, step ?? null],
+      );
+      const asked: Pick<LeasedCompute, "input" | "files" | "save"> = parse(args);
+      return { run: String(run), step: String(step), attempt, name: String(name), ...asked };
+    });
+  }
+
+  /** The compute is over: its run goes on with the answer, unless it ended meanwhile. */
+  endCompute({ run, step, attempt }: ComputeTry, answer: ComputeAnswer, now: number): void {
+    this.#sql.exec(
+      `UPDATE _sf_compute SET state = 'done'
+       WHERE run = ? AND step = ? AND attempt = ? AND state = 'running'`,
+      [run, step, attempt],
+    );
+    if (this.#changes() === 0) return;
+    this.#sql.exec("UPDATE _sf_wait SET due = ?, value = ? WHERE run = ? AND step = ?", [
+      now,
+      JSON.stringify(answer),
+      run,
+      step,
+    ]);
+    this.#sql.exec("UPDATE _sf_run SET wake = ? WHERE id = ? AND state = 'waiting'", [now, run]);
+  }
+
+  /** How many computes the host has in hand. */
+  computing(): number {
+    return Number(
+      scalar(this.#sql.exec("SELECT count(*) FROM _sf_compute WHERE state = 'running'")),
+    );
+  }
+
+  /** When the next compute is due, or null when none waits. */
+  nextCompute(): number | null {
+    const at = scalar(this.#sql.exec("SELECT min(wake) FROM _sf_compute WHERE wake IS NOT NULL"));
+    return at === null ? null : Number(at);
+  }
+
+  /** Whether a try still counts: its run goes on, and no other try took over. */
+  wantsCompute({ run, step, attempt }: ComputeTry): boolean {
+    const found = this.#sql.exec(
+      `SELECT 1 FROM _sf_compute
+       WHERE run = ? AND step = ? AND attempt = ? AND state = 'running'`,
+      [run, step, attempt],
+    );
+    return found.rows.length > 0;
+  }
+
+  /** Puts back computes that could not be handed over, as if they had not been. */
+  releaseComputes(tries: readonly ComputeTry[], wake: number): void {
+    for (const { run, step, attempt } of tries)
+      this.#sql.exec(
+        `UPDATE _sf_compute SET state = 'ready', tries = tries - 1, wake = ?
+         WHERE run = ? AND step = ? AND attempt = ? AND state = 'running'`,
+        [wake, run, step, attempt],
+      );
+  }
+
+  /** The host failed this try: the next one is later, or the compute fails after the last. */
+  retryCompute(one: ComputeTry, why: string, now: number): void {
+    if (!this.wantsCompute(one)) return;
+    const tries = Number(
+      scalar(
+        this.#sql.exec("SELECT tries FROM _sf_compute WHERE run = ? AND step = ?", [
+          one.run,
+          one.step,
+        ]),
+      ),
+    );
+    const delay = DELAYS[tries - 1];
+    if (delay === undefined)
+      return this.endCompute(one, { status: "failed", error: why, log: "" }, now);
+    this.#sql.exec("UPDATE _sf_compute SET state = 'ready', wake = ? WHERE run = ? AND step = ?", [
+      now + delay * SECOND,
+      one.run,
+      one.step,
+    ]);
+  }
+
+  /** The computes whose host stopped (those not in `held`) are handed over again, at once. */
+  reclaimComputes(held: readonly ComputeTry[], now: number): void {
+    const key = (one: ComputeTry) => JSON.stringify([one.run, one.step, one.attempt]);
+    const known = new Set(held.map(key));
+    const lost = this.#sql
+      .exec("SELECT run, step, attempt FROM _sf_compute WHERE state = 'running'")
+      .rows.map(([run, step, attempt]) => ({
+        run: String(run),
+        step: String(step),
+        attempt: Number(attempt),
+      }))
+      .filter((one) => !known.has(key(one)));
+    this.releaseComputes(lost, now);
   }
 
   /** The waits that are over become steps, in the order they ended. */
@@ -806,6 +952,8 @@ export class WorkStore {
       [state, now, error, id],
     );
     this.#sql.exec("DELETE FROM _sf_wait WHERE run = ?", [id]);
+    // One still running is stopped: nobody waits for it any more.
+    this.#sql.exec("DELETE FROM _sf_compute WHERE run = ?", [id]);
     this.#sql.exec("UPDATE _sf_approval SET state = 'cancelled' WHERE run = ? AND state = 'open'", [
       id,
     ]);

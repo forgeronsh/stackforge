@@ -27,6 +27,10 @@ export const OAUTH_SCHEMA = [
   `CREATE TABLE IF NOT EXISTS oauth_token (token_sha256 TEXT PRIMARY KEY,
     grant_id TEXT NOT NULL REFERENCES oauth_grant(id) ON DELETE CASCADE, kind TEXT NOT NULL,
     expires INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0)`,
+  // The grants the company made for its people, and the approvals already taken.
+  `CREATE TABLE IF NOT EXISTS oauth_company_grant (
+    grant_id TEXT PRIMARY KEY REFERENCES oauth_grant(id) ON DELETE CASCADE)`,
+  `CREATE TABLE IF NOT EXISTS oauth_approval (id_sha256 TEXT PRIMARY KEY, expires INTEGER NOT NULL)`,
 ];
 
 /** An authorization code works one minute, once. */
@@ -43,6 +47,8 @@ type OAuthRefusal =
   | "invalid_grant"
   | "invalid_target"
   | "invalid_token"
+  | "unsupported_grant_type"
+  | "temporarily_unavailable"
   | "invalid_client_metadata"
   | "invalid_redirect_uri";
 
@@ -66,7 +72,8 @@ export interface Consent {
 
 export interface Tokens {
   access_token: string;
-  refresh_token: string;
+  /** None for what the company approved: it approves again. */
+  refresh_token?: string;
   expires_in: number;
   scope: string;
 }
@@ -392,20 +399,7 @@ export class OAuthStore {
     if (!(await pkceMatches(String(challenge), verifier))) return refuse("invalid_grant");
     if (resource !== null && resource !== forResource) return refuse("invalid_target");
     if (!this.active(String(person))) return refuse("invalid_grant");
-    const grant = this.#id("mcg_");
-    this.sql.exec(
-      `INSERT INTO oauth_grant (id, client, person, resource, scope, method, authenticated_at,
-         created, used) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      grant,
-      client,
-      person,
-      forResource,
-      scope,
-      method,
-      at,
-      now,
-      now,
-    );
+    const grant = this.#grant([client, person, forResource, scope, method, at], now);
     this.sql.exec("UPDATE oauth_code SET grant_id = ? WHERE code_sha256 = ?", grant, key);
     this.sql.exec(
       "DELETE FROM oauth_code WHERE expires < ? AND grant_id IS NULL",
@@ -414,22 +408,93 @@ export class OAuthStore {
     return { ok: true, value: this.#tokens(grant, String(scope), now) };
   }
 
+  /** A new grant: its client, person, resource, scope, and how the person proved who they are. */
+  #grant(of: unknown[], now: number): string {
+    const id = this.#id("mcg_");
+    this.sql.exec(
+      `INSERT INTO oauth_grant (id, client, person, resource, scope, method, authenticated_at,
+         created, used) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      id,
+      ...of,
+      now,
+      now,
+    );
+    return id;
+  }
+
+  #token(grant: string, kind: "access" | "refresh", expires: number): string {
+    const token = randomToken();
+    this.sql.exec(
+      "INSERT INTO oauth_token (token_sha256, grant_id, kind, expires) VALUES (?, ?, ?, ?)",
+      sha256(token),
+      grant,
+      kind,
+      expires,
+    );
+    return token;
+  }
+
   #tokens(grant: string, scope: string, now: number): Tokens {
-    const access = randomToken();
-    const refresh = randomToken();
-    for (const [token, kind, ttl] of [
-      [access, "access", ACCESS_SECONDS],
-      [refresh, "refresh", REFRESH_SECONDS],
-    ] as const)
-      this.sql.exec(
-        "INSERT INTO oauth_token (token_sha256, grant_id, kind, expires) VALUES (?, ?, ?, ?)",
-        sha256(token),
-        grant,
-        kind,
-        now + ttl,
-      );
     this.sql.exec("DELETE FROM oauth_token WHERE expires < ?", now);
-    return { access_token: access, refresh_token: refresh, expires_in: ACCESS_SECONDS, scope };
+    return {
+      access_token: this.#token(grant, "access", now + ACCESS_SECONDS),
+      refresh_token: this.#token(grant, "refresh", now + REFRESH_SECONDS),
+      expires_in: ACCESS_SECONDS,
+      scope,
+    };
+  }
+
+  /** Takes an approval of the company; false when it was taken already. */
+  takeApproval(id: string, until: number, now = nowSeconds()): boolean {
+    this.sql.exec("DELETE FROM oauth_approval WHERE expires < ?", now);
+    const key = sha256(id);
+    if (this.#rows("SELECT 1 FROM oauth_approval WHERE id_sha256 = ?", key).length > 0)
+      return false;
+    this.sql.exec("INSERT INTO oauth_approval (id_sha256, expires) VALUES (?, ?)", key, until);
+    return true;
+  }
+
+  /**
+   * The token of a member whose company approved `client`: one connection for both, however many
+   * times it approves, and no refresh token.
+   */
+  approved(
+    given: Pick<Consent, "client" | "person" | "resource" | "scope" | "assurance">,
+    now = nowSeconds(),
+  ): Result<Tokens> {
+    const { client, person, resource, scope, assurance } = given;
+    if (!this.active(person)) return refuse("invalid_grant", "this member is turned off");
+    const known = this.#rows(
+      `SELECT g.id FROM oauth_grant g JOIN oauth_company_grant c ON c.grant_id = g.id
+         WHERE g.client = ? AND g.person = ? AND g.resource = ? AND g.revoked = 0`,
+      client,
+      person,
+      resource,
+    )[0];
+    let grant: string;
+    if (known === undefined) {
+      const { method, at } = assurance;
+      grant = this.#grant([client, person, resource, scope, method, at], now);
+      this.sql.exec("INSERT INTO oauth_company_grant (grant_id) VALUES (?)", grant);
+    } else {
+      grant = String(known[0]);
+      this.sql.exec(
+        "UPDATE oauth_grant SET authenticated_at = ?, used = ? WHERE id = ?",
+        assurance.at,
+        now,
+        grant,
+      );
+    }
+    this.sql.exec("DELETE FROM oauth_token WHERE expires < ?", now);
+    const access_token = this.#token(grant, "access", now + ACCESS_SECONDS);
+    return { ok: true, value: { access_token, expires_in: ACCESS_SECONDS, scope } };
+  }
+
+  /** Ends every connection the company approved. */
+  endApproved(): void {
+    for (const [grant] of this.#rows("SELECT grant_id FROM oauth_company_grant"))
+      this.revokeConnection(String(grant));
+    this.sql.exec("DELETE FROM oauth_company_grant");
   }
 
   /**

@@ -32,13 +32,15 @@ use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use sf_core::host::Actor;
 use sf_front::{BoxFuture, ByLabel, Front, SESSION_COOKIE, Site, cookie};
+use sf_host::approval::{APPROVAL_GRANT, APPROVAL_PROFILE, Asks};
 use sf_host::{Host, Note};
 use sf_members::{
-    Consent, MemberError, OAuthClient, OAuthRefusal, SessionInfo, client_from_document,
+    Consent, MemberError, OAuthClient, OAuthRefusal, SessionInfo, Tokens, client_from_document,
     fingerprint, redirect_matches,
 };
 
 use crate::codemode::{Bridge, CodeMode};
+use crate::company::{NotApproved, approved};
 use crate::outside::{Network, private};
 use crate::sign_in::{
     Org, SESSION_PATH, SIGN_IN_LABEL, encode, escape, now, page, parse_form, redirect, safe_return,
@@ -200,7 +202,10 @@ impl McpSite {
 
     fn server_metadata(&self) -> Value {
         let issuer = self.issuer();
-        json!({
+        let company = self.org.members().company().ok().flatten();
+        let approves = company.is_some_and(|company| company.assistants);
+        let mut grants = vec!["authorization_code", "refresh_token"];
+        let mut metadata = json!({
             "issuer": issuer,
             "authorization_endpoint": format!("{issuer}/authorize"),
             "token_endpoint": format!("{issuer}/token"),
@@ -209,13 +214,21 @@ impl McpSite {
             "scopes_supported": [SCOPE],
             "response_types_supported": ["code"],
             "response_modes_supported": ["query"],
-            "grant_types_supported": ["authorization_code", "refresh_token"],
             "code_challenge_methods_supported": ["S256"],
             "token_endpoint_auth_methods_supported": ["none"],
             "revocation_endpoint_auth_methods_supported": ["none"],
             "client_id_metadata_document_supported": true,
             "authorization_response_iss_parameter_supported": true,
-        })
+        });
+        if let Some(fields) = metadata.as_object_mut() {
+            if approves {
+                grants.push(APPROVAL_GRANT);
+                let profiles = json!([APPROVAL_PROFILE]);
+                fields.insert("authorization_grant_profiles_supported".into(), profiles);
+            }
+            fields.insert("grant_types_supported".into(), json!(grants));
+        }
+        metadata
     }
 
     /// What a person who opens the address in a browser reads: how to connect Claude.
@@ -550,6 +563,11 @@ impl McpSite {
                 }
             });
         let client = field("client_id");
+        if field("grant_type") == APPROVAL_GRANT {
+            return self
+                .approved(field("assertion"), client, resource.as_deref())
+                .await;
+        }
         if client.is_empty() || self.org.members().client(client).ok().flatten().is_none() {
             return oauth_error(StatusCode::UNAUTHORIZED, "invalid_client", "unknown client");
         }
@@ -572,21 +590,60 @@ impl McpSite {
         };
         drop(members);
         match tokens {
-            Ok(t) => json_response(
-                StatusCode::OK,
-                &json!({
-                    "access_token": t.access_token,
-                    "token_type": "Bearer",
-                    "expires_in": t.expires_in,
-                    "refresh_token": t.refresh_token,
-                    "scope": t.scope,
-                }),
-            ),
+            Ok(tokens) => tokens_given(&tokens),
             Err(MemberError::OAuth(refusal)) => {
                 oauth_error(StatusCode::BAD_REQUEST, refusal.as_str(), "")
             }
             Err(_) => oauth_error(StatusCode::INTERNAL_SERVER_ERROR, "server_error", ""),
         }
+    }
+
+    /// What the company approved, for a token. The client need not be known here: the company
+    /// says which it is. Its description is read for the name the member sees in their
+    /// connections.
+    async fn approved(
+        &self,
+        assertion: &str,
+        client: &str,
+        resource: Option<&str>,
+    ) -> Response<Body> {
+        let asks = Asks {
+            client: client.to_owned(),
+            issuer: self.issuer(),
+            resource: self.resource(),
+        };
+        if resource.is_some_and(|resource| resource != asks.resource) {
+            return oauth_error(StatusCode::BAD_REQUEST, "invalid_target", "");
+        }
+        let (org, assertion) = (Arc::clone(&self.org), assertion.to_owned());
+        // It calls the company's service.
+        let done =
+            tokio::task::spawn_blocking(move || approved(&org, &assertion, &asks, SCOPE)).await;
+        let (status, error, why) = match done.unwrap_or(Err(NotApproved::Failed)) {
+            Ok(tokens) => {
+                if client.starts_with("https://") {
+                    let _named = self.client(client).await;
+                }
+                return tokens_given(&tokens);
+            }
+            Err(NotApproved::Off) => (
+                StatusCode::BAD_REQUEST,
+                "unsupported_grant_type",
+                "this Organization does not take approvals".to_owned(),
+            ),
+            Err(NotApproved::Refused(why)) => (StatusCode::BAD_REQUEST, "invalid_grant", why),
+            Err(NotApproved::Later) => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "temporarily_unavailable",
+                "the company's service does not give its keys now".to_owned(),
+            ),
+            Err(NotApproved::Failed) => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "server_error",
+                String::new(),
+            ),
+        };
+        oauth_error(status, error, &why)
     }
 
     async fn revoke(&self, request: Request) -> Response<Body> {
@@ -604,6 +661,19 @@ impl McpSite {
             Err(_) => oauth_error(StatusCode::INTERNAL_SERVER_ERROR, "server_error", ""),
         }
     }
+}
+
+fn tokens_given(tokens: &Tokens) -> Response<Body> {
+    let mut given = json!({
+        "access_token": tokens.access_token,
+        "token_type": "Bearer",
+        "expires_in": tokens.expires_in,
+        "scope": tokens.scope,
+    });
+    if let (Some(refresh), Some(fields)) = (&tokens.refresh_token, given.as_object_mut()) {
+        fields.insert("refresh_token".into(), json!(refresh));
+    }
+    json_response(StatusCode::OK, &given)
 }
 
 // The MCP server.

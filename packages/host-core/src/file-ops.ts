@@ -76,7 +76,7 @@ export async function fileOp(
 }
 
 /** A write, once its size and type are checked. */
-async function putFile(
+export async function putFile(
   store: FileStore,
   limit: FileLimits | undefined,
   resource: string,

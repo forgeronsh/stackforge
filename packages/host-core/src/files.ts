@@ -47,6 +47,29 @@ export function typeAccepted(types: readonly string[], contentType: string | und
   });
 }
 
+const TYPES: Record<string, string> = {
+  csv: "text/csv",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  gif: "image/gif",
+  jpeg: "image/jpeg",
+  jpg: "image/jpeg",
+  json: "application/json",
+  jsonl: "application/x-ndjson",
+  mp4: "video/mp4",
+  parquet: "application/vnd.apache.parquet",
+  pdf: "application/pdf",
+  png: "image/png",
+  svg: "image/svg+xml",
+  txt: "text/plain",
+  webp: "image/webp",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  zip: "application/zip",
+};
+
+/** The media type a file name says (`type_of` of sf-host): that of the files a compute leaves. */
+export const typeOfName = (name: string): string =>
+  TYPES[name.slice(name.lastIndexOf(".") + 1).toLowerCase()] ?? "application/octet-stream";
+
 /** One stored file, without its bytes. */
 export interface FileInfo {
   key: string;

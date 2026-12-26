@@ -105,7 +105,8 @@ pub struct Consent<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tokens {
     pub access_token: String,
-    pub refresh_token: String,
+    /// None for what the company approved: it approves again.
+    pub refresh_token: Option<String>,
     pub expires_in: i64,
     pub scope: String,
 }
@@ -549,11 +550,11 @@ impl Members {
         if self.person(&person)?.is_none_or(|p| p.disabled) {
             return Err(refused());
         }
-        let grant = new_id("mcg_", now)?;
-        self.conn.execute(
-            "INSERT INTO oauth_grant (id, client, person, resource, scope, method, authenticated_at, created, used) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)",
-            params![grant, client, person, for_resource, scope, method, at, now],
-        )?;
+        let assurance = Assurance {
+            method: Method::parse(&method).unwrap_or(Method::EmailCode),
+            at,
+        };
+        let grant = self.new_grant(client, &person, &for_resource, &scope, assurance, now)?;
         self.conn.execute(
             "UPDATE oauth_code SET grant_id = ?2 WHERE code_sha256 = ?1",
             params![key, grant],
@@ -565,26 +566,124 @@ impl Members {
         self.tokens(&grant, &scope, now)
     }
 
+    fn new_grant(
+        &self,
+        client: &str,
+        person: &str,
+        resource: &str,
+        scope: &str,
+        assurance: Assurance,
+        now: i64,
+    ) -> Result<String, MemberError> {
+        let grant = new_id("mcg_", now)?;
+        self.conn.execute(
+            "INSERT INTO oauth_grant (id, client, person, resource, scope, method, authenticated_at, created, used) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)",
+            params![grant, client, person, resource, scope, assurance.method.as_str(), assurance.at, now],
+        )?;
+        Ok(grant)
+    }
+
+    fn new_oauth_token(
+        &self,
+        grant: &str,
+        kind: &str,
+        expires: i64,
+    ) -> Result<String, MemberError> {
+        let token = new_token()?;
+        self.conn.execute(
+            "INSERT INTO oauth_token (token_sha256, grant_id, kind, expires) VALUES (?1, ?2, ?3, ?4)",
+            params![fingerprint(&token), grant, kind, expires],
+        )?;
+        Ok(token)
+    }
+
     fn tokens(&self, grant: &str, scope: &str, now: i64) -> Result<Tokens, MemberError> {
-        let access = new_token()?;
-        let refresh = new_token()?;
-        for (token, kind, ttl) in [
-            (&access, "access", ACCESS_TOKEN_TTL),
-            (&refresh, "refresh", REFRESH_TOKEN_TTL),
-        ] {
-            self.conn.execute(
-                "INSERT INTO oauth_token (token_sha256, grant_id, kind, expires) VALUES (?1, ?2, ?3, ?4)",
-                params![fingerprint(token), grant, kind, now.saturating_add(ttl)],
-            )?;
-        }
         self.conn
             .execute("DELETE FROM oauth_token WHERE expires < ?1", params![now])?;
+        let access = now.saturating_add(ACCESS_TOKEN_TTL);
+        let refresh = now.saturating_add(REFRESH_TOKEN_TTL);
         Ok(Tokens {
-            access_token: access,
-            refresh_token: refresh,
+            access_token: self.new_oauth_token(grant, "access", access)?,
+            refresh_token: Some(self.new_oauth_token(grant, "refresh", refresh)?),
             expires_in: ACCESS_TOKEN_TTL,
             scope: scope.to_owned(),
         })
+    }
+
+    /// Takes an approval of the company; `false` when it was taken already.
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub fn take_approval(&self, id: &str, until: i64, now: i64) -> Result<bool, MemberError> {
+        self.conn.execute(
+            "DELETE FROM oauth_approval WHERE expires < ?1",
+            params![now],
+        )?;
+        let taken = self.conn.execute(
+            "INSERT OR IGNORE INTO oauth_approval (id_sha256, expires) VALUES (?1, ?2)",
+            params![fingerprint(id), until],
+        )?;
+        Ok(taken == 1)
+    }
+
+    /// The token of a member whose company approved `client`: one connection for both, however
+    /// many times it approves, and no refresh token.
+    ///
+    /// # Errors
+    /// `UnknownPerson` for a disabled person; the store's failures.
+    pub fn approved(
+        &self,
+        client: &str,
+        person: &str,
+        resource: &str,
+        scope: &str,
+        assurance: Assurance,
+        now: i64,
+    ) -> Result<Tokens, MemberError> {
+        if self.person(person)?.is_none_or(|p| p.disabled) {
+            return Err(MemberError::UnknownPerson(person.to_owned()));
+        }
+        let known: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT g.id FROM oauth_grant g JOIN oauth_company_grant c ON c.grant_id = g.id WHERE g.client = ?1 AND g.person = ?2 AND g.resource = ?3 AND g.revoked = 0",
+                params![client, person, resource],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let grant = if let Some(grant) = known {
+            self.conn.execute(
+                "UPDATE oauth_grant SET authenticated_at = ?2, used = ?3 WHERE id = ?1",
+                params![grant, assurance.at, now],
+            )?;
+            grant
+        } else {
+            let grant = self.new_grant(client, person, resource, scope, assurance, now)?;
+            self.conn.execute(
+                "INSERT INTO oauth_company_grant (grant_id) VALUES (?1)",
+                params![grant],
+            )?;
+            grant
+        };
+        self.conn
+            .execute("DELETE FROM oauth_token WHERE expires < ?1", params![now])?;
+        let until = now.saturating_add(ACCESS_TOKEN_TTL);
+        Ok(Tokens {
+            access_token: self.new_oauth_token(&grant, "access", until)?,
+            refresh_token: None,
+            expires_in: ACCESS_TOKEN_TTL,
+            scope: scope.to_owned(),
+        })
+    }
+
+    /// Ends every connection the company approved.
+    pub(crate) fn end_approved(&self) -> Result<(), MemberError> {
+        self.conn.execute_batch(
+            "UPDATE oauth_grant SET revoked = 1 WHERE id IN (SELECT grant_id FROM oauth_company_grant);
+             DELETE FROM oauth_token WHERE grant_id IN (SELECT grant_id FROM oauth_company_grant);
+             DELETE FROM oauth_company_grant;",
+        )?;
+        Ok(())
     }
 
     /// The refresh token grant: new tokens, the old refresh token used. A refresh token
@@ -891,7 +990,10 @@ mod tests {
             m.bearer(&tokens.access_token, RESOURCE, T0 + 5 + ACCESS_TOKEN_TTL)
                 .is_err()
         );
-        assert!(m.bearer(&tokens.refresh_token, RESOURCE, T0 + 10).is_err());
+        assert!(
+            m.bearer(tokens.refresh_token.as_deref().unwrap(), RESOURCE, T0 + 10)
+                .is_err()
+        );
         let listed = m.mcp_connections(Some(&ada)).unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].client_name, "Claude");
@@ -927,22 +1029,42 @@ mod tests {
             )
             .unwrap();
         let second = m
-            .refresh(&first.refresh_token, &c.id, Some(RESOURCE), T0 + 100)
+            .refresh(
+                first.refresh_token.as_deref().unwrap(),
+                &c.id,
+                Some(RESOURCE),
+                T0 + 100,
+            )
             .unwrap();
         assert!(m.bearer(&second.access_token, RESOURCE, T0 + 101).is_ok());
         assert!(matches!(
-            m.refresh(&second.refresh_token, "mcl_other", None, T0 + 102),
+            m.refresh(
+                second.refresh_token.as_deref().unwrap(),
+                "mcl_other",
+                None,
+                T0 + 102
+            ),
             Err(MemberError::OAuth(OAuthRefusal::InvalidGrant))
         ));
         // The first refresh token, stolen and played again: everything stops.
         assert!(
-            m.refresh(&first.refresh_token, &c.id, None, T0 + 200)
-                .is_err()
+            m.refresh(
+                first.refresh_token.as_deref().unwrap(),
+                &c.id,
+                None,
+                T0 + 200
+            )
+            .is_err()
         );
         assert!(m.bearer(&second.access_token, RESOURCE, T0 + 201).is_err());
         assert!(
-            m.refresh(&second.refresh_token, &c.id, None, T0 + 202)
-                .is_err()
+            m.refresh(
+                second.refresh_token.as_deref().unwrap(),
+                &c.id,
+                None,
+                T0 + 202
+            )
+            .is_err()
         );
         assert!(m.mcp_connections(Some(&ada)).unwrap().is_empty());
     }
@@ -966,7 +1088,7 @@ mod tests {
         assert!(m.bearer(&t.access_token, RESOURCE, T0 + 1).is_err());
         m.set_disabled(&ada, false).unwrap();
         assert!(m.bearer(&t.access_token, RESOURCE, T0 + 1).is_ok());
-        m.revoke_token(&t.refresh_token).unwrap();
+        m.revoke_token(t.refresh_token.as_deref().unwrap()).unwrap();
         assert!(m.bearer(&t.access_token, RESOURCE, T0 + 2).is_err());
     }
 

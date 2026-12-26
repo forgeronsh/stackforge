@@ -77,6 +77,15 @@ export const limits = {
   blob_parts: 10_000,
   /** The longest an upload in parts stays open, in seconds. */
   blob_upload_seconds: 604_800,
+  /** A picture that `blob.resize` reads, and the longest side of what it writes. */
+  image_bytes: 33_554_432,
+  image_side: 4096,
+  /** A document that `blob.pdf` writes: its HTML, its header or its footer, all its images and fonts. */
+  document_html_bytes: 4_194_304,
+  document_band_bytes: 65_536,
+  document_files_bytes: 16_777_216,
+  document_files: 100,
+  document_attachments: 10,
   /** Queues: messages of 128 KB, batches of 100. */
   queue_message_bytes: 131_072,
   queue_batch: 100,
@@ -500,10 +509,45 @@ const Answer = z.strictObject({
   signed: z.literal(true).optional(),
 });
 
+/** A file in the folder of a compute, as the manifest writes them. */
+const ComputeFile = z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/);
+
+/** A compute of the manifest to run, apart from the app. */
+const ComputeAsk = z.strictObject({
+  name: z.string().min(1).max(128),
+  /** Given to it as `input.json`. */
+  input: z.json(),
+  /** The files of the app put in its folder, by the name they have there. */
+  files: z.record(ComputeFile, BlobKey),
+  /** Where the files it leaves go among those of the app. The others are lost. */
+  save: z.record(ComputeFile, BlobKey),
+});
+
 /**
- * What a run waits for, under the name of the step that waits: a time, an event, an approval, or
- * one of these two until a time. The host then saves the step: the payload of the event, `null`
- * once it is late; for an approval its `status` and its `answers`.
+ * What the step of a compute gives. The files are kept once it ended well, all of them or none. A
+ * failure is final: what the script would do again. The host tries again by itself what is its own.
+ */
+export const ComputeAnswer = z.discriminatedUnion("status", [
+  z.strictObject({
+    status: z.literal("done"),
+    /** What it wrote in `output.json`; null when it wrote none. */
+    output: z.json(),
+    /** The files kept, by the name they had in its folder, with their size in bytes. */
+    files: z.record(z.string(), z.int().nonnegative()),
+  }),
+  z.strictObject({
+    status: z.literal("failed"),
+    error: z.string(),
+    /** The end of what it wrote on its error output. */
+    log: z.string(),
+  }),
+]);
+export type ComputeAnswer = z.infer<typeof ComputeAnswer>;
+
+/**
+ * What a run waits for, under the name of the step that waits: a time, an event, an approval, one
+ * of these two until a time, or a compute. The host then saves the step: the payload of the event,
+ * `null` once it is late; for an approval its `status` and its `answers`; a `ComputeAnswer`.
  */
 const RunWait = z
   .strictObject({
@@ -519,13 +563,15 @@ const RunWait = z
       })
       .optional(),
     approval: Approval.optional(),
+    compute: ComputeAsk.optional(),
   })
   .refine(
     (w) =>
-      (w.at ?? w.event ?? w.approval) !== undefined &&
-      (w.event === undefined || w.approval === undefined),
+      (w.at ?? w.event ?? w.approval ?? w.compute) !== undefined &&
+      [w.event, w.approval, w.compute].filter((one) => one !== undefined).length < 2 &&
+      (w.compute === undefined || w.at === undefined),
     {
-      message: "give a time, an event or an approval, or one of these two and a time",
+      message: "give a time, an event, an approval or a compute; a time goes with the first two",
       path: ["at"],
     },
   );
@@ -603,6 +649,14 @@ function isCallAddress(text: string): boolean {
 }
 
 /** One entry per op: the resource kind it acts on, its arguments, its result. */
+/** Values to close, by field, as JSON text: 20 at most. */
+const EnclaveValues = z
+  .record(z.string().min(1).max(63), z.string().min(1).max(8192))
+  .refine((values) => {
+    const fields = Object.keys(values).length;
+    return fields >= 1 && fields <= 20;
+  }, "1 to 20 fields");
+
 export const operations = {
   "host.hello": {
     kind: "host",
@@ -867,6 +921,79 @@ export const operations = {
       /** Refuse with `precondition_failed` unless the current etag matches (`*`: must not exist). */
       if_match: z.string().optional(),
       if_none_match: z.literal("*").optional(),
+    }),
+    result: z.strictObject({ object: BlobObject }),
+  },
+  /**
+   * A picture made smaller, written beside the one it comes from: the bytes never pass through
+   * the app. JPEG, PNG and WebP; what a phone hides in a photo (the place, the camera) does not
+   * follow. `constraint_failed`: not a picture; `too_large`: more pixels than a host reads.
+   */
+  "blob.resize": {
+    kind: "blob",
+    args: z.strictObject({
+      key: BlobKey,
+      /** Where the picture goes, in place of the file there. */
+      to: BlobKey,
+      width: z.int().min(1).max(limits.image_side).optional(),
+      height: z.int().min(1).max(limits.image_side).optional(),
+      /** `cover` fills the width and the height, and cuts what goes past them. */
+      fit: z.enum(["inside", "cover"]).default("inside"),
+      /** Absent: a PNG when something shows through, a JPEG otherwise. */
+      format: z.enum(["jpeg", "png", "webp"]).optional(),
+      /** Of a JPEG. */
+      quality: z.int().min(1).max(100).default(80),
+      metadata: Metadata.optional(),
+    }),
+    result: z.strictObject({
+      object: BlobObject,
+      width: z.int().min(1),
+      height: z.int().min(1),
+    }),
+  },
+  /**
+   * A document written as a PDF among the files of the app: HTML with its styles, laid out in pages
+   * by an engine that reaches no address. `constraint_failed`: what a PDF cannot hold, an image
+   * that is not one; `precondition_failed`: a file that is not there; `too_large`: past a limit.
+   */
+  "blob.pdf": {
+    kind: "blob",
+    args: z.strictObject({
+      /** Where the PDF goes, in place of the file there. */
+      to: BlobKey,
+      html: z.string().max(limits.document_html_bytes),
+      /** Repeated on every page; an element of the class `pageNumber` or `totalPages` gets the number. */
+      header: z.string().max(limits.document_band_bytes).optional(),
+      footer: z.string().max(limits.document_band_bytes).optional(),
+      size: z.enum(["A3", "A4", "A5", "Letter"]).default("A4"),
+      landscape: z.boolean().default(false),
+      /** In millimetres, on the four sides. */
+      margin: z.number().min(0).max(100).default(15),
+      title: z.string().max(500).optional(),
+      author: z.string().max(500).optional(),
+      /** A BCP 47 tag: `fr`, `en-GB`. */
+      language: z.string().max(35).optional(),
+      /** A PDF/A-3a, made to be kept for years. */
+      archive: z.boolean().default(false),
+      /** The files the `<img>` of the document name, and the fonts it is written with. */
+      images: z.array(BlobKey).max(limits.document_files).default([]),
+      fonts: z.array(BlobKey).max(limits.document_files).default([]),
+      attachments: z
+        .array(
+          z.strictObject({
+            name: z.string().min(1).max(255),
+            content_type: z.string().min(1).max(255),
+            /** Text: an electronic invoice is XML. */
+            content: z.string().max(limits.document_html_bytes),
+            description: z.string().max(500).optional(),
+            relationship: z
+              .enum(["source", "data", "alternative", "supplement"])
+              .default("supplement"),
+          }),
+        )
+        .max(limits.document_attachments)
+        .default([]),
+      metadata: Metadata.optional(),
     }),
     result: z.strictObject({ object: BlobObject }),
   },
@@ -1215,6 +1342,21 @@ export const operations = {
         .optional(),
       /** The mail with the same id leaves only if this one stays unread. */
       message: MessageId.optional(),
+      /**
+       * Shows it on the phones and computers its person added too, guarded by the Trust permission
+       * `notifications.push`. It opens the same `link`, and waits a minute for the person to see
+       * the notification in the app first.
+       */
+      push: z
+        .strictObject({
+          title: z.string().min(1).max(100),
+          body: z.string().max(300).optional(),
+          /** Takes the place of the one shown with the same tag (`deal-42`). */
+          tag: z.string().min(1).max(64).optional(),
+          /** Leaves at once, and may wake a sleeping phone. */
+          urgent: z.boolean().optional(),
+        })
+        .optional(),
     }),
     result: z.strictObject({
       id: z.string(),
@@ -1503,6 +1645,36 @@ export const operations = {
       details: z.string().max(8192).optional(),
     }),
     result: z.strictObject({}),
+  },
+  /**
+   * Closes the values of Enclave fields: the host alone holds the key, and what it answers opens
+   * nowhere else, not for another field, not for another app. No resource: `field` is one that the
+   * manifest names in `data` with `mode: "write"`, under an agreement of the Organization. A value
+   * is JSON text.
+   */
+  "enclave.seal": {
+    kind: "enclave",
+    args: z.strictObject({
+      table: z.string().min(1).max(63),
+      values: EnclaveValues,
+    }),
+    result: z.strictObject({ sealed: z.record(z.string(), z.string()) }),
+  },
+  /**
+   * Opens Enclave fields of one row for the person of the ticket, who says why. The host reads the
+   * row itself, and writes in the audit log who opened what, of which row and why, never the value.
+   * After it, nothing that leaves the Organization is sent under the same ticket. `null`: the field
+   * is empty; `values` is empty when there is no such row.
+   */
+  "enclave.open": {
+    kind: "enclave",
+    args: z.strictObject({
+      table: z.string().min(1).max(63),
+      id: z.string().min(1).max(200),
+      fields: z.array(z.string().min(1).max(63)).min(1).max(20),
+      why: z.string().min(1).max(500),
+    }),
+    result: z.strictObject({ values: z.record(z.string(), z.string().nullable()) }),
   },
   /**
    * Sends an event of the app to the addresses an admin gave for it (webhooks, in the format of
@@ -2211,6 +2383,8 @@ export type OpResult<O extends OpName> = z.infer<(typeof operations)[O]["result"
 export const resourceSchemaFor = (op: OpName) =>
   op === "host.hello" ||
   op === "audit.record" ||
+  op === "enclave.seal" ||
+  op === "enclave.open" ||
   op === "rate.take" ||
   op === "webhook.send" ||
   op === "settings.read" ||
