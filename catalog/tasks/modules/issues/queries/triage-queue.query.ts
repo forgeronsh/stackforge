@@ -9,7 +9,7 @@ export const triageQueue = query(
       "The triage queue of a team: issues waiting to be accepted, declined or marked as duplicates, oldest first. Snoozed ones come back when their time comes; snoozed: true lists them.",
     access: "read",
     input: z.object({ teamId: z.string(), snoozed: z.boolean().default(false) }),
-    output: z.array(Issue),
+    output: z.array(Issue.extend({ createdAt: z.date() })),
   },
   async ({ teamId, snoozed }, { db, tracker, clock, authorize }) => {
     authorize("team.read", await tracker.teams().team(teamId));
