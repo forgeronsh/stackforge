@@ -104,6 +104,10 @@ const cases: Case[] = [
     files: { [`packages/codemode/src/${F}.ts`]: `import "${to("sdk")}";\n` },
   },
   {
+    rule: "app-kit-stands-alone",
+    files: { [`packages/app-kit/src/${F}.ts`]: `import "${to("sdk")}";\n` },
+  },
+  {
     rule: "harness-has-no-code-imports",
     files: { [`packages/harness/src/${F}.ts`]: `import "${to("sdk")}";\n` },
   },

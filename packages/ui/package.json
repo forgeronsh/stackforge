@@ -6,6 +6,7 @@
   "type": "module",
   "exports": {
     "./frame": "./src/components/frame/frame.tsx",
+    "./hooks/*": "./src/components/forgeron/hooks/*.ts",
     "./*": "./src/components/forgeron/*.tsx",
     "./styles.css": "./src/components/forgeron/styles.css"
   },

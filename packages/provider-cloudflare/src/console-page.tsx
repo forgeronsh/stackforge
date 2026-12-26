@@ -176,6 +176,7 @@ const APP_STAMPS: Record<string, StampName> = {
   [HUB_APP]: "hub",
   [ADMIN_APP]: "administration",
   "forgeron.tasks": "tasks",
+  "forgeron.helpdesk": "support-agent",
   "forgeron.knowledge": "knowledge",
   "forgeron.people": "people",
   "forgeron.requests": "requests",
