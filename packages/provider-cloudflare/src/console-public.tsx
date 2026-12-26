@@ -1,16 +1,20 @@
 /**
  * The pages anyone opens without signing in: a developer's profile (`/@handle`, their public
  * apps) and an app's install page (`/m/<app>`, what it does, what it asks for, the key that
- * installs it). Cards of the kit's sign-in block, like the console's account pages.
+ * installs it).
  */
-import { Button } from "@stackforge/ui/button";
+import { Badge } from "@stackforge/ui/badge";
 import { Select } from "@stackforge/ui/select";
 import type { ReactNode } from "react";
 
 import { CONSOLE_CSS } from "./console-css.ts";
-import { CONSOLE_LAYOUT, Faint, Grid, Mono, Tag } from "./console-ui.tsx";
+import { appStamp } from "./console-facts.ts";
+import { CONSOLE_LAYOUT } from "./console-layout.ts";
+import { THEME_SCRIPT } from "./console-shell.tsx";
+import { Line, List, Mono, Rows } from "./console-ui.tsx";
 import type { About, Developer, Visibility } from "./developer.ts";
-import { Hint, KeyLink, Lead, page, type Rendered } from "./sign-in-page.tsx";
+import { Hint, Key, KeyLink, Lead, Problem, page, type Rendered } from "./sign-in-page.tsx";
+import { Stamp } from "./stamps.tsx";
 
 const frame = (title: string, children: ReactNode, nonce: string): string =>
   page({
@@ -19,8 +23,9 @@ const frame = (title: string, children: ReactNode, nonce: string): string =>
     go: null,
     nonce,
     script: "",
-    heading: title,
+    first: THEME_SCRIPT,
     css: CONSOLE_CSS + CONSOLE_LAYOUT,
+    wide: true,
   });
 
 /** What a profile lists of an app. */
@@ -52,25 +57,24 @@ export const profilePage = (
       developer.name,
       <>
         <Lead>
-          <Mono>{`@${developer.handle}`}</Mono> · {profile.partner ? "Partner" : "Developer"} ·
-          since {developer.joined.slice(0, 10)}
+          <Mono>{`@${developer.handle}`}</Mono>
+          {`, ${profile.partner ? "Partner" : "Developer"} since ${developer.joined.slice(0, 10)}`}
         </Lead>
         {apps.length === 0 ? (
           <Lead>Nothing public yet.</Lead>
         ) : (
-          <Grid
-            head={["App", "Version", ""]}
-            rows={apps.map((a) => [
-              <div key="a" className="fg-b-col">
-                <b>{a.about.name || a.app}</b>
-                <Faint>{a.about.summary}</Faint>
-              </div>,
-              <Mono key="v">{a.version}</Mono>,
-              <KeyLink key="o" href={`/m/${a.app}`}>
-                Open
-              </KeyLink>,
-            ])}
-          />
+          <List>
+            {apps.map((a) => (
+              <Line
+                key={a.app}
+                href={`/m/${a.app}`}
+                mark={<Stamp name={appStamp(a.app)} size={28} />}
+                title={a.about.name || a.app}
+                {...(a.about.summary === "" ? {} : { sub: a.about.summary })}
+                end={<span className="fg-mono fg-muted">{a.version}</span>}
+              />
+            ))}
+          </List>
         )}
       </>,
       nonce,
@@ -117,34 +121,36 @@ export const installPage = (
       about.name || app.app,
       <>
         <Lead>
-          <Mono>{app.app}</Mono> {app.version} · by <a href={`/@${app.publisher}`}>{app.name}</a>{" "}
-          {app.partner ? (
-            <>
-              <Tag tone="blue">Partner</Tag>{" "}
-            </>
-          ) : null}
-          <Tag tone={app.visibility === "marketplace" ? "green" : "gray"}>
+          <Mono>{app.app}</Mono> {app.version}, by <a href={`/@${app.publisher}`}>{app.name}</a>{" "}
+          {app.partner ? <Badge tone="info">Partner</Badge> : null}{" "}
+          <Badge {...(app.visibility === "marketplace" ? { tone: "success" as const } : {})}>
             {app.visibility === "marketplace"
               ? "In the Marketplace"
               : app.shared
                 ? "Shared with you"
                 : "Public"}
-          </Tag>
+          </Badge>
         </Lead>
         {about.summary === "" ? null : <p>{about.summary}</p>}
-        {error === undefined ? null : <p role="alert">{error}</p>}
+        <Problem message={error} />
         {about.permissions.length === 0 ? (
           <Lead>It asks for no permission beyond its own data.</Lead>
         ) : (
-          <Grid
-            head={["It asks for", "Why"]}
-            rows={about.permissions.map((p) => [
-              <span key="p" className="fg-b-col">
-                <Mono>{p.permission}</Mono>
-                <Faint>{p.level ?? "standard"}</Faint>
-              </span>,
-              p.why ?? <Faint>No reason given</Faint>,
-            ])}
+          <Rows
+            label="What it asks for"
+            columns={[{ label: "It asks for" }, { label: "Level" }, { label: "Why" }]}
+            rows={about.permissions.map((p) => ({
+              key: p.permission,
+              name: <Mono>{p.permission}</Mono>,
+              cells: [
+                p.level ?? "standard",
+                p.why ?? (
+                  <span key="w" className="fg-faint">
+                    No reason given
+                  </span>
+                ),
+              ],
+            }))}
           />
         )}
         {step === "view" ? (
@@ -166,7 +172,7 @@ export const installPage = (
             Create an Organization to install it
           </KeyLink>
         ) : (
-          <form method="post" action={`/m/${app.app}/install`} className="fg-b-col">
+          <form method="post" action={`/m/${app.app}/install`}>
             {share === null ? null : <input type="hidden" name="share" value={share} />}
             <Lead>Where do you want to install it?</Lead>
             <Select
@@ -177,9 +183,7 @@ export const installPage = (
                 label: `${o.name} (${o.handle})`,
               }))}
             />
-            <Button type="submit" size="lg" variant="primary">
-              Install
-            </Button>
+            <Key>Install</Key>
           </form>
         )}
         <Hint>

@@ -20,4 +20,5 @@ helo = "helo"
 loosy = "loosy"
 
 [files]
-extend-exclude = ["LICENSE", "bun.lock", "Cargo.lock", "packages/provider-cloudflare/src/kit-css.ts", "packages/host-core/src/images/module.ts", "packages/host-core/src/documents/module.ts", "packages/ui/src/components/forgeron", "crates/sf-serve/src/codemode-runner.mjs", "fixtures/install/*.json", "fixtures/oidc/identity.json", "fixtures/oidc/machines.json", "fixtures/sql/conversations.json"]
+# Among them, the pixel drawings of the stamps: a letter there is a colour, not a word.
+extend-exclude = ["LICENSE", "bun.lock", "Cargo.lock", "packages/provider-cloudflare/src/kit-css.ts", "packages/provider-cloudflare/src/stamp-art.ts", "packages/host-core/src/images/module.ts", "packages/host-core/src/documents/module.ts", "packages/ui/src/components/forgeron", "crates/sf-serve/src/codemode-runner.mjs", "fixtures/install/*.json", "fixtures/oidc/identity.json", "fixtures/oidc/machines.json", "fixtures/sql/conversations.json"]

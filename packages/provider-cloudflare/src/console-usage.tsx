@@ -1,141 +1,257 @@
 /**
- * The Usage page of an Organization: what the console can count today (members, apps, builds of the
- * month, what Claude did through the Organization's MCP address), and what waits for metering
- * (requests, compute, database and files, AI tokens), said as an empty state rather than as zeros.
+ * What an Organization used over the last 30 days, day by day and app by app, from what its hosts
+ * measured, and the limits its apps come close to. Nothing is billed yet.
  */
-import type { ReactNode } from "react";
-import { Empty, Facts, Grid, Heading, Stat, Stats, Tag } from "./console-ui.tsx";
+import type { QuotaView } from "@stackforge/contracts/host-api";
 
-/** The parts of a build this page reads (structurally the console's `UsageBuild`). */
-export interface UsageBuild {
-  app: string;
-  state: string;
-  createdAt: string;
+import {
+  appName,
+  appStamp,
+  bytesOf,
+  count,
+  dayOf,
+  type HostingFactsView,
+} from "./console-facts.ts";
+import { quotaName, quotaUse } from "./console-hosting.tsx";
+import { DAY, daysOf, totalsOf, type AppMetrics } from "./console-metrics.ts";
+import type { OrgHere } from "./console-model.ts";
+import { shell } from "./console-shell.tsx";
+import { Empty, Line, List, Page, Rows, Sect } from "./console-ui.tsx";
+import type { Rendered } from "./sign-in-page.tsx";
+import { Stamp } from "./stamps.tsx";
+
+const USAGE_DAYS = 30;
+
+export interface UsageData {
+  facts: HostingFactsView;
+  /** The last 30 days, app by app. */
+  month: AppMetrics[];
+  quotas: { app: string; slug: string; quotas: QuotaView[] }[];
 }
 
-/** The parts of an Organization this page reads (structurally the console's `UsageOrg`). */
-export interface UsageOrg {
-  handle: string;
-  apps: { live: boolean }[];
-  members: { disabled: boolean }[];
-  invitations: unknown[];
-  mcp: { connections: unknown[]; log: { at: number }[] };
+const METRICS = ["runs", "errors", "backups"] as const;
+export type Metric = (typeof METRICS)[number];
+export const metricOf = (value: string | null): Metric =>
+  METRICS.find((m) => m === value) ?? "runs";
+
+/** A top for the scale that splits in four round steps. */
+export function niceTop(v: number): number {
+  const quarter = Math.max(v, 4) / 4;
+  const power = 10 ** Math.floor(Math.log10(quarter));
+  return ([1, 2, 2.5, 5, 10].find((k) => k * power >= quarter) ?? 10) * power * 4;
 }
 
-/** The builds created in the month of `now` (UTC), among those the console knows. */
-export function buildsOfMonth(builds: readonly UsageBuild[], now: number): UsageBuild[] {
-  const month = new Date(now).toISOString().slice(0, 7);
-  return builds.filter((b) => b.createdAt.startsWith(month));
-}
+const HEIGHT = 180;
+/** The drawing is stretched to the width of the page: only its lines keep their size. */
+const WIDTH = 1000;
 
-/** What the Usage page counts, from what the console already holds. */
-export function usageFigures(org: UsageOrg, builds: readonly UsageBuild[], now: number) {
-  const month = buildsOfMonth(builds, now);
-  const finished = month.filter((b) => b.state !== "failed" && b.state !== "cancelled");
-  const day = now / 1000 - 86400;
-  return {
-    members: org.members.filter((m) => !m.disabled).length,
-    appsLive: org.apps.filter((a) => a.live).length,
-    appsTotal: org.apps.length,
-    builds: month.length,
-    buildsFailed: month.filter((b) => b.state === "failed").length,
-    deployed: finished.length,
-    connections: org.mcp.connections.length,
-    mcpToday: org.mcp.log.filter((l) => l.at >= day).length,
-  };
-}
-
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-
-export function UsagePage({
-  org,
-  builds,
-  now,
+/** The kit's plot, drawn on the server: a line of days, each saying its figure under the pointer. */
+function Plot({
+  label,
+  days,
+  say,
 }: {
-  org: UsageOrg;
-  builds: readonly UsageBuild[];
-  now: number;
-}): ReactNode {
-  const base = `/orgs/${org.handle}`;
-  const f = usageFigures(org, builds, now);
-  const byApp = new Map<string, { builds: number; failed: number; last: string }>();
-  for (const b of buildsOfMonth(builds, now)) {
-    const row = byApp.get(b.app) ?? { builds: 0, failed: 0, last: "" };
-    row.builds += 1;
-    if (b.state === "failed") row.failed += 1;
-    if (b.createdAt > row.last) row.last = b.createdAt;
-    byApp.set(b.app, row);
-  }
+  label: string;
+  days: { at: number; value: number }[];
+  say: (value: number) => string;
+}) {
+  const top = niceTop(Math.max(...days.map((d) => d.value)));
+  const x = (i: number) => (days.length === 1 ? 0 : (i / (days.length - 1)) * WIDTH);
+  const y = (value: number) => HEIGHT - (value / top) * HEIGHT;
+  const line = days.map((d, i) => `${i === 0 ? "M" : "L"}${x(i)},${y(d.value)}`).join("");
+  const ticks = [1, 0.75, 0.5, 0.25, 0];
+  const last = days.length - 1;
+  const marks = [...new Set([0, Math.round(last / 3), Math.round((last * 2) / 3), last])];
   return (
-    <>
-      <Stats>
-        <Stat
-          label="Members"
-          value={String(f.members)}
-          hint={plural(org.invitations.length, "invitation") + " waiting"}
-          href={`${base}/settings/members`}
-        />
-        <Stat
-          label="Apps live"
-          value={String(f.appsLive)}
-          hint={`of ${plural(f.appsTotal, "app")} installed`}
-          href={`${base}/apps`}
-        />
-        <Stat
-          label="Builds this month"
-          value={String(f.builds)}
-          hint={f.buildsFailed === 0 ? "None failed" : `${f.buildsFailed} failed`}
-          href={`${base}/builds`}
-        />
-        <Stat
-          label="Claude today"
-          value={String(f.mcpToday)}
-          hint={`${plural(f.connections, "connection")} to its MCP address`}
-          href={`${base}/settings/mcp`}
-        />
-      </Stats>
-      <Facts
-        items={[
-          ["This month", "0 €"],
-          ["Plan", "Preview, nothing is billed"],
-        ]}
-      />
-      <Heading title="Builds by app" />
-      {byApp.size === 0 ? (
-        <Empty
-          stamp="builds"
-          title="No build this month"
-          text="An app deployed with stackforge deploy is counted here."
-        />
-      ) : (
-        <Grid
-          head={["App", "Builds", "Failed", "Last build"]}
-          rows={[...byApp.entries()].map(([app, row]) => [
-            <b key="a">{app}</b>,
-            String(row.builds),
-            row.failed === 0 ? (
-              <Tag key="f">0</Tag>
-            ) : (
-              <Tag key="f" tone="red">
-                {row.failed}
-              </Tag>
-            ),
-            row.last.slice(0, 16).replace("T", " "),
-          ])}
-        />
-      )}
-      <Heading title="Metering" />
-      <Empty
-        stamp="usage"
-        title="Not metered yet"
-        text="Forgeron Cloud does not count what the apps consume yet, so nothing is shown rather than a zero."
-        holds={[
-          "Requests and compute, day by day",
-          "Database and files, against the limits of its plan",
-          "AI tokens, by app and by model",
-          "Its monthly cap",
-        ]}
-      />
-    </>
+    <div className="fg-plot">
+      <div className="fg-plot-y" style={{ height: HEIGHT }}>
+        {ticks.map((t) => (
+          <span key={t} style={{ top: `${(1 - t) * 100}%` }}>
+            {say(top * t)}
+          </span>
+        ))}
+      </div>
+      <div className="fg-plot-area" role="img" aria-label={label}>
+        <svg
+          height={HEIGHT}
+          viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
+          preserveAspectRatio="none"
+          aria-hidden="true"
+        >
+          {ticks.slice(0, -1).map((t) => (
+            <line
+              key={t}
+              className="fg-plot-grid"
+              x1="0"
+              x2={WIDTH}
+              y1={y(top * t)}
+              y2={y(top * t)}
+            />
+          ))}
+          <path d={`${line}L${WIDTH},${HEIGHT}L0,${HEIGHT}Z`} fill="var(--fill-2)" />
+          <path d={line} className="fg-plot-line" />
+          <line className="fg-plot-base" x1="0" x2={WIDTH} y1={HEIGHT - 0.5} y2={HEIGHT - 0.5} />
+        </svg>
+        <div className="fc-plot-days">
+          {days.map((d) => (
+            <i key={d.at} title={`${dayOf(d.at)}: ${say(d.value)}`} />
+          ))}
+        </div>
+      </div>
+      <div className="fg-plot-x">
+        {marks.map((i) => (
+          <span key={i}>{dayOf(days[i]?.at ?? 0)}</span>
+        ))}
+      </div>
+    </div>
   );
 }
+
+const figure = (n: number) =>
+  n >= 1000 ? `${count(Math.round(n / 100) / 10)}k` : count(Math.round(n * 10) / 10);
+
+export function usagePage(here: OrgHere, metric: Metric, data: UsageData): Rendered {
+  const { org, now } = here;
+  const base = `/orgs/${org.handle}`;
+  const total = totalsOf(data.month);
+  const days = daysOf(data.month, now, USAGE_DAYS);
+  const nights = data.facts.backups
+    .flatMap((b) => (b.bytes === null ? [] : [{ at: b.at, value: b.bytes }]))
+    .toSorted((a, b) => a.at - b.at);
+  const latest = nights.at(-1);
+  const tabs: { id: Metric; label: string; value: string; when: string }[] = [
+    { id: "runs", label: "Requests and jobs", value: count(total.runs), when: "Last 30 days" },
+    { id: "errors", label: "Errors", value: count(total.errors), when: "Last 30 days" },
+    ...(latest === undefined
+      ? []
+      : [
+          {
+            id: "backups" as const,
+            label: "Nightly backup",
+            value: bytesOf(latest.value),
+            when: "The last one",
+          },
+        ]),
+  ];
+  const picked = tabs.find((t) => t.id === metric)?.id ?? "runs";
+  const shown =
+    picked === "backups"
+      ? nights
+      : days.map((d) => ({ at: d.from, value: picked === "runs" ? d.runs : d.errors }));
+  const ranked = org.apps
+    .map((a) => ({
+      ...a,
+      total: data.month.find((m) => m.app === a.app)?.metrics?.total,
+      kept: data.facts.apps.find((f) => f.app === a.app),
+    }))
+    .toSorted((a, b) => (b.total?.runs ?? 0) - (a.total?.runs ?? 0));
+  const close = data.quotas.flatMap((a) =>
+    a.quotas
+      .filter((q) => q.limit !== null && q.limit > 0 && q.used / q.limit >= 0.5)
+      .map((q) => ({ app: a.app, slug: a.slug, quota: q, share: q.used / (q.limit ?? 1) })),
+  );
+  return shell(here, org, {
+    at: `${base}/usage`,
+    title: "Usage",
+    actions: <span className="fg-muted">Last 30 days</span>,
+    children: (
+      <Page>
+        {total.runs === 0 ? (
+          <Empty
+            stamp="usage"
+            title="Nothing to count yet"
+            text="Requests, jobs and errors show here from the first day of use."
+          />
+        ) : (
+          <div className="fc-stats">
+            <nav className="fg-mtabs" aria-label="Figures">
+              {tabs.map((t) => (
+                <a
+                  key={t.id}
+                  className="fg-mtab"
+                  href={t.id === "runs" ? `${base}/usage` : `${base}/usage?metric=${t.id}`}
+                  {...(t.id === picked ? { "aria-current": "true" as const } : {})}
+                >
+                  <span>{t.label}</span>
+                  <span className="fg-stat-v">{t.value}</span>
+                  <span className="fg-stat-when">{t.when}</span>
+                </a>
+              ))}
+            </nav>
+            <div className="fg-mtabs-body">
+              <Plot
+                label={`${tabs.find((t) => t.id === picked)?.label ?? ""} per day`}
+                days={shown}
+                say={picked === "backups" ? (v) => bytesOf(Math.round(v)) : figure}
+              />
+            </div>
+          </div>
+        )}
+        <Sect title="By app, last 30 days">
+          <Rows
+            label="Usage by app"
+            columns={[
+              { label: "App" },
+              { label: "Requests and jobs", end: true },
+              { label: "Share", end: true, wide: true },
+              { label: "Errors", end: true, wide: true },
+              { label: "Database", end: true },
+              { label: "Files", end: true, wide: true },
+            ]}
+            rows={ranked.map((a) => ({
+              key: a.app,
+              href: `${base}/hosting/apps/${a.slug}`,
+              mark: <Stamp name={appStamp(a.app)} size={20} />,
+              name: appName(a.app, a.slug),
+              cells: [
+                a.total === undefined ? (
+                  <span className="fg-faint">Unknown</span>
+                ) : (
+                  count(a.total.runs)
+                ),
+                total.runs === 0
+                  ? "0%"
+                  : `${Math.round(((a.total?.runs ?? 0) / total.runs) * 100)}%`,
+                count(a.total?.errors ?? 0),
+                bytesOf(a.kept?.database ?? null),
+                a.kept?.files === 0 ? (
+                  <span className="fg-faint">None</span>
+                ) : (
+                  bytesOf(a.kept?.files ?? null)
+                ),
+              ],
+            }))}
+          />
+        </Sect>
+        {close.length === 0 ? null : (
+          <Sect
+            title="Close to a limit"
+            line="Past it, an app waits or is refused. Admins see it too."
+          >
+            <List>
+              {close
+                .toSorted((a, b) => b.share - a.share)
+                .map((c) => (
+                  <Line
+                    key={`${c.app}${c.quota.name}`}
+                    href={`${base}/hosting/apps/${c.slug}`}
+                    mark={<Stamp name={appStamp(c.app)} size={24} />}
+                    title={`${appName(c.app, c.slug)}: ${quotaName(c.quota)}`}
+                    sub={quotaUse(c.quota)}
+                    end={`${Math.round(c.share * 100)}%`}
+                  />
+                ))}
+            </List>
+          </Sect>
+        )}
+        <p className="fc-prose fg-muted">
+          Forgeron Cloud is in preview: nothing is billed. <a href="/billing">Billing</a>
+        </p>
+      </Page>
+    ),
+  });
+}
+
+/** Since when the measures of the page are read. */
+export const usageSince = (now: number): string =>
+  new Date((Math.floor(now / DAY) + 1 - USAGE_DAYS) * DAY).toISOString();

@@ -1,18 +1,19 @@
 /**
  * The pages of the sign-in address (`<org>.<domain>`): an address, a code by mail, a
  * passkey. Plain HTML that works without script, except the passkey, which needs WebAuthn. Every
- * page is a card of the kit's sign-in block (its components, rendered on the server), served with a
- * strict Content Security Policy: its one script and style carry a nonce.
+ * page is one column of the kit's components, rendered on the server, served with a strict Content
+ * Security Policy: its one script and style carry a nonce.
  */
 import { Alert } from "@stackforge/ui/alert";
 import { Button } from "@stackforge/ui/button";
 import { Field, Input } from "@stackforge/ui/form";
+import { Logo } from "@stackforge/ui/logo";
 import { Table, TableBody, TableCell, TableRow } from "@stackforge/ui/table";
 import type { ComponentProps, ReactNode } from "react";
 import { CONSOLE_CSS } from "./console-css.ts";
 import { KIT_CSS } from "./kit-css.ts";
+import { ARRIVAL_LAYOUT } from "./console-layout.ts";
 import { doc } from "./console-ui.tsx";
-import { Stamp } from "./stamps.tsx";
 import { FORGERON_ICON } from "./icon.ts";
 import type { AskedApproval, SignInMethods } from "./org.ts";
 
@@ -58,7 +59,7 @@ export function TextField({
   );
 }
 
-/** A key of the kit, full width in the card: `primary` for the one way on, `secondary` else. */
+/** A key of the kit, full width: `primary` for the one way on, `secondary` else. */
 export function Key({
   kind = "primary",
   children,
@@ -93,12 +94,12 @@ export const Lead = ({ children }: { children: ReactNode }) => (
   <p className="fg-muted">{children}</p>
 );
 
-/** The small print at the foot of the card. */
+/** The small print at the foot of the page. */
 export const Hint = ({ children }: { children: ReactNode }) => (
   <p className="fg-auth-hint">{children}</p>
 );
 
-/** The dotted rule between two ways in. */
+/** The word between two ways in. */
 export const Or = ({ text = "or" }: { text?: string }) => <div className="fg-or">{text}</div>;
 
 /** What went wrong, above the form, as the kit's alert. */
@@ -176,9 +177,9 @@ document.getElementById("passkey-add")?.addEventListener("click", async () => {
 `;
 
 /**
- * A page of the sign-in, as a card of the kit's sign-in block in the middle of the page: the mark,
- * `heading`, then `children` (paragraphs, a form of fields and keys, links). The kit's stylesheet is
- * inline, under the page's nonce; its fonts are data: URLs.
+ * A page before the console or the Hub: one column in the middle, the logo above, `heading`, then
+ * `children` (a line, a form of fields and keys, links). The kit's stylesheet is inline, under the
+ * page's nonce; its fonts are data: URLs.
  */
 export function page(options: {
   title: string;
@@ -186,14 +187,18 @@ export function page(options: {
   go: Continue | null;
   nonce: string;
   script?: string;
+  /** Runs before the first paint. */
+  first?: string;
   /** The approval its keys answer. */
   approval?: Pick<AskedApproval, "app" | "run" | "step">;
   heading?: string;
   css?: string;
+  /** Room for a table. */
+  wide?: boolean;
   /** Where the manifest of a page that a phone keeps on its home screen is. */
   manifest?: string;
 }): string {
-  const { title, children, go, nonce } = options;
+  const { title, children, go, nonce, first } = options;
   const data =
     go === null
       ? "{}"
@@ -211,15 +216,23 @@ export function page(options: {
         <link rel="icon" href={FORGERON_ICON} />
         {options.manifest === undefined ? null : <link rel="manifest" href={options.manifest} />}
         <title>{title}</title>
-        <style nonce={nonce} dangerouslySetInnerHTML={{ __html: options.css ?? KIT_CSS }} />
+        <style
+          nonce={nonce}
+          dangerouslySetInnerHTML={{ __html: (options.css ?? KIT_CSS) + ARRIVAL_LAYOUT }}
+        />
+        {first === undefined ? null : (
+          <script nonce={nonce} dangerouslySetInnerHTML={{ __html: first }} />
+        )}
       </head>
-      <body className="fg-auth-page">
-        <main className="fg-slab fg-auth">
-          <div className="fg-auth-head">
-            <Stamp name="welcome" size={56} />
-            <h1 className="fg-b-h2">{options.heading ?? title}</h1>
+      <body className="fc-arrive">
+        <header>
+          <Logo size={18} />
+        </header>
+        <main>
+          <div className={options.wide === true ? "fc-form fc-wide" : "fc-form"}>
+            <h1>{options.heading ?? title}</h1>
+            {children}
           </div>
-          {children}
         </main>
         <script type="application/json" id="continue" dangerouslySetInnerHTML={{ __html: data }} />
         {script === "" ? null : (

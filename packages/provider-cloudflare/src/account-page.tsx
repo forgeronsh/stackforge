@@ -1,22 +1,17 @@
 /**
- * The card pages of `console.<domain>`, one step each: sign in with a passkey, create an account
- * (username, full name, mail address, then a passkey), prove the mail address by its code,
- * create an Organization; and the device steps of `stackforge login`. The console itself, once
- * there, is console-page.tsx. Same page frame and policy as the sign-in, the kit's stylesheet of
- * the console, the kit's components rendered on the server.
+ * The pages of `console.<domain>` before the console, one step each: sign in with a passkey,
+ * create an account (name, mail address, then a passkey), prove the mail address by its code; and
+ * the device steps of `stackforge login`. The same column and policy as the sign-in.
  */
-import { Field } from "@stackforge/ui/form";
-import { InputGroup, InputGroupAddon, InputGroupInput } from "@stackforge/ui/input-group";
-import { StepsBar } from "@stackforge/ui/trame-marks";
+import { FingerPrintIcon } from "@forgeron/icons";
 import type { ReactNode } from "react";
-import { RegionPicker, REGION_CSS, type Region } from "./region.tsx";
 import type { AskedAgreement } from "./accounts.ts";
 import { CONSOLE_CSS } from "./console-css.ts";
-import { CONSOLE_LAYOUT } from "./console-ui.tsx";
+import { THEME_SCRIPT } from "./console-shell.tsx";
+import { Ic } from "./console-ui.tsx";
 import {
   Hint,
   Key,
-  KeyLink,
   Lead,
   Or,
   PasskeyError,
@@ -68,6 +63,7 @@ for (const input of document.querySelectorAll("[data-slug]")) {
     typed = false;
   });
 }
+const username = document.getElementById("handle-field");
 const REFUSED = { handle_taken: "This username is taken.", bad_handle: "Check the username.",
   bad_name: "Check your full name.", bad_email: "Check the mail address.",
   email_taken: "An account already uses this mail address." };
@@ -77,7 +73,10 @@ document.getElementById("account-create")?.addEventListener("submit", async (eve
   try {
     const o = await post("/passkey/create/options", { handle: form.get("handle"),
       name: form.get("name"), email: form.get("email") });
-    if (o.ok === false) return fail(REFUSED[o.reason] ?? "The account could not be created.");
+    if (o.ok === false) {
+      if (o.reason === "handle_taken" || o.reason === "bad_handle") username.hidden = false;
+      return fail(REFUSED[o.reason] ?? "The account could not be created.");
+    }
     const c = await navigator.credentials.create({ publicKey: { challenge: bytes(o.challenge),
       rp: { id: o.rpId, name: "Forgeron Cloud" }, user: { id: bytes(o.user.id), name: o.user.name,
         displayName: o.user.displayName },
@@ -124,77 +123,56 @@ const frame = (title: string, children: ReactNode, nonce: string, back = "/", he
     go: { app: null, return: back },
     nonce,
     script: SCRIPT,
+    first: THEME_SCRIPT,
     heading,
-    css: CONSOLE_CSS + CONSOLE_LAYOUT + REGION_CSS,
+    css: CONSOLE_CSS,
   });
-
-/** The steps of a new account, as the kit's StepsBar draws them. */
-const STEPS = ["Account", "Email", "Organization"] as const;
-const Steps = ({ current }: { current: number }) => (
-  <StepsBar steps={STEPS} current={current} aria-label="Steps" />
-);
 
 /** Not signed in: a passkey, or a new account. `back` is where to go once in. */
 export const welcomePage = (nonce: string, back: string): Rendered => ({
   status: 200,
   html: frame(
-    "Forgeron Cloud",
+    "Sign in to Forgeron Cloud",
     <>
-      <Lead>
-        Create your organization's apps and run them on Forgeron Cloud. A passkey signs you in: no
-        password.
-      </Lead>
       <Key type="button" id="passkey-sign-in">
+        <Ic icon={FingerPrintIcon} />
         Sign in with a passkey
       </Key>
       <PasskeyError />
-      <Or text="new here?" />
-      <KeyLink href="/sign-up">Create an account</KeyLink>
+      <Hint>
+        New here? <a href="/sign-up">Create an account</a>
+      </Hint>
     </>,
     nonce,
     back,
   ),
 });
 
-/** A new account: who you are, then a passkey. */
+/**
+ * A new account: who you are, then a passkey. The username comes from the name; its field shows
+ * only when that one cannot be used.
+ */
 export const signUpPage = (nonce: string): Rendered => ({
   status: 200,
   html: frame(
     "Create your account",
     <>
-      <Steps current={0} />
-      <Lead>Three steps: your account, your mail address, your organization.</Lead>
+      <Lead>Yours, whatever company you work with.</Lead>
       <form id="account-create">
         <TextField
-          label="Username"
-          name="handle"
-          pattern="[a-z][a-z0-9\-]{0,38}"
-          maxLength={39}
-          autoComplete="username"
-          autoCapitalize="none"
-          spellCheck={false}
-          placeholder="ely"
-          data-preview="handle-preview"
+          label="Your name"
+          name="name"
+          maxLength={120}
+          autoComplete="name"
+          placeholder="Camille Roy"
+          data-slug="handle"
           required
           autoFocus
           hint={
             <>
-              Your name in Forgeron Cloud and in the terminal:{" "}
-              <b>
-                @<span id="handle-preview">ely</span>
-              </b>
-              . Lowercase letters, digits and hyphens, starting with a letter.
+              You will be @<span id="handle-preview">camilleroy</span>
             </>
           }
-        />
-        <TextField
-          label="Full name"
-          name="name"
-          maxLength={120}
-          autoComplete="name"
-          placeholder="Ely Delva"
-          required
-          hint="As your colleagues know you. You can change it later."
         />
         <TextField
           label="Work email"
@@ -204,19 +182,45 @@ export const signUpPage = (nonce: string): Rendered => ({
           autoComplete="email"
           placeholder="name@company.com"
           required
-          hint="We send a code to check it. The organizations you create invite you at this address as their admin."
+          hint="We send a code to check it."
         />
+        <div id="handle-field" hidden>
+          <TextField
+            label="Username"
+            name="handle"
+            pattern="[a-z][a-z0-9\-]{0,38}"
+            maxLength={39}
+            autoComplete="username"
+            autoCapitalize="none"
+            spellCheck={false}
+            placeholder="camilleroy"
+            data-preview="handle-preview"
+            hint="Lowercase letters, digits and hyphens, starting with a letter."
+          />
+        </div>
         <PasskeyError />
         <Key>Create a passkey and continue</Key>
       </form>
       <Hint>
-        No password: your passkey is your face, your fingerprint or your device's PIN. Already have
-        an account? <a href="/">Sign in</a>.
+        Already have an account? <a href="/">Sign in</a>
       </Hint>
     </>,
     nonce,
   ),
 });
+
+const EmailField = ({ label, focus = false }: { label: string; focus?: boolean }) => (
+  <TextField
+    label={label}
+    name="email"
+    type="email"
+    maxLength={255}
+    autoComplete="email"
+    placeholder="name@company.com"
+    required
+    {...(focus ? { autoFocus: true } : {})}
+  />
+);
 
 /** The code sent to the account's mail address, or the address to send one to. */
 export const verifyEmailPage = (
@@ -229,32 +233,19 @@ export const verifyEmailPage = (
     "Check your mail",
     who.email === null ? (
       <>
-        <Steps current={1} />
         <Problem message={message?.error} />
-        <Lead>
-          Add your work email: the organizations you create invite you there as their admin.
-        </Lead>
+        <Lead>We send a code to your work email, to know it is yours.</Lead>
         <form method="post" action="/email/send">
-          <TextField
-            label="Work email"
-            name="email"
-            type="email"
-            maxLength={255}
-            autoComplete="email"
-            placeholder="name@company.com"
-            required
-            autoFocus
-          />
+          <EmailField label="Work email" focus />
           <Key>Send me a code</Key>
         </form>
       </>
     ) : (
       <>
-        <Steps current={1} />
         <Problem message={message?.error} />
         <Lead>
           {message?.sent === false ? "A code was sent" : "We sent a 6-digit code"} to{" "}
-          <b>{who.email}</b>. Type it here to check the address.
+          <b>{who.email}</b>.
         </Lead>
         <form method="post" action="/email/verify">
           <TextField
@@ -269,115 +260,22 @@ export const verifyEmailPage = (
             autoFocus
             hint="It works once, for 10 minutes."
           />
-          <Key>Check my address</Key>
+          <Key>Continue</Key>
         </form>
-        <Or text="no mail?" />
-        <form method="post" action="/email/send">
-          <input type="hidden" name="email" value={who.email} />
-          <Key kind="secondary">Send a new code</Key>
-        </form>
-        <form method="post" action="/email/send">
-          <TextField
-            label="Use another address"
-            name="email"
-            type="email"
-            maxLength={255}
-            autoComplete="email"
-            placeholder="name@company.com"
-            required
-          />
-          <Key kind="secondary">Send the code there</Key>
-        </form>
+        <details>
+          <summary>Nothing after a minute?</summary>
+          <form method="post" action="/email/send">
+            <input type="hidden" name="email" value={who.email} />
+            <Key kind="secondary">Send a new code</Key>
+          </form>
+          <Or />
+          <form method="post" action="/email/send">
+            <EmailField label="Use another address" />
+            <Key kind="secondary">Send the code there</Key>
+          </form>
+        </details>
       </>
     ),
-    nonce,
-    "/",
-    "Check your mail",
-  ),
-});
-
-/** A new Organization: its name, and the address its members sign in at. */
-export const newOrganizationPage = (
-  domain: string,
-  nonce: string,
-  options: {
-    first: boolean;
-    values?: { name: string; handle: string; region?: Region };
-    error?: string;
-  },
-): Rendered => ({
-  status: options.error === undefined ? 200 : 400,
-  html: frame(
-    "Create an organization",
-    <>
-      {options.first ? <Steps current={2} /> : null}
-      <Problem message={options.error} />
-      <Lead>
-        An organization is your company or your team: its members, its apps, its data. You are its
-        first admin. Its icon, apps and people come next.
-      </Lead>
-      <form method="post" action="/orgs/new">
-        <TextField
-          label="Organization name"
-          name="name"
-          maxLength={100}
-          autoComplete="organization"
-          placeholder="Edicia"
-          data-slug="handle"
-          defaultValue={options.values?.name ?? ""}
-          required
-          autoFocus
-          hint="As your members see it. You can change it later."
-        />
-        <Field
-          label="Address"
-          hint={
-            <>
-              Your members sign in at{" "}
-              <b>
-                <span id="org-preview">edicia</span>.{domain}
-              </b>
-              , and each app gets its own address beside it. Lowercase letters and digits, starting
-              with a letter: it cannot change.
-            </>
-          }
-        >
-          {(control) => (
-            <InputGroup>
-              <InputGroupInput
-                {...control}
-                name="handle"
-                pattern="[a-z][a-z0-9]{0,38}"
-                maxLength={39}
-                autoCapitalize="none"
-                spellCheck={false}
-                placeholder="edicia"
-                data-preview="org-preview"
-                defaultValue={options.values?.handle ?? ""}
-                required
-              />
-              <InputGroupAddon align="inline-end">
-                <span className="fg-input-group-text">.{domain}</span>
-              </InputGroupAddon>
-            </InputGroup>
-          )}
-        </Field>
-        <RegionPicker
-          {...(options.values?.region === undefined ? {} : { selected: options.values.region })}
-        />
-        <Key>Create the organization</Key>
-      </form>
-      {options.first ? (
-        <Hint>
-          You can also do it later, or from the terminal:{" "}
-          <code className="fg-mono">stackforge org create</code>. <a href="/">Later</a>
-        </Hint>
-      ) : (
-        <Hint>
-          <a href="/">Back to the console</a>
-        </Hint>
-      )}
-    </>,
     nonce,
   ),
 });
@@ -497,7 +395,7 @@ export const deviceDonePage = (approved: boolean, nonce: string): Rendered => ({
       <>
         <Lead>Go back to your terminal: it goes on by itself.</Lead>
         <Hint>
-          You can sign this device out from <a href="/account">your account</a> at any time.
+          You can sign this device out from <a href="/developer/keys">your keys</a> at any time.
         </Hint>
       </>
     ) : (

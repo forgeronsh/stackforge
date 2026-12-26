@@ -1719,6 +1719,7 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
     digest: string | null;
     version: string | null;
     pending: boolean;
+    paused?: AppPause;
   }[] {
     return this.#rows(
       `SELECT a.app, a.slug, c.digest, i.state FROM sf_app a
@@ -1726,12 +1727,14 @@ export class OrgHostObject extends DurableObject<OrgBindings> {
        ORDER BY a.app`,
     ).map((r) => {
       const state = r[3] === null ? null : (JSON.parse(String(r[3])) as InstallState);
+      const pause = this.#pauseNow(String(r[0]), state?.current ?? null);
       return {
         app: String(r[0]),
         slug: String(r[1]),
         digest: r[2] === null ? null : String(r[2]),
         version: state?.current?.version ?? null,
         pending: (state?.pending ?? null) !== null,
+        ...(pause?.active === true ? { paused: pause.pause } : {}),
       };
     });
   }
