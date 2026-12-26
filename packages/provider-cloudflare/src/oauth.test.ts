@@ -36,6 +36,12 @@ describe("redirect addresses", () => {
       "https://a.test/cb#frag",
       "https://user@a.test/cb",
       "https://a.test/c b",
+      "https://a;b/cb",
+      "https://a,b/cb",
+      "https://*/cb",
+      "https://a%20b/cb",
+      "x://a;b/",
+      "http://[a;b]/",
       "nonsense",
     ])
       expect(redirectUriAllowed(bad)).toBe(false);
