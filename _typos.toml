@@ -12,6 +12,10 @@ nodejs_als = "nodejs_als"
 [default.extend-words]
 # COSE: CBOR Object Signing and Encryption (RFC 9052), the key format of WebAuthn.
 cose = "cose"
+# Inès, a person of the examples.
+ines = "ines"
+# French words the search of Requests understands.
+avance = "avance"
 # The prefix of the id of a machine.
 mch = "mch"
 # The first command of SMTP, before EHLO (RFC 5321).
