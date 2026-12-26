@@ -21,6 +21,8 @@ export interface WaitingItem {
   /** How many approvals it takes, and how many it has. */
   need: number;
   approved: number;
+  /** Where a yes is signed with a passkey; the list itself takes only a no then. */
+  signAt?: string | null;
 }
 
 export const keyOf = (item: WaitingItem) => `${item.app}/${item.run}/${item.step}`;
