@@ -8,7 +8,7 @@
  */
 import { baseUpdate } from "./base-update.ts";
 import { regionStub } from "./jurisdiction.ts";
-import { DEFAULT_REGION, REGIONS, parseRegion, type Region } from "./region.tsx";
+import { DEFAULT_REGION, REGIONS, parseRegion, type Region } from "./region.ts";
 import { DurableObject } from "cloudflare:workers";
 import type { SignatureEntry } from "@stackforge/contracts/bundle";
 import type { Revocations, StopOrder, TrustEnvelope, TrustRoot } from "@stackforge/contracts/trust";
@@ -2194,6 +2194,11 @@ export class ControlObject extends DurableObject<ControlBindings> {
       },
     });
     return this.#ownDomains;
+  }
+
+  /** Whether this platform has a zone for the domains of others. */
+  takesDomains(): boolean {
+    return domainsOf(this.env) !== null && this.hostnames() !== null;
   }
 
   domains(address: string): DomainView[] {
