@@ -21,6 +21,16 @@ import { requestApp } from "./modules/marketplace/actions/request-app.action.ts"
 import { listMarketplace } from "./modules/marketplace/queries/list-marketplace.query.ts";
 import { searchAudit } from "./modules/audit/queries/search-audit.query.ts";
 import { inviteMember } from "./modules/people/actions/invite-member.action.ts";
+import {
+  cancelInvitation,
+  renewInvitation,
+} from "./modules/people/actions/change-invitation.action.ts";
+import { deleteTeam } from "./modules/people/actions/delete-team.action.ts";
+import { signOut } from "./modules/people/actions/sign-out.action.ts";
+import { disconnectAssistant } from "./modules/security/actions/disconnect-assistant.action.ts";
+import { setSignIn } from "./modules/security/actions/set-sign-in.action.ts";
+import { getSignIn } from "./modules/security/queries/get-sign-in.query.ts";
+import { listAssistants } from "./modules/security/queries/list-assistants.query.ts";
 import { putTeam } from "./modules/people/actions/put-team.action.ts";
 import { setMemberDisabled } from "./modules/people/actions/set-member-disabled.action.ts";
 import { setTeamMember } from "./modules/people/actions/set-team-member.action.ts";
@@ -34,6 +44,14 @@ const definitions = [
   setMemberDisabled,
   putTeam,
   setTeamMember,
+  deleteTeam,
+  renewInvitation,
+  cancelInvitation,
+  signOut,
+  getSignIn,
+  setSignIn,
+  listAssistants,
+  disconnectAssistant,
   listApps,
   getOverview,
   getVersions,

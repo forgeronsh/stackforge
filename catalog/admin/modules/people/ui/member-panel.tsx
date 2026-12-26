@@ -7,12 +7,13 @@ import { Badge } from "@stackforge/ui/badge";
 import { Button } from "@stackforge/ui/button";
 import { IconButton } from "@stackforge/ui/identity";
 import { SelectMenu } from "@stackforge/ui/overlays";
+import { useState } from "react";
 
 import { sentence } from "../../../shared/ui/audit-words.ts";
 import {
   ADMIN_TEAM,
-  EVERYONE,
   appsOf,
+  because,
   dayOf,
   firstName,
   isAdmin,
@@ -20,32 +21,25 @@ import {
   nameOf,
   namesOf,
   personName,
+  plural,
   roleName,
   subjectName,
   ways,
   type InvitationView,
-  type Org,
+  type Opener,
   type PersonView,
-  type Way,
 } from "../../../shared/ui/org.ts";
 import { Fact, Mark, Panel, Part, Person, Still, useNow } from "../../../shared/ui/parts.tsx";
 import { useChange, useHere } from "../../../shared/ui/shell.tsx";
 import type { searchAudit } from "../../audit/index.ts";
+import type { cancelInvitation, renewInvitation } from "../actions/change-invitation.action.ts";
 import type { setMemberDisabled } from "../actions/set-member-disabled.action.ts";
 import type { setTeamMember } from "../actions/set-team-member.action.ts";
+import type { signOut } from "../actions/sign-out.action.ts";
+import { GiveAccess } from "../../../shared/ui/give-access.tsx";
 import { ROLES } from "../../../shared/ui/invite.tsx";
 
-/** Why a person opens an app: "Like everyone", "From Sales", "Like everyone, and from Sales". */
-function because(org: Org, list: Way[]): string {
-  const teams = list
-    .filter((w) => w.subject !== EVERYONE)
-    .map((w) => subjectName(org, w.subject))
-    .join(" and ");
-  if (!list.some((w) => w.subject === EVERYONE)) return `From ${teams}`;
-  return teams ? `Like everyone, and from ${teams}` : "Like everyone";
-}
-
-const Opens = ({ person }: { person: Pick<PersonView, "teams" | "disabled"> }) => {
+const Opens = ({ person }: { person: Opener }) => {
   const { org } = useHere();
   return appsOf(org, person).map((app) => {
     const list = ways(person, app);
@@ -78,6 +72,8 @@ export function MemberPanel({ person, ...around }: { person: PersonView } & Arou
   const change = useChange();
   const setTeam = useAction<typeof setTeamMember>("people.setTeamMember");
   const setOff = useAction<typeof setMemberDisabled>("people.setDisabled");
+  const endSessions = useAction<typeof signOut>("people.signOut");
+  const [giving, setGiving] = useState(false);
   const recent = useQuery<typeof searchAudit>("audit.search", {
     person: person.id,
     changes: true,
@@ -193,13 +189,59 @@ export function MemberPanel({ person, ...around }: { person: PersonView } & Arou
             />
           </span>
         </Fact>
+        {person.last_seen_at === undefined ? null : (
+          <Fact k="Last here">
+            {person.last_seen_at ? dayOf(person.last_seen_at) : "Never signed in"}
+          </Fact>
+        )}
       </Part>
       {person.disabled ? null : (
-        <Part title="Can open">
+        <Part
+          title="Can open"
+          end={
+            <Button size="sm" variant="ghost" onClick={() => setGiving(true)}>
+              Give an app
+            </Button>
+          }
+        >
           <Opens person={person} />
           {appsOf(org, person).length ? null : (
-            <p className="ad-q">No app yet. Add {first} to a team to open some.</p>
+            <p className="ad-q">No app yet. Add {first} to a team, or give them one.</p>
           )}
+        </Part>
+      )}
+      {person.disabled || person.passkeys === undefined ? null : (
+        <Part
+          title="Signing in"
+          end={
+            self || !person.last_seen_at ? null : (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() =>
+                  void change(
+                    () => endSessions.run({ person: person.id }),
+                    `${first} is signed out on every device`,
+                  )
+                }
+              >
+                Sign out everywhere
+              </Button>
+            )
+          }
+        >
+          <Fact k="Passkeys">
+            {person.passkeys ? (
+              plural(person.passkeys, "passkey")
+            ) : person.linked ? (
+              "None"
+            ) : (
+              <Badge variant="plain" dot tone="warning">
+                None, signs in with a code
+              </Badge>
+            )}
+          </Fact>
+          <Fact k="Forgeron account">{person.linked ? "Linked" : "Not linked"}</Fact>
         </Part>
       )}
       {events.length ? (
@@ -215,6 +257,7 @@ export function MemberPanel({ person, ...around }: { person: PersonView } & Arou
           })}
         </Part>
       ) : null}
+      {giving ? <GiveAccess person={person} onClose={() => setGiving(false)} /> : null}
     </Panel>
   );
 }
@@ -226,11 +269,41 @@ export function InvitationPanel({
   const { org } = useHere();
   const waiting = { teams: invitation.teams, disabled: false };
   const teams = invitation.teams.filter((t) => t !== ADMIN_TEAM);
+  const change = useChange();
+  const renew = useAction<typeof renewInvitation>("people.renewInvitation");
+  const cancel = useAction<typeof cancelInvitation>("people.cancelInvitation");
+  const input = { invitation: invitation.id };
   return (
     <Panel
       {...around}
       id={invitation.id}
       title={<Person person={{ name: null, email: invitation.email }} />}
+      foot={
+        <>
+          <Button
+            onClick={() =>
+              // The new link is a new invitation: its panel takes the place of this one.
+              void change(
+                async () => around.to((await renew.run(input)).invitation),
+                `Invitation sent again to ${invitation.email}`,
+              )
+            }
+          >
+            Send again
+          </Button>
+          <Button
+            variant="ghost"
+            className="ad-red"
+            onClick={() =>
+              void change(() => cancel.run(input), "Invitation cancelled").then(
+                (done) => done && around.onClose(),
+              )
+            }
+          >
+            Cancel invitation
+          </Button>
+        </>
+      }
     >
       <Part title="Invitation">
         <Fact k="Role">{isAdmin(waiting) ? "Admin" : "Member"}</Fact>

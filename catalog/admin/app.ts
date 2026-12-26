@@ -12,7 +12,7 @@ export default app({
   summary:
     "Invite members, make teams, give them roles in each app, approve versions, read the audit.",
   icon: "assets/icon.svg",
-  modules: ["home", "people", "apps", "marketplace", "audit"],
+  modules: ["home", "people", "apps", "marketplace", "security", "audit"],
   interfaces: ["web", "api"],
   // The admin team gets every level of every app. Everyone else only opens the Marketplace, to
   // ask for an app: the `request` level, and no other.
@@ -23,7 +23,7 @@ export default app({
   permissions: {
     "system.members.manage": {
       level: "system",
-      why: "Invite people, turn them off, and make the teams they belong to.",
+      why: "Invite people, turn them off, make their teams, and choose how they sign in.",
     },
     "system.roles.manage": {
       level: "system",

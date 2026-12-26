@@ -20,6 +20,7 @@ import {
   personName,
   roleName,
   rolesOf,
+  standsFor,
   subjectName,
   valueOf,
   ways,
@@ -287,9 +288,7 @@ function RolePanel({
         <Part title="Given to">
           {role.from.map((subject) => (
             <Fact key={subject} k={subjectName(org, subject)}>
-              {people(
-                subject === EVERYONE ? active(org).length : inTeam(org, subject.slice(5)).length,
-              )}
+              {subject.startsWith("person:") ? "Directly" : people(standsFor(org, subject).length)}
             </Fact>
           ))}
         </Part>

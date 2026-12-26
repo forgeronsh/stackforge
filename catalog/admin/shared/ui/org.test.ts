@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   appsOf,
+  because,
   askTitle,
   asks,
   consoleUrl,
@@ -150,4 +151,30 @@ it("says a day as people do", () => {
 it("makes an address without a dot", () => {
   expect(marketSlug("forgeron.tasks")).toBe("tasks");
   expect(marketSlug("acme.field.notes")).toBe("acme-field-notes");
+});
+
+describe("an access of one's own", () => {
+  const lea = person("lea", ["sales"]);
+  const until = new Date(new Date().getFullYear() + 1, 0, 15, 12).toISOString();
+  const own = app("crm", [
+    { subject: "team:sales", grant: { kind: "profile", profile: "reader" } },
+    { subject: "person:lea", grant: { kind: "all" }, until },
+  ]);
+  const org: Org = {
+    people: [lea],
+    invitations: [],
+    teams: [{ id: "sales", name: "Sales", people: ["lea"] }],
+    apps: [own],
+    market: market([]),
+  };
+  it("wins when it gives the most, and says why and until when", () => {
+    const list = ways(lea, own);
+    expect(list[0]?.subject).toBe("person:lea");
+    expect(because(org, list)).toMatch(/^From Sales, and given to them until Jan 15, \d{4}$/);
+    expect(peopleOf(org, own)).toEqual([lea]);
+  });
+  it("is nobody else's", () => {
+    expect(ways(person("tom"), own)).toEqual([]);
+    expect(ways({ teams: [], disabled: false }, own)).toEqual([]);
+  });
 });

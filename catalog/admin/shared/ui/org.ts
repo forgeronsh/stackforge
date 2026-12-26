@@ -1,5 +1,5 @@
 // The Organization as the pages read it: its people, teams and apps in one object, and who opens
-// what, worked out from the grants the server keeps (`everyone`, `team:<id>`). Nothing is decided
+// what, worked out from the grants the server keeps (`everyone`, `team:<id>`, `person:<id>`). Nothing is decided
 // here: the server checks every call.
 import { useQuery, type ResultOf } from "@stackforge/sdk/pages";
 
@@ -156,25 +156,53 @@ export const levelWords = (level: string) =>
 export const subjectName = (org: Org, subject: string) =>
   subject === EVERYONE
     ? "Everyone"
-    : (org.teams.find((t) => `team:${t.id}` === subject)?.name ?? subject.slice(5));
+    : subject.startsWith("person:")
+      ? nameOf(org, subject.slice(7))
+      : (org.teams.find((t) => `team:${t.id}` === subject)?.name ?? subject.slice(5));
+
+/** The active people a subject stands for. */
+export const standsFor = (org: Org, subject: string): PersonView[] =>
+  subject === EVERYONE
+    ? active(org)
+    : subject.startsWith("person:")
+      ? active(org).filter((p) => `person:${p.id}` === subject)
+      : inTeam(org, subject.slice(5));
 
 /* ---- who opens what ---- */
 
 export interface Way {
   subject: string;
   grant: Grant;
+  /** When it ends by itself. */
+  until?: string | undefined;
+}
+/** Whoever opens apps: a person, or an invitation, which has no access of its own. */
+export type Opener = Pick<PersonView, "teams" | "disabled"> & { id?: string };
+
+/** Why a person opens an app: "Like everyone", "From Sales, and given to them until Jan 3". */
+export function because(org: Org, list: Way[]): string {
+  const teams = list.filter((w) => w.subject.startsWith("team:"));
+  const own = list.find((w) => w.subject.startsWith("person:"));
+  const words = [
+    list.some((w) => w.subject === EVERYONE) ? "like everyone" : null,
+    teams.length ? `from ${teams.map((w) => subjectName(org, w.subject)).join(" and ")}` : null,
+    own ? `given to them${own.until ? ` until ${dayIn(own.until)}` : ""}` : null,
+  ]
+    .filter((w) => w !== null)
+    .join(", and ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
 /** Every way a person gets into an app, the one that gives the most first. */
-export function ways(person: Pick<PersonView, "teams" | "disabled">, app: AppView): Way[] {
+export function ways(person: Opener, app: AppView): Way[] {
   if (person.disabled) return [];
-  const mine = new Set([EVERYONE, ...person.teams.map((t) => `team:${t}`)]);
+  const mine = new Set([EVERYONE, ...person.teams.map((t) => `team:${t}`), `person:${person.id}`]);
   return app.access
     .filter((line) => mine.has(line.subject) && levelsOf(app, line.grant).length > 0)
     .toSorted((a, b) => levelsOf(app, b.grant).length - levelsOf(app, a.grant).length);
 }
 
-export const appsOf = (org: Org, person: Pick<PersonView, "teams" | "disabled">) =>
+export const appsOf = (org: Org, person: Opener) =>
   givenApps(org).filter((app) => ways(person, app).length > 0);
 export const peopleOf = (org: Org, app: AppView) =>
   org.people.filter((p) => ways(p, app).length > 0);

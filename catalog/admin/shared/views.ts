@@ -9,6 +9,10 @@ const Person = z.object({
   kind: z.enum(["member", "guest"]),
   teams: z.array(z.string()),
   disabled: z.boolean(),
+  /** Absent on a server that does not say it. */
+  last_seen_at: z.string().nullable().optional(),
+  linked: z.boolean().optional(),
+  passkeys: z.number().optional(),
 });
 
 export const Invitation = z.object({
@@ -46,9 +50,27 @@ export const App = z.object({
       default: z.boolean(),
     }),
   ),
-  access: z.array(z.object({ subject: z.string(), grant: Grant })),
+  /** `until`: when it ends by itself. */
+  access: z.array(z.object({ subject: z.string(), grant: Grant, until: z.string().optional() })),
   installed: z.boolean(),
   waiting: z.boolean(),
+});
+
+export const SignIn = z.object({
+  forgeron: z.boolean().nullable(),
+  company: z.object({ name: z.string(), required: z.boolean() }).nullable(),
+});
+
+export const Assistants = z.object({
+  connections: z.array(
+    z.object({
+      id: z.string(),
+      person: z.string(),
+      client: z.string(),
+      created_at: z.string(),
+      last_used_at: z.string(),
+    }),
+  ),
 });
 
 const Version = z.object({

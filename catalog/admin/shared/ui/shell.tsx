@@ -1,28 +1,24 @@
-// The frame every page of Administration sits in: the workspace shell of the kit with the places
-// on its left, one bar with the page's title, its views and its actions, and the short messages
+// The frame every page of Administration sits in: the frame of every app with the places on its
+// left, one bar with the page's title, its views and its actions, and the short messages
 // that say what was done. `Administration` reads the Organization once for the page inside it.
 import {
+  AiChat02Icon,
   ArrowUpRight01Icon,
   CheckmarkBadge01Icon,
+  FingerPrintIcon,
   HistoryIcon,
   Home01Icon,
   Package01Icon,
   ShieldKeyIcon,
   Store01Icon,
   Ticket01Icon,
-  UserCircleIcon,
   UserGroupIcon,
   UsersIcon,
   type IconDefinition,
 } from "@forgeron/icons";
-import {
-  AccountMenu,
-  AppSwitcher,
-  WorkspaceShell,
-  type WorkspaceLink,
-  type WorkspaceNavSection,
-} from "@stackforge/ui/blocks/workspace";
+import type { WorkspaceNavSection } from "@stackforge/ui/blocks/workspace";
 import { Button } from "@stackforge/ui/button";
+import { AppFrame } from "@stackforge/ui/frame";
 import { Icon } from "@stackforge/ui/icon";
 import { Toaster, useToast } from "@stackforge/ui/overlays";
 import { PixelLoader } from "@stackforge/ui/pixel-loader";
@@ -224,18 +220,18 @@ const PLACES: ReadonlyArray<{
       { to: "/trust", label: "Trust", icon: CheckmarkBadge01Icon },
     ],
   },
-  { title: "Security", items: [{ to: "/audit", label: "Audit log", icon: HistoryIcon }] },
+  {
+    title: "Security",
+    items: [
+      { to: "/sign-in", label: "Sign-in", icon: FingerPrintIcon },
+      { to: "/ai", label: "AI access", icon: AiChat02Icon },
+      { to: "/audit", label: "Audit log", icon: HistoryIcon },
+    ],
+  },
 ];
 const MEMBER_PLACES: typeof PLACES = [
   { items: [{ to: "/marketplace", label: "Marketplace", icon: Store01Icon }] },
 ];
-
-/** The places' links go through the router of the pages. */
-const RouterLink: WorkspaceLink = (props) => (
-  <Link to={props.href} className={props.className} aria-current={props["aria-current"]}>
-    {props.children}
-  </Link>
-);
 
 export interface PageProps<V extends string> {
   title: string;
@@ -290,46 +286,15 @@ export function Page<V extends string>({
   }));
   const cloud = admin ? consoleUrl(launcher?.hub) : null;
   return (
-    <WorkspaceShell
+    <AppFrame
       label="Administration"
-      link={RouterLink}
-      switcher={
-        <AppSwitcher
-          organization={launcher?.organization.name ?? "Administration"}
-          apps={launcher?.apps ?? []}
-          current={launcher?.current ?? "admin"}
-          hub={launcher?.hub}
-        />
-      }
       nav={nav}
-      account={
-        launcher ? (
-          <>
-            {cloud ? (
-              <a
-                className="fg-nav-i ad-out"
-                href={cloud}
-                title="Billing, usage, hosting and backups"
-              >
-                <Icon icon={ArrowUpRight01Icon} size={12} variant="mono" />
-                <span className="fg-ws-nav-t">Forgeron Cloud console</span>
-              </a>
-            ) : null}
-            <AccountMenu
-              wide
-              person={{
-                name: launcher.person.name ?? launcher.person.email ?? "You",
-                email: launcher.person.email,
-              }}
-              links={[
-                ...(launcher.account
-                  ? [{ label: "Your account", href: launcher.account, icon: UserCircleIcon }]
-                  : []),
-                ...(launcher.hub ? [{ label: "Hub", href: launcher.hub, icon: Home01Icon }] : []),
-              ]}
-              signOut={{ label: "Sign out of every app", href: launcher.signOut }}
-            />
-          </>
+      foot={
+        cloud ? (
+          <a className="fg-nav-i ad-out" href={cloud} title="Billing, usage, hosting and backups">
+            <Icon icon={ArrowUpRight01Icon} size={12} variant="mono" />
+            <span className="fg-ws-nav-t">Forgeron Cloud console</span>
+          </a>
         ) : null
       }
       title={
@@ -364,6 +329,6 @@ export function Page<V extends string>({
         </div>
       )}
       {panel}
-    </WorkspaceShell>
+    </AppFrame>
   );
 }

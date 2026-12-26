@@ -370,10 +370,18 @@ fieldset + .ad-row {
   display: grid;
   gap: 2px;
 }
-.ad-part h3 {
+.ad-part > header {
   margin: 0 0 2px;
   display: flex;
+  align-items: center;
   justify-content: space-between;
+}
+/* The words of a ghost button end where the values under it end. */
+.ad-part > header > .fg-btn {
+  margin-right: -8px;
+}
+.ad-part h3 {
+  margin: 0;
   font: 600 14px/24px var(--ui);
 }
 .ad-fact {

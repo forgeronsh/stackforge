@@ -139,10 +139,12 @@ export interface AppFrameProps extends Omit<WorkspaceShellProps, "switcher" | "a
   label: string;
   /** The page belongs to none of the apps of the switcher: its name and mark. */
   place?: Pick<WorkspaceApp, "name" | "icon">;
+  /** What the app puts at the foot of its menu, above the person. */
+  foot?: ReactNode;
 }
 
 /** The whole frame of an app's page. The shared bar of `mountPages` steps aside for it. */
-export function AppFrame({ place, ...shell }: AppFrameProps): ReactNode {
+export function AppFrame({ place, foot, ...shell }: AppFrameProps): ReactNode {
   const launcher = useLauncher();
   return (
     <WorkspaceShell
@@ -155,7 +157,14 @@ export function AppFrame({ place, ...shell }: AppFrameProps): ReactNode {
           <AppSwitcher organization={shell.label} apps={[]} />
         )
       }
-      account={launcher ? <Foot launcher={launcher} /> : null}
+      account={
+        launcher ? (
+          <>
+            {foot}
+            <Foot launcher={launcher} />
+          </>
+        ) : null
+      }
     />
   );
 }

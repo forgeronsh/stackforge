@@ -2,6 +2,8 @@
 const READS = new Set([
   "admin.members.list",
   "admin.teams.list",
+  "admin.sign_in.get",
+  "admin.assistants.list",
   "admin.apps.list",
   "admin.apps.versions",
   "admin.trust.get",

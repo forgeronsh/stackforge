@@ -15,6 +15,7 @@ import {
   ADMIN_TEAM,
   appsOf,
   dayIn,
+  dayOf,
   givenApps,
   isAdmin,
   people as countPeople,
@@ -244,7 +245,7 @@ function Members() {
           },
           {
             key: "state",
-            header: "",
+            header: "Last here",
             align: "end",
             render: (l) =>
               l.invitation ? (
@@ -255,7 +256,11 @@ function Members() {
                 <Badge variant="plain" dot>
                   Turned off
                 </Badge>
-              ) : null,
+              ) : l.person?.last_seen_at === undefined ? null : (
+                <span className="ad-q">
+                  {l.person.last_seen_at ? dayOf(l.person.last_seen_at) : "Never"}
+                </span>
+              ),
           },
         ]}
       />

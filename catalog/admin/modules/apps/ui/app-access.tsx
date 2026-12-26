@@ -1,27 +1,19 @@
-// Who opens an app: everyone, and the teams, each with its role.
+// Who opens an app: everyone, the teams, and people for themselves, each with its role.
 import { Cancel01Icon } from "@forgeron/icons";
-import { Button } from "@stackforge/ui/button";
-import { Combobox } from "@stackforge/ui/combobox";
-import { Dialog } from "@stackforge/ui/dialog";
+import { Avatar } from "@stackforge/ui/avatar";
 import { IconButton } from "@stackforge/ui/identity";
-import { SelectMenu } from "@stackforge/ui/overlays";
-import { useState } from "react";
 
 import { useSetAccess } from "../../../shared/ui/access.ts";
 import {
   ADMIN_TEAM,
   EVERYONE,
   aboutOf,
-  active,
-  grantFrom,
+  dayIn,
   grantOf,
-  inTeam,
   isSystem,
-  levelWords,
-  levelsOf,
   people,
   peopleOf,
-  rolesOf,
+  standsFor,
   subjectName,
   type AppView,
 } from "../../../shared/ui/org.ts";
@@ -39,7 +31,8 @@ export function Access({ app }: { app: AppView }) {
       </p>
     );
   const admins = `team:${ADMIN_TEAM}`;
-  const rank = (subject: string) => (subject === EVERYONE ? 0 : subject === admins ? 2 : 1);
+  const rank = (subject: string) =>
+    subject === EVERYONE ? 0 : subject.startsWith("person:") ? 2 : subject === admins ? 3 : 1;
   const lines = app.access
     .filter((line) => grantOf(app, line.subject))
     .toSorted(
@@ -54,16 +47,22 @@ export function Access({ app }: { app: AppView }) {
         {aboutOf(org, app)} {people(count)} can open it.
       </p>
       <Block title="Who opens it">
-        {lines.map(({ subject, grant }) => {
+        {lines.map(({ subject, grant, until }) => {
           const name = subjectName(org, subject);
+          const person = subject.startsWith("person:");
           return (
             <Row
               key={subject}
+              {...(person ? { mark: <Avatar name={name} size={24} /> } : {})}
               title={name}
               text={
-                subject === EVERYONE
-                  ? "Every person of the Organization"
-                  : people(inTeam(org, subject.slice(5)).length)
+                until
+                  ? `Until ${dayIn(until)}, then removed by itself`
+                  : person
+                    ? "Given to them"
+                    : subject === EVERYONE
+                      ? "Every person of the Organization"
+                      : people(standsFor(org, subject).length)
               }
               end={
                 subject === admins && grant.kind === "all" ? (
@@ -93,68 +92,5 @@ export function Access({ app }: { app: AppView }) {
         )}
       </Block>
     </>
-  );
-}
-
-export function GiveAccess({ app, onClose }: { app: AppView; onClose: () => void }) {
-  const { org } = useHere();
-  const setAccess = useSetAccess();
-  const roles = rolesOf(app);
-  const [subject, setSubject] = useState<string | null>(null);
-  const [role, setRole] = useState(() => {
-    const first = roles.find((r) => r.default) ?? roles[0];
-    return first ? `role:${first.name}` : "all";
-  });
-  const options = [
-    { value: EVERYONE, label: "Everyone", hint: String(active(org).length) },
-    ...org.teams.map((t) => ({
-      value: `team:${t.id}`,
-      label: t.name,
-      hint: String(inTeam(org, t.id).length),
-    })),
-  ].filter((o) => !grantOf(app, o.value));
-  const give = async () => {
-    if (subject && (await setAccess(app, subject, grantFrom(role)))) onClose();
-  };
-  return (
-    <Dialog
-      title={`Give access to ${app.name}`}
-      onClose={onClose}
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button variant="primary" disabled={!subject} onClick={() => void give()}>
-            Give access
-          </Button>
-        </>
-      }
-    >
-      <div className="ad-form">
-        <div className="fg-field">
-          <span className="fg-field-label">Team</span>
-          <Combobox
-            label="Team"
-            placeholder="Search a team"
-            emptyText="No other team"
-            options={options}
-            value={subject}
-            onChange={setSubject}
-          />
-        </div>
-        <SelectMenu
-          label="Role"
-          showLabel
-          value={role}
-          onChange={(v) => v && setRole(v)}
-          options={[
-            ...roles.map((r) => ({ value: `role:${r.name}`, label: r.label })),
-            { value: "all", label: "Full access" },
-          ]}
-        />
-        <p className="ad-q">{levelsOf(app, grantFrom(role)).map(levelWords).join(". ")}.</p>
-      </div>
-    </Dialog>
   );
 }
