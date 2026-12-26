@@ -106,5 +106,38 @@ export function describe(
   );
 }
 
-/** A comment as people read it: a mention `[Name](person:id)` shows as @Name. */
-export const readable = (body: string) => body.replace(/\[([^\]]+)\]\(person:[^)]+\)/g, "@$1");
+const MENTION = /\[([^\]]+)\]\(person:([^)]+)\)/g;
+
+/** A comment as people read it: its text, with each mention `[Name](person:id)` apart. */
+export function partsOf(body: string): { text: string; mention: boolean }[] {
+  const parts: { text: string; mention: boolean }[] = [];
+  let at = 0;
+  for (const found of body.matchAll(MENTION)) {
+    if (found.index > at) parts.push({ text: body.slice(at, found.index), mention: false });
+    parts.push({ text: `@${found[1]}`, mention: true });
+    at = found.index + found[0].length;
+  }
+  if (at < body.length) parts.push({ text: body.slice(at), mention: false });
+  return parts;
+}
+
+/** What is sent for what was typed: `@Name` of someone known becomes a mention they hear of. */
+export function withMentions(
+  text: string,
+  people: readonly { id: string; name: string }[],
+): string {
+  // The longest name first: "@Ana Silva" is not "@Ana".
+  const known = [...people].sort((a, b) => b.name.length - a.name.length);
+  return text
+    .split(/(?=@)/)
+    .map((piece) => {
+      const person = known.find(
+        (p) =>
+          piece.startsWith(`@${p.name}`) && !/^[\p{L}\p{N}]/u.test(piece.slice(p.name.length + 1)),
+      );
+      return person
+        ? `[${person.name}](person:${person.id})${piece.slice(person.name.length + 1)}`
+        : piece;
+    })
+    .join("");
+}

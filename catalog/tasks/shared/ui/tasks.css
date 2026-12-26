@@ -1,205 +1,64 @@
-/* Tasks in the Forgeron look: the names of things in the pixel face, airy lists, and the phone's
-   layout. Type and layout only; everything else is the kit's. */
-.fg-ws-crumbs b,
-.fg-ws-crumbs a {
-  font: 700 16px/24px var(--px);
-}
-.fg-tk-title {
-  font: 700 20px/26px var(--px);
-  letter-spacing: 0;
-  text-wrap: balance;
-}
-.fg-tk-h3,
-.fg-ws-cards b {
-  font: 700 15px/22px var(--px);
-}
-.fg-irow {
-  height: 44px;
-}
-.fg-grp-h {
-  height: 36px;
-}
+/* What only Tasks draws, over the page patterns of the kit (blocks/app-view.css): the figures of a
+   cycle, the timeline, the window of a new issue, texts edited in place. Every value is a token. */
 
-/* A long name or many labels take a second line in the properties: nothing is cut. */
-.fg-tk-side dd {
-  min-width: 0;
-  overflow: hidden;
+/* ---- marks */
+.tk-sub {
+  margin-left: 6px;
+  font: 400 13px/20px var(--ui);
+  color: var(--ink-3);
+  white-space: nowrap;
 }
-.fg-tk-side .fg-selm-trigger {
-  height: auto;
-  min-height: 28px;
-  max-width: 100%;
-}
-.fg-tk-side .fg-selm-value {
-  flex-wrap: wrap;
-  max-width: 100%;
-  overflow: visible;
-  white-space: normal;
-}
-.fg-tk-side [data-slot="person-picker"] .fg-selm-value {
-  flex-wrap: nowrap;
-}
-.fg-tk-side .fg-label-chip + .fg-label-chip {
-  margin-left: 0;
-}
-
-/* On a phone a row takes two lines, so the title is read whole. */
-@media (max-width: 760px) {
-  .fg-irow {
-    grid-template-columns: 14px 14px auto minmax(0, 1fr);
-    grid-template-areas:
-      "priority status title title"
-      ". . key meta";
-    height: auto;
-    row-gap: 4px;
-    padding: 10px 12px;
-  }
-  .fg-irow > :nth-child(1) {
-    display: none;
-  }
-  .fg-irow > :nth-child(2) {
-    grid-area: priority;
-  }
-  .fg-irow > .fg-irow-id {
-    grid-area: key;
-  }
-  .fg-irow > :nth-child(4) {
-    grid-area: status;
-  }
-  .fg-irow > .fg-irow-t {
-    grid-area: title;
-    white-space: normal;
-  }
-  .fg-irow > .fg-irow-meta {
-    grid-area: meta;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-  }
-  /* A board shows one column and the start of the next, and slides sideways. */
-  .fg-kb {
-    grid-template-columns: none;
-    grid-auto-flow: column;
-    grid-auto-columns: 78%;
-    overflow-x: auto;
-  }
-  /* The new issue field has its own line, the team and the layout the next one. */
-  .fg-tb.fg-tb-sub {
-    flex-wrap: wrap;
-    height: auto;
-    padding: 8px 10px;
-  }
-  .fg-tb-sub > form {
-    flex-basis: 100%;
-  }
-  .fg-tb-sub > .fg-tb-end {
-    justify-content: space-between;
-    width: 100%;
-  }
-  /* An issue is one column: its words, then its properties. */
-  .fg-tk {
-    display: block;
-    overflow: auto;
-  }
-  .fg-tk-body {
-    overflow: visible;
-    padding: 20px 16px;
-  }
-  .fg-tk-side {
-    overflow: visible;
-    padding: 16px 16px 32px;
-    border-top: 1px solid var(--line);
-  }
-}
-
-.tk-row .fg-irow-t {
-  color: inherit;
-  text-decoration: none;
-}
-/* As many columns as the workflow has; past the width of the page, the board slides sideways. */
-.tk-board {
-  grid-template-columns: repeat(var(--cols), minmax(200px, 1fr));
-  overflow-x: auto;
-}
-.tk-board .fg-kb-col[data-over] {
-  border-radius: 12px;
-  background: var(--fill-1);
-}
-
-/* A row and a group head are controls: the head folds its group. */
-.tk-row {
-  cursor: pointer;
-}
-.tk-check {
-  display: inline-flex;
-}
-button.tk-grp {
-  width: 100%;
-  border-width: 0 0 1px;
-  text-align: left;
-  cursor: pointer;
+.tk-count {
+  font-weight: 400;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
 }
 .tk-swatch {
+  display: inline-block;
+  flex: none;
   width: 8px;
   height: 8px;
   border-radius: 3px;
   background: var(--c);
 }
-.tk-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 8px 12px;
-}
-.tk-chips-flat {
-  padding: 0;
-}
-.tk-none {
-  padding: 48px 16px;
-  text-align: center;
-}
-.tk-bulk {
-  position: sticky;
-  bottom: 16px;
-  z-index: 2;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  width: max-content;
-  max-width: calc(100% - 24px);
-  margin: 16px auto;
-  padding: 8px 12px;
-  box-shadow: var(--elev-float);
-}
-.tk-form {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.tk-form-row,
-.tk-form-end {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-.tk-form-end {
-  justify-content: flex-end;
-}
-.tk-clip {
-  overflow: hidden;
+.tk-more {
+  padding: 0 18px 24px;
+  color: var(--ink-3);
+  font-size: 13px;
 }
 .tk-text {
+  margin: 0;
   white-space: pre-wrap;
 }
-/* Text edited in place looks like the text it is until it is pointed at. */
+
+/* ---- the bar of the selection: over the list, not over the panel beside it */
+.fg-ap-main .fg-selbar {
+  z-index: 4;
+}
+.fg-main:has(.fg-ap-side) .fg-selbar {
+  left: calc((100% - var(--fg-ap-side, 460px)) / 2);
+}
+/* The panel takes the bar's room: its quiet buttons keep their icon alone. */
+@media (max-width: 1440px) {
+  .fg-main:has(.fg-ap-side) > .fg-tb .fg-btn:not(.fg-btn-primary) .fg-ap-word {
+    display: none;
+  }
+}
+.fg-ap-chips.tk-bulk {
+  flex-wrap: nowrap;
+  margin: 0;
+}
+
+/* ---- an issue: words edited where they are read */
 .tk-edit {
-  width: 100%;
-  margin-inline: -8px;
-  padding: 4px 8px;
+  display: block;
+  box-sizing: border-box;
+  width: calc(100% + 16px);
+  margin: 0 -8px;
+  padding: 3px 8px;
   border: 0;
-  border-radius: 8px;
-  background: transparent;
+  border-radius: var(--r2);
+  background: none;
   color: inherit;
   resize: none;
   overflow: hidden;
@@ -209,18 +68,536 @@ button.tk-grp {
   outline: 0;
   background: var(--fill-1);
 }
+.tk-edit::placeholder {
+  color: var(--ink-3);
+}
+.tk-edit.fg-ap-desc {
+  font-family: var(--ui);
+  font-size: 14px;
+}
+.tk-parent {
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-3);
+  font: 13px/20px var(--ui);
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.tk-parent:hover {
+  color: var(--ink);
+}
+.tk-sla {
+  align-self: flex-start;
+  margin-left: -4px;
+}
+.tk-mention {
+  color: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+div.tk-mention:not([role]) {
+  cursor: default;
+}
+.tk-unlink {
+  opacity: 0;
+}
+.fg-ap-row:hover .tk-unlink,
+.tk-unlink:focus-visible {
+  opacity: 1;
+}
+.tk-inline {
+  height: 34px;
+  margin: 0 -8px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--r2);
+  background: var(--fill-1);
+  color: var(--ink);
+  font: 14px var(--ui);
+  outline: 0;
+}
+.tk-addsub {
+  display: flex;
+  flex-wrap: wrap;
+  margin: -8px 0 -4px -9px;
+}
+.tk-addsub .fg-btn,
+.tk-more-btn {
+  color: var(--ink-3);
+}
+.tk-more-btn {
+  align-self: flex-start;
+  margin-left: 20px;
+}
+.tk-here {
+  gap: 6px;
+  font: 400 13px/20px var(--ui);
+  color: var(--ink-3);
+}
+.tk-composer {
+  position: relative;
+}
+.tk-call {
+  position: absolute;
+  z-index: 3;
+  left: 0;
+  bottom: calc(100% + 6px);
+  width: min(260px, 100%);
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--raised, var(--surface));
+  box-shadow: var(--elev-float);
+}
+.tk-call button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--r2);
+  background: none;
+  color: var(--ink);
+  font: 14px var(--ui);
+  text-align: left;
+  cursor: pointer;
+}
+.tk-call button[aria-selected="true"],
+.tk-call button:hover {
+  background: var(--fill-2);
+}
+
+/* ---- one line of advice */
+.tk-lead {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 6px 6px 6px 11px;
+  border-radius: 9px;
+  background: var(--fill-1);
+  font-size: 13px;
+  line-height: 20px;
+}
+.tk-lead > span {
+  flex: 1;
+  min-width: 0;
+}
+.tk-lead > [data-slot="icon"] {
+  flex: none;
+  color: var(--amber);
+}
+
+/* ---- windows */
+.tk-new {
+  width: min(600px, calc(100vw - 24px));
+  max-width: none;
+}
+.tk-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.tk-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 32px;
+  color: var(--ink-2);
+}
+.tk-new-t,
+.tk-new-d {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  outline: 0;
+  resize: none;
+}
+.tk-new-t {
+  font: 600 17px/26px var(--ui);
+}
+.tk-new-d {
+  font: 14px/22px var(--ui);
+}
+.tk-new ::placeholder {
+  color: var(--ink-3);
+}
+.tk-new .fg-dialog-foot > .fg-switch:first-child,
+.fg-dialog-foot > .tk-first {
+  margin-right: auto;
+}
+.tk-key {
+  width: 88px;
+}
+.tk-name {
+  width: 220px;
+}
+.tk-founds {
+  height: 272px;
+  margin: 8px -8px 0;
+  overflow: auto;
+}
+.tk-found {
+  width: 100%;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: 14px var(--ui);
+  text-align: left;
+  cursor: pointer;
+}
+.tk-people {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 320px;
+  overflow: auto;
+}
+.tk-people .fg-check {
+  min-height: 30px;
+}
+.tk-people > :first-child:not(:only-child):not(.fg-check) {
+  margin-bottom: 6px;
+}
+
+/* ---- a cycle: its figures, how it went day by day, who has what */
+.tk-cyc {
+  flex: none;
+  display: grid;
+  grid-template-columns: auto minmax(200px, 1fr) minmax(180px, 240px);
+  align-items: center;
+  gap: 40px;
+  padding: 6px 18px 18px;
+}
+.tk-cyc-1 {
+  margin: 0;
+  padding: 0 18px 14px;
+}
+.tk-figs {
+  display: flex;
+  gap: 28px;
+  margin: 0;
+}
+.tk-figs dt {
+  font-size: 13px;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+.tk-figs dd {
+  margin: 0;
+  font: 700 24px/32px var(--px);
+  white-space: nowrap;
+}
+.tk-figs small {
+  margin-left: 5px;
+  font: 400 13px var(--ui);
+  color: var(--ink-3);
+}
+.tk-burn {
+  position: relative;
+  grid-column: 2;
+  margin: 0;
+}
+.tk-burn svg {
+  display: block;
+  width: 100%;
+  height: 84px;
+  overflow: visible;
+}
+.tk-burn path {
+  fill: none;
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+.tk-burn .g {
+  stroke: var(--line-2);
+  stroke-width: 1;
+  stroke-dasharray: 3 4;
+}
+.tk-burn .s {
+  stroke: var(--ink-3);
+  stroke-width: 1.5;
+}
+.tk-burn .d {
+  stroke: var(--info);
+}
+.tk-burn .a {
+  fill: color-mix(in srgb, var(--info) 12%, transparent);
+  stroke: none;
+}
+.tk-burn > span {
+  position: absolute;
+  margin: -10px 0 0 8px;
+  font-size: 12px;
+  line-height: 20px;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+.tk-burn > span[data-left] {
+  margin: -22px 0 0;
+  transform: translateX(-100%);
+}
+.tk-burn > span b {
+  font-weight: 500;
+  color: var(--info);
+}
+.tk-burn figcaption {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-3);
+}
+.tk-burn i {
+  font-style: normal;
+}
+.tk-load {
+  grid-column: 3;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+}
+.tk-load > div {
+  display: grid;
+  grid-template-columns: 16px 60px minmax(0, 1fr) 28px;
+  align-items: center;
+  gap: 8px;
+}
+.tk-load span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tk-load small {
+  font-size: 12px;
+  color: var(--ink-3);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.fg-main:has(.fg-ap-side) .tk-load {
+  display: none;
+}
+.fg-main:has(.fg-ap-side) .tk-cyc {
+  grid-template-columns: auto minmax(120px, 1fr);
+}
+
+/* ---- projects: the facts of a row stay in columns */
+.tk-pm-h {
+  width: 92px;
+}
+.tk-pm-n {
+  width: 56px;
+  font-variant-numeric: tabular-nums;
+}
+.tk-pm-d {
+  width: 84px;
+}
+.tk-vf {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tk-wide.fg-ap-d-col {
+  max-width: 760px;
+}
+.fg-ap-propc .tk-plain {
+  gap: 8px;
+  padding-left: 7px;
+}
+.fg-ap-row .tk-ms-t {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+  margin: 0;
+  padding: 2px 6px;
+  font: 14px/22px var(--ui);
+}
+.tk-ms .fg-ap-pick button {
+  gap: 6px;
+}
+.tk-ms.fg-ap-row:hover {
+  background: none;
+}
+
+/* ---- the timeline: names on the left, months on the right, today across */
+.tk-time {
+  --names: 220px;
+  position: relative;
+}
+.tk-months {
+  display: flex;
+  gap: 9px;
+  height: 24px;
+  padding: 0 8px 0 10px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.tk-months > span,
+.tk-time .tk-row-name,
+.tk-now::before {
+  flex: 0 0 var(--names);
+  width: var(--names);
+}
+.tk-months > div {
+  flex: 1;
+  display: grid;
+  align-items: center;
+}
+.tk-months i,
+.tk-now i {
+  font-style: normal;
+}
+.tk-time .fg-ap-gh {
+  position: static;
+  background: none;
+}
+.tk-row-name {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+.tk-tr {
+  cursor: pointer;
+}
+.tk-track {
+  position: relative;
+  flex: 1;
+  height: 34px;
+}
+.tk-undated {
+  line-height: 34px;
+  font-size: 13px;
+}
+.tk-bar {
+  position: absolute;
+  top: 9px;
+  height: 16px;
+  border-radius: var(--r1);
+  background: var(--fill-2);
+  overflow: hidden;
+}
+.tk-bar i {
+  display: block;
+  height: 100%;
+  background: var(--ink-3);
+  opacity: 0.8;
+}
+.tk-bar[data-health="onTrack"] i {
+  background: var(--ok);
+}
+.tk-bar[data-health="atRisk"] i {
+  background: var(--amber);
+}
+.tk-bar[data-health="offTrack"] i {
+  background: var(--bad);
+}
+.tk-now {
+  position: absolute;
+  inset: 24px 8px 0 10px;
+  display: flex;
+  gap: 9px;
+  pointer-events: none;
+}
+.tk-now::before {
+  content: "";
+}
+.tk-now > div {
+  position: relative;
+  flex: 1;
+}
+.tk-now i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  padding-left: 5px;
+  border-left: 1px dashed var(--ink-3);
+  font-size: 12px;
+  line-height: 32px;
+  color: var(--ink-3);
+}
+
+/* ---- settings */
+.tk-stat {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  min-height: 36px;
+  margin-left: -9px;
+}
+.tk-stat > .fg-ap-none {
+  padding-left: 9px;
+}
+.fg-ap-none {
+  color: var(--ink-3);
+}
+.fg-ap-col h2 {
+  margin: 0;
+  font: 600 14px/28px var(--ui);
+}
+.fg-ap-set code {
+  font: 13px var(--mono);
+  color: var(--ink-2);
+}
+
+@media (max-width: 1180px) {
+  .tk-cyc {
+    gap: 24px;
+  }
+}
 @media (max-width: 760px) {
-  .tk-newbtn > :not([data-slot="icon"]) {
+  .tk-sub {
     display: none;
   }
-  .tk-fbar {
-    flex-wrap: wrap;
-    height: auto;
-    padding-block: 8px;
-    row-gap: 8px;
+  .tk-cyc {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+    padding: 4px 18px 14px;
   }
-  .tk-project,
-  .tk-check {
+  .tk-burn {
+    grid-column: 1;
+  }
+  .tk-load,
+  .tk-pm-d {
     display: none;
   }
+  .tk-pm-h {
+    width: auto;
+  }
+  .tk-vf {
+    max-width: 62vw;
+  }
+  .tk-name {
+    width: 160px;
+  }
+  .tk-unlink {
+    opacity: 1;
+  }
+  /* The timeline slides sideways: a month keeps a width that can be read. */
+  .tk-time {
+    --names: 150px;
+    min-width: 720px;
+  }
+  .tk-time .fg-ap-row {
+    flex-wrap: nowrap;
+  }
+  /* What is ticked is changed from its menus; the words of the bar take the room they need. */
+  .fg-selbar .fg-vr {
+    display: none;
+  }
+}
+
+/* ---- a toast stands above the bar of the ticked issues, never on it */
+body:has(.fg-selbar) .fg-toasts.fg-toasts:not(.fg-toasts-inline) {
+  bottom: calc(72px + env(safe-area-inset-bottom));
 }

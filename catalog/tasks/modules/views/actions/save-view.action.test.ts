@@ -42,4 +42,6 @@ test("only its owner changes a private view; an archived one leaves the list", a
   await bob.run(saveView, { viewId: view.id, archive: true });
   expect(await bob.run(listViews, {})).toEqual([]);
   expect((await bob.run(listViews, { archived: true })).map((v) => v.id)).toEqual([view.id]);
+  await bob.run(saveView, { viewId: view.id, archive: false });
+  expect((await bob.run(listViews, {})).map((v) => v.id)).toEqual([view.id]);
 });

@@ -1,33 +1,28 @@
-// A page about one team: it asks the server for nothing until a team is known.
-import { useQuery } from "@stackforge/sdk/pages";
-import { Select } from "@stackforge/ui/select";
-import { type ReactNode, useState } from "react";
+// A page about the team of the address (`/teams/OPS/...`): it is drawn once the team is known.
+import { EmptyView } from "@stackforge/ui/blocks/app-view";
+import { Button } from "@stackforge/ui/button";
+import { navigate, useParams } from "@stackforge/sdk/pages";
+import { useContext, type ComponentType } from "react";
 
-import type { listTeams } from "../../modules/teams/index.ts";
-import { Loading, Shell } from "./shell.tsx";
+import { CatalogContext, type TeamInfo } from "./catalog.ts";
+import { Frame, inTasks } from "./shell.tsx";
 
-export function TeamPage(props: {
-  title: ReactNode;
-  children: (teamId: string, picker: ReactNode) => ReactNode;
-}) {
-  const teams = useQuery<typeof listTeams>("teams.list", {});
-  const [chosen, setChosen] = useState("");
-  const teamId = chosen || teams.data?.[0]?.id;
-  if (!teamId) {
+export const forTeam = (Page: ComponentType<{ team: TeamInfo }>) =>
+  inTasks(() => {
+    const catalog = useContext(CatalogContext);
+    const key = useParams<{ team: string }>().team.toUpperCase();
+    const team = catalog.teams.find((t) => t.key === key);
+    if (team) return <Page key={team.id} team={team} />;
     return (
-      <Shell title={props.title}>
-        <Loading error={teams.error} loading={!teams.data} />
-        {teams.data ? <p className="fg-faint">You are in no team yet.</p> : null}
-      </Shell>
+      <Frame title={<b>{catalog.ready ? key : ""}</b>}>
+        {catalog.ready ? (
+          <EmptyView
+            scene="lost"
+            title="No such team"
+            text="It was archived, or it is private."
+            action={<Button onClick={() => navigate("/")}>Go to My work</Button>}
+          />
+        ) : null}
+      </Frame>
     );
-  }
-  return props.children(
-    teamId,
-    <Select
-      aria-label="Team"
-      value={teamId}
-      onChange={(event) => setChosen(event.target.value)}
-      options={(teams.data ?? []).map((t) => ({ value: t.id, label: `${t.key} · ${t.name}` }))}
-    />,
-  );
-}
+  });

@@ -1,170 +1,184 @@
-// The form that files an issue, from any page: the C key or the New issue button.
+// The window that files an issue, from any page: the C key, "New issue", or the "+" of a group,
+// which fills in what the group says.
 import { Button } from "@stackforge/ui/button";
 import { Switch } from "@stackforge/ui/controls";
 import { Dialog } from "@stackforge/ui/dialog";
-import { Input, Textarea } from "@stackforge/ui/form";
-import { PriorityGlyph, StatusGlyph, type PriorityLevel } from "@stackforge/ui/glyphs";
-import { LabelPicker, OptionPicker, PersonPicker, PriorityPicker } from "@stackforge/ui/pickers";
-import { navigate, useAction } from "@stackforge/sdk/pages";
-import { useContext, useState } from "react";
+import { SelectMenu } from "@stackforge/ui/overlays";
+import { navigate, useAction, useLauncher } from "@stackforge/sdk/pages";
+import { useContext, useRef, useState } from "react";
 
 import type { createIssue } from "../../modules/issues/actions/create-issue.action.ts";
-import { CatalogContext } from "./catalog.ts";
-import { glyphOf } from "./model.ts";
-import { PeopleContext } from "./people.tsx";
+import type { listIssues } from "../../modules/issues/queries/list-issues.query.ts";
+import { CatalogContext, statusesOf } from "./catalog.ts";
+import { Fields, chip } from "./fields.tsx";
+import { twinOf } from "./model.ts";
+import { Lead } from "./patterns.tsx";
+import { useRead } from "./read.ts";
+import { useTools, type Draft, type Fielded, type IssueChange } from "./use-tools.ts";
 
-export function NewIssue(props: { teamId?: string | undefined; onClose: () => void }) {
+const BLANK = {
+  priority: 0,
+  assigneeId: null,
+  dueDate: null,
+  labelIds: [],
+  projectId: null,
+  milestoneId: null,
+  cycleId: null,
+  estimate: null,
+} as const;
+
+const TEAM = "tasks.team";
+
+export function NewIssue(props: { start: Partial<Draft>; onClose: () => void }) {
   const catalog = useContext(CatalogContext);
-  const people = useContext(PeopleContext);
+  const me = useLauncher()?.person.id ?? "";
+  const tools = useTools();
   const create = useAction<typeof createIssue>("issues.create");
-  const [chosenTeam, setTeam] = useState(props.teamId ?? "");
-  const [title, setTitle] = useState("");
-  const [description, setDescription] = useState("");
-  const [statusId, setStatus] = useState<string | null>(null);
-  const [priority, setPriority] = useState<PriorityLevel>(0);
-  const [assigneeId, setAssignee] = useState<string | null>(null);
-  const [labelIds, setLabels] = useState<string[]>([]);
-  const [projectId, setProject] = useState<string | null>(null);
+  const { statusName, title: firstTitle, description: firstText, ...start } = props.start;
+  const [fields, setFields] = useState<Partial<Fielded>>(start);
+  const [title, setTitle] = useState(firstTitle ?? "");
+  const [description, setDescription] = useState(firstText ?? "");
   const [again, setAgain] = useState(false);
-  const [filed, setFiled] = useState<string | null>(null);
+  const field = useRef<HTMLInputElement>(null);
 
-  const team = catalog.teams.find((t) => t.id === chosenTeam) ?? catalog.teams[0];
-  const statuses = catalog.statuses.filter(
-    (s) => s.teamId === team?.id && !["triage", "duplicate"].includes(s.family),
-  );
-  const status = statuses.find((s) => s.id === statusId);
-  const labels = catalog.labels.filter((l) => l.teamId === null || l.teamId === team?.id);
-  const projects = catalog.projects.filter((p) => team && p.teamIds.includes(team.id));
+  const last = localStorage.getItem(TEAM);
+  const team =
+    catalog.teams.find((t) => t.id === fields.teamId) ??
+    catalog.teams.find((t) => t.id === last && t.memberIds.includes(me)) ??
+    catalog.teams.find((t) => t.memberIds.includes(me)) ??
+    catalog.teams[0];
+  const statuses = statusesOf(catalog, team?.id ?? "");
+  const status =
+    statuses.find((s) => s.id === fields.statusId) ??
+    statuses.find((s) => s.name === statusName) ??
+    statuses.find((s) => s.id === team?.defaultStatusId) ??
+    statuses[0];
+  const issue: Fielded = {
+    ...BLANK,
+    ...fields,
+    teamId: team?.id ?? "",
+    statusId: status?.id ?? "",
+    family: status?.family ?? "",
+  };
+  const others = useRead<typeof listIssues>("issues.list", { teamId: issue.teamId, limit: 500 });
+  const twin = twinOf(title, others.data ?? []);
 
-  const submit = async (event?: { preventDefault(): void }) => {
-    event?.preventDefault();
+  /** Another team has its own statuses, labels, projects, cycles and points. */
+  const toTeam = (teamId: string) =>
+    setFields({
+      teamId,
+      priority: issue.priority,
+      assigneeId: issue.assigneeId,
+      dueDate: issue.dueDate,
+    });
+
+  const send = async () => {
     if (!team || !title.trim() || create.pending) return;
-    const issue = await create
-      .run({
-        teamId: team.id,
-        title,
-        description,
-        priority,
-        assigneeId,
-        labelIds: labelIds.filter((id) => labels.some((l) => l.id === id)),
-        ...(status ? { statusId: status.id } : {}),
-        ...(projectId && projects.some((p) => p.id === projectId) ? { projectId } : {}),
-      })
-      .catch(() => null);
-    if (!issue) return;
-    if (!again) {
-      props.onClose();
-      navigate(`/issues/${issue.key}`);
-      return;
-    }
-    setFiled(issue.key);
+    const { family: _family, ...given } = issue;
+    const filed = await create
+      .run({ ...given, labelIds: [...given.labelIds], title: title.trim(), description })
+      .catch(() => null); // Said in the window.
+    if (!filed) return;
+    localStorage.setItem(TEAM, team.id);
+    tools.say(`${filed.key} created`, () => navigate(`/issues/${filed.key}`), "Open");
+    if (!again) return props.onClose();
     setTitle("");
     setDescription("");
+    field.current?.focus();
   };
 
+  if (catalog.ready && !team)
+    return (
+      <Dialog title="New issue" onClose={props.onClose} className="tk-new">
+        <p>There is no team yet. An admin of Tasks creates the first one.</p>
+      </Dialog>
+    );
   return (
-    <Dialog title="New issue" onClose={props.onClose} className="tk-new">
-      {catalog.ready && !team ? (
-        <p className="fg-muted">
-          There is no team yet. An admin of Tasks creates the first one; issues are filed in a team.
-        </p>
-      ) : (
-        <form
-          className="tk-form"
-          onSubmit={submit}
+    <Dialog
+      title="New issue"
+      className="tk-new"
+      onClose={props.onClose}
+      footer={
+        <>
+          <Switch
+            label="Create more"
+            checked={again}
+            onChange={(event) => setAgain(event.currentTarget.checked)}
+          />
+          <Button
+            variant="primary"
+            disabled={create.pending || !title.trim()}
+            onClick={() => void send()}
+          >
+            Create
+          </Button>
+        </>
+      }
+    >
+      <div
+        className="tk-form"
+        onKeyDown={(event) => {
+          if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) void send();
+        }}
+      >
+        <input
+          ref={field}
+          data-autofocus
+          className="tk-new-t"
+          aria-label="Title"
+          placeholder="What has to be done?"
+          maxLength={255}
+          value={title}
+          onChange={(event) => setTitle(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) void submit(event);
+            if (event.key !== "Enter" || event.metaKey || event.ctrlKey) return;
+            event.preventDefault();
+            if (!event.nativeEvent.isComposing) void send();
           }}
-        >
-          <Input
-            autoFocus
-            aria-label="Title"
-            placeholder="Issue title"
-            value={title}
-            onChange={(event) => setTitle(event.target.value)}
-          />
-          <Textarea
-            aria-label="Description"
-            placeholder="Add a description…"
-            rows={4}
-            value={description}
-            onChange={(event) => setDescription(event.target.value)}
-          />
-          <div className="tk-chips tk-chips-flat">
-            <OptionPicker
+        />
+        <textarea
+          className="tk-new-d"
+          aria-label="Description"
+          rows={3}
+          placeholder="Add details"
+          value={description}
+          onChange={(event) => setDescription(event.target.value)}
+        />
+        {twin ? (
+          <Lead
+            action={
+              <Button
+                size="sm"
+                onClick={() => {
+                  props.onClose();
+                  navigate(`/issues/${twin.key}`);
+                }}
+              >
+                Look
+              </Button>
+            }
+          >
+            Already there? {twin.key}, {twin.title}
+          </Lead>
+        ) : null}
+        <div className="fg-ap-chips">
+          {catalog.teams.length > 1 ? (
+            <SelectMenu
               label="Team"
-              value={team?.id ?? ""}
-              onChange={(id) => {
-                setTeam(id);
-                setStatus(null);
-              }}
+              variant="chip"
               options={catalog.teams.map((t) => ({ value: t.id, label: t.name }))}
+              value={issue.teamId}
+              onChange={(teamId) => teamId && toTeam(teamId)}
             />
-            <OptionPicker<string | null>
-              label="Status"
-              placeholder="Default status"
-              value={statusId}
-              onChange={setStatus}
-              options={statuses.map((s) => ({
-                value: s.id,
-                label: s.name,
-                glyph: <StatusGlyph status={glyphOf(s.family, s.name)} size={12} />,
-              }))}
-              fallback={null}
-            />
-            <PriorityPicker value={priority} onChange={setPriority}>
-              {priority === 0 ? "Priority" : <PriorityGlyph level={priority} size={12} />}
-            </PriorityPicker>
-            <PersonPicker
-              people={people.list.map((p) => ({
-                id: p.id,
-                name: p.name,
-                ...(p.avatar ? { src: p.avatar } : {}),
-              }))}
-              noneLabel="No assignee"
-              value={assigneeId}
-              onChange={setAssignee}
-            />
-            {labels.length > 0 ? (
-              <LabelPicker
-                labels={labels.map((l) => ({ value: l.id, label: l.name, color: l.color }))}
-                value={labelIds}
-                onChange={setLabels}
-              />
-            ) : null}
-            {projects.length > 0 ? (
-              <OptionPicker<string | null>
-                label="Project"
-                placeholder="Project"
-                value={projectId}
-                onChange={setProject}
-                options={[
-                  { value: null, label: "No project" },
-                  ...projects.map((p) => ({ value: p.id, label: p.name })),
-                ]}
-                fallback={null}
-              />
-            ) : null}
-          </div>
-          {create.error ? <p className="fg-ws-error">{create.error.message}</p> : null}
-          <div className="tk-form-end">
-            {filed ? <span className="fg-muted">{filed} created</span> : null}
-            <Switch
-              label="Create more"
-              checked={again}
-              onChange={(event) => setAgain(event.currentTarget.checked)}
-            />
-            <Button
-              type="submit"
-              variant="primary"
-              kbd="⌘↵"
-              disabled={create.pending || !title.trim()}
-            >
-              Create issue
-            </Button>
-          </div>
-        </form>
-      )}
+          ) : null}
+          <Fields
+            issue={issue}
+            set={(change: IssueChange) => setFields({ ...fields, ...change })}
+            wrap={chip}
+          />
+        </div>
+        {create.error ? <p className="fg-ws-error">{create.error.message}</p> : null}
+      </div>
     </Dialog>
   );
 }

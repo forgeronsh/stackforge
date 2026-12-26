@@ -15,7 +15,7 @@ export interface People {
   find(id: string | null): Person | undefined;
 }
 
-interface Found {
+export interface Found {
   id: string;
   name: string | null;
   avatar: string | null;
@@ -26,10 +26,9 @@ export function peopleOf(
   found: readonly Found[] = [],
   me?: { id: string; name: string } | null,
 ): People {
-  const list = found.map((p) => ({
-    ...p,
-    name: p.name ?? (p.id === me?.id ? me.name : "Unnamed member"),
-  }));
+  const list = found
+    .map((p) => ({ ...p, name: p.name ?? (p.id === me?.id ? me.name : "Unnamed member") }))
+    .sort((a, b) => a.name.localeCompare(b.name));
   const byId = new Map(list.map((p) => [p.id, p]));
   return {
     list,
