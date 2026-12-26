@@ -27,6 +27,25 @@ fn input(value: &Value) -> String {
     out
 }
 
+/// A page open on the issue lists: joins their channel, files an issue and waits to hear of it.
+const LIVE_PAGE: &str = r#"
+const [url, teamId] = process.argv.slice(-2);
+const socket = new WebSocket(url.replace("http", "ws") + "/_sf/realtime", { headers: { origin: url } });
+const over = (code, why) => { console.log(why); process.exit(code); };
+setTimeout(() => over(1, "nothing came"), 10_000);
+socket.onopen = () => socket.send(JSON.stringify({ t: "join", ch: "issues" }));
+socket.onmessage = async ({ data }) => {
+  const frame = JSON.parse(data);
+  if (frame.t === "joined")
+    await fetch(url + "/api/issues.create", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ teamId, title: "Seen live" }),
+    });
+  else over(frame.event === "changed" ? 0 : 1, data);
+};
+"#;
+
 #[test]
 fn build_and_dev_the_tasks_app() {
     let project = repo().join("catalog/tasks");
@@ -48,6 +67,10 @@ fn build_and_dev_the_tasks_app() {
     ] {
         assert!(jobs.contains(job), "{job}: {jobs}");
     }
+    assert_eq!(
+        manifest["resources"]["realtime"]["issues"]["access"], "read",
+        "the channels of app.ts are in the manifest"
+    );
 
     let mut dev = DevProcess::start(&project);
     let url = dev.ready_url(Duration::from_secs(120));
@@ -144,6 +167,17 @@ fn build_and_dev_the_tasks_app() {
     assert_eq!(
         called["result"]["structuredContent"]["key"], "DEP-4",
         "{called}"
+    );
+
+    let page = std::process::Command::new("bun")
+        .args(["-e", LIVE_PAGE, "--", &url, &team_id])
+        .output()
+        .unwrap();
+    let heard = String::from_utf8_lossy(&page.stdout);
+    assert!(
+        page.status.success(),
+        "{heard}{}",
+        String::from_utf8_lossy(&page.stderr)
     );
     dev.stop();
 }

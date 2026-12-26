@@ -43,6 +43,24 @@ pub fn takes(path: &str, pathname: &str) -> bool {
     parts.next().is_none()
 }
 
+/// The most precise of the declared paths that take `pathname`, as the pages' router picks it:
+/// `/deals/export` before `/deals/:id` before `/deals/*`.
+#[must_use]
+pub(crate) fn most_precise<'a>(
+    paths: impl Iterator<Item = &'a str>,
+    pathname: &str,
+) -> Option<&'a str> {
+    let weight = |segment: &str| match segment.strip_prefix(':') {
+        Some(param) if param.contains('.') => 3,
+        Some(_) => 2,
+        None if segment == "*" => 1,
+        None => 4,
+    };
+    paths
+        .filter(|path| takes(path, pathname))
+        .max_by_key(|path| segments(path).map(weight).collect::<Vec<u8>>())
+}
+
 fn segments(path: &str) -> impl Iterator<Item = &str> {
     path.split('/').filter(|s| !s.is_empty())
 }
@@ -74,6 +92,17 @@ fn digit(byte: u8) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn picks_the_most_precise_path() {
+        let pick =
+            |pathname| most_precise(["/:any", "/chat", "/a/*", "/a/:b"].into_iter(), pathname);
+        assert_eq!(pick("/chat"), Some("/chat"));
+        assert_eq!(pick("/other"), Some("/:any"));
+        assert_eq!(pick("/a/b"), Some("/a/:b"));
+        assert_eq!(pick("/a/b/c"), Some("/a/*"));
+        assert_eq!(pick("/x/y"), None);
+    }
 
     #[test]
     fn reads_paths_as_the_apps_server_does() {

@@ -46,12 +46,13 @@ const LEFT_OUT: [&str; 9] = [
     "codemode",
     "launcher",
     "outbox",
-    "removed",
+    crate::removed::FOLDER,
     RESTORING,
     "run",
     "server.lock",
 ];
-const MAIL_QUEUE: &str = "mail.sqlite";
+/// What waits to be sent: a restore would send it again.
+const QUEUES: [&str; 3] = ["mail.sqlite", "chat.sqlite", crate::sms::DB_FILE];
 /// How long the command after a backup may run.
 const AFTER_LIMIT: Duration = Duration::from_secs(3600);
 
@@ -110,6 +111,8 @@ pub struct BackupConfig {
     pub key: RecoveryKey,
     /// How many are kept; the oldest go first.
     pub keep: usize,
+    /// For how many days each is kept, the newest aside; `None`: whatever its age.
+    pub days: Option<u32>,
     /// When, each day: minutes after midnight, UTC. `None`: only when asked.
     pub at: Option<u32>,
     /// A command run after each backup, with its path as last argument: the copy to elsewhere.
@@ -169,7 +172,7 @@ fn look(state: &Path, backups: &Path) -> Result<Found, BackupError> {
                 || (top
                     && (LEFT_OUT.contains(&&*text)
                         || text.starts_with(ASIDE)
-                        || text.starts_with(MAIL_QUEUE)))
+                        || QUEUES.iter().any(|queue| text.starts_with(queue))))
                 || relative.ends_with("install/incoming")
                 || (of_an_app(&relative) && text.starts_with(sf_host::TELEMETRY_FILE))
             {
@@ -479,11 +482,16 @@ fn write_in(state: &Path, config: &BackupConfig, work: &Path) -> Result<Written,
     })
 }
 
-/// Removes the oldest backups beyond those to keep.
+/// Removes the oldest backups beyond those to keep, and those that are too old. The newest stays.
 fn prune(config: &BackupConfig) -> Result<(), BackupError> {
     let all = list(&config.folder, &config.instance)?;
     let extra = all.len().saturating_sub(config.keep.max(1));
-    for (_, path) in all.iter().take(extra) {
+    let oldest = config.days.map_or(i64::MIN, |days| {
+        crate::sign_in::now().saturating_sub(i64::from(days).saturating_mul(DAY))
+    });
+    let others = all.len().saturating_sub(1);
+    let out = |(n, (created, _)): &(usize, &(i64, PathBuf))| *n < extra || *created < oldest;
+    for (_, (_, path)) in all.iter().take(others).enumerate().filter(out) {
         std::fs::remove_file(path).map_err(io(path))?;
     }
     Ok(())
@@ -588,6 +596,8 @@ pub struct Restored {
     pub about: About,
     /// Where the state it replaced is, when there was one.
     pub aside: Option<PathBuf>,
+    /// The apps of the backup that were removed since: they do not come back.
+    pub left_out: Vec<String>,
 }
 
 /// Puts a backup in place of the state of a stopped server. The backup is unpacked and checked
@@ -610,7 +620,11 @@ pub fn restore(
         std::fs::remove_dir_all(&fresh).map_err(io(&fresh))?;
     }
     private::folder(&fresh).map_err(io(&fresh))?;
-    let unpacked = unpack(path, key, state, &fresh, instance).inspect_err(|_| {
+    let unpacked = unpack(path, key, state, &fresh, instance).and_then(|about| {
+        let left_out = crate::removed::replay(state, &fresh, about.created).map_err(io(&fresh))?;
+        Ok((about, left_out))
+    });
+    let (about, left_out) = unpacked.inspect_err(|_| {
         // Nothing moved yet: the server may start as before.
         let _cleared = std::fs::remove_dir_all(&fresh);
     })?;
@@ -622,6 +636,8 @@ pub fn restore(
         let text = name.to_string_lossy();
         if text == RESTORING
             || text == "server.lock"
+            || text == crate::removed::FOLDER
+            || text == crate::removed::REGISTER
             || text.starts_with(ASIDE)
             || backups.is_some_and(|b| b.starts_with(&from))
             || path.starts_with(&from)
@@ -642,8 +658,9 @@ pub fn restore(
     std::fs::remove_dir(&fresh).map_err(io(&fresh))?;
     let _synced = std::fs::File::open(state).and_then(|d| d.sync_all());
     Ok(Restored {
-        about: unpacked,
+        about,
         aside: replaced.then_some(aside),
+        left_out,
     })
 }
 
@@ -656,6 +673,7 @@ fn unpack(
     instance: Option<&str>,
 ) -> Result<About, BackupError> {
     let mut other = None;
+    let mut stores = Vec::new();
     let about = read(path, key, |entry, from| {
         let place = |path: &str| -> std::io::Result<PathBuf> {
             let relative = Path::new(path);
@@ -677,6 +695,9 @@ fn unpack(
                 let mut into = private::create(&place(path)?)?;
                 std::io::copy(from, &mut into)?;
                 into.flush()?;
+                if Path::new(path).file_name() == Some("host.sqlite".as_ref()) {
+                    stores.push(fresh.join(path));
+                }
                 into.sync_all()
             }
             Entry::Link { path, to } => {
@@ -700,6 +721,9 @@ fn unpack(
         sf_members::Members::file(&members, sf_core::access::session::SessionPolicy::default())
             .and_then(|m| m.end_every_session())
             .map_err(|e| io(&members)(std::io::Error::other(e)))?;
+    }
+    for store in stores {
+        sf_host::sign_guests_out(&store).map_err(|e| io(&store)(std::io::Error::other(e)))?;
     }
     Ok(about)
 }
@@ -922,6 +946,7 @@ mod tests {
             folder: state.join("backups"),
             key: RecoveryKey::draw().unwrap(),
             keep: 3,
+            days: None,
             at: None,
             after: Vec::new(),
             files: vec![host],
@@ -1027,6 +1052,30 @@ mod tests {
         assert_eq!(read("a"), "SW52b2ljZSAwMDE=");
         back.complete_upload(id).unwrap();
         assert_eq!(read("b"), "AAAA");
+    }
+
+    #[test]
+    fn the_backups_too_old_go_and_the_newest_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = config(dir.path());
+        std::fs::create_dir_all(&config.folder).unwrap();
+        let ages = |config: &BackupConfig| -> Vec<i64> {
+            let now = crate::sign_in::now();
+            let all = list(&config.folder, "inst_a").unwrap();
+            all.iter().map(|(at, _)| (now - at) / DAY).collect()
+        };
+        for age in [50, 40, 31, 29] {
+            let created = crate::sign_in::now() - age * DAY;
+            std::fs::write(config.folder.join(file_name("inst_a", created)), "").unwrap();
+        }
+        prune(&config).unwrap();
+        assert_eq!(ages(&config), [40, 31, 29]);
+        config.days = Some(30);
+        prune(&config).unwrap();
+        assert_eq!(ages(&config), [29]);
+        config.days = Some(1);
+        prune(&config).unwrap();
+        assert_eq!(ages(&config), [29]);
     }
 
     #[test]

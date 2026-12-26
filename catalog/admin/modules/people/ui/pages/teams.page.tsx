@@ -1,102 +1,75 @@
-// Teams: every team with its people; a new team from its name. A team's page gives its people
-// and its roles in each app.
-import { Badge } from "@stackforge/ui/badge";
-import { Button } from "@stackforge/ui/button";
-import { Dialog } from "@stackforge/ui/dialog";
-import { Field, Input } from "@stackforge/ui/form";
+// Teams: each with its people and the apps it opens.
 import { page } from "@stackforge/sdk";
-import { Link, navigate, useAction, useQuery } from "@stackforge/sdk/pages";
+import { navigate } from "@stackforge/sdk/pages";
+import { AvatarGroup } from "@stackforge/ui/identity";
+import { Table } from "@stackforge/ui/table";
 import { useState } from "react";
 
-import { Empty, Loading, Shell, failure, Head } from "../../../../shared/ui/shell.tsx";
-import type { putTeam } from "../../actions/put-team.action.ts";
-import type { listTeams } from "../../queries/list-teams.query.ts";
-
-const BUILT_IN = new Set(["admin", "developer"]);
-
-function NewTeam(props: { onClose: () => void }) {
-  const put = useAction<typeof putTeam>("people.putTeam");
-  const [name, setName] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const create = () =>
-    put
-      .run({ name })
-      .then((team) => navigate(`/teams/${team.id}`))
-      .catch((e: unknown) => setError(failure(e)));
-  return (
-    <Dialog
-      title="New team"
-      onClose={props.onClose}
-      footer={
-        <>
-          <Button variant="ghost" onClick={props.onClose}>
-            Cancel
-          </Button>
-          <Button variant="primary" disabled={put.pending || name.trim() === ""} onClick={create}>
-            Create
-          </Button>
-        </>
-      }
-    >
-      <Field label="Name" error={error ?? undefined}>
-        {(control) => (
-          <Input
-            {...control}
-            value={name}
-            autoFocus
-            onChange={(e) => setName(e.currentTarget.value)}
-          />
-        )}
-      </Field>
-    </Dialog>
-  );
-}
+import { givenApps, grantOf, inTeam, people, personName } from "../../../../shared/ui/org.ts";
+import { AddButton, Mark } from "../../../../shared/ui/parts.tsx";
+import { Administration, Page, useHere } from "../../../../shared/ui/shell.tsx";
+import { TeamName } from "../team-name.tsx";
 
 function Teams() {
-  const teams = useQuery<typeof listTeams>("people.teams", {});
-  const [creating, setCreating] = useState(false);
-  const list = teams.data?.teams ?? [];
+  const { org } = useHere();
+  const [adding, setAdding] = useState(false);
   return (
-    <Shell
+    <Page
       title="Teams"
-      tools={
-        <Button size="sm" variant="primary" onClick={() => setCreating(true)}>
-          New team
-        </Button>
-      }
+      layout="list"
+      action={<AddButton onClick={() => setAdding(true)}>New team</AddButton>}
     >
-      <Head title="Teams" sub="A team gets apps, with a role in each. A person gets teams." />
-      <Loading error={teams.error} loading={teams.loading && !teams.data} />
-      {teams.data && list.length === 0 ? (
-        <Empty
-          scene="parts"
-          title="No team"
-          description="Make a team, then give it roles in apps."
-        />
-      ) : null}
-      {list.length > 0 ? (
-        <div className="fg-ws-cards">
-          {list.map((team) => (
-            <Link key={team.id} to={`/teams/${team.id}`} className="fg-slab">
-              <span className="fg-b-row">
-                <b>{team.name}</b>
-                <span className="fg-sp">
-                  {BUILT_IN.has(team.id) ? <Badge variant="outline">Built in</Badge> : null}
-                </span>
+      <Table
+        label="Teams"
+        className="ad-table"
+        rows={org.teams}
+        rowKey={(t) => t.id}
+        onRowClick={(t) => navigate(`/teams/${t.id}`)}
+        columns={[
+          {
+            key: "name",
+            header: "Team",
+            render: (t) => (
+              <span className="ad-one">
+                <b>{t.name}</b>
+                <small>{people(inTeam(org, t.id).length)}</small>
               </span>
-              <span className="fg-faint">
-                {team.people.length} {team.people.length === 1 ? "person" : "people"}
+            ),
+          },
+          {
+            key: "people",
+            header: "Members",
+            render: (t) => (
+              <AvatarGroup names={inTeam(org, t.id).map(personName)} max={5} size={20} />
+            ),
+          },
+          {
+            key: "apps",
+            header: "Apps",
+            render: (t) => (
+              <span className="ad-stack">
+                {givenApps(org)
+                  .filter((a) => grantOf(a, `team:${t.id}`))
+                  .map((a) => (
+                    <Mark key={a.id} app={a} size={18} />
+                  ))}
               </span>
-            </Link>
-          ))}
-        </div>
+            ),
+          },
+        ]}
+      />
+      {adding ? (
+        <TeamName onClose={() => setAdding(false)} onDone={(id) => navigate(`/teams/${id}`)} />
       ) : null}
-      {creating ? <NewTeam onClose={() => setCreating(false)} /> : null}
-    </Shell>
+    </Page>
   );
 }
 
 export const teamsPage = page(
   { name: "teams", path: "/teams", title: "Teams", access: "read" },
-  Teams,
+  () => (
+    <Administration title="Teams">
+      <Teams />
+    </Administration>
+  ),
 );

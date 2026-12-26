@@ -204,6 +204,99 @@ fn create_build_and_dev_the_hello_app() {
     };
     let (_, module) = raw(&url, &changed, &[]);
     assert!(module.contains("Hello again"));
+
+    // what the app opens to anyone answers at its public address, and nothing else does
+    let public = [("Host", "hello-e2e-public.localhost")];
+    let (head, _) = raw(&url, "/greetings.csv", &public);
+    assert!(head.starts_with("HTTP/1.1 404"), "{head}");
+    let source = std::fs::read_to_string(project.join("app.ts")).unwrap();
+    std::fs::write(
+        project.join("modules/greetings/routes/welcome.route.ts"),
+        r#"import { route } from "@stackforge/sdk";
+
+export const welcome = route(
+  {
+    name: "greetings.welcome",
+    description: "Says who asks.",
+    method: "GET",
+    path: "/welcome",
+    access: "read",
+    audience: "public",
+    rateLimit: { per: "caller", max: 100, window: "1h" },
+  },
+  (_, { caller }) => new Response(`Welcome, ${caller.kind}`),
+);
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        project.join("app.ts"),
+        source.replace(
+            "permissions: {",
+            r#"guests: { signUp: "open", keep: "12 months" },
+  permissions: {
+    "public.expose": { level: "sensitive", why: "Welcome anyone." },
+    "guests.sign-in": { level: "sensitive", why: "Let the club in." },"#,
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        project.join("modules/greetings/ui/pages/hall.page.tsx"),
+        r#"import { page } from "@stackforge/sdk";
+
+export const hall = page(
+  { name: "hall", title: "Hall", path: "/hall/:name", access: "read", audience: "public" },
+  () => <h1>The hall is open</h1>,
+);
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        project.join("modules/greetings/ui/pages/club.page.tsx"),
+        r#"import { page } from "@stackforge/sdk";
+
+export const club = page(
+  { name: "club", title: "Club", path: "/club", access: "read", audience: "guests" },
+  () => <h1>The club</h1>,
+);
+"#,
+    )
+    .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let (head, body) = raw(&url, "/welcome", &public);
+        if head.starts_with("HTTP/1.1 200") {
+            assert_eq!(body, "Welcome, anyone");
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "nothing opened in time: {head} {body}"
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let (head, body) = raw(&url, "/greetings.csv", &public);
+    assert!(head.starts_with("HTTP/1.1 404"), "{head}");
+    assert!(!body.contains("Ada"), "{body}");
+    // a page open to anyone comes with its own module, without the code of the others
+    let (head, page) = raw(&url, "/hall/north", &public);
+    assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+    let script = script_of(&page);
+    assert!(script.starts_with("/_sf/public/pages/app-"), "{script}");
+    let (head, module) = raw(&url, &script, &public);
+    assert!(head.contains("immutable"), "{head}");
+    assert!(module.contains("The hall is open"));
+    assert!(!module.contains("Hello again"));
+    // a page of the guests asks them to sign in first
+    let (head, _) = raw(&url, "/club", &public);
+    assert!(head.starts_with("HTTP/1.1 303"), "{head}");
+    assert!(head.contains("/_sf/guest?return=/club"), "{head}");
+    let (_, body) = raw(&url, "/_sf/guest?return=/club", &public);
+    assert!(body.contains("Send me a code"), "{body}");
+    for path in ["/", &changed, "/_sf/public/../pages/x.js", "/favicon.svg"] {
+        let (head, _) = raw(&url, path, &public);
+        assert!(head.starts_with("HTTP/1.1 404"), "{path}: {head}");
+    }
     dev.stop();
 }
 
@@ -221,12 +314,15 @@ fn raw(base: &str, path: &str, headers: &[(&str, &str)]) -> (String, String) {
     stream
         .set_read_timeout(Some(Duration::from_secs(30)))
         .unwrap();
+    let host = headers.iter().find(|(name, _)| *name == "Host");
+    let host = host.map_or(authority.as_str(), |(_, host)| host);
     let extra: String = headers
         .iter()
+        .filter(|(name, _)| *name != "Host")
         .map(|(k, v)| format!("{k}: {v}\r\n"))
         .collect();
     let request =
-        format!("GET {path} HTTP/1.1\r\nHost: {authority}\r\n{extra}Connection: close\r\n\r\n");
+        format!("GET {path} HTTP/1.1\r\nHost: {host}\r\n{extra}Connection: close\r\n\r\n");
     stream.write_all(request.as_bytes()).unwrap();
     let mut response = String::new();
     stream.read_to_string(&mut response).unwrap();

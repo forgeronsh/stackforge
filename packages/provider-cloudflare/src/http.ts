@@ -81,16 +81,23 @@ export function fromOwnPages(request: Request, url: URL): boolean {
   return request.headers.get("origin") === null || sameOrigin(request, url);
 }
 
+/** The policy of a page that its own address and `sites` may show in a frame. */
+export const frameAncestors = (sites: readonly string[]): string =>
+  ["frame-ancestors 'self'", ...sites].join(" ");
+
 export const NO_STORE = { "cache-control": "no-store" };
 
-/** A page of the platform: never cached, never framed, one script and style by nonce, fonts
+/** A page of the platform: never cached, framed by no site but `sites`, one script and style by nonce, fonts
  * from data: URLs (our three faces, inline in the kit's stylesheet). */
 export function html(
   { status, html: body }: { status: number; html: string },
   nonce: string,
   headers: HeadersInit = {},
   formTargets = "",
+  /** The other sites that may show it in a frame; without any, nobody does. */
+  sites: readonly string[] = [],
 ) {
+  const framed = sites.length > 0;
   return new Response(body, {
     status,
     headers: {
@@ -109,10 +116,10 @@ export function html(
         // A form may land elsewhere only through a redirect to `formTargets`: browsers apply
         // form-action to the redirects of a form too.
         `form-action 'self'${formTargets === "" ? "" : ` ${formTargets}`}`,
-        "frame-ancestors 'none'",
+        framed ? frameAncestors(sites) : "frame-ancestors 'none'",
         "base-uri 'none'",
       ].join("; "),
-      "x-frame-options": "DENY",
+      ...(framed ? {} : { "x-frame-options": "DENY" }),
       "x-content-type-options": "nosniff",
       // Not `no-referrer`: under it a browser posts a form with `Origin: null`, and `sameOrigin`
       // refuses every form of the pages. `same-origin` sends nothing to another site.

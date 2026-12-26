@@ -15,7 +15,16 @@ const valid = jsonCases("manifest/valid");
 
 describe("manifest", () => {
   it("has the reference manifests", () => {
-    expect(valid.map(([name]) => name)).toEqual(["crm", "invoices", "notes", "routes", "views"]);
+    expect(valid.map(([name]) => name)).toEqual([
+      "crm",
+      "guests",
+      "invoices",
+      "notes",
+      "public",
+      "routes",
+      "settings",
+      "views",
+    ]);
   });
 
   it.each(valid)("accepts %s", async (_, value) => {
@@ -32,12 +41,23 @@ describe("manifest", () => {
     "duplicate-page-path": 'already used by "pipeline"',
     "duplicate-route-path": 'route "note.a" answer the same addresses',
     "email-channel-without-permission": 'needs the permission "email.send"',
+    "mail-address-twice": 'Two triggers receive the mails of "support"',
+    "mail-without-permission": 'needs the permission "email.receive"',
     "mcp-without-permission": '"mcp.expose"',
+    "embed-for-members": '"embed" goes with an "audience"',
+    "guests-target-missing": '"guests.sign-in" lists what the app opens',
+    "guests-without-permission": 'needs the permission "guests.sign-in"',
     "network-without-targets": "needs targets",
+    "outside-read-without-columns": '"read" and "columns" go together',
+    "public-target-missing": "lists what the app opens, no more and no less",
+    "public-without-permission": 'needs the permission "public.expose"',
+    "public-without-rate-limit": 'give it a "rateLimit"',
     "reserved-page-path": "reserved path",
     "reserved-route-path": "reserved path",
     "route-hides-page": 'hides the page "detail"',
     "sensitive-without-why": "say why",
+    "setting-and-flag-of-one-name": "is both a setting and a flag",
+    "setting-was-still-used": "is still the name of another setting or flag",
     "unknown-access-level": 'Access level "exporter"',
     "unknown-permission": 'Unknown permission "files.everything"',
     "unknown-schema-ref": 'Schema "DealView"',
