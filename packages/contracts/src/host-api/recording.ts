@@ -40,6 +40,17 @@ const ProvidedStandIn = z.strictObject({
 });
 export type ProvidedStandIn = z.infer<typeof ProvidedStandIn>;
 
+/** The Enclave fields an app uses in a data domain, and what the Organization's agreement allows. */
+const EnclaveUse = z.strictObject({
+  domain: z.string(),
+  mode: z.enum(["read", "write"]),
+  fields: z.array(z.string()),
+  /** When the agreement ends; absent, it does not. */
+  until: Timestamp.optional(),
+  /** The most rows opened in a day, by everybody; absent, no limit. */
+  per_day: z.int().positive().optional(),
+});
+
 export const RecordingHeader = z.strictObject({
   recording: z.literal("host-api/1"),
   name: z.string(),
@@ -61,6 +72,13 @@ export const RecordingHeader = z.strictObject({
       history: z
         .record(z.string(), z.strictObject({ except: z.array(z.string()).optional() }))
         .optional(),
+      /** For a database: how long its tables keep their rows (`tables.*.retain`). */
+      retain: z
+        .record(
+          z.string(),
+          z.strictObject({ days: z.int().positive(), after: z.string().optional() }),
+        )
+        .optional(),
       /**
        * For a secret: `person` when each person gives their own value (`resources.personSecrets`),
        * read with that person's ticket. Absent: the app's, set by an admin. The same for a
@@ -71,6 +89,8 @@ export const RecordingHeader = z.strictObject({
       write: z.boolean().optional(),
     }),
   ),
+  /** The Enclave fields of the app (`data` of the manifest): `employees.iban`, by data domain. */
+  enclave: z.array(EnclaveUse).default([]),
   /** Signed agreements of the organization, by data domain (Enclave). */
   agreements: z.array(z.string()).default([]),
   tickets: z
@@ -111,6 +131,8 @@ export const RecordingHeader = z.strictObject({
   network: z.array(z.string()).default([]),
   /** The events that may leave as webhooks (`events.emits` marked `webhook` in the manifest). */
   leaving: z.array(z.string()).default([]),
+  /** The computes of the app (`resources.computes`), by name. */
+  computes: z.array(z.string()).default([]),
   /** The addresses an admin gave for them, by id. */
   webhooks_out: z
     .record(

@@ -32,6 +32,10 @@ export const PERMISSIONS = {
     level: "standard",
     summary: "Notify people inside the organization",
   },
+  "notifications.push": {
+    level: "standard",
+    summary: "Show notifications on the phones and computers people added",
+  },
   "actions.on-behalf": {
     level: "standard",
     summary: "Act on behalf of the person signed in, with their own access",
@@ -60,6 +64,10 @@ export const PERMISSIONS = {
   "jobs.background": {
     level: "sensitive",
     summary: "Run tasks in the background and on a schedule",
+  },
+  "compute.run": {
+    level: "sensitive",
+    summary: "Run heavy work apart (Python scripts), without Internet",
   },
   "webhooks.receive": {
     level: "sensitive",
