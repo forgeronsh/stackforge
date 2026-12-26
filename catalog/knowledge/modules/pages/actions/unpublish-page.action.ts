@@ -20,6 +20,7 @@ export const unpublishPage = action(
     const { status, requestedBy, verifiedBy, verifiedUntil } = Page.unpublished(page);
     const after = await ctx.pages.patch(id, { status, requestedBy, verifiedBy, verifiedUntil });
     if (page.requestedBy !== null) desk.tell("returned", id, [page.requestedBy], note);
+    await desk.recheck({ pageId: id });
     await desk.changed(id);
     return after;
   },

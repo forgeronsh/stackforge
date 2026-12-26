@@ -2,12 +2,8 @@ import { entity, z } from "@stackforge/sdk";
 
 export const CommentBody = z.string().trim().min(1).max(5000);
 
-/** Where the words are in the text of the page, as the editor counts, for one revision of it. */
-export const Anchor = z.object({
-  from: z.int().min(0),
-  to: z.int().min(0),
-  revision: z.int(),
-});
+/** Between which letters of the text the words are, as Yjs names a place: it follows them. */
+export const Anchor = z.object({ start: z.string().max(300), end: z.string().max(300) });
 
 const CommentSchema = z.object({
   id: z.string(),
@@ -19,7 +15,7 @@ const CommentSchema = z.object({
   body: CommentBody,
   /** The words it is about: they stay readable once they are gone from the page. */
   quote: z.string().max(500).nullable(),
-  anchor: Anchor.nullable(),
+  letters: Anchor.nullable(),
   at: z.date(),
   editedAt: z.date().nullable(),
   settledAt: z.date().nullable(),

@@ -14,13 +14,13 @@ export const addComment = action(
       body: CommentBody,
       thread: z.string().nullable().default(null),
       quote: z.string().max(500).nullable().default(null),
-      anchor: Anchor.nullable().default(null),
+      letters: Anchor.nullable().default(null),
     }),
     output: Comment,
     emits: ["comment.told"],
     cliArgs: ["page", "body"],
   },
-  async ({ page: pageId, body, thread, quote, anchor }, ctx) => {
+  async ({ page: pageId, body, thread, quote, letters }, ctx) => {
     const { comments, ids, clock, person, events } = ctx;
     const pages = ctx.modules.pages as ReturnType<(typeof pagesApi)["create"]>;
     const page = await pages.page(pageId);
@@ -40,7 +40,7 @@ export const addComment = action(
         authorId: person.id,
         body,
         quote: threadId === null ? quote : null,
-        anchor: threadId === null ? anchor : null,
+        letters: threadId === null ? letters : null,
         at: clock.now(),
         editedAt: null,
         settledAt: null,

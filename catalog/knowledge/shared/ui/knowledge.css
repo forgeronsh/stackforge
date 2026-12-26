@@ -1402,12 +1402,6 @@ form.k-ver:hover {
 .k-prog .k-two {
   margin: 0 0 0 -2px;
 }
-.k-conflict {
-  position: sticky;
-  top: 10px;
-  bottom: auto;
-  z-index: 4;
-}
 .k-plain b {
   font-weight: 600;
 }
@@ -1533,4 +1527,29 @@ form.k-ver:hover {
 
 .k-nav-z {
   margin-top: 14px;
+}
+
+/* The others, where they write. */
+.collaboration-carets__caret {
+  position: relative;
+  margin-inline: -1px;
+  border-inline: 1px solid;
+  word-break: normal;
+  pointer-events: none;
+}
+.collaboration-carets__label {
+  position: absolute;
+  bottom: 100%;
+  left: -1px;
+  padding: 0 5px;
+  border-radius: 5px 5px 5px 0;
+  font: 500 11px/16px var(--ui);
+  color: #fff;
+  white-space: nowrap;
+  user-select: none;
+}
+@media print {
+  .collaboration-carets__caret {
+    display: none;
+  }
 }

@@ -159,8 +159,12 @@ function FileView({ node, updateAttributes, deleteNode, extension, editor }: Nod
 
   const send = async (file: File) => {
     if (page === null) return;
-    if (file.size > MAX_FILE) return wiki.say("A file of a page weighs 20 MB at most.");
+    if (file.size > MAX_FILE) {
+      if (name) updateAttributes({ name: "" });
+      return wiki.say("A file of a page weighs 20 MB at most.");
+    }
     setSent(0);
+    if (name !== file.name) updateAttributes({ name: file.name });
     const kind = file.type || "application/octet-stream";
     const made = await wiki.attempt(async () => {
       const { key: at, upload } = await action<typeof addFile>("pages.addFile", {
@@ -172,8 +176,12 @@ function FileView({ node, updateAttributes, deleteNode, extension, editor }: Nod
       return at;
     });
     setSent(undefined);
-    if (made !== undefined)
-      updateAttributes({ key: made, name: file.name, size: file.size, type: kind });
+    // Without its name, the block asks for a file again, on every screen.
+    updateAttributes(
+      made === undefined
+        ? { name: "" }
+        : { key: made, name: file.name, size: file.size, type: kind },
+    );
   };
 
   useEffect(() => {
@@ -225,7 +233,7 @@ function FileView({ node, updateAttributes, deleteNode, extension, editor }: Nod
       {sent === undefined ? (
         <label className="k-up">
           <Icon icon={Image01Icon} size={12} variant="mono" />
-          Choose a picture or a file
+          {name ? `${name} is on its way` : "Choose a picture or a file"}
           <input
             type="file"
             disabled={!editor.isEditable}

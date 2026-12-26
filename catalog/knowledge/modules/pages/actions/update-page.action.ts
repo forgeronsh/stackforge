@@ -46,6 +46,7 @@ export const updatePage = action(
       ...set,
       ...(titled ? { editedAt: clock.now(), editedBy: person.id } : {}),
     });
+    if (after.locked !== before.locked) await desk.recheck({ pageId: id });
     await desk.changed(id);
     return after;
   },

@@ -18,8 +18,9 @@ export const updateSpace = action(
       verifyMonths: z.int().min(1).max(24).optional(),
     }),
     output: Space,
+    emits: ["space.opened"],
   },
-  async ({ space: id, ...change }, { spaces, grants, authorize, ids, realtime }) => {
+  async ({ space: id, ...change }, { spaces, grants, authorize, ids, realtime, events }) => {
     const before = await spaces.get(id);
     authorize("space.manage", before);
     const set = Object.fromEntries(Object.entries(change).filter(([, v]) => v !== undefined));
@@ -39,6 +40,7 @@ export const updateSpace = action(
         });
     }
     const after = await spaces.patch(id, set);
+    if (after.ownerId !== before.ownerId) events.emit("space.opened", { spaceId: id });
     await realtime.publish("pages", "changed");
     return after;
   },

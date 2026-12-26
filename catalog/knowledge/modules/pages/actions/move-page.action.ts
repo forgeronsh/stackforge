@@ -64,6 +64,7 @@ export const movePage = action(
       life = { spaceId, tag: null, ...lived(page) };
     }
     const after = await pages.patch(id, { parentId: parent, position, ...life });
+    if (spaceId !== page.spaceId) await desk.recheck({ pageId: { in: branch } });
     await desk.changed(id);
     return after;
   },

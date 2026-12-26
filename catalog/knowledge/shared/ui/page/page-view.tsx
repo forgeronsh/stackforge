@@ -55,7 +55,6 @@ export function PageView({ data }: { data: PageData }) {
   const [panel, setPanel] = useState<PanelName | null>(search.has("comment") ? "comments" : null);
   const [version, setVersion] = useState<Version | null>(null);
   const [asking, setAsking] = useState(false);
-  const editable = can.write && !page.locked;
   const scroll = useRef<HTMLDivElement>(null);
   const sheet = useRef<HTMLDivElement>(null);
   const restore = useAction<typeof restoreVersion>("pages.restoreVersion");
@@ -68,12 +67,12 @@ export function PageView({ data }: { data: PageData }) {
   const here = usePresence("page", page.id).filter((m) => m.id !== names.me);
 
   const text = usePageText(data, version !== null);
-  const { editor, threads, saver, saving } = text;
+  const { body, editor, threads, settle } = text;
+  const editable = can.write && !page.locked;
   const active = useReadingHeading(
     text.heads.map((h) => h.id),
     scroll,
   );
-  const settle = () => saver.flush();
   const comment = () => {
     if (threads.start() && window.innerWidth < MARGIN) setPanel("comments");
   };
@@ -178,33 +177,13 @@ export function PageView({ data }: { data: PageData }) {
               onClick={star.flip}
             />
             <PageMenu data={data} onPanel={show} onAsk={() => setAsking(true)} settle={settle} />
-            <Publish data={data} settle={settle} />
+            <Publish data={data} />
           </>
         )
       }
     >
       <div className="k-body" data-panel={panel ?? undefined}>
         <div className="k-scroll" ref={scroll}>
-          {saving === "conflict" ? (
-            <div className="k-readbar k-conflict" role="alert">
-              <div>
-                <span className="k-grow">
-                  <b>Someone changed this page while you were writing.</b>
-                  <span className="fg-faint"> The other text stays in the history.</span>
-                </span>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => text.load(data.content, data.revision)}
-                >
-                  Take theirs
-                </Button>
-                <Button size="sm" onClick={() => void saver.keepMine()}>
-                  Keep mine
-                </Button>
-              </div>
-            </div>
-          ) : null}
           <div
             className="k-sheet"
             ref={sheet}
@@ -212,17 +191,8 @@ export function PageView({ data }: { data: PageData }) {
             data-wide={page.collection ? "" : undefined}
           >
             <article className="k-doc">
-              <PageTitle
-                page={page}
-                editable={editable && !version}
-                onEnter={() => {
-                  // At once: the editor's own command waits for the next frame, and what is typed
-                  // meanwhile would go to the title.
-                  editor?.commands.setTextSelection(1);
-                  editor?.view.focus();
-                }}
-              />
-              <Meta data={data} saving={saving} />
+              <PageTitle page={page} editable={editable && !version} onEnter={text.focus} />
+              <Meta data={data} status={text.status} />
               {version ? <Changes key={version.id} version={version.id} /> : null}
               <div
                 hidden={version !== null}
@@ -232,15 +202,19 @@ export function PageView({ data }: { data: PageData }) {
                   if (said && window.innerWidth < MARGIN) setPanel("comments");
                 }}
               >
-                <PageEditor
-                  page={page.id}
-                  content={text.first}
-                  editable={editable}
-                  canComment={can.comment}
-                  onReady={text.ready}
-                  onComment={comment}
-                  onChange={text.changed}
-                />
+                {body ? (
+                  <PageEditor
+                    page={page.id}
+                    body={body}
+                    editable={editable && body.write}
+                    canComment={can.comment}
+                    onReady={text.ready}
+                    onComment={comment}
+                    onChange={text.changed}
+                  />
+                ) : (
+                  <DocView content={data.content} label="Text of the page" />
+                )}
               </div>
               {text.blank && editable && !version && !page.collection ? (
                 <div className="k-start">

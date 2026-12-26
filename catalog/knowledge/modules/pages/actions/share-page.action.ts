@@ -26,6 +26,7 @@ export const sharePage = action(
       await shares.insert({ id: ids.next("sh"), pageId: page, personId, role });
       desk.tell("shared", page, [personId]);
     }
+    await desk.recheck({ pageId: page });
     await desk.changed(page);
     return shares.list({ where: { pageId: page }, orderBy: { createdAt: "asc" } });
   },

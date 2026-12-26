@@ -15,6 +15,7 @@ export const listVersions = query(
           id: z.string(),
           number: z.int(),
           authorId: z.string(),
+          withIds: z.array(z.string()),
           savedAt: z.date(),
           summary: z.string(),
           name: VersionName.nullable(),
@@ -31,8 +32,8 @@ export const listVersions = query(
       limit: 30,
       after,
     });
-    const shown = rows.map(({ id, number, authorId, savedAt, summary, name }) => ({
-      ...{ id, number, authorId, savedAt, summary, name },
+    const shown = rows.map(({ id, number, authorId, withIds, savedAt, summary, name }) => ({
+      ...{ id, number, authorId, withIds, savedAt, summary, name },
     }));
     return { versions: shown, next };
   },
