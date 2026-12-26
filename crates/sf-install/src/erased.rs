@@ -149,6 +149,23 @@ fn again(conn: &mut Connection, erased: &BTreeSet<Erased>) -> rusqlite::Result<u
             )?;
         }
     }
+    // And the texts people wrote in these rows.
+    if tables.contains("_sf_text") {
+        let theirs = "\"table\" = ?1 AND key IN (SELECT value FROM json_each(?2))";
+        for (table, ids) in &family {
+            all.execute(
+                &format!(
+                    "DELETE FROM _sf_text_update WHERE (name, key) IN
+                       (SELECT name, key FROM _sf_text WHERE {theirs})"
+                ),
+                params![table, ids],
+            )?;
+            all.execute(
+                &format!("DELETE FROM _sf_text WHERE {theirs}"),
+                params![table, ids],
+            )?;
+        }
+    }
     rename(&all, &missing, &tables)?;
     // The words of these rows, in the search indexes.
     if tables.contains("_sf_search") {

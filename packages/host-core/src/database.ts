@@ -6,6 +6,7 @@ import { hostError, limits, type OpResult, type SqlValue } from "@stackforge/con
 
 import { byteLength, fromBase64, toBase64 } from "./bytes.ts";
 import { fingerprint } from "./digest.ts";
+import { SHARED_TEXT_TABLES } from "./shared-texts.ts";
 import { ERASED_TABLES } from "./erased.ts";
 import { FIELD_TABLES, keepFields, touchesFields } from "./fields.ts";
 import { TRANSFER_TABLES } from "./transfer.ts";
@@ -56,6 +57,7 @@ export const HOST_TABLES: readonly string[] = [
   ...RETAIN_TABLES,
   ...HOLD_TABLES,
   ...TRANSFER_TABLES,
+  ...SHARED_TEXT_TABLES,
 ];
 
 /** Only an insert has a row id of its own; SQLite would repeat the previous one otherwise. */

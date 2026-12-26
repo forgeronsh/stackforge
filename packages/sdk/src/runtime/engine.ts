@@ -53,6 +53,7 @@ import { definitionOf, type Branded } from "../definition.ts";
 import { ERROR_CODES, StackforgeError, isStackforgeError, type ErrorCode } from "../errors.ts";
 import type { Openness, OperationDefinition, RateLimit } from "../operations.ts";
 import type { MailStatusDelivery, WebhookDelivery } from "../trigger.ts";
+import { toBase64 } from "./base64.ts";
 import { decode, toJson } from "./codec.ts";
 import { aiOf } from "./ai.ts";
 import { WriteConflict, Writes, kyselyFor, select, type Progress } from "./database.ts";
@@ -60,7 +61,8 @@ import { enclaveClient } from "./enclave.ts";
 import { filesOf } from "./files.ts";
 import { documentsOf } from "./documents.ts";
 import { imagesOf } from "./images.ts";
-import { HostSession, MAIN, fromHostError, toBase64, type HostTransport } from "./host.ts";
+import { HostSession, MAIN, fromHostError, type HostTransport } from "./host.ts";
+import { afterDeletes } from "./shared-texts.ts";
 import { connectorsOf } from "./connectors.ts";
 import { hostFetch } from "./http.ts";
 import { finished, inputOf, readRequest, routeFor } from "./routes.ts";
@@ -254,12 +256,17 @@ export class Engine {
   /** Ends when the last run that waits for its turn is done (`#turn`). */
   #lastTurn: Promise<void> = Promise.resolve();
   readonly #grants: Set<string>;
+  /** What a batch that deletes rows deletes as well. */
+  readonly #closing: ReturnType<typeof afterDeletes>;
   readonly #known = new WeakMap<Caller, Promise<Known>>();
   /** Steps of jobs, only for a host that does not answer step.get / step.put (P1-17). */
   readonly #steps = new Map<string, unknown>();
 
   constructor(options: EngineOptions) {
     this.registry = new Registry(options.sources);
+    this.#closing = afterDeletes(
+      [...this.registry.texts].map(([name, { table }]) => ({ name, table })),
+    );
     this.#options = options;
     this.#grants = new Set(options.grants ?? this.registry.permissions);
   }
@@ -665,7 +672,8 @@ export class Engine {
         await writes.flush();
       }
     };
-    return erasePerson(tables, writes, person, this.now().toISOString(), settle);
+    const texts = this.registry.texts.size > 0;
+    return erasePerson(tables, writes, person, this.now().toISOString(), settle, texts);
   }
 
   /** Erases the guests who did not come for as long as the app keeps them, one by one. */
@@ -815,6 +823,7 @@ export class Engine {
           by: caller.person.id,
           action: scope.action,
         })),
+        this.#closing,
       ),
       ...(emits === undefined ? {} : { emits }),
       syncWork: [],

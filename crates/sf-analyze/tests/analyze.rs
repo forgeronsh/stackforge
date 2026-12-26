@@ -610,6 +610,65 @@ fn an_importer_is_an_action_with_a_workflow_and_the_files_it_takes() {
 }
 
 #[test]
+fn a_shared_text_is_an_action_and_the_channel_its_changes_are_told_on() {
+    let source = |path: &str, text: &str| SourceFile {
+        path: path.to_owned(),
+        text: format!("{text}\n"),
+    };
+    let files = |options: &str| {
+        vec![
+            source(
+                "app.ts",
+                "import { app } from \"@stackforge/sdk\";\nexport default app({ id: \"a.b\", name: \"A\", modules: [\"pages\"] });",
+            ),
+            source(
+                "modules/pages/module.ts",
+                "import { module } from \"@stackforge/sdk\";\nexport default module({ name: \"pages\" });",
+            ),
+            source(
+                "modules/pages/texts/body.text.ts",
+                &format!(
+                    "import {{ sharedText }} from \"@stackforge/sdk\";\nexport const body = sharedText({{ name: \"pages.body\", description: \"The text of a page.\", access: \"read\", {options} }}, {{ saved: async ({{ id }}, {{ pages }}) => {{}} }});"
+                ),
+            ),
+        ]
+    };
+    let analysis = analyze_sources(&files("write: \"write\", table: \"pages\"")).unwrap();
+    assert_eq!(
+        serde_json::to_value(&analysis.diagnostics).unwrap(),
+        json!([])
+    );
+    let action = &analysis.manifest["actions"]["pages.body"];
+    assert_eq!(action["effect"], "write");
+    assert_eq!(action["interfaces"], json!([]));
+    assert_eq!(action["input"], "pages.body.input");
+    assert_eq!(
+        analysis.manifest["resources"]["realtime"],
+        json!({ "pages-body": {
+            "access": "read", "send": "read", "presence": true, "authorize": "pages.body"
+        } })
+    );
+    assert_eq!(analysis.manifest["resources"]["queue"], json!({}));
+    let wrong = analyze_sources(&files("write: \"edit\"")).unwrap();
+    let wrong = serde_json::to_string(&wrong.diagnostics).unwrap();
+    assert!(wrong.contains("`table`"), "{wrong}");
+    assert!(wrong.contains("\\\"edit\\\""), "{wrong}");
+}
+
+#[test]
+fn the_realtime_channels_of_the_app_are_in_the_manifest() {
+    let files = [SourceFile {
+        path: "app.ts".to_owned(),
+        text: "import { app } from \"@stackforge/sdk\";\nexport default app({ id: \"a.b\", name: \"A\", modules: [], realtime: { deals: { access: \"read\", presence: false } } });\n".to_owned(),
+    }];
+    let analysis = analyze_sources(&files).unwrap();
+    assert_eq!(
+        analysis.manifest["resources"]["realtime"],
+        json!({ "deals": { "access": "read", "presence": false } })
+    );
+}
+
+#[test]
 fn a_local_literal_constant_is_read_and_aliases_are_followed() {
     let files = vec![
         SourceFile {

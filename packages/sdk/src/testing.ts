@@ -667,7 +667,7 @@ export function testApp(options: TestAppOptions): TestApp {
     personVaults.set(of.person, given);
     return given;
   };
-  const pages = new TestPages(registry.app.realtime ?? {}, async (person, action, where) => {
+  const pages = new TestPages(registry.realtime, async (person, action, where) => {
     const caller: Caller = {
       person: { kind: "user", ...person },
       requestId: requestOf("req"),

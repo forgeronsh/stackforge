@@ -6,7 +6,8 @@ import type {
   SqlInput,
 } from "../context.ts";
 import { StackforgeError } from "../errors.ts";
-import { fromBase64, toBase64, type HostSession } from "./host.ts";
+import { fromBase64, toBase64 } from "./base64.ts";
+import type { HostSession } from "./host.ts";
 import { responseOf, unlessAborted, type HostAnswer } from "./http.ts";
 
 /*

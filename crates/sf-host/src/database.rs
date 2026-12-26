@@ -59,6 +59,15 @@ const TRANSFER_TABLES: &str =
     "CREATE TABLE IF NOT EXISTS _sf_transfer (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL,
   by TEXT, at TEXT NOT NULL, state TEXT NOT NULL, data TEXT NOT NULL)";
 
+/// The texts several people edit at once, as the SDK writes them (`SHARED_TEXT_TABLES` of host-core).
+const SHARED_TEXT_TABLES: &str =
+    "CREATE TABLE IF NOT EXISTS _sf_text (name TEXT NOT NULL, key TEXT NOT NULL,
+  \"table\" TEXT NOT NULL, epoch INTEGER NOT NULL DEFAULT 0, edited_at TEXT, people TEXT NOT NULL DEFAULT '{}',
+  PRIMARY KEY (name, key)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS _sf_text_update (id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL, key TEXT NOT NULL, part INTEGER, data BLOB NOT NULL);
+CREATE INDEX IF NOT EXISTS _sf_text_update_of ON _sf_text_update (name, key, id)";
+
 /// A migration of the bundle (`migrations/<timestamp>_<name>.sql`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Migration {
@@ -137,7 +146,7 @@ impl Database {
              PRAGMA secure_delete = ON;
              CREATE TABLE IF NOT EXISTS {MIGRATIONS_TABLE} (name TEXT PRIMARY KEY, digest TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')));
              {SHARED_TABLES}; {FIELD_TABLES}; {HISTORY_TABLES}; {ERASED_TABLE}; {RETAIN_TABLE}; {HOLD_TABLES};
-             {TRANSFER_TABLES}"
+             {TRANSFER_TABLES}; {SHARED_TEXT_TABLES}"
         ))
         .and_then(|()| history::forget(&conn))
         .and_then(|()| holds::drop_holds(&conn))

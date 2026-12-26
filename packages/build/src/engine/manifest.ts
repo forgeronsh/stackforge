@@ -205,6 +205,15 @@ async function fromDefinitions(
   );
   for (const { options } of transfers)
     workflows[String(options["work"])] = optional({ why: text(options["description"]) });
+  // A shared text is an action, and the channel its changes are told on.
+  const channels = Object.fromEntries(
+    defs
+      .filter((d) => d.kind === "action" && text(d.options["sharedText"]) !== undefined)
+      .map(({ name, options: { access, sharedText } }) => [
+        String(sharedText),
+        { access, send: access, presence: true, authorize: name },
+      ]),
+  );
   const ownResources = isRecord(o["resources"]) ? o["resources"] : {};
 
   const pages = named("page", (d) =>
@@ -349,11 +358,13 @@ async function fromDefinitions(
       ...(Object.keys(tables).length > 0 ? { database: {} } : {}),
       schedules,
       ...(Object.keys(workflows).length > 0 ? { workflows } : {}),
+      // What a shared text does once saved waits in the queue.
+      ...(Object.keys(channels).length > 0 ? { queue: {} } : {}),
       ...(Object.keys(computes).length > 0 ? { computes } : {}),
       ...(transfers.length > 0 ? { blob: withTransfers(ownResources["blob"]) } : {}),
       secrets: recordOf(o["secrets"]),
       personSecrets: isRecord(o["personSecrets"]) ? o["personSecrets"] : {},
-      realtime: isRecord(o["realtime"]) ? o["realtime"] : {},
+      realtime: { ...(isRecord(o["realtime"]) ? o["realtime"] : {}), ...channels },
     },
     permissions,
     connectors: isRecord(o["connectors"]) ? o["connectors"] : {},
