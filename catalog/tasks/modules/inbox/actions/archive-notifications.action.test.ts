@@ -17,4 +17,6 @@ test("clears one line, or every line read", async () => {
   expect(await bob.run(archiveNotifications, { read: true })).toEqual({ archived: 1 });
   expect((await bob.run(listInbox, {})).items.map((n) => n.key)).toEqual(["OPS-1"]);
   expect((await bob.run(listInbox, { archived: true })).items).toHaveLength(2);
+  await bob.run(archiveNotifications, { ids: [items[0]!.id], restore: true });
+  expect((await bob.run(listInbox, {})).items).toHaveLength(2);
 });

@@ -129,6 +129,8 @@ export interface OutgoingNotification {
   body: string | null;
   /** A path of the app, or an address of the Organization for what the host itself sends. */
   link: string | null;
+  /** Whose action it comes from, as the app says. */
+  by: string | null;
   tag: string | null;
   /** The message it tells (`msg_…`): its mail leaves only if this stays unread. */
   message: string | null;
@@ -793,7 +795,7 @@ export class Host {
     name: string,
     run: string,
     step: string,
-    { title, to, sign }: NonNullable<NonNullable<Work["waits"]>[number]["approval"]>,
+    { title, link, to, sign }: NonNullable<NonNullable<Work["waits"]>[number]["approval"]>,
   ): Promise<void> {
     const { databases, notify, signAt } = this.#deps;
     if (notify === undefined) return;
@@ -806,9 +808,17 @@ export class Host {
       )
       .map(([person, { teams }]) => ({ person, teams }));
     try {
-      const link = sign === true ? (signAt?.(run, step) ?? null) : null;
+      const at = (sign === true ? signAt?.(run, step) : null) ?? link ?? null;
       for (const person of await databases.asked(name, { run, step, among }))
-        await notify({ person, title, body: null, link, tag: "approval", message: null });
+        await notify({
+          person,
+          title,
+          body: null,
+          link: at,
+          by: null,
+          tag: "approval",
+          message: null,
+        });
     } catch (error) {
       console.error(JSON.stringify({ event: "approval.notify", error: String(error) }));
     }
@@ -1924,7 +1934,7 @@ export class Host {
         hostError("precondition_failed", `No person \`${a.person}\` in this organization.`),
       );
     }
-    const { person, title, body = null, link = null, tag = null, message = null } = a;
+    const { person, title, body = null, link = null, by = null, tag = null, message = null } = a;
     const push = a.push && {
       title: a.push.title,
       body: a.push.body ?? null,
@@ -1936,6 +1946,7 @@ export class Host {
       title,
       body,
       link,
+      by,
       tag,
       message,
       ...(push && { push }),

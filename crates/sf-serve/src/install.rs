@@ -468,6 +468,9 @@ impl LiveApp {
         opened: app::OpenHost,
     ) -> Result<(), String> {
         self.integrity.adopt(&opened.host);
+        if let Some(org) = &self.org {
+            org.serve_host(&self.name, &opened.host, &self.tickets);
+        }
         if let Ok(mut host) = self.host.write() {
             *host = Some(Arc::clone(&opened.host));
         }

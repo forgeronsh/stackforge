@@ -22,12 +22,12 @@ import {
   type RunPage,
   type HostError,
   type HostReply,
+  type OpArgs,
   type RecordingHeader,
   type PersonAsk,
   PersonAskReply,
   RunReplayReply,
   type ComputeAnswer,
-  type OpArgs,
   type OpResult,
   type AiModelInfo,
   type GivenSetting,
@@ -2111,6 +2111,11 @@ export class AppHostObject extends DurableObject<HostBindings> {
     return this.#open() ? (this.#config?.digest ?? null) : null;
   }
 
+  /** The name of this host (`<org>/<app>`), as the front door names it. */
+  protected hostName(): string {
+    return (this.#open() ? this.#config?.name : undefined) ?? this.ctx.id.toString();
+  }
+
   override async alarm(): Promise<void> {
     await this.wake();
   }
@@ -2752,6 +2757,25 @@ export class AppHostObject extends DurableObject<HostBindings> {
   /** The tests make it easy. */
   protected proofMax(): number {
     return PROOF_MAX;
+  }
+
+  /**
+   * The approvals of this app for a person at the front door, on the page that lists those of every
+   * app: the same op, checks and audit as when they answer in the app.
+   */
+  async approvalsFor<Op extends "approval.list" | "approval.answer">(
+    person: Extract<TicketActor, { kind: "user" }>,
+    op: Op,
+    args: OpArgs<Op>,
+  ): Promise<HostReply> {
+    if (!this.#open())
+      return {
+        ok: false,
+        error: hostError("unavailable", "No app is installed on this host yet."),
+      };
+    const request_id = crypto.randomUUID();
+    const ticket = await this.#issue(person, request_id, this.requestTicketSeconds());
+    return this.call({ op, resource: "main", args, ctx: { request_id, ticket } });
   }
 
   /** The tests make it short. */

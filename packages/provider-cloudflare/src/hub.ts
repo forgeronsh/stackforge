@@ -8,8 +8,8 @@
  * - `GET /_sf/icons/<app>`: the mark of an app the person may open, from its bundle.
  * - `GET /_sf/notifications[?before=<id>]`: the person's inbox across the apps they may open,
  *   newest first, 50 a page, with the number of unread ones (`notification.send`).
- *   `POST /_sf/notifications/<id>/read` and `POST /_sf/notifications/read-all` mark them read,
- *   with the same header as below.
+ *   `POST /_sf/notifications/<id>/read`, `/<id>/unread` and `POST /_sf/notifications/read-all`
+ *   mark them, with the same header as below.
  * - `GET /_sf/notifications/mail`: when the mails that go with the notifications leave, as the
  *   person and the admins chose. `POST /_sf/notifications/mail/<wait|now|never|default>
  *   [?app=<app>[&message=<message>]]` chooses it for them, for an app or one of its messages.
@@ -19,6 +19,9 @@
  *   the pushes say on it. `GET /_sf/notifications/push` and `POST
  *   /_sf/notifications/push/<on|off|default>[?app=…[&message=…]]` are for the pushes what `mail`
  *   is for the mails.
+ * - `GET /_sf/waiting`: the approvals of the apps they may open that wait for the person, the
+ *   nearest deadline first, then the oldest. `POST /_sf/waiting/<app>` with
+ *   `{"run", "step", "approved", "comment"}` answers one; the app's own host checks who answers.
  * - On the hub only, the person's account: `GET /_sf/account` (profile and open sessions),
  *   `POST /_sf/account/sessions/<id>/sign-out` and `POST /_sf/account/sign-out-others`. A POST
  *   needs the `x-stackforge-request` header, which a page of another site cannot send without a
@@ -32,14 +35,21 @@
  *   `{"phone": "+33…"}` sends a code there, `/_sf/account/phone/prove` with `{"code": "…"}` keeps
  *   the number, `/_sf/account/phone/delete` forgets it.
  */
-import { limits } from "@stackforge/contracts/host-api";
+import {
+  limits,
+  operations,
+  type HostError,
+  type HostReply,
+  type OpResult,
+} from "@stackforge/contracts/host-api";
 import { MAIL_CHOICES, PUSH_PATH } from "@stackforge/host-core";
 
 import { appOrigin, orgOrigin } from "./address.ts";
 import type { AssetReader } from "./assets.ts";
+import type { AppHostObject } from "./hosts.ts";
 import { NO_STORE, redirect, safeReturn } from "./http.ts";
 import type { PhoneRefusal } from "./org.ts";
-import type { InstalledApp, OrgHostObject, ResolvedPerson } from "./org.ts";
+import type { InstalledApp, Launcher, OrgHostObject, ResolvedPerson } from "./org.ts";
 
 const LAUNCHER_PATH = "/_sf/launcher";
 const ACCOUNT_PATH = "/_sf/account";
@@ -50,6 +60,7 @@ const PUSH_CHOICE_PATH = `${NOTIFICATIONS_PATH}/push`;
 const DEVICES_PATH = `${NOTIFICATIONS_PATH}/devices`;
 const ADD_DEVICE_PATH = `${NOTIFICATIONS_PATH}/add-device`;
 const DEVICE = /^\/(dev_[0-9a-f]{32})\/(delete|hide|show)$/;
+const WAITING_PATH = "/_sf/waiting";
 const ICONS_PREFIX = "/_sf/icons/";
 const SESSIONS_PREFIX = "/_sf/account/sessions/";
 const SIGN_OUT_OTHERS_PATH = "/_sf/account/sign-out-others";
@@ -60,6 +71,8 @@ const SECRETS_PREFIX = "/_sf/account/secrets/";
 const SECRET_FORM_BYTES = limits.secret_bytes + 1024;
 /** The name of a message, as its notifications carry it (`tag`). */
 export const MESSAGE_NAME = /^[a-z][a-z0-9_.-]{0,63}$/;
+/** The largest answer to an approval: its comment holds 2000 characters. */
+const ANSWER_FORM_BYTES = 16 * 1024;
 const REQUEST_HEADER = "x-stackforge-request";
 /** The largest icon the door serves. */
 const ICON_BYTES = 256 * 1024;
@@ -70,6 +83,8 @@ export const isHubPath = (path: string) =>
   path === ACCOUNT_PATH ||
   path === NOTIFICATIONS_PATH ||
   path.startsWith(`${NOTIFICATIONS_PATH}/`) ||
+  path === WAITING_PATH ||
+  path.startsWith(`${WAITING_PATH}/`) ||
   path.startsWith("/_sf/account/") ||
   path.startsWith(ICONS_PREFIX);
 
@@ -100,6 +115,8 @@ export interface HubContext {
   org: string;
   domain: string;
   host: DurableObjectStub<OrgHostObject>;
+  /** The host of an app of the Organization, by the app's id. */
+  appHost: (app: string) => DurableObjectStub<AppHostObject>;
   /** The app whose address the request came to. */
   installed: InstalledApp;
   person: ResolvedPerson;
@@ -128,7 +145,7 @@ export async function hubAnswer(request: Request, url: URL, c: HubContext): Prom
         name: a.name,
         summary: a.summary,
         url: addressOfApp(a, c.org, c.domain),
-        icon: a.icon === null ? null : `${ICONS_PREFIX}${a.slug}`,
+        icon: iconOf(a),
       })),
     });
   }
@@ -164,11 +181,9 @@ export async function hubAnswer(request: Request, url: URL, c: HubContext): Prom
         ...n,
         app: app.slug,
         appName: app.name,
-        icon: app.icon === null ? null : `${ICONS_PREFIX}${app.slug}`,
+        icon: iconOf(app),
         // An app gives a path of its own; only the host names another address.
-        url: link?.startsWith("https://")
-          ? link
-          : `${addressOfApp(app, c.org, c.domain)}${(link ?? "/").slice(1)}`,
+        url: link?.startsWith("https://") ? link : addressIn(app, link, c),
       })),
       next: inbox.next,
     });
@@ -210,10 +225,20 @@ export async function hubAnswer(request: Request, url: URL, c: HubContext): Prom
       );
       return changed ? reply(200, { ok: true }) : notFound();
     }
-    const one = /^\/([0-9]{1,15})\/read$/.exec(path.slice(NOTIFICATIONS_PATH.length))?.[1];
+    const [, one, how] =
+      /^\/([0-9]{1,15})\/(read|unread)$/.exec(path.slice(NOTIFICATIONS_PATH.length)) ?? [];
     if (path !== READ_ALL_PATH && one === undefined) return notFound();
-    const done = await c.host.markRead(c.person.id, one === undefined ? null : Number(one));
+    const done =
+      how === "unread"
+        ? await c.host.markUnread(c.person.id, Number(one))
+        : await c.host.markRead(c.person.id, one === undefined ? null : Number(one));
     return done ? reply(200, { ok: true }) : notFound();
+  }
+  if (path === WAITING_PATH && read) return waiting(c);
+  if (path.startsWith(`${WAITING_PATH}/`)) {
+    if (request.method !== "POST") return notFound();
+    if (!request.headers.has(REQUEST_HEADER)) return notFromAPage();
+    return answerWaiting(request, path.slice(WAITING_PATH.length + 1), c);
   }
   // The account answers on the hub's address only.
   const onHub = c.installed.slug === "hub" || c.installed.paths.includes("/");
@@ -288,6 +313,106 @@ async function shortForm(request: Request, most: number): Promise<object> {
     return {};
   }
 }
+
+type OpenApp = Launcher["apps"][number];
+const iconOf = (app: OpenApp) => (app.icon === null ? null : `${ICONS_PREFIX}${app.slug}`);
+/** The address of a path of an app; its first page without one. */
+const addressIn = (app: OpenApp, link: string | null, c: HubContext) =>
+  `${addressOfApp(app, c.org, c.domain)}${(link ?? "/").slice(1)}`;
+const secondsOf = (time: string) => Math.floor(Date.parse(time) / 1000);
+
+/** What each app says for this person. One that does not answer is left out: the others show. */
+async function waiting(c: HubContext): Promise<Response> {
+  const { apps } = await c.host.launcherOf(c.person.id);
+  const lists = await Promise.all(
+    apps
+      .filter((app) => app.works)
+      .map(async (app) => {
+        try {
+          const said = (await c
+            .appHost(app.app)
+            .approvalsFor(actorOf(c), "approval.list", {})) as HostReply;
+          const { approvals } = said.ok
+            ? (said.result as OpResult<"approval.list">)
+            : { approvals: [] };
+          return approvals.map((approval) => ({ app, approval }));
+        } catch (error) {
+          console.error(
+            JSON.stringify({ event: "waiting.list", app: app.app, error: String(error) }),
+          );
+          return [];
+        }
+      }),
+  );
+  const found = lists.flat();
+  const askers = found.flatMap(({ approval }) => approval.asked_by ?? []);
+  const names: Record<string, string | null> =
+    askers.length === 0 ? {} : await c.host.namesOf([...new Set(askers)]);
+  return reply(200, {
+    waiting: found
+      .map(
+        ({
+          app,
+          approval: { answers, asked_at, asked_by, until, link, name, sign, sign_at, ...asked },
+        }) => ({
+          app: app.slug,
+          appName: app.name,
+          icon: iconOf(app),
+          ...asked,
+          workflow: name,
+          url: addressIn(app, link, c),
+          // A yes that is signed is given there; the list takes a no.
+          signAt: sign === true ? (sign_at ?? null) : null,
+          by: asked_by === null ? null : { id: asked_by, name: names[asked_by] ?? null },
+          at: secondsOf(asked_at),
+          until: until === null ? null : secondsOf(until),
+          approved: answers.filter((a) => a.approved).length,
+        }),
+      )
+      .toSorted((a, b) => (a.until ?? Infinity) - (b.until ?? Infinity) || a.at - b.at),
+  });
+}
+
+/** The person's answer to an approval of one of their apps. */
+async function answerWaiting(request: Request, slug: string, c: HubContext): Promise<Response> {
+  const text = await request.text();
+  let body: unknown = null;
+  try {
+    body = text.length <= ANSWER_FORM_BYTES ? JSON.parse(text) : null;
+  } catch {
+    body = null;
+  }
+  const args = operations["approval.answer"].args.safeParse(body);
+  if (!args.success)
+    return reply(400, {
+      ok: false,
+      error: {
+        code: "BAD_REQUEST",
+        message: 'Send {"run": "...", "step": "...", "approved": true}, with a "comment" or not.',
+      },
+    });
+  const app = (await c.host.launcherOf(c.person.id)).apps.find((a) => a.slug === slug);
+  if (app === undefined) return notFound();
+  const said = (await c
+    .appHost(app.app)
+    .approvalsFor(actorOf(c), "approval.answer", args.data)) as HostReply;
+  if (said.ok) return reply(200, { ok: true, ...(said.result as OpResult<"approval.answer">) });
+  const [status, code] = ANSWER_REFUSED[said.error.kind] ?? [503, "UNAVAILABLE"];
+  return reply(status, { ok: false, error: { code, message: said.error.message } });
+}
+
+const ANSWER_REFUSED: Partial<Record<HostError["kind"], [number, string]>> = {
+  permission_denied: [403, "FORBIDDEN"],
+  precondition_failed: [409, "PRECONDITION_FAILED"],
+};
+
+const actorOf = ({ person }: HubContext) => ({
+  kind: "user" as const,
+  person: person.id,
+  session: person.session,
+  access: person.levels,
+  assurance: person.assurance,
+});
 
 /** Sets or removes one of the person's own secrets, for an app they may open that declares it. */
 async function ownSecret(request: Request, path: string, c: HubContext): Promise<Response> {

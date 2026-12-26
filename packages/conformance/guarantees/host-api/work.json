@@ -1222,7 +1222,7 @@
     },
     {
       "id": "HA-WORK-18",
-      "title": "A wait is for an event or for an approval, and an approval is asked to someone",
+      "title": "A wait is for an event or for an approval, an approval is asked to someone, and its link is a path of the app",
       "steps": [
         {
           "call": {
@@ -1278,6 +1278,41 @@
                           "team": "sales"
                         }
                       ]
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "database.batch",
+            "resource": "main",
+            "args": {
+              "statements": [],
+              "work": {
+                "run": {
+                  "id": "wf_1",
+                  "attempt": 1
+                },
+                "waits": [
+                  {
+                    "step": "s",
+                    "approval": {
+                      "title": "Buy",
+                      "to": [
+                        {
+                          "team": "sales"
+                        }
+                      ],
+                      "link": "https://elsewhere.example/"
                     }
                   }
                 ]

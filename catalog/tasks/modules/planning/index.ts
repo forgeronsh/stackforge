@@ -35,3 +35,11 @@ export const planningApi = publicApi("planning", ({ cycles, projects, milestones
 export type { listCycles } from "./queries/list-cycles.query.ts";
 export type { getProject } from "./queries/get-project.query.ts";
 export type { listProjects } from "./queries/list-projects.query.ts";
+export type { listInitiatives } from "./queries/list-initiatives.query.ts";
+export type { addMilestone } from "./actions/add-milestone.action.ts";
+export type { createProject } from "./actions/create-project.action.ts";
+export type { editMilestone } from "./actions/edit-milestone.action.ts";
+export type { postUpdate } from "./actions/post-update.action.ts";
+export type { saveInitiative } from "./actions/save-initiative.action.ts";
+export type { scheduleCycles } from "./actions/schedule-cycles.action.ts";
+export type { updateProject } from "./actions/update-project.action.ts";

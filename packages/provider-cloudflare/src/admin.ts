@@ -22,9 +22,9 @@ import {
 } from "@stackforge/contracts/host-api";
 import type { SettingChange } from "@stackforge/contracts/settings";
 import {
+  ADMIN_TEAM,
   newestFirst,
   type AiBook,
-  ADMIN_TEAM,
   AppAccess,
   type Accounts,
   adminOpPermission,
@@ -405,7 +405,7 @@ const lastAdmin = (org: AdminOrg, person: string): boolean => {
   return admins.length === 1 && admins[0]?.id === person;
 };
 
-const NEEDS_ADMIN = "The Organization needs at least one admin.";
+const LAST_ADMIN = "The Organization needs at least one admin.";
 
 /** Invites `email` into `teams` as `by`, and mails the link. */
 async function invite(
@@ -524,7 +524,7 @@ async function run(
       if (org.person(args.person) === null) return refuse(`No person ${args.person}.`);
       if (args.person === by && args.disabled === true)
         return refuse("You cannot turn yourself off.");
-      if (args.disabled === true && lastAdmin(org, args.person)) return refuse(NEEDS_ADMIN);
+      if (args.disabled === true && lastAdmin(org, args.person)) return refuse(LAST_ADMIN);
       org.setActive(args.person, args.disabled !== true);
       return ok({});
     }
@@ -561,7 +561,7 @@ async function run(
         if (blocked !== null) return { ok: false, kind: "permission_denied", message: blocked };
         org.addToTeam(args.person, args.team);
       } else {
-        if (args.team === ADMIN_TEAM && lastAdmin(org, args.person)) return refuse(NEEDS_ADMIN);
+        if (args.team === ADMIN_TEAM && lastAdmin(org, args.person)) return refuse(LAST_ADMIN);
         org.removeFromTeam(args.person, args.team);
       }
       return ok({});

@@ -162,6 +162,10 @@ describe("an approval signed with a passkey", () => {
     // It is in their inbox, which leads to the page.
     const told = { title: "Buy a press", app: "pay", url: signAt };
     expect(await ada.bar("notifications")).toMatchObject({ unread: 1, notifications: [told] });
+    // The list of what waits for them says where to sign.
+    expect(await ada.bar("waiting")).toMatchObject({
+      waiting: [{ app: "pay", run, step, title: "Buy a press", signAt }],
+    });
     // The app cannot say yes for them.
     expect(await ada.app("pay.say", { run, step, approved: true })).toMatchObject({
       ok: false,

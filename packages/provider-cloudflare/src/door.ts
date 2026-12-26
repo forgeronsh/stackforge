@@ -725,6 +725,7 @@ async function app(
       org: place.address,
       domain: door.domain,
       host: org,
+      appHost: (app) => door.appHost(`${place.storage}/${app}`),
       installed,
       person: resolved.person,
       name: async () => (door.control ? await door.control().nameOf(place.address) : null),
