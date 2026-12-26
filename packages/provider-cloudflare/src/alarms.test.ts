@@ -108,6 +108,12 @@ export const travel = action(
 );
 `;
 
+/** An update: a wait of `trip` has another name; the last step of `leave` does something else. */
+const NEXT = APP.replace('step.waitFor("heard"', 'step.waitFor("listened"').replace(
+  'kv.put("leave", answer.status)',
+  'kv.delete("leave")',
+);
+
 const header = (now?: string) => ({
   recording: "host-api/1",
   name: "notes",
@@ -138,7 +144,10 @@ beforeAll(async () => {
       SF_DATABASE: "DatabaseObject",
       SF_ORG_HOST: "OrgHostObject",
     },
-    text: { APP: await bundle({ "sf-entry": entryOf(["sf-app"]), "sf-app": APP }) },
+    text: {
+      APP: await bundle({ "sf-entry": entryOf(["sf-app"]), "sf-app": APP }),
+      APP_NEXT: await bundle({ "sf-entry": entryOf(["sf-app"]), "sf-app": NEXT }),
+    },
     loaders: ["LOADER"],
   });
 }, 60_000);
@@ -147,10 +156,10 @@ afterAll(async () => {
   await worker?.dispose();
 });
 
-async function open(host: string, now?: string) {
+async function open(host: string, now?: string, digest?: string) {
   const opened = await worker.fetch(`/__test/open?host=${host}`, {
     method: "POST",
-    body: JSON.stringify(header(now)),
+    body: JSON.stringify({ ...header(now), digest }),
   });
   if (opened.status !== 200) throw new Error(`open: ${opened.status} ${await opened.text()}`);
 }
@@ -178,7 +187,7 @@ describe("queued handlers, in workerd", () => {
   it("run by the alarm once the action succeeded, for the job, with the person who acted", async () => {
     await open("acme/queue");
     await shout("acme/queue", "hey");
-    await expect.poll(async () => (await writes("acme/queue")).length).toBe(2);
+    await expect.poll(async () => (await writes("acme/queue")).length, { timeout: 5000 }).toBe(2);
     const [, echo] = await writes("acme/queue");
     expect(echo?.actor).toEqual({ kind: "job", id: "echo" });
     expect(await wake("acme/queue")).toBe(0);
@@ -217,9 +226,9 @@ describe("queued handlers, in workerd", () => {
     await shout("acme/stops", "slow");
     const steps = async () => (await writes("acme/stops")).map((e) => e.op).length;
     // The slow one counted its try, and works.
-    await expect.poll(steps).toBe(1);
+    await expect.poll(steps, { timeout: 5000 }).toBe(1);
     await shout("acme/stops", "hey");
-    await expect.poll(steps).toBe(3);
+    await expect.poll(steps, { timeout: 5000 }).toBe(3);
     await worker.fetch("/__test/stop?host=acme/stops");
     // The next ring, 10 seconds later, finds that nothing holds the slow one any more.
     await expect.poll(steps, { timeout: 20_000, interval: 250 }).toBe(5);
@@ -271,6 +280,39 @@ describe("approvals, in workerd", () => {
       .poll(async () => (await writes("acme/leave")).map((e) => e.actor.id), { timeout: 5000 })
       .toEqual(["leave"]);
   }, 20_000);
+});
+
+describe("workflows at rest while their app is updated, in workerd", () => {
+  it("go on with the new code when it takes the same path, else with the one they had", async () => {
+    const host = "acme/update";
+    await open(host, undefined, "one");
+    const post = async (name: string, body: unknown = {}) =>
+      (
+        await worker.fetch(`/api/${name}?host=${host}`, {
+          method: "POST",
+          body: JSON.stringify(body),
+        })
+      ).json() as Promise<{ ok: boolean; result?: unknown }>;
+    expect(await post("notes.travel", { note: "home" })).toMatchObject({ ok: true });
+    expect(await post("notes.rest")).toMatchObject({ ok: true });
+    const kept = async () =>
+      ((await (await worker.fetch(`/__test/audit?host=${host}`)).json()) as AuditEvent[])
+        .filter((e) => e.op.startsWith("kv."))
+        .map((e) => `${e.actor.id} ${e.op}`);
+    await expect.poll(kept).toEqual(["trip kv.put"]);
+    // Past the rest of the trip: both wait, one for an event, one for an answer.
+    await new Promise((done) => setTimeout(done, 1500));
+    await open(host, undefined, "next");
+    await expect
+      .poll(async () => (await post("notes.allow")).result, { timeout: 5000 })
+      .toEqual({ status: "approved", missing: 0 });
+    await expect.poll(kept, { timeout: 5000 }).toEqual(["trip kv.put", "leave kv.delete"]);
+    // The new code waits for `listened`: the event would be asked for again, and never come.
+    await shout(host, "home");
+    await expect
+      .poll(async () => (await kept()).slice(2), { timeout: 5000 })
+      .toContain("trip kv.put");
+  }, 30_000);
 });
 
 describe("timers and crons of the App Host, in workerd", () => {

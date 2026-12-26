@@ -1,0 +1,154 @@
+{
+  "log": [
+    {
+      "seq": 0,
+      "at": "2026-10-01T08:00:00Z",
+      "app_id": "acme.notes",
+      "app_version": "1.0.0",
+      "op": "kv.get",
+      "resource": "cache",
+      "decision": "deny",
+      "reason": "permission_denied",
+      "actor": {
+        "kind": "user",
+        "id": "per_ada"
+      },
+      "request_id": null,
+      "data_domain": null,
+      "permission": null,
+      "prev_hash": null,
+      "hash": "sha256:343080bbd32f98e93f04fa603f29a37a6f8fca76c90b4e20a6059306686e2bfe"
+    },
+    {
+      "seq": 1,
+      "at": "2026-11-01T08:00:00Z",
+      "app_id": "acme.notes",
+      "app_version": "1.0.0",
+      "op": "kv.get",
+      "resource": "cache",
+      "decision": "deny",
+      "reason": "permission_denied",
+      "actor": {
+        "kind": "user",
+        "id": "per_ada"
+      },
+      "request_id": null,
+      "data_domain": null,
+      "permission": null,
+      "prev_hash": "sha256:343080bbd32f98e93f04fa603f29a37a6f8fca76c90b4e20a6059306686e2bfe",
+      "hash": "sha256:43faaf9ac23dbfd8173a32c9adabd17f8be050264428eef9158b556a449f2497"
+    },
+    {
+      "seq": 2,
+      "at": "2026-11-30T08:00:00Z",
+      "app_id": "acme.notes",
+      "app_version": "1.0.0",
+      "op": "kv.get",
+      "resource": "cache",
+      "decision": "deny",
+      "reason": "permission_denied",
+      "actor": {
+        "kind": "user",
+        "id": "per_ada"
+      },
+      "request_id": null,
+      "data_domain": null,
+      "permission": null,
+      "prev_hash": "sha256:43faaf9ac23dbfd8173a32c9adabd17f8be050264428eef9158b556a449f2497",
+      "hash": "sha256:c2114372552c3e978a3f433d7f9c104f366364a4fe7fa6aa4564517122eab11c"
+    },
+    {
+      "seq": 3,
+      "at": "2026-12-20T08:00:00Z",
+      "app_id": "acme.notes",
+      "app_version": "1.0.0",
+      "op": "kv.get",
+      "resource": "cache",
+      "decision": "deny",
+      "reason": "permission_denied",
+      "actor": {
+        "kind": "user",
+        "id": "per_ada"
+      },
+      "request_id": null,
+      "data_domain": null,
+      "permission": null,
+      "prev_hash": "sha256:c2114372552c3e978a3f433d7f9c104f366364a4fe7fa6aa4564517122eab11c",
+      "hash": "sha256:cffc59f4d14a4d7b441f0cdd97ed93b3d8e62d6e41eeaf1d84e425ca25bb9ed9"
+    }
+  ],
+  "steps": [
+    {
+      "days": 365,
+      "now": "2026-12-25T06:00:00Z",
+      "count": false,
+      "gives": 0
+    },
+    {
+      "days": 30,
+      "now": "2026-12-25T06:00:00Z",
+      "count": true,
+      "gives": 2
+    },
+    {
+      "days": 30,
+      "now": "2026-12-25T06:00:00Z",
+      "count": false,
+      "gives": 2
+    },
+    {
+      "days": 30,
+      "now": "2026-12-30T09:00:00Z",
+      "count": false,
+      "gives": 0
+    },
+    {
+      "days": 30,
+      "now": "2027-06-01T06:00:00Z",
+      "count": false,
+      "gives": 2
+    }
+  ],
+  "left": [
+    {
+      "seq": 4,
+      "at": "2026-12-25T06:00:00Z",
+      "app_id": "acme.notes",
+      "app_version": "1.0.0",
+      "op": "audit.cut",
+      "resource": null,
+      "decision": "allow",
+      "reason": null,
+      "actor": {
+        "kind": "job",
+        "id": "_sf.audit"
+      },
+      "request_id": null,
+      "data_domain": null,
+      "permission": null,
+      "details": "{\"days\":30,\"prev_hash\":\"sha256:43faaf9ac23dbfd8173a32c9adabd17f8be050264428eef9158b556a449f2497\",\"start\":2}",
+      "prev_hash": "sha256:cffc59f4d14a4d7b441f0cdd97ed93b3d8e62d6e41eeaf1d84e425ca25bb9ed9",
+      "hash": "sha256:787ae92362bb17393655c23f846f9e23fdc30607f7937f8a625bfbaee00fb4f9"
+    },
+    {
+      "seq": 5,
+      "at": "2027-06-01T06:00:00Z",
+      "app_id": "acme.notes",
+      "app_version": "1.0.0",
+      "op": "audit.cut",
+      "resource": null,
+      "decision": "allow",
+      "reason": null,
+      "actor": {
+        "kind": "job",
+        "id": "_sf.audit"
+      },
+      "request_id": null,
+      "data_domain": null,
+      "permission": null,
+      "details": "{\"days\":30,\"prev_hash\":\"sha256:cffc59f4d14a4d7b441f0cdd97ed93b3d8e62d6e41eeaf1d84e425ca25bb9ed9\",\"start\":4}",
+      "prev_hash": "sha256:787ae92362bb17393655c23f846f9e23fdc30607f7937f8a625bfbaee00fb4f9",
+      "hash": "sha256:07b58f5783430ed886bf34167921b98e39b531c50fad1323660afa496ecf2550"
+    }
+  ]
+}

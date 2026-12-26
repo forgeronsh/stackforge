@@ -22,7 +22,8 @@ use sf_term::Term;
 
 use crate::cli::{
     HostAppArgs, HostArgs, HostCommand, HostHeldMailsArgs, HostInitArgs, HostInstallArgs,
-    HostInviteArgs, HostPauseArgs, HostRestoreArgs, HostRevocationsArgs, HostRollbackArgs,
+    HostInviteArgs, HostPauseArgs, HostRemoveArgs, HostRestoreArgs, HostRevocationsArgs,
+    HostRollbackArgs,
 };
 use crate::codes;
 use crate::failure::Failure;
@@ -48,7 +49,64 @@ pub fn run(term: &Term, args: &HostArgs) -> Result<Exit, Failure> {
         HostCommand::Pause(app) => pause(term, &Socket::of(path)?, app, true),
         HostCommand::Resume(app) => pause(term, &Socket::of(path)?, app, false),
         HostCommand::HeldMails(args) => held_mails(term, &Socket::of(path)?, args),
-        HostCommand::Remove(app) => remove(term, &Socket::of(path)?, app),
+        HostCommand::Remove(args) => remove(term, &Socket::of(path)?, args),
+        HostCommand::Removed => removed(term, &Socket::of(path)?),
+        HostCommand::AuditRetention(keep) => {
+            let socket = Socket::of(path)?;
+            crate::retention::audit(term, keep, |set| match set {
+                Some(set) => socket.json("POST", "/v1/audit", set),
+                None => socket.json("GET", "/v1/audit", &Value::Null),
+            })
+        }
+        HostCommand::Agreements => {
+            let all = Socket::of(path)?.json("GET", "/v1/agreements", &Value::Null)?;
+            Ok(crate::agreements::show(term, &all))
+        }
+        HostCommand::Agree(agree) => {
+            let all = Socket::of(path)?.json("POST", "/v1/agreements", &agree.request())?;
+            Ok(crate::agreements::show(term, &all))
+        }
+        HostCommand::EndAgreement(of) => {
+            let all = Socket::of(path)?.json("POST", "/v1/agreements", &of.end())?;
+            Ok(crate::agreements::show(term, &all))
+        }
+        HostCommand::Holds => {
+            let held = Socket::of(path)?.json("GET", "/v1/holds", &Value::Null)?;
+            Ok(crate::holds::show(term, &held))
+        }
+        HostCommand::Hold(hold) => {
+            let held = Socket::of(path)?.json("POST", "/v1/holds", &hold.request())?;
+            Ok(crate::holds::show(term, &held))
+        }
+        HostCommand::EndHold(of) => {
+            let held = Socket::of(path)?.json("POST", "/v1/holds", &of.request(None))?;
+            Ok(crate::holds::show(term, &held))
+        }
+        HostCommand::ExportPerson(of) => {
+            let copy = format!("{}?copy=1", person_path(&of.person));
+            let found = Socket::of(path)?.json("GET", &copy, &Value::Null)?;
+            crate::person::save(term, of, &found)
+        }
+        HostCommand::ErasePerson(of) => {
+            let (socket, path) = (Socket::of(path)?, person_path(&of.person));
+            if !of.confirmed() {
+                let plan = socket.json("GET", &path, &Value::Null)?;
+                return Err(crate::person::plan(of, &plan));
+            }
+            let done = socket.json("POST", &path, &json!({ "force": of.force }))?;
+            crate::person::erased(term, of, &done)
+        }
+        HostCommand::Retention(args) => {
+            let (socket, path) = (
+                Socket::of(path)?,
+                format!("/v1/apps/{}/retention", args.app.app),
+            );
+            crate::retention::run(term, &args.app.app, &args.keep, |set| match set {
+                Some(set) => socket.json("POST", &path, set),
+                None => socket.json("GET", &path, &Value::Null),
+            })
+        }
+        HostCommand::PutBack(app) => put_back(term, &Socket::of(path)?, app),
         HostCommand::Invite(invite) => self::invite(term, &Socket::of(path)?, invite),
         HostCommand::Backup => back_up(term, path),
         HostCommand::Restore(args) => restore(term, path, args),
@@ -349,6 +407,14 @@ impl Printer {
                 MailEvent::Failed { id, app, error, .. } => say(
                     &format!("{} mail not sent: {error}", p.red("✗")),
                     json!({ "kind": "mail_failed", "id": id, "app": app, "error": error }),
+                ),
+                MailEvent::Received { app } => say(
+                    &format!("mail received for {}", p.cyan(&app)),
+                    json!({ "kind": "mail_received", "app": app }),
+                ),
+                MailEvent::Refused { app, reason } => say(
+                    &format!("{} mail refused for {app}: {reason}", p.yellow("▲")),
+                    json!({ "kind": "mail_refused", "app": app, "reason": reason }),
                 ),
             },
             ServeEvent::Server(ServerEvent::Backup(BackupEvent::Written { backup, ms })) => {
@@ -803,13 +869,63 @@ fn held_mails(term: &Term, socket: &Socket, args: &HostHeldMailsArgs) -> Result<
     Ok(term.end(Exit::Done, json!({ "app": app, "pause": view })))
 }
 
-fn remove(term: &Term, socket: &Socket, args: &HostAppArgs) -> Result<Exit, Failure> {
-    let answer = socket.json("DELETE", &format!("/v1/apps/{}", args.app), &Value::Null)?;
-    term.line(&format!(
-        "  {} is off the server. Its data is kept in {}.",
-        args.app,
-        word(&answer, "kept").unwrap_or("removed/")
-    ));
+fn remove(term: &Term, socket: &Socket, args: &HostRemoveArgs) -> Result<Exit, Failure> {
+    let (app, days) = (&args.app.app, args.keep_days);
+    if days == 0 && args.confirm.as_deref() != Some(app.as_str()) {
+        return Err(Failure::new(
+            Finding::error(
+                codes::NEEDS_ANSWER,
+                format!("Removing {app} with --keep-days 0 erases its data now, for good."),
+            )
+            .help(format!("add --confirm {app} to go on")),
+        ));
+    }
+    let answer = socket.json(
+        "DELETE",
+        &format!("/v1/apps/{app}?days={days}"),
+        &Value::Null,
+    )?;
+    if days == 0 {
+        term.line(&format!("  {app} is erased."));
+    } else {
+        term.line(&format!(
+            "  {app} is off the server. Its data waits {days} days in {}, then it is erased.",
+            word(&answer, "kept").unwrap_or("removed/")
+        ));
+        term.next(
+            &format!("stackforge host put-back {app}"),
+            "puts it back, with its data",
+        );
+    }
+    Ok(term.end(Exit::Done, answer))
+}
+
+fn person_path(person: &str) -> String {
+    format!("/v1/people/{}", crate::observe::encoded(person))
+}
+
+/// `stackforge host removed`.
+fn removed(term: &Term, socket: &Socket) -> Result<Exit, Failure> {
+    let answer = socket.json("GET", "/v1/removed", &Value::Null)?;
+    let apps = answer.get("apps").and_then(Value::as_array);
+    if apps.is_none_or(Vec::is_empty) {
+        term.line("  No removed app waits.");
+    }
+    for one in apps.into_iter().flatten() {
+        let until = one.get("until").and_then(Value::as_i64).map_or_else(
+            || "kept until you erase it".to_owned(),
+            |until| format!("until {}", backup::when(until)),
+        );
+        term.line(&format!("  {}  {until}", word(one, "app").unwrap_or("?")));
+    }
+    Ok(term.end(Exit::Done, answer))
+}
+
+/// `stackforge host put-back <app>`.
+fn put_back(term: &Term, socket: &Socket, args: &HostAppArgs) -> Result<Exit, Failure> {
+    let app = &args.app;
+    let answer = socket.json("POST", &format!("/v1/removed/{app}"), &json!({}))?;
+    term.line(&format!("  {app} is back, with its data."));
     Ok(term.end(Exit::Done, answer))
 }
 
@@ -961,12 +1077,22 @@ fn restore(term: &Term, path: &Path, args: &HostRestoreArgs) -> Result<Exit, Fai
             aside.display()
         ));
     }
+    if !restored.left_out.is_empty() {
+        term.line(&format!(
+            "  Left out, for they were removed since: {}.",
+            restored.left_out.join(", ")
+        ));
+    }
     term.line("  Everyone signs in again. A person disabled since then must be disabled again.");
+    if !known {
+        term.line("  This machine does not know which apps were erased since: remove them again.");
+    }
     term.next("stackforge host start", "runs the server");
     Ok(term.end(
         Exit::Done,
         json!({
             "about": restored.about,
+            "leftOut": restored.left_out,
             "aside": restored.aside.map(|a| a.display().to_string()),
         }),
     ))

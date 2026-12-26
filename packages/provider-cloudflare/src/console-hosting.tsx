@@ -535,6 +535,48 @@ export function eventsOf(org: HostingOrg, facts: HostingFactsView): HostingEvent
         line: "The version that ran before keeps running",
         state: "declined",
       });
+    else if (h.action === "removed")
+      events.push({
+        at,
+        title: `${who} removed`,
+        line: "Nothing of it runs, and it can be put back until its data is erased",
+        state: "declined",
+      });
+    else if (h.action === "put-back")
+      events.push({
+        at,
+        title: `${who} put back`,
+        line: "It runs again, with its data",
+        state: "done",
+      });
+    else if (h.action === "retention")
+      events.push({
+        at,
+        title: `${who} keeps its data another time`,
+        line: "The rows whose time is over are erased each night",
+        state: "done",
+      });
+    else if (h.action === "hold" || h.action === "hold-ended")
+      events.push({
+        at,
+        title: `${who} ${h.action === "hold" ? "holds a row" : "no longer holds a row"}`,
+        line: h.action === "hold" ? "Nothing erases it meanwhile" : "It goes when its time is over",
+        state: "done",
+      });
+    else if (h.action === "agreement" || h.action === "agreement-ended")
+      events.push({
+        at,
+        title: `${who} ${h.action === "agreement" ? "agrees to" : "ends"} the use of protected fields`,
+        line: h.action === "agreement" ? "The app opens them row by row" : "They stay closed",
+        state: "done",
+      });
+    else if (h.action === "erased")
+      events.push({
+        at,
+        title: `${who} erased`,
+        line: "Its data is gone, and no backup brings it back",
+        state: "done",
+      });
   }
   for (const b of facts.backups)
     events.push({

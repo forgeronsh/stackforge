@@ -2,11 +2,19 @@ import { z } from "zod";
 
 type Json = Record<string, unknown>;
 
-/** The JSON Schema of an input or output, as the build writes it: a date is an ISO string. */
-export function jsonSchemaOf(schema: z.ZodType, io: "input" | "output"): Json {
+/**
+ * The JSON Schema of an input or output, as the build writes it: a date is an ISO string.
+ * `metadata` is where descriptions and ids are read, zod's own registry when absent.
+ */
+export function jsonSchemaOf(
+  schema: z.ZodType,
+  io: "input" | "output",
+  metadata: typeof z.globalRegistry = z.globalRegistry,
+): Json {
   const json = z.toJSONSchema(schema, {
     target: "draft-2020-12",
     io,
+    metadata,
     unrepresentable: "any",
     override: (ctx) => {
       const type = (ctx.zodSchema as unknown as { _zod: { def: { type: string } } })._zod.def.type;

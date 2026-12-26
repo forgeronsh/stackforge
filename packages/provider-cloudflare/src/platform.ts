@@ -11,7 +11,7 @@ import type { TrustEnvelope } from "@stackforge/contracts/trust";
 import { euStub } from "./jurisdiction.ts";
 import { AccountsObject, type AccountBindings } from "./accounts.ts";
 import { r2BackupStore, type BackupStore } from "./backup.ts";
-import { appCode, codeMode, type CodeBindings } from "./code.ts";
+import { appCode, codeMode, readCode, type CodeBindings } from "./code.ts";
 import { ControlObject, type ControlBindings } from "./control.ts";
 import type { BuildObject } from "./builds.ts";
 import { DeployObject, r2BlobStore, type DeployOrgHost } from "./deploys.ts";
@@ -28,9 +28,12 @@ import {
   type HostBindings,
   domainsOf,
 } from "./hosts.ts";
+import { onMail, onMailEvents, type ComingMail } from "./mail-door.ts";
+import type { MailEvent } from "./mail-provider.ts";
 import { emailServiceMailer, type AppMailer } from "./mail-queue.ts";
 import type { PlatformMail } from "./http.ts";
 import type { InstallPlace } from "./grants.ts";
+import { placeOfDomain } from "./own-domains.ts";
 import { OrgHostObject as BaseOrgHost, type RevokedVersion } from "./org.ts";
 
 export { AccountsObject } from "./accounts.ts";
@@ -99,9 +102,20 @@ export class AppHostObject extends BaseAppHost {
     return bucket((this.env as PlatformBindings).SF_BACKUP_BUCKET);
   }
 
-  protected override appCode(): AppCode | null {
-    const digest = this.codeDigest();
+  protected override appCode(digest = this.codeDigest()): AppCode | null {
     return digest === null ? null : appCode(this.env as PlatformBindings, this.codeStore(), digest);
+  }
+
+  protected override async computeScript(path: string): Promise<Uint8Array<ArrayBuffer> | null> {
+    const digest = this.codeDigest();
+    const store = this.codeStore();
+    if (digest === null || store === null) return null;
+    const module = (await readCode(store, digest)).modules[path.slice("worker/".length)];
+    return typeof module === "object" && "data" in module ? new Uint8Array(module.data) : null;
+  }
+
+  protected override platformMail(org: string, message: PlatformMail): Promise<void> {
+    return sendMail(this.env as PlatformBindings, org, message);
   }
 
   protected override mailer({ org, app }: { org: string; app: string }): AppMailer | null {
@@ -109,6 +123,18 @@ export class AppHostObject extends BaseAppHost {
     return email === undefined || domain === undefined
       ? null
       : emailServiceMailer(email, domain, org, app);
+  }
+
+  protected override async noteMailLabel(label: string): Promise<void> {
+    const { SF_CONTROL: control } = this.env as PlatformBindings;
+    await control.get(control.idFromName("control")).noteMailLabel(label);
+  }
+
+  protected override async servedHere(host: string): Promise<boolean> {
+    const env = this.env as PlatformBindings;
+    if (env.SF_DOMAINS_ZONE === undefined) return false;
+    const control = env.SF_CONTROL.get(env.SF_CONTROL.idFromName("control"));
+    return (await placeOfDomain(control, host)) !== null;
   }
 
   protected override runIn(target: BridgeTarget, request: Request): Promise<Response> {
@@ -332,5 +358,23 @@ export default {
     // A deploy without what its mode needs answers nothing rather than half.
     codeMode(env);
     return frontDoor(request, platformDoor(env, ctx));
+  },
+
+  /** A mail for an address of an app (Email Routing's catch-all of SF_APP_MAIL_DOMAIN). */
+  async email(
+    message: ComingMail & Pick<ForwardableEmailMessage, "setReject">,
+    env: PlatformBindings,
+    ctx: PlatformContext,
+  ): Promise<void> {
+    await onMail(message, env.SF_APP_MAIL_DOMAIN, platformDoor(env, ctx));
+  },
+
+  /** What became of the apps' mails (Email Sending's event subscription, through a queue). */
+  async queue(
+    batch: Pick<MessageBatch<MailEvent>, "messages">,
+    env: PlatformBindings,
+    ctx: PlatformContext,
+  ): Promise<void> {
+    await onMailEvents(batch, platformDoor(env, ctx));
   },
 };

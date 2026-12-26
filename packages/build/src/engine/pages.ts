@@ -6,6 +6,12 @@ import type { Diagnostic } from "@stackforge/contracts/worker";
  */
 export const PAGES_DIR = "_sf/pages";
 
+/**
+ * What the public address of the app serves of its pages: their own document, and under `pages/`
+ * their own module, with no code of the pages for the members. The front doors read it there.
+ */
+export const PUBLIC_DIR = "_sf/public";
+
 /** A path segment C1 accepts (`BundlePath`): no dot first, no space, nothing hidden. */
 const SEGMENT = /^[A-Za-z0-9_@-][A-Za-z0-9._@-]*$/;
 

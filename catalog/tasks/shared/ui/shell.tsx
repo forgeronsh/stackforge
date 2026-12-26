@@ -1,10 +1,7 @@
-// The frame every page of Tasks sits in: the workspace shell of @forgeron/ui, with the
-// Organization's switcher on top of the places, the person at the bottom, the page in the raised
-// panel under its title bar. The shell knows no data but the inbox's unread count, which a page
-// may hand it.
+// The frame every page of Tasks sits in: the frame of every app, with its places in the menu. It
+// knows no data but the inbox's unread count, which a page may hand it.
 import {
   BoxIcon,
-  Home01Icon,
   InboxIcon,
   LayerIcon,
   PlusIcon,
@@ -14,18 +11,13 @@ import {
   UserCircleIcon,
   ZapIcon,
 } from "@forgeron/icons";
-import {
-  AccountMenu,
-  AppSwitcher,
-  WorkspaceShell,
-  type WorkspaceLink,
-} from "@stackforge/ui/blocks/workspace";
 import { Button } from "@stackforge/ui/button";
 import { Blueprint, type BlueprintScene } from "@stackforge/ui/blueprint";
+import { AppFrame } from "@stackforge/ui/frame";
 import { Icon } from "@stackforge/ui/icon";
 import { PixelLoader } from "@stackforge/ui/pixel-loader";
 import "@stackforge/ui/styles.css";
-import { Link, useLauncher, useLocation, useQuery } from "@stackforge/sdk/pages";
+import { useLocation, useQuery } from "@stackforge/sdk/pages";
 import { useEffect, useState, type ReactNode } from "react";
 
 import type { listProjects } from "../../modules/planning/index.ts";
@@ -64,13 +56,6 @@ function current(to: string, pathname: string, search: URLSearchParams): boolean
   return path === "/issues" ? (query === "mine=1") === mine && pathname === "/issues" : true;
 }
 
-/** The places' links go through the router of the pages. */
-const RouterLink: WorkspaceLink = (props) => (
-  <Link to={props.href} className={props.className} aria-current={props["aria-current"]}>
-    {props.children}
-  </Link>
-);
-
 /**
  * The frame of a page. `unread` is the inbox's count, when the page knows it. `flush` hands the
  * whole panel to the page (lists and boards draw edge to edge); otherwise the body is a column.
@@ -87,8 +72,6 @@ export function Shell(props: {
   children: ReactNode;
 }) {
   const { pathname, search } = useLocation();
-  const launcher = useLauncher();
-  const person = launcher?.person.name ?? launcher?.person.email ?? "You";
   const people = usePeople(props.people);
   const found = useQuery<typeof lookup>("teams.lookup", {});
   const projects = useQuery<typeof listProjects>("planning.projects", {});
@@ -113,17 +96,8 @@ export function Shell(props: {
   return (
     <CatalogContext value={catalog}>
       <PeopleContext value={people}>
-        <WorkspaceShell
+        <AppFrame
           label="Tasks"
-          link={RouterLink}
-          switcher={
-            <AppSwitcher
-              organization={launcher?.organization.name ?? "Tasks"}
-              apps={launcher?.apps ?? []}
-              current={launcher?.current ?? "tasks"}
-              hub={launcher?.hub}
-            />
-          }
           nav={PLACES.map((section) => ({
             ...("title" in section ? { title: section.title } : {}),
             items: section.items.map((place) => ({
@@ -136,25 +110,6 @@ export function Shell(props: {
                 : {}),
             })),
           }))}
-          account={
-            launcher ? (
-              <AccountMenu
-                wide
-                person={{
-                  name: person,
-                  email: launcher.person.email,
-                  detail: launcher.person.teams.map((t) => t.name).join(", ") || null,
-                }}
-                links={[
-                  ...(launcher.account
-                    ? [{ label: "Your account", href: launcher.account, icon: UserCircleIcon }]
-                    : []),
-                  ...(launcher.hub ? [{ label: "Hub", href: launcher.hub, icon: Home01Icon }] : []),
-                ]}
-                signOut={{ label: "Sign out of every app", href: launcher.signOut }}
-              />
-            ) : null
-          }
           title={props.title}
           actions={
             <>
@@ -173,7 +128,7 @@ export function Shell(props: {
           }
         >
           {props.flush ? props.children : <div className="fg-ws-body">{props.children}</div>}
-        </WorkspaceShell>
+        </AppFrame>
         {creating ? <NewIssue teamId={props.teamId} onClose={() => setCreating(false)} /> : null}
       </PeopleContext>
     </CatalogContext>

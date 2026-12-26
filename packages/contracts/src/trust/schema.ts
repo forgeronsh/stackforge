@@ -513,6 +513,32 @@ const JobActorSchema = z.strictObject({
 /** Another app of the organization that calls this one by itself: no person is behind it. */
 const AppActorSchema = z.strictObject({ kind: z.literal("app"), app: OwnedIdSchema });
 
+/** Whoever asks at the public address of an app: nobody signed in, so nobody is named. */
+const AnyoneActorSchema = z.strictObject({
+  kind: z.literal("anyone"),
+  /** Made by the host from the network address and the day, which it does not say. */
+  id: z.string().regex(/^v_[0-9a-f]{16}$/),
+});
+
+/** A guest of the app, who is no member of the Organization and exists in this app alone. */
+const GuestActorSchema = z.strictObject({
+  kind: z.literal("guest"),
+  // Named: in Rust, the `id` of two actors would otherwise be one type, of the first pattern.
+  id: idOf("gst").meta({ id: "GuestId" }),
+});
+
+/**
+ * A program the Organization gave an account of its own (`sfk_` keys): what it may do is said app
+ * by app, and it stays when the person who made it leaves.
+ */
+const MachineActorSchema = z.strictObject({
+  kind: z.literal("machine"),
+  machine: idOf("mch"),
+  /** The key it came with, for the audit log and for revoking it. */
+  key: idOf("key"),
+  access: z.array(z.string().min(1).max(64)).max(64),
+});
+
 /**
  * The claims inside a ticket. The host front issues it for each request, job run or delivery;
  * the app copies it as `ctx.ticket`; the host checks the MAC, the expiry and that `app` is the
@@ -525,7 +551,14 @@ export const TicketClaimsSchema = z
     host: z.string().min(1).max(64),
     app: OwnedIdSchema,
     rid: z.string().min(1).max(128),
-    actor: z.discriminatedUnion("kind", [UserActorSchema, JobActorSchema, AppActorSchema]),
+    actor: z.discriminatedUnion("kind", [
+      UserActorSchema,
+      JobActorSchema,
+      AppActorSchema,
+      AnyoneActorSchema,
+      GuestActorSchema,
+      MachineActorSchema,
+    ]),
     /** How many apps led each other to this work; absent, none did. */
     hops: z.int().min(0).max(64).optional(),
     /** Seconds since the epoch. */

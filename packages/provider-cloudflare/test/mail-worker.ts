@@ -4,16 +4,21 @@
  */
 import { AppHostObject as BaseAppHost, configFromHeader } from "../src/hosts.ts";
 import type { HostBindings } from "../src/hosts.ts";
-import type { OrgHostObject } from "../src/org.ts";
-import type { MailNews } from "@stackforge/host-core";
+import { OrgHostObject as BaseOrgHost } from "../src/org.ts";
+import type { ChatAnswer, MailNews, SmsAccount, SmsRequest } from "@stackforge/host-core";
+import { chatSecret, type ChatPost } from "../src/chat-queue.ts";
+import type { SmsAsk } from "../src/sms-queue.ts";
 import { emailServiceMailer, type AppMailer } from "../src/mail-queue.ts";
 
 export { DatabaseObject } from "../src/hosts.ts";
-export { OrgHostObject } from "../src/org.ts";
 
 /** The messages the service took, and what it answers to the next ones (null: it takes them). */
 const taken: unknown[] = [];
 let failure: { code?: string; type?: "TypeError" } | null = null;
+
+/** What was posted in the chat tools, and what they answer to the next ones, the last one kept. */
+const posted: { address: string; body: unknown }[] = [];
+let answers: ChatAnswer[] = [{ posted: true }];
 
 const email = {
   async send(message: { attachments?: { content: Uint8Array }[] }) {
@@ -34,9 +39,59 @@ const email = {
   },
 } as unknown as SendEmail;
 
+/** What the provider of text messages was asked, and what it answers next, the last one kept. */
+const asked: SmsRequest[] = [];
+let says: ({ status: number; body: string } | null)[] = [];
+const provider: SmsAsk = async (request) => {
+  asked.push(request);
+  return (says.length > 1 ? says.shift() : says[0]) ?? null;
+};
+
+/** An Organization whose Vault holds the addresses the test gives, by channel. */
+export class OrgHostObject extends BaseOrgHost {
+  readonly #addresses = new Map<string, string>();
+
+  connectTo(channel: string, address: string): void {
+    this.#addresses.set(chatSecret(channel), address);
+  }
+
+  override async secretValue(_app: string, name: string): Promise<string | undefined> {
+    return this.#addresses.get(name);
+  }
+
+  override async setSecret(_app: string, _person: string, name: string, value: string) {
+    this.#addresses.set(name, value);
+    return 0;
+  }
+
+  protected override smsAsk(): SmsAsk {
+    return provider;
+  }
+}
+
 export class AppHostObject extends BaseAppHost {
   protected override mailer({ org, app }: { org: string; app: string }): AppMailer {
     return emailServiceMailer(email, "apps.forgeron.test", org, app);
+  }
+
+  protected override chatPost(): ChatPost {
+    return async (address, body) => {
+      posted.push({ address, body });
+      return (answers.length > 1 ? answers.shift() : answers[0]) ?? { posted: true };
+    };
+  }
+
+  protected override smsAsk(): SmsAsk {
+    return provider;
+  }
+
+  async texts() {
+    const kept = this.ctx.storage.sql.exec("SELECT message FROM sf_sms_queue").toArray();
+    return {
+      ...this.smsLog(10),
+      kept: kept.filter((row) => row["message"] !== null).length,
+      alarm: await this.ctx.storage.getAlarm(),
+    };
   }
 
   /** Lets `ms` pass for the queue, then what the alarm would do. */
@@ -46,8 +101,20 @@ export class AppHostObject extends BaseAppHost {
       ms,
       ms,
     );
+    this.ctx.storage.sql.exec("UPDATE sf_chat_queue SET due = due - ?", ms);
+    this.ctx.storage.sql.exec("UPDATE sf_chat_hold SET until = until - ?", ms);
+    this.ctx.storage.sql.exec("UPDATE sf_sms_queue SET due = due - ?", ms);
     this.ctx.storage.sql.exec("UPDATE sf_rate SET until = until - ?", ms);
     await this.wake();
+  }
+
+  async chats() {
+    const kept = this.ctx.storage.sql.exec("SELECT message FROM sf_chat_queue").toArray();
+    return {
+      log: this.chatLog(10).toReversed(),
+      kept: kept.filter((row) => row["message"] !== null).length,
+      alarm: await this.ctx.storage.getAlarm(),
+    };
   }
 
   async queue() {
@@ -88,6 +155,45 @@ export default {
         return Response.json(null);
       case "/queue":
         return Response.json(await host.queue());
+      case "/tools":
+        answers = body;
+        return Response.json(posted.splice(0));
+      case "/connect": {
+        const { channel, address } = body as { channel: string; address: string };
+        const org = env.SF_ORG_HOST.get(env.SF_ORG_HOST.idFromName(name.split("/")[0]!));
+        await org.connectTo(channel, address);
+        return Response.json(null);
+      }
+      case "/chats":
+        return Response.json(await host.chats());
+      case "/try":
+        return Response.json(await host.testChat(String(body)));
+      case "/texts":
+        return Response.json(await host.texts());
+      case "/provider":
+        says = body;
+        return Response.json(asked.splice(0));
+      case "/sms": {
+        const { account, prefixes, limit } = body as {
+          account: SmsAccount;
+          prefixes: string[];
+          limit: number;
+        };
+        const org = env.SF_ORG_HOST.get(env.SF_ORG_HOST.idFromName(name.split("/")[0]!));
+        await org.connectSms(account, prefixes, "@ada");
+        return Response.json(await org.setSmsLimit(null, limit));
+      }
+      case "/phone": {
+        const [person, ...given] = body as string[];
+        const org = env.SF_ORG_HOST.get(env.SF_ORG_HOST.idFromName(name.split("/")[0]!));
+        const [what, value = ""] = given;
+        if (what === "add")
+          return Response.json(await org.addPerson({ email: "lea@moreau.fr", name: "Lea" }));
+        if (what === "give") return Response.json(await org.givePhone(person!, value));
+        if (what === "prove") return Response.json(await org.provePhone(person!, value));
+        if (what === "forget") await org.forgetPhone(person!);
+        return Response.json(await org.phoneShown(person!));
+      }
       case "/news": {
         const { id, ...news } = body as { id: string } & MailNews;
         await host.mailNews(id, news);
@@ -103,7 +209,7 @@ export default {
       case "/backup": {
         const kept = await host.exportData();
         await host.importData(kept as never);
-        return Response.json(JSON.stringify(kept).includes("sf_mail_queue"));
+        return Response.json(/sf_(mail|chat|sms)_queue/.test(JSON.stringify(kept)));
       }
       case "/pause": {
         const { paused, mails } = body as {

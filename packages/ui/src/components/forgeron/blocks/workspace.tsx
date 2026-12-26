@@ -15,17 +15,12 @@ import {
 } from "react";
 import { Avatar } from "../avatar";
 import { Button } from "../button";
+import { Segmented } from "../controls";
 import { cx } from "../cx";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "../dropdown-menu";
 import { Icon } from "../icon";
 import { IconButton } from "../identity";
 import { Count } from "../trame-marks";
+import { WorkspacePanel } from "./workspace-panel";
 
 /** One app of the organization, as the switcher lists it. */
 export interface WorkspaceApp {
@@ -35,14 +30,20 @@ export interface WorkspaceApp {
   url: string;
   /** An image for its mark; none: its first letter. */
   icon?: string | null;
+  /** How many things of the app wait for the person: a number on its mark. */
+  waiting?: number;
+}
+
+/** Another organization the person belongs to. */
+export interface WorkspaceOrganization {
+  name: string;
+  url: string;
 }
 
 /** The person signed in. */
 export interface WorkspacePerson {
   name: string;
   email?: string | null;
-  /** One line under the name in the sidebar (a team, a role). */
-  detail?: string | null;
 }
 
 /** A link of the account menu. */
@@ -66,7 +67,9 @@ export interface WorkspaceNavItem {
 
 export interface WorkspaceNavSection {
   title?: string;
-  items: ReadonlyArray<WorkspaceNavItem>;
+  items?: ReadonlyArray<WorkspaceNavItem>;
+  /** The app's own rows, after the items: a tree of pages. */
+  content?: ReactNode;
 }
 
 /** What draws an internal link: an anchor by default, a router's link in an app. */
@@ -88,7 +91,7 @@ function initial(name: string): string {
   return name.trim().charAt(0).toUpperCase() || "?";
 }
 
-/** The mark of an app: a key with its image, or its first letter. `system` draws it in ink. */
+/** The mark of an app: its image alone, or a key with its first letter. `system` draws it in ink. */
 export function AppMark(props: {
   app: Pick<WorkspaceApp, "name" | "icon">;
   size?: number;
@@ -108,7 +111,7 @@ export function AppMark(props: {
       aria-hidden="true"
     >
       {props.app.icon ? (
-        <img src={props.app.icon} alt="" width={size - 2} height={size - 2} />
+        <img src={props.app.icon} alt="" width={size} height={size} />
       ) : (
         initial(props.app.name)
       )}
@@ -116,23 +119,15 @@ export function AppMark(props: {
   );
 }
 
-/** Closes a popover on Escape or a click outside `ref`. */
-function useDismiss(open: boolean, close: () => void, ref: { current: HTMLElement | null }) {
-  useEffect(() => {
-    if (!open) return;
-    const off = (event: MouseEvent) => {
-      if (ref.current && !ref.current.contains(event.target as Node)) close();
-    };
-    const esc = (event: KeyboardEvent) => {
-      if (event.key === "Escape") close();
-    };
-    document.addEventListener("mousedown", off);
-    document.addEventListener("keydown", esc);
-    return () => {
-      document.removeEventListener("mousedown", off);
-      document.removeEventListener("keydown", esc);
-    };
-  }, [open, close, ref]);
+/** How many things wait, on a mark or a tile. Nothing for none. */
+export function WaitingCount({ value }: { value: number | undefined }) {
+  if (!value) return null;
+  return (
+    <span className="fg-ws-num">
+      {value > 99 ? "99+" : value}
+      <span className="fg-ws-sr"> waiting for you</span>
+    </span>
+  );
 }
 
 export interface AppSwitcherProps {
@@ -140,9 +135,13 @@ export interface AppSwitcherProps {
   apps: ReadonlyArray<WorkspaceApp>;
   /** The id of the app the page belongs to; none: the button shows the organization. */
   current?: string;
-  /** The hub's address: a "Back to the hub" key closes the panel, except on the hub. */
+  /** A place that is not one of the apps (the person's account): its name and its mark. */
+  place?: Pick<WorkspaceApp, "name" | "icon">;
+  /** The hub's address: a "Back to the Hub" key under the apps, except on the hub. */
   hub?: string | null;
-  /** Ids of the apps drawn as system apps (Administration). */
+  /** The person's other organizations, under the apps. */
+  organizations?: ReadonlyArray<WorkspaceOrganization>;
+  /** Ids of the apps drawn as system apps when they have no image. */
   system?: ReadonlyArray<string>;
   /** Drawn when no app is open to the person. */
   empty?: ReactNode;
@@ -150,118 +149,150 @@ export interface AppSwitcherProps {
 
 /** The switcher: the current app (or the organization) and, open, every app of the person. */
 export function AppSwitcher(props: AppSwitcherProps) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  useDismiss(open, () => setOpen(false), ref);
-  const here = props.apps.find((app) => app.id === props.current);
+  const here = props.place ?? props.apps.find((app) => app.id === props.current);
   const isSystem = (id: string) => props.system?.includes(id) ?? false;
+  const away = props.place !== undefined || (props.current ?? "hub") !== "hub";
+  const others = props.organizations ?? [];
   return (
-    <div className="fg-ws-launch" ref={ref}>
-      <button
-        type="button"
-        className="fg-ws-switch"
-        aria-haspopup="true"
-        aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
+    <div className="fg-ws-launch">
+      <WorkspacePanel
+        label="Apps"
+        width={320}
+        trigger={
+          <button type="button" className="fg-ws-switch">
+            {here ? (
+              <AppMark
+                app={here}
+                size={here.icon ? 20 : 18}
+                system={!props.place && isSystem(props.current ?? "")}
+              />
+            ) : (
+              <Avatar name={props.organization} size={20} variant="ink" />
+            )}
+            <b>{here ? here.name : props.organization}</b>
+            <Icon icon={ArrowDown01Icon} size={12} variant="mono" className="fg-faint" />
+          </button>
+        }
       >
-        {here ? (
-          <AppMark app={here} size={here.icon ? 20 : 18} system={isSystem(here.id)} />
+        {props.apps.length === 0 ? (
+          <p className="fg-ws-none">{props.empty ?? "No app is open to you yet."}</p>
         ) : (
-          <Avatar name={props.organization} size={18} variant="ink" />
-        )}
-        <b>{here ? here.name : props.organization}</b>
-        <Icon icon={ArrowDown01Icon} size={12} variant="mono" className="fg-faint" />
-      </button>
-      {open ? (
-        <div className="fg-ws-pop" role="dialog" aria-label="Apps">
-          <div className="fg-ws-pop-h">{props.organization}</div>
-          {props.apps.length === 0 ? (
-            <div className="fg-ws-pop-empty">{props.empty ?? "No app is open to you yet."}</div>
-          ) : (
-            <nav className="fg-ws-grid" aria-label="Apps">
-              {props.apps.map((app) => (
+          <nav className="fg-ws-grid" aria-label="Apps">
+            {props.apps.map((app) => {
+              const current = !props.place && app.id === props.current;
+              return (
                 <a
                   key={app.id}
                   href={app.url}
                   title={app.summary ?? app.name}
-                  className={cx("fg-ws-tile", app.id === props.current && "fg-on")}
-                  aria-current={app.id === props.current ? "page" : undefined}
+                  className="fg-ws-tile"
+                  aria-current={current ? "page" : undefined}
                 >
-                  <AppMark app={app} system={isSystem(app.id)} />
-                  <span>{app.name}</span>
+                  <span className="fg-ws-tile-mark">
+                    <AppMark app={app} size={36} system={isSystem(app.id)} />
+                    <WaitingCount value={app.waiting} />
+                  </span>
+                  <span className="fg-ws-tile-n">{app.name}</span>
                 </a>
-              ))}
-            </nav>
-          )}
-          {props.hub && props.current !== undefined && props.current !== "hub" ? (
-            <Button href={props.hub} className="fg-ws-back">
-              <Icon icon={Home01Icon} size={12} variant="mono" />
-              Back to the hub
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
+              );
+            })}
+          </nav>
+        )}
+        {props.hub && away ? (
+          <Button href={props.hub} className="fg-ws-wide">
+            <Icon icon={Home01Icon} size={12} variant="mono" />
+            Back to the Hub
+          </Button>
+        ) : null}
+        {others.length > 0 ? (
+          <>
+            <div className="fg-ws-panel-l">
+              {others.length === 1 ? "Your other Organization" : "Your other Organizations"}
+            </div>
+            {others.map((organization) => (
+              <a key={organization.url} href={organization.url} className="fg-ws-item">
+                <Avatar name={organization.name} size={20} variant="ink" />
+                {organization.name}
+              </a>
+            ))}
+          </>
+        ) : null}
+      </WorkspacePanel>
     </div>
   );
 }
+
+export type WorkspaceTheme = "light" | "dark";
 
 export interface AccountMenuProps {
   person: WorkspacePerson;
   links?: ReadonlyArray<WorkspaceMenuLink>;
   signOut?: WorkspaceMenuLink;
-  /** The sidebar's form: the name and its line beside the avatar. */
+  /** The theme shown and what changes it; without `onThemeChange`, no choice of theme. */
+  theme?: WorkspaceTheme;
+  onThemeChange?: (theme: WorkspaceTheme) => void;
+  /** The sidebar's form: the name beside the avatar, the panel above. */
   wide?: boolean;
   size?: number;
 }
 
-/** The person's menu: who is signed in, their account, sign out. */
+/** The person's menu: who is signed in, their account, the theme, sign out. */
 export function AccountMenu(props: AccountMenuProps) {
-  const { person } = props;
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        render={
-          <button
-            type="button"
-            className={cx("fg-ws-acct", props.wide && "fg-ws-acct-wide")}
-            aria-label={`${person.name}: account`}
-          >
-            <Avatar name={person.name} size={props.size ?? 20} />
-            {props.wide ? (
-              <span className="fg-ws-acct-n">
-                {person.name}
-                {person.detail ? <span className="fg-faint">{person.detail}</span> : null}
-              </span>
-            ) : null}
-          </button>
-        }
-      />
-      <DropdownMenuContent align={props.wide ? "start" : "end"}>
-        <div className="fg-ws-acct-h">
-          <b>{person.name}</b>
-          {person.email && person.email !== person.name ? (
-            <span className="fg-faint">{person.email}</span>
-          ) : null}
-        </div>
-        {props.links?.length ? <DropdownMenuSeparator /> : null}
-        {props.links?.map((link) => (
-          <DropdownMenuItem key={link.href} render={<a href={link.href} />}>
-            {link.icon ? <Icon icon={link.icon} size={12} variant="mono" /> : null}
-            {link.label}
-          </DropdownMenuItem>
-        ))}
-        {props.signOut ? (
-          <>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem render={<a href={props.signOut.href} />}>
-              <Icon icon={props.signOut.icon ?? Logout01Icon} size={12} variant="mono" />
-              {props.signOut.label}
-            </DropdownMenuItem>
-          </>
-        ) : null}
-      </DropdownMenuContent>
-    </DropdownMenu>
+  const { person, onThemeChange } = props;
+  const item = (link: WorkspaceMenuLink, icon: IconDefinition | undefined) => (
+    <a key={link.href + link.label} href={link.href} className="fg-ws-item">
+      {icon ? <Icon icon={icon} size={12} variant="mono" /> : null}
+      {link.label}
+    </a>
   );
+  return (
+    <WorkspacePanel
+      label="Your account"
+      width={248}
+      side={props.wide ? "top" : "bottom"}
+      align={props.wide ? "start" : "end"}
+      trigger={
+        <button
+          type="button"
+          className={cx("fg-ws-acct", props.wide && "fg-ws-acct-wide")}
+          aria-label={`${person.name}, your account`}
+        >
+          <Avatar name={person.name} size={props.size ?? 20} />
+          {props.wide ? <span className="fg-ws-acct-n">{person.name}</span> : null}
+        </button>
+      }
+    >
+      <div className="fg-ws-acct-h">
+        <Avatar name={person.name} size={32} />
+        <span>
+          <b>{person.name}</b>
+          {person.email && person.email !== person.name ? <span>{person.email}</span> : null}
+        </span>
+      </div>
+      {props.links?.map((link) => item(link, link.icon))}
+      {onThemeChange ? (
+        <div className="fg-ws-item fg-ws-item-set">
+          Theme
+          <Segmented
+            size="sm"
+            label="Theme"
+            value={props.theme ?? "light"}
+            onChange={(value) => onThemeChange(value === "dark" ? "dark" : "light")}
+            options={[
+              { value: "light", label: "Light" },
+              { value: "dark", label: "Dark" },
+            ]}
+          />
+        </div>
+      ) : null}
+      {props.signOut ? item(props.signOut, props.signOut.icon ?? Logout01Icon) : null}
+    </WorkspacePanel>
+  );
+}
+
+/** The foot of an app's menu: the person (an {@link AccountMenu} with `wide`), then the bell. */
+export function WorkspaceFoot(props: { children: ReactNode }) {
+  return <div className="fg-ws-foot">{props.children}</div>;
 }
 
 export interface WorkspaceShellProps {
@@ -270,7 +301,7 @@ export interface WorkspaceShellProps {
   /** Keys beside the switcher (search, new). */
   tools?: ReactNode;
   nav: ReadonlyArray<WorkspaceNavSection>;
-  /** The bottom of the sidebar (an {@link AccountMenu} with `wide`). */
+  /** The bottom of the sidebar (a {@link WorkspaceFoot}). */
   account?: ReactNode;
   /** The title bar: the page's name or its crumbs, and its actions on the right. */
   title: ReactNode;
@@ -281,6 +312,8 @@ export interface WorkspaceShellProps {
   bodyClassName?: string;
   /** The navigation's name for assistive technology. */
   label?: string;
+  /** A menu of 250px instead of 232, when its rows are long. */
+  wide?: boolean;
   /** `fg-ws-framed` draws it as a framed window of fixed height (a preview) instead of the page. */
   className?: string;
   children: ReactNode;
@@ -299,7 +332,8 @@ export function WorkspaceShell(props: WorkspaceShellProps) {
     const frame = root.current;
     side.current?.querySelector<HTMLElement>("a, button")?.focus();
     const key = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
+      // A panel opened from the sidebar takes its own Escape first.
+      if (event.key === "Escape" && !document.querySelector(".fg-ws-panel")) setOpen(false);
     };
     document.addEventListener("keydown", key);
     return () => {
@@ -325,7 +359,7 @@ export function WorkspaceShell(props: WorkspaceShellProps) {
   return (
     <div
       ref={root}
-      className={cx("fg-app fg-ws-app", props.className)}
+      className={cx("fg-app fg-ws-app", props.wide && "fg-ws-wide", props.className)}
       data-drawer={open ? "open" : undefined}
     >
       <aside
@@ -349,7 +383,8 @@ export function WorkspaceShell(props: WorkspaceShellProps) {
           {props.nav.map((section, i) => (
             <div key={section.title ?? i}>
               {section.title ? <div className="fg-nav-l">{section.title}</div> : null}
-              {section.items.map(item)}
+              {section.items?.map(item)}
+              {section.content}
             </div>
           ))}
         </nav>

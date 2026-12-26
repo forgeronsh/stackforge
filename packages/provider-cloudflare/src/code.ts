@@ -13,6 +13,9 @@ import { BUNDLE_INDEX, BundleSchema, bundleDigest } from "@stackforge/contracts/
 
 import type { BackupStore } from "./backup.ts";
 import type { AppCode } from "./hosts.ts";
+import type { Loader, WorkerModule, WorkerModules } from "./loader.ts";
+
+export type { WorkerModule, WorkerModules } from "./loader.ts";
 
 /** An app version uploaded to a Workers for Platforms namespace, one script per version. */
 export function namespaceCode(
@@ -24,41 +27,9 @@ export function namespaceCode(
   return { entrypoint: (props) => namespace.get(script, { props }) };
 }
 
-/** A module as a Worker Loader takes it: a `.js` text, or typed. */
-export type WorkerModule =
-  | string
-  | { js: string }
-  | { text: string }
-  | { json: unknown }
-  | { data: ArrayBuffer }
-  | { wasm: ArrayBuffer };
-
-/** The modules of an app version, and the one that runs first. */
-export interface WorkerModules {
-  mainModule: string;
-  modules: Record<string, WorkerModule>;
-}
-
 /** An app version loaded by a Worker Loader (Dynamic Workers): its modules by digest. */
 export function loadedCode(
-  loader: {
-    get(
-      id: string,
-      code: () => Promise<{
-        compatibilityDate: string;
-        compatibilityFlags: string[];
-        mainModule: string;
-        modules: Record<string, WorkerModule>;
-        globalOutbound: null;
-        tails?: unknown[];
-      }>,
-    ): {
-      getEntrypoint(
-        name?: string,
-        options?: { props?: unknown },
-      ): { fetch(request: Request): Promise<Response> };
-    };
-  },
+  loader: Loader,
   id: string,
   modules: () => Promise<WorkerModules>,
   /** Makes the tail that keeps this code's logs and errors (`ctx.exports.AppLogTail`), if any. */
@@ -87,7 +58,7 @@ export interface CodeBindings {
   /** `loader` (default) or `namespace`. */
   SF_APP_CODE?: string;
   /** The Worker Loader (`loader` mode). */
-  SF_LOADER?: Parameters<typeof loadedCode>[0];
+  SF_LOADER?: Loader;
   /** This worker's own `AppLogTail`, as a service binding: the tail of a Durable Object's loads. */
   SF_APP_TAIL?: unknown;
   /** The dispatch namespace (`namespace` mode). */

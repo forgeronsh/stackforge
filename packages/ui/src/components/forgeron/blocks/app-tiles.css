@@ -1,0 +1,111 @@
+/* Block: the apps of the hub's home (app-tiles), and the grain (grain.tsx) with its tones. */
+.fg-grain {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+}
+.fg-grain,
+.fg-tone-grey {
+  --grain-1: var(--line-2);
+  --grain-2: var(--ink-3);
+}
+.fg-tone-orange > .fg-grain {
+  --grain-1: light-dark(#ffc7a3, #65300f);
+  --grain-2: light-dark(#c24100, #e8671f);
+}
+.fg-tone-green > .fg-grain {
+  --grain-1: light-dark(#97e8c3, #13543c);
+  --grain-2: light-dark(#0a7a55, #25b483);
+}
+.fg-tone-blue > .fg-grain {
+  --grain-1: light-dark(#aad4ff, #1b437f);
+  --grain-2: light-dark(#1860d8, #4c94ff);
+}
+.fg-tone-pink > .fg-grain {
+  --grain-1: light-dark(#ffbcdd, #6a1f4b);
+  --grain-2: light-dark(#c02476, #ee5ba8);
+}
+
+.fg-apptiles {
+  display: grid;
+  grid-template-columns: repeat(var(--n), minmax(0, 1fr));
+  gap: 16px 12px;
+}
+.fg-apptile {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+  color: var(--ink);
+  text-decoration: none;
+}
+.fg-apptile-view {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 80px;
+  border: 1px solid var(--rim);
+  border-radius: var(--r3);
+  background: var(--surface);
+  box-shadow: var(--elev-key);
+  overflow: hidden;
+}
+.fg-apptile:hover .fg-apptile-view {
+  border-color: var(--ink-3);
+}
+.fg-apptile:active .fg-apptile-view {
+  box-shadow: var(--elev-press);
+}
+.fg-apptile:focus-visible {
+  outline: none;
+}
+.fg-apptile:focus-visible .fg-apptile-view {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+.fg-apptile-view > .fg-ws-mark {
+  position: relative;
+}
+.fg-apptile-view > .fg-ws-num {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  min-width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  font-size: 12px;
+  box-shadow: none;
+}
+.fg-apptile > b {
+  padding: 0 3px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 700 14px/18px var(--px);
+}
+.fg-apptile-all .fg-apptile-view {
+  border-color: var(--line-2);
+  background: none;
+  box-shadow: none;
+  color: var(--ink-3);
+}
+.fg-apptile-all > b {
+  color: var(--ink-2);
+}
+.fg-apptile-sk {
+  width: 100%;
+  border-radius: var(--r3);
+}
+@media (max-width: 760px) {
+  .fg-apptiles {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px 10px;
+    padding: 0 6px;
+  }
+  .fg-apptile > b {
+    font-size: 12px;
+    letter-spacing: -0.02em;
+  }
+}

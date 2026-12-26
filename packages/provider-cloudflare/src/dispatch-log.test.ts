@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BackupStore } from "./backup.ts";
 import { appCode, loadedCode } from "./code.ts";
 import { dispatch, type Dispatch } from "./dispatch.ts";
+import type { AppCode } from "./hosts.ts";
 
 const person = { id: "p1", session: "s1", levels: [], assurance: "none" };
 
@@ -50,9 +51,20 @@ describe("dispatch logs", () => {
     });
   });
 
+  it("hands the app its own address with the request", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const origin = "https://app-moreau.forgeron.run";
+    const entrypoint = vi.fn<AppCode["entrypoint"]>(() => ({
+      fetch: async () => new Response("ok"),
+    }));
+    const asked = make(async () => ({ ticket: "ticket", origin }));
+    await dispatch({ ...asked, code: { entrypoint } });
+    expect(entrypoint).toHaveBeenCalledWith({ host: {}, origin });
+  });
+
   it("logs one line per request, without the query", async () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
-    await dispatch(make(async () => "ticket", 201));
+    await dispatch(make(async () => ({ ticket: "ticket" }), 201));
     const text = String(log.mock.calls[0]?.[0]);
     expect(text).not.toContain("secret");
     expect(JSON.parse(text)).toMatchObject({

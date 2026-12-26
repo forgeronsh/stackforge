@@ -11,7 +11,10 @@ import { brand, splitOptions, type Branded } from "./definition.ts";
  * validates the input, sends the writes in one batch at the end and the events after it.
  */
 
-export interface OperationOptions<I extends z.ZodType, O extends z.ZodType | undefined> {
+export interface OperationOptions<
+  I extends z.ZodType,
+  O extends z.ZodType | undefined,
+> extends Openness {
   /** `module.verb`: `deals.move`. */
   name: string;
   /** English, one sentence: what an agent reads to choose the tool. */
@@ -32,9 +35,32 @@ export interface OperationOptions<I extends z.ZodType, O extends z.ZodType | und
   rateLimit?: RateLimit;
 }
 
-/** At most `max` calls in any `window` (`30s`, `10m`, `1h`, `1d`), by each person or by all. */
+/**
+ * Who may come in: the members of the Organization, the guests of the app with them, or anyone,
+ * without an account. Guests and visitors come by the public address of the app.
+ */
+export type Audience = "members" | "guests" | "public";
+
+export interface Openness {
+  /**
+   * `public` opens it to anyone, members included, whatever their level. It needs the permission
+   * `public.expose` and a `rateLimit`; the tables stay closed but for what their `outside` opens.
+   * `guests` opens it to the guests of the app (`guests` of app.ts); members need their level.
+   */
+  audience?: Audience;
+  /**
+   * Why this code needs more than the tables open to its audience: it then finds the context of
+   * the app itself in `ctx.asApp`. The admin reads this sentence at install.
+   */
+  asApp?: string;
+}
+
+/**
+ * At most `max` calls in any `window` (`30s`, `10m`, `1h`, `1d`), by all or by each caller: a
+ * person, or a visitor of a public app. `person` is the older name of `caller`.
+ */
 export interface RateLimit {
-  per: "person" | "app";
+  per: "caller" | "person" | "app";
   max: number;
   window: string;
 }

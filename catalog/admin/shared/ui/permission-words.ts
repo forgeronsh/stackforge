@@ -2,6 +2,7 @@
 // that is not known here shows its name, never nothing.
 const WORDS: Record<string, string> = {
   "notifications.in-app": "Notify people inside the Organization",
+  "notifications.push": "Show notifications on the devices of a person",
   "actions.on-behalf": "Act for the person signed in, with their own access",
   "email.send": "Send emails outside the Organization",
   "sms.send": "Send text messages",

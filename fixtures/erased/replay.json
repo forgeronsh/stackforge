@@ -1,0 +1,52 @@
+{
+  "tables": [
+    "CREATE TABLE companies (id TEXT PRIMARY KEY, name TEXT NOT NULL)",
+    "CREATE TABLE deals (id TEXT PRIMARY KEY, title TEXT NOT NULL, company TEXT REFERENCES companies(id) ON DELETE SET NULL)",
+    "CREATE TABLE notes (id TEXT PRIMARY KEY, deal TEXT NOT NULL REFERENCES deals(id) ON DELETE CASCADE)",
+    "CREATE TABLE invoices (id TEXT PRIMARY KEY, deal TEXT NOT NULL REFERENCES deals(id), line TEXT REFERENCES notes(id))",
+    "CREATE TABLE tasks (id TEXT PRIMARY KEY, deal TEXT REFERENCES deals(id), who TEXT, team TEXT)"
+  ],
+  "history": ["companies", "deals", "notes", "tasks"],
+  "copy": [
+    "INSERT INTO companies VALUES ('c1', 'Acme'), ('c2', 'Bolt')",
+    "INSERT INTO deals VALUES ('d1', 'Secret', 'c1'), ('d2', 'Other', 'c2'), ('d3', 'Back', NULL)",
+    "INSERT INTO notes VALUES ('n1', 'd1'), ('n2', 'd2')",
+    "INSERT INTO invoices VALUES ('i1', 'd1', NULL), ('i2', 'd2', 'n1')",
+    "INSERT INTO tasks VALUES ('t1', 'd1', 'per_ada', '[\"per_ada\",\"per_bob\"]'), ('t2', 'd2', 'per_adam', '[]')",
+    "UPDATE deals SET title = 'Secret too' WHERE id = 'd1'",
+    "INSERT INTO _sf_erased (\"table\", row, at) VALUES ('deals', 'd3', '2026-01-01')"
+  ],
+  "erased": [
+    ["deals", "d1", "2026-02-01"],
+    ["deals", "d3", "2026-01-01"],
+    ["companies", "c2", "2026-02-02"],
+    ["gone", "g1", "2026-02-03"],
+    ["tasks/who", "per_ada", "2026-02-04"],
+    ["tasks/team", "per_ada", "2026-02-04"],
+    ["tasks/left", "per_ada", "2026-02-04"]
+  ],
+  "again": 6,
+  "left": {
+    "companies": [["c1", "Acme"]],
+    "deals": [
+      ["d2", "Other", null],
+      ["d3", "Back", null]
+    ],
+    "notes": [["n2", "d2"]],
+    "invoices": [["i2", "d2", null]],
+    "tasks": [
+      ["t1", null, "per_former", "[\"per_former\",\"per_bob\"]"],
+      ["t2", "d2", "per_adam", "[]"]
+    ],
+    "_sf_erased": [
+      ["companies", "c2", "2026-02-02"],
+      ["deals", "d1", "2026-02-01"],
+      ["deals", "d3", "2026-01-01"],
+      ["gone", "g1", "2026-02-03"],
+      ["tasks/left", "per_ada", "2026-02-04"],
+      ["tasks/team", "per_ada", "2026-02-04"],
+      ["tasks/who", "per_ada", "2026-02-04"]
+    ]
+  },
+  "past": [["companies", "c1", "per_former", "[\"c1\",\"per_former\"]"], ["deals", "d2", "per_former", "[\"d2\",\"per_former\"]"], ["deals", "d2", "per_former", "[\"d2\",\"per_former\"]"], ["deals", "d3", "per_former", "[\"d3\",\"per_former\"]"], ["notes", "n2", "per_former", "[\"n2\",\"per_former\"]"], ["tasks", "t1", "per_former", "[\"t1\",\"per_former\"]"], ["tasks", "t1", "per_former", "[\"t1\",\"per_former\"]"], ["tasks", "t2", "per_former", "[\"t2\",\"per_former\"]"]]
+}

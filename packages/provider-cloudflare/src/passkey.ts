@@ -17,6 +17,15 @@ import { CborError, decodeCbor, type Cbor } from "./cbor.ts";
 export const ALGORITHMS = [-8, -7, -257] as const;
 type Algorithm = (typeof ALGORITHMS)[number];
 
+/** What a passkey signed: the hash of `statement` is the challenge in `clientDataJSON`. */
+export interface AgreementProof {
+  statement: string;
+  passkey: string;
+  clientDataJSON: string;
+  authenticatorData: string;
+  signature: string;
+}
+
 /** A registered passkey, as the Org Host keeps it. */
 export interface StoredPasskey {
   /** The credential id, base64url. */

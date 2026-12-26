@@ -21,6 +21,8 @@ import { quote } from "./columns.ts";
 import { csvLine } from "./csv.ts";
 import { select } from "./database.ts";
 import { insideOf, type Inside } from "./inside.ts";
+import { MOST_SHEET, bytesOf, sheetsOf } from "./xlsx-read.ts";
+import { SHEET_TYPE, sheetFile, storedCell } from "./xlsx-write.ts";
 import {
   addTransfer,
   clean,
@@ -33,6 +35,7 @@ import {
   newTransferId,
   reasonOf,
   stateNow,
+  textStream,
   withWork,
   workName,
   type Transfer,
@@ -69,6 +72,10 @@ export const ImportCall = z.object({
   name: z.string().max(200).optional().describe("The name of the file, for `upload`."),
   size: z.int().positive().optional().describe("Its size in bytes, to send it from a browser."),
   text: z.string().max(MOST_TEXT).optional().describe("Or the file itself, when it is small."),
+  sheet: z
+    .string()
+    .optional()
+    .describe("For `read` and `start`: the sheet of an Excel file, the first one by default."),
   columns: z
     .record(z.string(), z.string().nullable())
     .optional()
@@ -109,6 +116,8 @@ const Import = z.object({
 export const ImportAnswer = Import.partial().extend({
   /** Where a page sends the file: `uploadFile(upload, file)`. */
   upload: z.any().optional(),
+  /** The sheets of an Excel file, by name. */
+  sheets: z.array(z.string()).optional(),
   columns: z
     .array(
       z.object({ title: z.string(), samples: z.array(z.string()), field: z.string().nullable() }),
@@ -159,7 +168,9 @@ type Run = (row: any, ctx: Context, info: ImportedRow) => unknown;
 const invalid = (message: string) => new StackforgeError("INVALID_INPUT", message);
 const pieceOf = (id: string, n: number) => `imports/${id}/rows/${n}.json`;
 const refusedOf = (id: string, n: number) => `imports/${id}/refused/${n}.json`;
-const reportOf = (id: string) => `imports/${id}/refused.csv`;
+/** The refused rows go back in the kind of file they came in. */
+const reportKind = ({ form }: Data) => (form?.kind === "sheet" ? "xlsx" : "csv");
+const reportOf = (id: string, data: Data) => `imports/${id}/refused.${reportKind(data)}`;
 const JSON_FILE = { contentType: "application/json" };
 
 const jsonOf = async <T>(files: Files, key: string): Promise<T> => {
@@ -386,25 +397,29 @@ export function importOperation(
     const { data } = await findTransfer<Data>(ctx, name, id);
     const { files } = ctx;
     if (data.refused > 0) {
-      const delimiter = data.form?.kind === "csv" ? data.form.delimiter : ",";
-      const encoder = new TextEncoder();
-      let n = -1;
-      const report = new ReadableStream<Uint8Array>({
-        async pull(controller) {
-          if (n === data.piece) return controller.close();
-          let text = n < 0 ? `\ufeff${csvLine([...data.header, "Line", "Reason"], delimiter)}` : "";
-          if (n >= 0 && (await files.head(refusedOf(id, n))) !== null) {
-            const rows = await jsonOf<[number, unknown[], string][]>(files, refusedOf(id, n));
-            for (const [line, cells, reason] of rows) {
-              const row = data.header.map((_, i) => cells[i] ?? null);
-              text += csvLine([...row, line, reason], delimiter);
-            }
-          }
-          n += 1;
-          controller.enqueue(encoder.encode(text));
-        },
-      });
-      await files.put(reportOf(id), report, { contentType: "text/csv" });
+      const columns = [...data.header, "Line", "Reason"];
+      const refused = async function* (): AsyncGenerator<unknown[]> {
+        for (let n = 0; n < data.piece; n += 1) {
+          if ((await files.head(refusedOf(id, n))) === null) continue;
+          const rows = await jsonOf<[number, unknown[], string][]>(files, refusedOf(id, n));
+          for (const [line, cells, reason] of rows)
+            yield [...data.header.map((_, i) => cells[i] ?? null), line, reason];
+        }
+      };
+      if (data.form?.kind === "sheet") {
+        const rows = (async function* () {
+          for await (const row of refused()) yield row.map(storedCell);
+        })();
+        const report = sheetFile([{ name: data.form.sheet ?? "Refused", columns, rows }]);
+        await files.put(reportOf(id, data), report, { contentType: SHEET_TYPE });
+      } else {
+        const delimiter = data.form?.kind === "csv" ? data.form.delimiter : ",";
+        const lines = (async function* () {
+          yield `\ufeff${csvLine(columns, delimiter)}`;
+          for await (const row of refused()) yield csvLine(row, delimiter);
+        })();
+        await files.put(reportOf(id, data), textStream(lines), { contentType: "text/csv" });
+      }
     }
     const { dryRun, total, created, updated, unchanged, refused } = data;
     keepTransfer(ctx, id, data, dryRun ? "tried" : "done");
@@ -511,19 +526,25 @@ export function importOperation(
       ...{ id: one.id, ...now, name: data.name, by: one.by, at: one.at, reasons: data.reasons },
       ...{ dryRun, total, done, created, updated, unchanged, refused, undone, kept },
       ...(report
-        ? { report: await linkTo(ctx, reportOf(one.id), `refused-${baseOf(data.name)}.csv`) }
+        ? {
+            report: await linkTo(
+              ctx,
+              reportOf(one.id, data),
+              `refused-${baseOf(data.name)}.${reportKind(data)}`,
+            ),
+          }
         : {}),
       canUndo: undoable(ctx, now.state, data),
     };
   };
 
   /** What the first rows say of the file. */
-  const look = async (ctx: Context, data: Data) => {
+  const look = async (ctx: Context, data: Data, sheet?: string) => {
     const file = await ctx.files.head(data.file);
     if (file === null) throw invalid("The file has not arrived yet: send it first.");
     if (file.size > MOST_BYTES)
       throw new StackforgeError("TOO_LARGE", "An import takes a file of 100 MB at most.");
-    const form = await formOf(ctx.files, data.file);
+    const form = await formOf(ctx.files, data.file, sheet);
     const header = await headerOf(ctx.files, data.file, form);
     if (header.length === 0) throw invalid("The file is empty.");
     const sample: unknown[][] = [];
@@ -540,7 +561,7 @@ export function importOperation(
     const { state } = await current(ctx, one);
     if (state === "running" || (data.tries > 0 && !data.dryRun))
       throw new StackforgeError("CONFLICT", "This file is already imported: upload it again.");
-    const { form, header, sample } = await look(ctx, data);
+    const { form, header, sample } = await look(ctx, data, input.sheet);
     const fields = await fieldsOf(ctx);
     const given = input.columns ?? guess(fields, header);
     const columns: Record<string, number> = {};
@@ -580,13 +601,18 @@ export function importOperation(
       throw invalid("Give the `size` of the file to send, or its `text`.");
     if (size !== undefined && size > MOST_BYTES)
       throw new StackforgeError("TOO_LARGE", "An import takes a file of 100 MB at most.");
+    const excel = /\.xlsx$/i.test(file);
+    if (excel && size !== undefined && size > MOST_SHEET)
+      throw new StackforgeError("TOO_LARGE", "An Excel file is read up to 20 MB: save it as CSV.");
     const id = newTransferId("imp");
     const key = `imports/${id}/source`;
     const contentType = /\.(jsonl|ndjson)$/i.test(file)
       ? "application/x-ndjson"
       : /\.json$/i.test(file)
         ? "application/json"
-        : "text/csv";
+        : excel
+          ? SHEET_TYPE
+          : "text/csv";
     const sent =
       text === undefined ? await ctx.files.upload(key, { size: size!, contentType }) : undefined;
     if (text !== undefined) await ctx.files.put(key, text, { contentType });
@@ -611,7 +637,7 @@ export function importOperation(
         case "start":
           return start(ctx, one, input);
         case "read": {
-          const { header, sample } = await look(ctx, data);
+          const { form, header, sample } = await look(ctx, data, input.sheet);
           const fields = await fieldsOf(ctx);
           const found = guess(fields, header);
           const places = Object.fromEntries(
@@ -619,6 +645,9 @@ export function importOperation(
           );
           return {
             id,
+            ...(form.kind === "sheet"
+              ? { sheets: await sheetsOf(await bytesOf((await ctx.files.stream(data.file))!)) }
+              : {}),
             columns: header.map((title, i) => ({
               title,
               samples: samplesOf(sample, i),

@@ -11,10 +11,10 @@ export const editLabel = action(
     input: LabelFields.partial().extend({ labelId: z.string(), archived: z.boolean().optional() }),
     output: Label,
   },
-  async ({ labelId, archived, ...changes }, { teams, labels, authorize, person, clock }) => {
+  async ({ labelId, archived, ...changes }, { teams, labels, authorize, caller, clock }) => {
     let label = await labels.get(labelId);
     if (label.teamId === null) {
-      if (!person.has("admin"))
+      if (!caller.has("admin"))
         throw domainError("FORBIDDEN", "Labels of the whole app are for admins.");
     } else authorize("team.file", await teams.get(label.teamId));
     if (archived === false) label = Label.restore(label);

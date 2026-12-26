@@ -208,6 +208,31 @@ describe("installing versions in the Organization Host", () => {
     });
   });
 
+  it("refuses an app with a compute, which Forgeron Cloud does not run", async () => {
+    const heavy = await sealedBundle({
+      org: "acme",
+      app: "local.hello",
+      version: "3.2.0",
+      migrations: [GREETINGS, MOOD],
+      resources: {
+        database: {},
+        computes: {
+          "sales.forecast": {
+            tools: "python",
+            script: "worker/compute/forecast.py",
+            size: "small",
+            timeoutSeconds: 60,
+            outputs: [],
+          },
+        },
+      },
+    });
+    expect(await install({ files: heavy.files })).toMatchObject({ ok: false, code: "SF7009" });
+    expect((await call("installState", "local.hello")) as object).toMatchObject({
+      current: { version: "3.1.0" },
+    });
+  });
+
   it("accepts migrations sealed by Forgeron's official key, like Tasks from the Marketplace", async () => {
     const v1 = await sealedBundle({
       org: "beta",

@@ -21,14 +21,14 @@ pub struct Mailbox {
 }
 
 impl Mailbox {
-    fn read(value: &Value) -> Option<Self> {
+    pub(crate) fn read(value: &Value) -> Option<Self> {
         Some(Self {
             email: value.get("email")?.as_str()?.to_owned(),
             name: value.get("name").and_then(Value::as_str).map(str::to_owned),
         })
     }
 
-    fn to_json(&self) -> Value {
+    pub(crate) fn to_json(&self) -> Value {
         match &self.name {
             Some(name) => json!({ "email": self.email, "name": name }),
             None => json!({ "email": self.email }),
@@ -75,6 +75,8 @@ pub struct CapturedMail {
     pub html: Option<String>,
     pub attachments: Vec<Attachment>,
     pub tag: Option<String>,
+    /// What puts it in the conversation it answers (`In-Reply-To`, …).
+    pub headers: Vec<(String, String)>,
     pub request_id: Option<String>,
     pub actor: Actor,
     /// The `.eml` file, when the host has a folder.
@@ -158,6 +160,7 @@ pub(crate) fn draft(
         html: text_of("html"),
         attachments,
         tag: text_of("tag"),
+        headers: Vec::new(),
         request_id,
         actor,
         path: None,
@@ -269,6 +272,9 @@ impl CapturedMail {
         header("Message-ID", &format!("<{}@{domain}>", self.message_id));
         if let Some(tag) = &self.tag {
             header("X-Stackforge-Tag", &encode_word(tag));
+        }
+        for (name, value) in &self.headers {
+            header(name, value);
         }
         header("MIME-Version", "1.0");
         let boundary = format!("sf-mixed-{}", self.message_id);

@@ -5,7 +5,8 @@
     "**/.wrangler/**",
     "assets/**",
     "crates/*/tests/fixtures/**",
-    "crates/sf-serve/src/codemode-runner.mjs"
+    "crates/sf-serve/src/codemode-runner.mjs",
+    "crates/sf-serve/src/push-*.js"
   ],
   "plugins": ["typescript", "import", "vitest"],
   "categories": { "correctness": "error" }

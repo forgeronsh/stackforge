@@ -7,11 +7,14 @@
 import { Alert } from "@stackforge/ui/alert";
 import { Button } from "@stackforge/ui/button";
 import { Field, Input } from "@stackforge/ui/form";
+import { Table, TableBody, TableCell, TableRow } from "@stackforge/ui/table";
 import type { ComponentProps, ReactNode } from "react";
+import { CONSOLE_CSS } from "./console-css.ts";
 import { KIT_CSS } from "./kit-css.ts";
 import { doc } from "./console-ui.tsx";
 import { Stamp } from "./stamps.tsx";
 import { FORGERON_ICON } from "./icon.ts";
+import type { AskedApproval, SignInMethods } from "./org.ts";
 
 /** Where the person was going: kept through every form. */
 export interface Continue {
@@ -26,13 +29,18 @@ const Hidden = ({ go }: { go: Continue }) => (
   </>
 );
 
+/**
+ * Whether a page of this address waits for the sign-in: the consent screen of the MCP address, an
+ * approval to sign, or the notifications of this device and what they open.
+ */
+export const comesBack = (go: Continue): boolean =>
+  /^\/(?:(?:authorize|approve)\?|_sf\/push(?:\?|$|\/open\/\d+$))/.test(go.return);
+
 /** The address to go on to once signed in. */
 export const continueUrl = (go: Continue): string => {
-  // Signing in for the MCP address goes back to its consent screen, whichever way the person signed in.
+  // Whichever way the person signed in.
   if (go.app === null)
-    return go.return.startsWith("/authorize?")
-      ? `/?${new URLSearchParams({ return: go.return }).toString()}`
-      : "/";
+    return comesBack(go) ? `/?${new URLSearchParams({ return: go.return }).toString()}` : "/";
   const params = new URLSearchParams({ app: go.app, return: go.return });
   return `/?${params.toString()}`;
 };
@@ -130,8 +138,24 @@ document.getElementById("passkey-sign-in")?.addEventListener("click", async () =
       response: { clientDataJSON: b64(c.response.clientDataJSON),
         authenticatorData: b64(c.response.authenticatorData), signature: b64(c.response.signature),
         userHandle: c.response.userHandle ? b64(c.response.userHandle) : null } } });
-    if (r.ok) location.assign(r.next); else fail("This passkey did not sign you in. Use a code by mail.");
-  } catch { fail("No passkey was used. Use a code by mail."); }
+    if (r.ok) location.assign(r.next); else fail(r.reason === "company_only"
+      ? "Sign in with your company account: passkeys are for admins here."
+      : "This passkey did not sign you in. Use another way.");
+  } catch { fail("No passkey was used. Use another way."); }
+});
+for (const key of document.querySelectorAll("[data-answer]")) key.addEventListener("click", async () => {
+  try {
+    const o = await post("/approve/options", { ...go.approval, approved: key.dataset.answer === "yes" });
+    const c = await navigator.credentials.get({ publicKey: { challenge: bytes(o.challenge),
+      rpId: o.rpId, userVerification: "required", timeout: 120000,
+      allowCredentials: o.allow.map((id) => ({ type: "public-key", id: bytes(id) })) } });
+    const r = await post("/approve/sign", { credential: { id: c.id, type: c.type,
+      response: { clientDataJSON: b64(c.response.clientDataJSON),
+        authenticatorData: b64(c.response.authenticatorData), signature: b64(c.response.signature) } } });
+    if (!r.ok) return fail("Your answer was not kept. Reload the page and try again.");
+    document.getElementById("approval").remove();
+    document.getElementById("approval-kept").hidden = false;
+  } catch { fail("No passkey was used: nothing was answered."); }
 });
 document.getElementById("passkey-add")?.addEventListener("click", async () => {
   try {
@@ -162,14 +186,21 @@ export function page(options: {
   go: Continue | null;
   nonce: string;
   script?: string;
+  /** The approval its keys answer. */
+  approval?: Pick<AskedApproval, "app" | "run" | "step">;
   heading?: string;
   css?: string;
+  /** Where the manifest of a page that a phone keeps on its home screen is. */
+  manifest?: string;
 }): string {
   const { title, children, go, nonce } = options;
   const data =
     go === null
       ? "{}"
-      : JSON.stringify({ ...go, next: continueUrl(go) }).replaceAll("<", "\\u003c");
+      : JSON.stringify({ ...go, next: continueUrl(go), approval: options.approval }).replaceAll(
+          "<",
+          "\\u003c",
+        );
   const script = options.script ?? SCRIPT;
   return doc(
     <html lang="en">
@@ -178,6 +209,7 @@ export function page(options: {
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="referrer" content="same-origin" />
         <link rel="icon" href={FORGERON_ICON} />
+        {options.manifest === undefined ? null : <link rel="manifest" href={options.manifest} />}
         <title>{title}</title>
         <style nonce={nonce} dangerouslySetInnerHTML={{ __html: options.css ?? KIT_CSS }} />
       </head>
@@ -206,17 +238,21 @@ export interface Rendered {
 const back = (go: Continue): string =>
   `/?${new URLSearchParams({ ...(go.app === null ? {} : { app: go.app }), return: go.return }).toString()}`;
 
-/** Where Sign in with Forgeron starts, keeping where the person was going. */
-const forgeronStart = (go: Continue): string =>
-  `/forgeron/start?${new URLSearchParams({ ...(go.app === null ? {} : { app: go.app }), return: go.return }).toString()}`;
+/** Where a sign-in made elsewhere starts, keeping where the person was going. */
+const startOf = (where: "forgeron" | "company", go: Continue): string =>
+  `/${where}/start?${new URLSearchParams({ ...(go.app === null ? {} : { app: go.app }), return: go.return }).toString()}`;
 
-/** The first page: a Forgeron account where the Organization allows it, a passkey, or a code. */
+/**
+ * The first page: the company's account, a Forgeron account, a passkey or a code, as the
+ * Organization allows. Where only the company's account signs in, admins keep the passkey and
+ * Forgeron.
+ */
 export const signInPage = (
   org: string,
   go: Continue,
   nonce: string,
   error?: string,
-  forgeron = false,
+  ways: SignInMethods = { forgeron: false, company: null },
 ): Rendered => ({
   status: error === undefined ? 200 : 400,
   html: page({
@@ -226,9 +262,21 @@ export const signInPage = (
     children: (
       <>
         <Problem message={error} />
-        {forgeron ? (
+        {ways.company === null ? null : (
           <>
-            <KeyLink href={forgeronStart(go)} kind="primary" id="forgeron-sign-in">
+            <KeyLink href={startOf("company", go)} kind="primary" id="company-sign-in">
+              Continue with {ways.company.name}
+            </KeyLink>
+            <Or text={ways.company.only ? "for admins" : "or"} />
+          </>
+        )}
+        {ways.forgeron ? (
+          <>
+            <KeyLink
+              href={startOf("forgeron", go)}
+              kind={ways.company === null ? "primary" : "secondary"}
+              id="forgeron-sign-in"
+            >
               Continue with Forgeron
             </KeyLink>
             <Or />
@@ -238,27 +286,46 @@ export const signInPage = (
           Sign in with a passkey
         </Key>
         <PasskeyError />
-        <Or />
-        <form method="post" action="/code">
-          <Hidden go={go} />
-          <TextField
-            label="Work email"
-            id="email"
-            name="email"
-            type="email"
-            placeholder="name@company.com"
-            autoComplete="username webauthn"
-            required
-          />
-          <Key>Send me a code</Key>
-        </form>
-        <Hint>
-          No password: a passkey or the code we mail you signs you in to every app of {org}.
-        </Hint>
+        {ways.company?.only ? null : (
+          <>
+            <Or />
+            <form method="post" action="/code">
+              <Hidden go={go} />
+              <TextField
+                label="Work email"
+                id="email"
+                name="email"
+                type="email"
+                placeholder="name@company.com"
+                autoComplete="username webauthn"
+                required
+              />
+              <Key>Send me a code</Key>
+            </form>
+            <Hint>
+              No password: a passkey or the code we mail you signs you in to every app of {org}.
+            </Hint>
+          </>
+        )}
       </>
     ),
   }),
 });
+
+/** The field of the code sent by mail. */
+const CodeField = () => (
+  <TextField
+    label="Code"
+    name="code"
+    inputMode="numeric"
+    autoComplete="one-time-code"
+    pattern="[0-9]{6}"
+    maxLength={6}
+    placeholder="6 digits"
+    required
+    autoFocus
+  />
+);
 
 /** After an address: the code, which reads the same whether the address is a member or not. */
 export const codePage = (email: string, go: Continue, nonce: string, error?: string): Rendered => ({
@@ -274,21 +341,75 @@ export const codePage = (email: string, go: Continue, nonce: string, error?: str
         <form method="post" action="/verify">
           <Hidden go={go} />
           <input type="hidden" name="email" value={email} />
-          <TextField
-            label="Code"
-            name="code"
-            inputMode="numeric"
-            autoComplete="one-time-code"
-            pattern="[0-9]{6}"
-            maxLength={6}
-            placeholder="6 digits"
-            required
-            autoFocus
-          />
+          <CodeField />
           <Key>Sign in</Key>
         </form>
         <Hint>
           It works once, for 10 minutes. <a href={back(go)}>Use another address</a>.
+        </Hint>
+      </>
+    ),
+  }),
+});
+
+/** The first page of the guests of an app: their address, for a code. */
+export const guestSignInPage = (app: string, back: string, nonce: string): Rendered => ({
+  status: 200,
+  html: page({
+    title: `Sign in to ${app}`,
+    go: null,
+    nonce,
+    script: "",
+    children: (
+      <>
+        <form method="post" action="/_sf/guest/code">
+          <input type="hidden" name="return" value={back} />
+          <TextField
+            label="Email"
+            name="email"
+            type="email"
+            autoComplete="email"
+            maxLength={254}
+            required
+            autoFocus
+          />
+          <Key>Send me a code</Key>
+        </form>
+        <Hint>No password: the code we mail you signs you in.</Hint>
+      </>
+    ),
+  }),
+});
+
+/** After a guest's address: the code, which reads the same whether they are a guest or not. */
+export const guestCodePage = (
+  email: string,
+  back: string,
+  nonce: string,
+  error?: string,
+): Rendered => ({
+  status: error === undefined ? 200 : 400,
+  html: page({
+    title: "Check your mail",
+    go: null,
+    nonce,
+    script: "",
+    children: (
+      <>
+        <Problem message={error} />
+        <Lead>If {email} may sign in here, a 6-digit code is on its way.</Lead>
+        <form method="post" action="/_sf/guest/verify">
+          <input type="hidden" name="return" value={back} />
+          <input type="hidden" name="email" value={email} />
+          <CodeField />
+          <Key>Sign in</Key>
+        </form>
+        <Hint>
+          It works once, for 10 minutes.{" "}
+          <a href={`/_sf/guest?${new URLSearchParams({ return: back }).toString()}`}>
+            Use another address
+          </a>
+          .
         </Hint>
       </>
     ),
@@ -318,6 +439,69 @@ export const offerPasskeyPage = (name: string, go: Continue, nonce: string): Ren
         </form>
       </>
     ),
+  }),
+});
+
+/** A value as a person reads it: its text, or the JSON of anything else. */
+const shown = (json: string): string => {
+  const value: unknown = JSON.parse(json);
+  if (typeof value === "boolean") return value ? "Yes" : "No";
+  return typeof value === "string" ? value : json;
+};
+
+/** What an app asks a person to approve: read here, and answered with their passkey. */
+export const approvalPage = (asked: AskedApproval, nonce: string): Rendered => {
+  const { app, run, step } = asked;
+  return {
+    status: 200,
+    html: page({
+      title: "Your approval",
+      heading: asked.title,
+      go: { app: null, return: "/" },
+      approval: { app, run, step },
+      // The whole kit: its tables.
+      css: CONSOLE_CSS,
+      nonce,
+      children: (
+        <>
+          <form id="approval">
+            <Lead>{asked.appName} asks for your answer.</Lead>
+            <Table>
+              <TableBody>
+                {asked.show.map(({ label, value }) => (
+                  <TableRow key={label}>
+                    <TableCell>{label}</TableCell>
+                    <TableCell>{shown(value)}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+            <Key type="button" data-answer="yes">
+              Approve with my passkey
+            </Key>
+            <Key type="button" kind="secondary" data-answer="no">
+              Decline
+            </Key>
+            <PasskeyError />
+          </form>
+          <div id="approval-kept" hidden>
+            <Lead>Your answer is kept. You can close this page.</Lead>
+          </div>
+        </>
+      ),
+    }),
+  };
+};
+
+/** An approval that is over, answered, or somebody else's: nothing says which. */
+export const approvalGonePage = (nonce: string): Rendered => ({
+  status: 404,
+  html: page({
+    title: "Nothing to approve",
+    go: null,
+    nonce,
+    script: "",
+    children: <Lead>This approval is over, already answered, or not for you.</Lead>,
   }),
 });
 
@@ -361,6 +545,7 @@ export const invitePage = (
   invitation: { email: string; token: string },
   nonce: string,
   name = "",
+  company: SignInMethods["company"] = null,
 ): Rendered => ({
   status: 200,
   html: page({
@@ -370,19 +555,31 @@ export const invitePage = (
     children: (
       <>
         <Lead>You are invited as {invitation.email}.</Lead>
-        <form method="post" action="/invite">
-          <input type="hidden" name="token" value={invitation.token} />
-          <TextField
-            label="Your name"
-            name="name"
-            defaultValue={name}
-            autoComplete="name"
-            maxLength={100}
-            required
-            autoFocus
-          />
-          <Key>Join</Key>
-        </form>
+        {company === null ? null : (
+          <KeyLink
+            href={`/company/start?${new URLSearchParams({ invitation: invitation.token }).toString()}`}
+            kind="primary"
+            id="company-sign-in"
+          >
+            Continue with {company.name}
+          </KeyLink>
+        )}
+        {company === null || company.only ? null : <Or />}
+        {company?.only ? null : (
+          <form method="post" action="/invite">
+            <input type="hidden" name="token" value={invitation.token} />
+            <TextField
+              label="Your name"
+              name="name"
+              defaultValue={name}
+              autoComplete="name"
+              maxLength={100}
+              required
+              autoFocus
+            />
+            <Key>Join</Key>
+          </form>
+        )}
       </>
     ),
   }),

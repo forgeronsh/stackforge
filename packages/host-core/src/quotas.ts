@@ -19,7 +19,7 @@ import type { HostState } from "./state.ts";
 
 export type QuotaLimits = Partial<Record<QuotaName, number | undefined>>;
 /** The quotas counted by day, in the store. */
-export type DailyQuota = "http_calls" | "mail_recipients" | "jobs";
+export type DailyQuota = "visits" | "http_calls" | "mail_recipients" | "jobs" | "compute_seconds";
 
 export interface QuotaOptions {
   sql: SqlDriver;
@@ -48,11 +48,16 @@ const STALE = { no: 0, changed: 1, uploads: 2 } as const;
 /** Files sent to a signed address do not pass by the host: they are counted again after this. */
 const UPLOADS_MS = 10 * 60_000;
 
+/** What one network may ask in a minute at a public address. */
+const VISITOR_REQUESTS = 120;
+
 /** The requests of one second. */
 interface Second {
   /** When (seconds) they have all left the minute. */
   until: number;
   all: number;
+  /** Of them, those of visitors of a public address. */
+  visitors: number;
   people: Map<string, number>;
 }
 
@@ -112,17 +117,28 @@ export class Quotas {
 
   // --- by minute ---
 
-  /** Counts one request of `person`, or says why it is refused. */
-  request(person: string): HostError | null {
+  /**
+   * Counts one request of `person`, or says why it is refused. Visitors nobody signed in take half
+   * of what the app may serve at most: the members keep the rest, whoever floods its public address.
+   */
+  request(person: string, visitor = false): HostError | null {
     const now = this.#options.now();
     this.#minute = this.#minute.filter((s) => s.until * 1000 > now);
     const checks = [
       ["requests_per_person", (s: Second) => s.people.get(person) ?? 0],
+      ["requests", (s: Second) => (visitor ? s.visitors : s.all)],
       ["requests", (s: Second) => s.all],
     ] as const;
-    for (const [name, count] of checks) {
-      const limit = this.limit(name);
-      if (limit === null) continue;
+    for (const [i, [name, count]] of checks.entries()) {
+      const whole = this.limit(name);
+      if (whole === null) continue;
+      const limit = !visitor
+        ? whole
+        : name === "requests_per_person"
+          ? Math.min(whole, VISITOR_REQUESTS)
+          : i === 1
+            ? Math.ceil(whole / 2)
+            : whole;
       let used = this.#minute.reduce((sum, s) => sum + count(s), 0);
       if (used < limit) {
         this.#nearly(name, used + 1);
@@ -138,13 +154,18 @@ export class Quotas {
       }
       return refusal(name, limit, Math.max(1, Math.ceil(until - now / 1000)));
     }
+    if (visitor) {
+      const refused = this.#spend("visits", 1);
+      if (refused !== null) return refused;
+    }
     const until = Math.floor(now / 1000) + 61;
     let last = this.#minute.at(-1);
     if (last?.until !== until) {
-      last = { until, all: 0, people: new Map() };
+      last = { until, all: 0, visitors: 0, people: new Map() };
       this.#minute.push(last);
     }
     last.all += 1;
+    if (visitor) last.visitors += 1;
     last.people.set(person, (last.people.get(person) ?? 0) + 1);
     return null;
   }
@@ -153,13 +174,21 @@ export class Quotas {
 
   /** Counts `n` more, or refuses them all with `rate_limited`. */
   take(name: DailyQuota, n = 1): void {
+    const refused = this.#spend(name, n);
+    if (refused !== null) throw new Failure(refused);
+  }
+
+  #spend(name: DailyQuota, n: number): HostError | null {
     const limit = this.limit(name);
     const { state } = this.#options;
-    if (limit !== null) {
-      const taken = state.takeRate({ key: `host:${name}`, max: limit, window_seconds: DAY }, n);
-      if (!taken.allowed) throw new Failure(refusal(name, limit, taken.retry_after));
-      this.#nearly(name, limit - taken.remaining);
-    } else state.spendRate(`host:${name}`, n, DAY);
+    if (limit === null) {
+      state.spendRate(`host:${name}`, n, DAY);
+      return null;
+    }
+    const taken = state.takeRate({ key: `host:${name}`, max: limit, window_seconds: DAY }, n);
+    if (!taken.allowed) return refusal(name, limit, taken.retry_after);
+    this.#nearly(name, limit - taken.remaining);
+    return null;
   }
 
   /** How many jobs the app may still be handed now. */
@@ -183,6 +212,31 @@ export class Quotas {
     if (limit === null || this.jobsLeft() > 0) return null;
     const wait = this.#options.state.rateWait("host:jobs", limit, 1, DAY);
     return this.#options.now() + wait * 1000;
+  }
+
+  /**
+   * When (ms) a compute of `seconds` at most fits in what is left of the day; null when it does now.
+   * One longer than the whole quota waits for all of it, and gets no more ({@link computeSeconds}).
+   */
+  computeAgain(seconds: number): number | null {
+    const limit = this.limit("compute_seconds");
+    if (limit === null) return null;
+    const need = this.computeSeconds(seconds);
+    const { state, now } = this.#options;
+    if (need > 0 && state.rateUsed("host:compute_seconds") + need <= limit) return null;
+    return now() + state.rateWait("host:compute_seconds", limit, Math.max(need, 1), DAY) * 1000;
+  }
+
+  /** How long a compute that asks for `seconds` may run: never more than the whole day's quota. */
+  computeSeconds(seconds: number): number {
+    return Math.min(seconds, this.limit("compute_seconds") ?? seconds);
+  }
+
+  /** Counts the seconds a compute took. */
+  spendCompute(seconds: number): void {
+    if (seconds === 0) return;
+    this.#options.state.spendRate("host:compute_seconds", seconds, DAY);
+    this.#nearly("compute_seconds", this.#options.state.rateUsed("host:compute_seconds"));
   }
 
   // --- what it keeps ---
@@ -255,9 +309,11 @@ export class Quotas {
     const used: Record<QuotaName, number> = {
       requests_per_person: Math.max(0, ...people.values()),
       requests: minute.reduce((sum, s) => sum + s.all, 0),
+      visits: day("visits"),
       http_calls: day("http_calls"),
       mail_recipients: day("mail_recipients"),
       jobs: day("jobs"),
+      compute_seconds: day("compute_seconds"),
       database_bytes: databases,
       file_bytes: await this.#filesUsed(count, true),
     };

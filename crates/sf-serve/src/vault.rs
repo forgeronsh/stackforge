@@ -22,7 +22,7 @@ use sf_host::SecretSource;
 /// The environment variable that holds the Vault key, base64 of 32 bytes.
 pub const KEY_ENV: &str = "STACKFORGE_VAULT_KEY";
 const KEY_FILE: &str = "vault.key";
-const DB_FILE: &str = "vault.sqlite";
+pub(crate) const DB_FILE: &str = "vault.sqlite";
 /// The person of an app's secret, in the table.
 const APP_SCOPE: &str = "";
 
@@ -60,13 +60,57 @@ pub struct SecretInfo {
 /// The Vault of a server. Cheap to share: one connection behind a lock.
 pub struct Vault {
     key: LessSafeKey,
+    /// What the keys of the Enclave fields come from.
+    root: ring::hkdf::Prk,
     db: Mutex<Connection>,
+}
+
+fn enclave_root(bytes: &[u8]) -> ring::hkdf::Prk {
+    ring::hkdf::Salt::new(ring::hkdf::HKDF_SHA256, &[]).extract(bytes)
+}
+
+/// The key of the Enclave fields of `app`.
+fn enclave_key(root: &ring::hkdf::Prk, app: &str) -> Result<[u8; 32], VaultError> {
+    let mut key = [0_u8; 32];
+    root.expand(
+        &[b"stackforge-enclave\n", app.as_bytes()],
+        ring::hkdf::HKDF_SHA256,
+    )
+    .and_then(|made| made.fill(&mut key))
+    .map_err(|_| VaultError::BadKey)?;
+    Ok(key)
+}
+
+/// The key of the Enclave fields in the Local Runtime, kept with the data it closes.
+pub(crate) fn dev_enclave_key(data: &Path, app: &str) -> Result<[u8; 32], VaultError> {
+    enclave_key(&enclave_root(&key_file(&data.join("enclave.key"))?), app)
 }
 
 impl std::fmt::Debug for Vault {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("Vault")
     }
+}
+
+/// Forgets every secret of an app that is erased.
+pub(crate) fn forget_app(db: &Connection, app: &str) -> rusqlite::Result<()> {
+    db.execute("DELETE FROM secrets WHERE app = ?1", [app])
+        .map(|_| ())
+}
+
+/// Forgets what a person who is erased gave the apps, and that they did.
+pub(crate) fn forget_person(db: &Connection, person: &str) -> rusqlite::Result<()> {
+    db.execute_batch("PRAGMA secure_delete = ON")?;
+    for table in ["secrets", "changes"] {
+        db.execute(&format!("DELETE FROM {table} WHERE person = ?1"), [person])?;
+    }
+    for (table, column) in [("secrets", "updated_by"), ("changes", "by")] {
+        db.execute(
+            &format!("UPDATE {table} SET {column} = ?1 WHERE {column} = ?2"),
+            [sf_members::FORMER_MEMBER, person],
+        )?;
+    }
+    Ok(())
 }
 
 pub(crate) fn now() -> String {
@@ -119,8 +163,33 @@ impl Vault {
         )?;
         Ok(Self {
             key: LessSafeKey::new(key),
+            root: enclave_root(&bytes),
             db: Mutex::new(db),
         })
+    }
+
+    /// The key of the Enclave fields of `app`.
+    ///
+    /// # Errors
+    /// Never with a key of 32 bytes, which [`Vault::open`] made sure of.
+    pub(crate) fn enclave_key(&self, app: &str) -> Result<[u8; 32], VaultError> {
+        enclave_key(&self.root, app)
+    }
+
+    /// Forgets every secret of an app that is erased, its people's included.
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub fn forget_app(&self, app: &str) -> Result<(), VaultError> {
+        Ok(forget_app(&self.db(), app)?)
+    }
+
+    /// Forgets what a person who is erased gave the apps: their secrets and connections.
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub fn forget_person(&self, person: &str) -> Result<(), VaultError> {
+        Ok(forget_person(&self.db(), person)?)
     }
 
     /// The Vault of a state folder, opened once per process: the hosts, the Administration and
@@ -161,6 +230,31 @@ impl Vault {
         value: &str,
         by: &str,
     ) -> Result<String, VaultError> {
+        self.write((app, person, name), value, by, true)
+    }
+
+    /// Replaces a value the server itself renews, which is no change of anyone's.
+    ///
+    /// # Errors
+    /// When the store or the random source fails.
+    pub(crate) fn renew(
+        &self,
+        app: &str,
+        person: Option<&str>,
+        name: &str,
+        value: &str,
+        by: &str,
+    ) -> Result<String, VaultError> {
+        self.write((app, person, name), value, by, false)
+    }
+
+    fn write(
+        &self,
+        (app, person, name): (&str, Option<&str>, &str),
+        value: &str,
+        by: &str,
+        noted: bool,
+    ) -> Result<String, VaultError> {
         let scope = person.unwrap_or(APP_SCOPE);
         let mut nonce = [0_u8; NONCE_LEN];
         getrandom::fill(&mut nonce)?;
@@ -183,10 +277,12 @@ impl Vault {
                updated_at = excluded.updated_at, updated_by = excluded.updated_by",
             params![app, scope, name, nonce.as_slice(), sealed, at, by],
         )?;
-        tx.execute(
-            "INSERT INTO changes (at, by, action, app, person, name) VALUES (?1, ?2, 'set', ?3, ?4, ?5)",
-            params![at, by, app, scope, name],
-        )?;
+        if noted {
+            tx.execute(
+                "INSERT INTO changes (at, by, action, app, person, name) VALUES (?1, ?2, 'set', ?3, ?4, ?5)",
+                params![at, by, app, scope, name],
+            )?;
+        }
         tx.commit()?;
         Ok(at)
     }

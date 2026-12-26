@@ -3,11 +3,12 @@
  * its modules as JSON) through a Worker Loader with the capability of each request. The App
  * Host reaches the same code for its timers and crons.
  */
+import { COMPANY_ISSUER, companyService } from "./company-service.ts";
 import type { InstallPlace } from "../src/grants.ts";
 import type { TrustEnvelope } from "@stackforge/contracts/trust";
 import { DurableObject } from "cloudflare:workers";
 import type { RecordingHeader } from "@stackforge/contracts/host-api";
-import type { MailNews } from "@stackforge/host-core";
+import type { FileLimits, MailNews, Outside, PushAnswer } from "@stackforge/host-core";
 
 import { loadedCode, withPlatformModules, type WorkerModules } from "../src/code.ts";
 import { bridgeDispatch, dispatch } from "../src/dispatch.ts";
@@ -25,6 +26,7 @@ import {
 import type { PlatformMail } from "../src/http.ts";
 import type { AccountsObject } from "../src/accounts.ts";
 import type { ResolvedPerson } from "../src/org.ts";
+import type { PushPost } from "../src/push-queue.ts";
 
 /** The mails the platform sent, for the tests to read (`/__test/mail`). */
 const outbox: (PlatformMail & { org: string })[] = [];
@@ -40,10 +42,47 @@ export { AccountsObject } from "../src/accounts.ts";
 import { ControlObject as BaseControl } from "../src/control.ts";
 
 /** The control plane of the tests: the system apps' files in a bucket of the tests. */
+import type { HostnameStatus, Hostnames, Lookup } from "../src/own-domains.ts";
+
 export class ControlObject extends BaseControl {
   protected override systemStore(): BackupStore | null {
     const ns = (this.env as unknown as Env).SF_BACKUP_BUCKET;
     return ns === undefined ? null : ns.get(ns.idFromName("system"));
+  }
+
+  /** The DNS of the tests, by name and type, and the names their Cloudflare for SaaS serves. */
+  #dns: Record<string, string[]> = {};
+  #served = new Map<string, HostnameStatus>();
+
+  setDns(lines: Record<string, string[]>): void {
+    this.#dns = lines;
+  }
+
+  setCertificate(host: string, change: Partial<HostnameStatus>): void {
+    const known = this.#served.get(host);
+    if (known !== undefined) this.#served.set(host, { ...known, ...change });
+  }
+
+  protected override dns(): Lookup {
+    return async (name, type) => this.#dns[`${name} ${type}`] ?? [];
+  }
+
+  protected override hostnames(): Hostnames | null {
+    if (this.env.SF_DOMAINS_ZONE === undefined) return null;
+    return {
+      ensure: async (host) => {
+        const made = {
+          id: `ch_${host}`,
+          routed: true,
+          certificate: "pending",
+          errors: [],
+        } as const;
+        const status: HostnameStatus = this.#served.get(host) ?? { ...made, errors: [] };
+        this.#served.set(host, status);
+        return status;
+      },
+      remove: async (id) => void this.#served.delete(id.slice("ch_".length)),
+    };
   }
 
   /** The files deploys and submissions send: the deploys' bucket of the tests. */
@@ -52,6 +91,7 @@ export class ControlObject extends BaseControl {
     return ns === undefined ? null : ns.get(ns.idFromName("blobs"));
   }
 }
+import { ComputeObject as BaseCompute, type Machine } from "../src/computes.ts";
 import { BuildObject as BaseBuild } from "../src/builds.ts";
 import { containerRunner, type BuildRunner } from "../src/build.ts";
 import { localSigner } from "../src/signer.ts";
@@ -76,11 +116,17 @@ interface Env extends HostBindings {
   SF_TEST_BUILD_KEY?: string;
   /** Only where a test builds for real: the builders of test/builder.ts. */
   SF_TEST_BUILDER?: Fetcher;
+  /** Only where a test runs computes: the boxes of test/builder.ts. */
+  SF_TEST_BOX?: Fetcher;
+  /** The scripts of the test app, by path, as JSON. */
+  SF_TEST_SCRIPTS?: string;
   /** Only where a test deploys: the deploys, and where their files are kept. */
   SF_DEPLOY?: DurableObjectNamespace<DeployObject>;
   /** Only where a test keeps the public log of seals (with `SF_LOG_KEY`). */
   SF_LOG?: DurableObjectNamespace<LogObject>;
   APP: string;
+  /** The same app after an update: the code of the digest `next`. */
+  APP_NEXT?: string;
   LOADER: Parameters<typeof loadedCode>[0];
   /** Only where a test waits for the ticket of a request to end. */
   SF_TICKET_SECONDS?: string;
@@ -88,12 +134,16 @@ interface Env extends HostBindings {
   SF_OPERATOR_TOKEN?: string;
 }
 
-const codeOf = (env: Env): AppCode =>
-  loadedCode(env.LOADER, "app@test", async () => {
-    const app = JSON.parse(env.APP) as WorkerModules;
+const codeOf = (env: Env, digest: string | null = null): AppCode =>
+  loadedCode(env.LOADER, digest === "next" ? "app@next" : "app@test", async () => {
+    const app = JSON.parse((digest === "next" ? env.APP_NEXT : null) ?? env.APP) as WorkerModules;
     // Behind the platform's own modules, as a kept version runs.
     return withPlatformModules(app.mainModule, app);
   });
+
+/** The files an app declared, which a recording does not say. */
+const withFiles = (config: AppHostConfig, files: FileLimits | undefined): AppHostConfig =>
+  files === undefined ? config : { ...config, setup: { ...config.setup, files } };
 
 const accountsOf = (ns: Env["SF_ACCOUNTS"]) =>
   ns === undefined ? {} : { accounts: () => ns.get(ns.idFromName("accounts")) };
@@ -153,6 +203,33 @@ export class OrgHostObject extends BaseOrgHost {
     return ns === undefined ? null : ns.get(ns.idFromName("system"));
   }
 
+  /** What the push services were handed, and what they answer to the next ones. */
+  #pushed: { url: string; headers: Record<string, string>; body: string }[] = [];
+  #services: PushAnswer | null = { sent: true };
+  protected override pushPost(): PushPost {
+    return async ({ url, headers, body }) => {
+      this.#pushed.push({ url, headers, body: b64(body) });
+      return this.#services;
+    };
+  }
+  pushed(answer: PushAnswer | null = this.#services) {
+    this.#services = answer;
+    return this.#pushed.splice(0);
+  }
+  /** Lets `ms` pass for the pushes that wait, then the alarm rings. */
+  async passPushes(ms: number): Promise<void> {
+    this.ctx.storage.sql.exec("UPDATE push_queue SET due = due - ?", ms);
+    await this.alarm();
+  }
+  async alarmAt(): Promise<number | null> {
+    return this.ctx.storage.getAlarm();
+  }
+
+  /** The alarm rings, which nothing calls from outside. */
+  night(): Promise<void> {
+    return this.alarm();
+  }
+
   protected override async marketplaceCatalog() {
     return [
       {
@@ -205,14 +282,85 @@ export class OrgHostObject extends BaseOrgHost {
     return ns === undefined ? null : ns.get(ns.idFromName("backups"));
   }
 
+  /** Google, as far as an account goes: each code and each renewal gives the next access. */
+  #given = 0;
+  #companyService = companyService();
+  protected override outside(): Outside {
+    return async (request) => {
+      const { url, body } = request;
+      if (url.startsWith(COMPANY_ISSUER)) return this.#companyService(request);
+      const form = new URLSearchParams(new TextDecoder().decode(body ?? new Uint8Array()));
+      this.#given += 1;
+      const known = url === "https://oauth2.googleapis.com/token" && form.get("client_id") === "g";
+      const answer = known
+        ? {
+            access_token: `a-${this.#given}`,
+            refresh_token: `r-${this.#given}`,
+            expires_in: 3600,
+            scope: "openid https://www.googleapis.com/auth/calendar",
+          }
+        : { error: "invalid_client" };
+      const bytes = new TextEncoder().encode(JSON.stringify(answer));
+      return { status: known ? 200 : 401, headers: [], body: bytes };
+    };
+  }
+
+  /** The token a program gets from the service it runs on. */
+  async runForTest(claims: unknown): Promise<string> {
+    const body = new TextEncoder().encode(JSON.stringify(claims));
+    const url = `${COMPANY_ISSUER}/run`;
+    const reply = await this.#companyService({ url, method: "POST", headers: [], body });
+    return (JSON.parse(new TextDecoder().decode(reply.body)) as { token: string }).token;
+  }
+
+  /** Makes `app` live as a version that declares these connectors. */
+  declareForTest(app: string, connectors: unknown[]): void {
+    this.ctx.storage.sql.exec(
+      "INSERT OR REPLACE INTO sf_app_code (app, digest) VALUES (?, ?)",
+      app,
+      `sha256:${"0".repeat(64)}`,
+    );
+    this.ctx.storage.sql.exec(
+      "INSERT OR REPLACE INTO sf_install (app, state) VALUES (?, ?)",
+      app,
+      JSON.stringify({
+        current: { version: "1.0.0", permissions: {}, connectors },
+        kept: [],
+        pending: null,
+        applied: [],
+        lastSeq: 0,
+      }),
+    );
+  }
+
   /**
    * Makes `app` live as a version cleared for `paths` of the Organization's address, as an
    * install of a sealed version with its Clearance would (`system.address`).
    */
   openAtForTest(app: string, paths: string[]): void {
-    const current = {
-      permissions: { "system.address": { level: "system", targets: paths }, "mcp.expose": {} },
-    };
+    this.#live(app, { "system.address": { level: "system", targets: paths }, "mcp.expose": {} });
+  }
+
+  /** Makes `app` live as a version whose admin approved that it opens `targets` to anyone, `guests` to its guests. */
+  openToAnyoneForTest(app: string, targets: string[], guests: string[] = []): void {
+    this.#live(app, {
+      "public.expose": { level: "sensitive", targets },
+      "guests.sign-in": { level: "sensitive", targets: guests },
+    });
+  }
+
+  /** Makes `app` live as a version whose `events` may leave as webhooks. */
+  leavingForTest(app: string, leaving: string[]): void {
+    this.#live(app, {}, { leaving });
+  }
+
+  /** Makes `app` live as a version that declares these settings and flags. */
+  settingsForTest(app: string, settings: object): void {
+    this.#live(app, {}, { settings });
+  }
+
+  #live(app: string, permissions: Record<string, unknown>, more: object = {}): void {
+    const current = { permissions, ...more };
     this.ctx.storage.sql.exec(
       "INSERT OR REPLACE INTO sf_app_code (app, digest) VALUES (?, ?)",
       app,
@@ -337,14 +485,61 @@ const deploysOf = (env: Env) => {
       };
 };
 
+export class ComputeObject extends BaseCompute {
+  #up = false;
+  protected override machine(): Machine {
+    const box = (this.env as Env).SF_TEST_BOX!;
+    const headers = { "x-test-build": this.ctx.id.toString() };
+    const ask = (path: string, init: RequestInit = {}) =>
+      box.fetch(`http://box${path}`, { ...init, headers });
+    return {
+      start: () => void (this.#up = true),
+      running: () => this.#up,
+      fetch: ask,
+      destroy: async () => {
+        this.#up = false;
+        await ask("/", { method: "DELETE" });
+      },
+    };
+  }
+}
+
 export class AppHostObject extends BaseAppHost {
+  protected override async computeScript(path: string): Promise<Uint8Array<ArrayBuffer> | null> {
+    const scripts = JSON.parse((this.env as Env).SF_TEST_SCRIPTS ?? "{}") as Record<string, string>;
+    const script = scripts[path];
+    return script === undefined ? null : new TextEncoder().encode(script);
+  }
+
   protected override backupStore(): BackupStore | null {
     const ns = (this.env as Env).SF_BACKUP_BUCKET;
     return ns === undefined ? null : ns.get(ns.idFromName("backups"));
   }
 
-  protected override appCode(): AppCode {
-    return codeOf(this.env as Env);
+  protected override appCode(digest = this.codeDigest()): AppCode {
+    return codeOf(this.env as Env, digest);
+  }
+
+  /** Who receives webhooks: it keeps them, and answers what the test said. */
+  #received: unknown[] = [];
+  #answers = 200;
+  protected override outside(): Outside {
+    return async ({ url, headers, body }) => {
+      this.#received.push([url, headers, new TextDecoder().decode(body ?? undefined)]);
+      return { status: this.#answers, headers: [], body: new Uint8Array() };
+    };
+  }
+  received(answers = this.#answers): unknown[] {
+    this.#answers = answers;
+    return this.#received.splice(0);
+  }
+
+  protected override async platformMail(org: string, message: PlatformMail): Promise<void> {
+    outbox.push({ org, ...message });
+  }
+
+  protected override proofMax(): number {
+    return 32;
   }
 
   protected override requestTicketSeconds(): number {
@@ -353,6 +548,11 @@ export class AppHostObject extends BaseAppHost {
 
   stop(): void {
     this.ctx.abort("stopped by a test");
+  }
+
+  protected override async servedHere(host: string): Promise<boolean> {
+    const ns = (this.env as Env).SF_CONTROL;
+    return ns !== undefined && (await ns.get(ns.idFromName("control")).domainAt(host)) !== null;
   }
 
   // Every app runs the bundled test app, whatever its digest: a bridge reaches it too.
@@ -464,9 +664,33 @@ export default {
     const host = env.SF_APP_HOST.get(env.SF_APP_HOST.idFromName(hostName));
     if (url.pathname === "/__test/open") {
       const body = (await request.json()) as RecordingHeader &
-        Pick<AppHostConfig, "crons" | "webhooks" | "mail">;
-      const { crons, webhooks, mail } = body;
-      await host.configure({ ...configFromHeader(body), name: hostName, crons, webhooks, mail });
+        Pick<
+          AppHostConfig,
+          "crons" | "webhooks" | "mail" | "guests" | "digest" | "address" | "slug"
+        > & { declaredComputes?: AppHostConfig["computes"]; files?: FileLimits };
+      const {
+        declaredComputes: computes,
+        files,
+        crons,
+        webhooks,
+        mail,
+        guests,
+        digest,
+        address,
+        slug,
+      } = body;
+      await host.configure({
+        ...withFiles(configFromHeader(body), files),
+        name: hostName,
+        crons,
+        webhooks,
+        mail,
+        ...(guests === undefined ? {} : { guests }),
+        ...(computes === undefined ? {} : { computes }),
+        ...(address === undefined ? {} : { address }),
+        ...(slug === undefined ? {} : { slug }),
+        ...(digest === undefined ? {} : { digest }),
+      });
       return Response.json({ ok: true });
     }
     if (url.pathname === "/__test/mail-news") {

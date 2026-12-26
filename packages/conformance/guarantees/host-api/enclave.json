@@ -1,0 +1,818 @@
+{
+  "suite": "host-api/1",
+  "group": "enclave",
+  "title": "Enclave: fields closed by the host, opened row by row, for a person, with a reason",
+  "header": {
+    "now": "2026-12-17T09:00:00Z",
+    "app": {
+      "id": "moreau.tasks",
+      "version": "1.4.0"
+    },
+    "resources": [
+      {
+        "kind": "database",
+        "name": "main",
+        "migrations": [
+          "CREATE TABLE employees (id TEXT PRIMARY KEY, name TEXT, iban TEXT, salary TEXT)"
+        ]
+      }
+    ],
+    "agreements": ["hr.records"],
+    "tickets": {
+      "tkt_marie": {
+        "kind": "user",
+        "id": "usr_marie"
+      },
+      "tkt_paul": {
+        "kind": "user",
+        "id": "usr_paul"
+      },
+      "tkt_job": {
+        "kind": "job",
+        "id": "pay"
+      }
+    },
+    "enclave": [
+      {
+        "domain": "hr.records",
+        "mode": "write",
+        "fields": ["employees.iban", "employees.salary"]
+      }
+    ],
+    "grants": ["email.send", "notifications.in-app", "notifications.push"],
+    "people": {
+      "usr_marie": {
+        "email": "marie@acme.test"
+      },
+      "usr_paul": {
+        "email": "paul@acme.test"
+      }
+    }
+  },
+  "guarantees": [
+    {
+      "id": "HA-ENCLAVE-01",
+      "title": "A value closed by the host opens for a person, row by row, audited without the value",
+      "steps": [
+        {
+          "call": {
+            "op": "enclave.seal",
+            "resource": null,
+            "args": {
+              "table": "employees",
+              "values": {
+                "iban": "\"FR7630006000011234567890189\"",
+                "salary": "3200"
+              }
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "sealed": {
+                "iban": "<string>",
+                "salary": "<string>"
+              }
+            }
+          },
+          "save": {
+            "iban": "/result/sealed/iban",
+            "salary": "/result/sealed/salary"
+          },
+          "audit": [
+            {
+              "op": "enclave.seal",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": "hr.records",
+              "actor_id": "usr_marie"
+            }
+          ],
+          "audit_excludes": "FR763"
+        },
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "INSERT INTO employees (id, iban, salary) VALUES ('e1', json_object('masked', '•••• 0189', 'sealed', ?), json_object('masked', '••••', 'sealed', ?)), ('e2', NULL, NULL)",
+              "params": ["$iban", "$salary"]
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": "<any>"
+          }
+        },
+        {
+          "call": {
+            "op": "enclave.open",
+            "resource": null,
+            "args": {
+              "table": "employees",
+              "id": "e1",
+              "fields": ["iban", "salary"],
+              "why": "January pay"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "values": {
+                "iban": "\"FR7630006000011234567890189\"",
+                "salary": "3200"
+              }
+            }
+          },
+          "audit": [
+            {
+              "op": "enclave.open",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": "hr.records",
+              "actor_id": "usr_marie"
+            }
+          ],
+          "audit_excludes": "FR763",
+          "audit_chain": true
+        },
+        {
+          "call": {
+            "op": "enclave.open",
+            "resource": null,
+            "args": {
+              "table": "employees",
+              "id": "e2",
+              "fields": ["iban"],
+              "why": "January pay"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "values": {
+                "iban": null
+              }
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "enclave.open",
+            "resource": null,
+            "args": {
+              "table": "employees",
+              "id": "none",
+              "fields": ["iban"],
+              "why": "January pay"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "values": {}
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-ENCLAVE-02",
+      "title": "A value copied to another field does not open",
+      "steps": [
+        {
+          "call": {
+            "op": "enclave.seal",
+            "resource": null,
+            "args": {
+              "table": "employees",
+              "values": {
+                "iban": "\"FR7630006000011234567890189\"",
+                "salary": "3200"
+              }
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "sealed": {
+                "iban": "<string>",
+                "salary": "<string>"
+              }
+            }
+          },
+          "save": {
+            "iban": "/result/sealed/iban",
+            "salary": "/result/sealed/salary"
+          },
+          "audit": [
+            {
+              "op": "enclave.seal",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": "hr.records",
+              "actor_id": "usr_marie"
+            }
+          ],
+          "audit_excludes": "FR763"
+        },
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "INSERT INTO employees (id, iban, salary) VALUES ('e1', json_object('masked', '•••• 0189', 'sealed', ?), json_object('masked', '••••', 'sealed', ?)), ('e2', NULL, NULL)",
+              "params": ["$salary", "$iban"]
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": "<any>"
+          }
+        },
+        {
+          "call": {
+            "op": "enclave.open",
+            "resource": null,
+            "args": {
+              "table": "employees",
+              "id": "e1",
+              "fields": ["iban"],
+              "why": "January pay"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "internal"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-ENCLAVE-03",
+      "title": "After an opening the same ticket sends nothing outside",
+      "steps": [
+        {
+          "call": {
+            "op": "enclave.seal",
+            "resource": null,
+            "args": {
+              "table": "employees",
+              "values": {
+                "iban": "\"FR7630006000011234567890189\"",
+                "salary": "3200"
+              }
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "sealed": {
+                "iban": "<string>",
+                "salary": "<string>"
+              }
+            }
+          },
+          "save": {
+            "iban": "/result/sealed/iban",
+            "salary": "/result/sealed/salary"
+          },
+          "audit": [
+            {
+              "op": "enclave.seal",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": "hr.records",
+              "actor_id": "usr_marie"
+            }
+          ],
+          "audit_excludes": "FR763"
+        },
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "INSERT INTO employees (id, iban, salary) VALUES ('e1', json_object('masked', '•••• 0189', 'sealed', ?), json_object('masked', '••••', 'sealed', ?)), ('e2', NULL, NULL)",
+              "params": ["$iban", "$salary"]
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": "<any>"
+          }
+        },
+        {
+          "call": {
+            "op": "enclave.open",
+            "resource": null,
+            "args": {
+              "table": "employees",
+              "id": "e1",
+              "fields": ["iban"],
+              "why": "January pay"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": "<any>"
+          }
+        },
+        {
+          "call": {
+            "op": "email.send",
+            "resource": null,
+            "args": {
+              "to": [
+                {
+                  "email": "a@acme.test"
+                }
+              ],
+              "subject": "IBAN",
+              "text": "x"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "permission_denied",
+              "code": "SF4005"
+            }
+          },
+          "audit": [
+            {
+              "op": "email.send",
+              "decision": "deny",
+              "reason": "permission_denied",
+              "data_domain": null,
+              "actor_id": "usr_marie"
+            }
+          ]
+        },
+        {
+          "call": {
+            "op": "notification.send",
+            "resource": null,
+            "args": {
+              "person": "usr_paul",
+              "title": "IBAN",
+              "push": {
+                "title": "IBAN"
+              }
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "permission_denied",
+              "code": "SF4005"
+            }
+          },
+          "audit": [
+            {
+              "op": "notification.send",
+              "decision": "deny",
+              "reason": "permission_denied",
+              "data_domain": null,
+              "actor_id": "usr_marie"
+            }
+          ]
+        },
+        {
+          "call": {
+            "op": "email.send",
+            "resource": null,
+            "args": {
+              "to": [
+                {
+                  "email": "a@acme.test"
+                }
+              ],
+              "subject": "Hello",
+              "text": "x"
+            },
+            "ctx": {
+              "request_id": "req_2",
+              "ticket": "tkt_paul"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": "<any>"
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-ENCLAVE-04",
+      "title": "Without an agreement, or past its end, nothing opens",
+      "steps": [
+        {
+          "call": {
+            "op": "enclave.open",
+            "resource": null,
+            "args": {
+              "table": "employees",
+              "id": "e1",
+              "fields": ["iban"],
+              "why": "January pay"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "data_agreement_missing",
+              "code": "SF4006"
+            }
+          },
+          "audit": [
+            {
+              "op": "enclave.open",
+              "decision": "deny",
+              "reason": "data_agreement_missing",
+              "data_domain": "hr.records",
+              "actor_id": "usr_marie"
+            }
+          ]
+        }
+      ],
+      "header": {
+        "agreements": []
+      }
+    },
+    {
+      "id": "HA-ENCLAVE-05",
+      "title": "An agreement that ended opens nothing",
+      "steps": [
+        {
+          "call": {
+            "op": "enclave.open",
+            "resource": null,
+            "args": {
+              "table": "employees",
+              "id": "e1",
+              "fields": ["iban"],
+              "why": "January pay"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "data_agreement_missing",
+              "code": "SF4006"
+            }
+          }
+        }
+      ],
+      "header": {
+        "enclave": [
+          {
+            "domain": "hr.records",
+            "mode": "write",
+            "fields": ["employees.iban", "employees.salary"],
+            "until": "2026-01-01T00:00:00Z"
+          }
+        ]
+      }
+    },
+    {
+      "id": "HA-ENCLAVE-06",
+      "title": "A field the manifest does not name is refused",
+      "steps": [
+        {
+          "call": {
+            "op": "enclave.open",
+            "resource": null,
+            "args": {
+              "table": "employees",
+              "id": "e1",
+              "fields": ["name"],
+              "why": "January pay"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "resource_not_declared",
+              "code": "SF4004"
+            }
+          },
+          "audit": [
+            {
+              "op": "enclave.open",
+              "decision": "deny",
+              "reason": "resource_not_declared",
+              "data_domain": null,
+              "actor_id": "usr_marie"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "HA-ENCLAVE-07",
+      "title": "A field opens for a person only",
+      "steps": [
+        {
+          "call": {
+            "op": "enclave.open",
+            "resource": null,
+            "args": {
+              "table": "employees",
+              "id": "e1",
+              "fields": ["iban"],
+              "why": "January pay"
+            },
+            "ctx": {
+              "request_id": "req_1"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "person_unknown",
+              "code": "<any>"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "enclave.open",
+            "resource": null,
+            "args": {
+              "table": "employees",
+              "id": "e1",
+              "fields": ["iban"],
+              "why": "January pay"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_job"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "person_unknown",
+              "code": "<any>"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-ENCLAVE-08",
+      "title": "An agreement for reading closes no value",
+      "steps": [
+        {
+          "call": {
+            "op": "enclave.seal",
+            "resource": null,
+            "args": {
+              "table": "employees",
+              "values": {
+                "iban": "\"FR7630006000011234567890189\"",
+                "salary": "3200"
+              }
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "permission_denied",
+              "code": "SF4005"
+            }
+          }
+        }
+      ],
+      "header": {
+        "enclave": [
+          {
+            "domain": "hr.records",
+            "mode": "read",
+            "fields": ["employees.iban", "employees.salary"]
+          }
+        ]
+      }
+    },
+    {
+      "id": "HA-ENCLAVE-09",
+      "title": "The agreement says how many rows open in a day",
+      "steps": [
+        {
+          "call": {
+            "op": "enclave.seal",
+            "resource": null,
+            "args": {
+              "table": "employees",
+              "values": {
+                "iban": "\"FR7630006000011234567890189\"",
+                "salary": "3200"
+              }
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "sealed": {
+                "iban": "<string>",
+                "salary": "<string>"
+              }
+            }
+          },
+          "save": {
+            "iban": "/result/sealed/iban",
+            "salary": "/result/sealed/salary"
+          },
+          "audit": [
+            {
+              "op": "enclave.seal",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": "hr.records",
+              "actor_id": "usr_marie"
+            }
+          ],
+          "audit_excludes": "FR763"
+        },
+        {
+          "call": {
+            "op": "database.query",
+            "resource": "main",
+            "args": {
+              "sql": "INSERT INTO employees (id, iban, salary) VALUES ('e1', json_object('masked', '•••• 0189', 'sealed', ?), json_object('masked', '••••', 'sealed', ?)), ('e2', NULL, NULL)",
+              "params": ["$iban", "$salary"]
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": "<any>"
+          }
+        },
+        {
+          "call": {
+            "op": "enclave.open",
+            "resource": null,
+            "args": {
+              "table": "employees",
+              "id": "e1",
+              "fields": ["iban"],
+              "why": "January pay"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": "<any>"
+          }
+        },
+        {
+          "call": {
+            "op": "enclave.open",
+            "resource": null,
+            "args": {
+              "table": "employees",
+              "id": "e1",
+              "fields": ["iban"],
+              "why": "January pay"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "rate_limited",
+              "code": "SF4013"
+            }
+          }
+        }
+      ],
+      "header": {
+        "enclave": [
+          {
+            "domain": "hr.records",
+            "mode": "write",
+            "fields": ["employees.iban", "employees.salary"],
+            "per_day": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "HA-ENCLAVE-10",
+      "title": "A modified installation opens nothing",
+      "steps": [
+        {
+          "call": {
+            "op": "enclave.open",
+            "resource": null,
+            "args": {
+              "table": "employees",
+              "id": "e1",
+              "fields": ["iban"],
+              "why": "January pay"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "integrity_degraded",
+              "code": "<any>"
+            }
+          }
+        }
+      ],
+      "header": {
+        "integrity": "modified"
+      }
+    }
+  ]
+}

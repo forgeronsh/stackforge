@@ -17,13 +17,13 @@ export const createNote = action(
     emits: ["note.created"],
     cliArgs: ["title"],
   },
-  async (input, { notes, ids, person, events }) => {
+  async (input, { notes, ids, caller, events }) => {
     const note = await notes.insert(
       Note.create({
         ...input,
         tags: Tag.unique("", input.tags),
         id: ids.next("nt"),
-        authorId: person.id,
+        authorId: caller.id,
         pinned: false,
         trashedAt: null,
       }),

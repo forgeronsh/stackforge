@@ -37,6 +37,8 @@ export interface ClockOptions {
   runs: () => WorkStore;
   /** Hands one attempt to the app. */
   advance(leased: LeasedRun): Promise<void>;
+  /** Does the computes that are due, and says how many there were. */
+  compute(): Promise<number>;
   /** An attempt failed; `again` is when the next one comes, `null` when it was the last. */
   failed(run: LeasedRun["run"], error: unknown, again: Date | null): void;
 }
@@ -135,7 +137,10 @@ export class TestClock {
   async #deliver(): Promise<void> {
     const runs = this.#options.runs();
     let handed = 0;
-    for (let due = runs.lease(this.#now); due.length > 0; due = runs.lease(this.#now)) {
+    for (;;) {
+      const due = runs.lease(this.#now);
+      // A compute takes no time here: its run goes on at once.
+      if (due.length === 0 && (await this.#options.compute()) === 0) return;
       handed += due.length;
       if (handed > AT_ONCE)
         throw new Error(

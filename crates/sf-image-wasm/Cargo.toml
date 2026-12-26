@@ -1,0 +1,28 @@
+[package]
+name = "sf-image-wasm"
+version = "0.0.0"
+description = "sf-image as a WebAssembly module, for Forgeron Cloud and the tests of apps."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+doc = false
+test = false
+
+[dependencies]
+sf-image.workspace = true
+
+# As the workspace, but for `unsafe_code`: a name that JavaScript can call is an unsafe attribute.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+allow_attributes = "deny"
+let_underscore_must_use = "deny"

@@ -37,7 +37,10 @@ type Statement = { sql: string; params: SqlValue[] };
 type Read = Statement & { digest: string; after?: number };
 type Work = NonNullable<OpArgs<"database.batch">["work"]>;
 /** What a batch says of the run it is part of: a step it saves, a stop, or that it is the end. */
-export type Progress = Pick<Work, "run" | "step" | "waits" | "park" | "end" | "output" | "error">;
+export type Progress = Pick<
+  Work,
+  "run" | "step" | "waits" | "park" | "end" | "output" | "error" | "once"
+>;
 
 /** The batch was decided on rows that changed meanwhile. The engine runs the code again. */
 export class WriteConflict extends StackforgeError {

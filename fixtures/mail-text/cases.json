@@ -1,0 +1,141 @@
+{
+  "html": [
+    {
+      "name": "keeps the words and their shape",
+      "html": "<p>Hello <b>Lea</b>,<br>see <a href=\"https://a.fr/?a=1&amp;b=2\" onclick=\"x()\">this</a></p>",
+      "safe": "<p>Hello <b>Lea</b>,<br>see <a href=\"https://a.fr/?a=1&amp;b=2\" rel=\"noopener noreferrer nofollow\">this</a></p>"
+    },
+    {
+      "name": "drops a script with what it holds",
+      "html": "a<script>if (1 < 2) alert(\"</p>\")</script>b<style>p{}</style>c",
+      "safe": "abc"
+    },
+    {
+      "name": "drops what runs under another name",
+      "html": "<svg onload=x()><script>1</script></svg><iframe src=\"https://a.fr\"></iframe>ok<math><a href=\"javascript:x()\">y</a></math>",
+      "safe": "ok"
+    },
+    {
+      "name": "drops the handlers and the styles",
+      "html": "<p onclick=\"x()\" style=\"background:url(https://a.fr/p.gif)\" dir=rtl>a</p>",
+      "safe": "<p dir=\"rtl\">a</p>"
+    },
+    {
+      "name": "keeps no address that runs",
+      "html": "<a href=\"javascript:x()\">a</a><a href=\"jav&#x09;ascript:x()\">b</a><a href=\" JaVaScRiPt:x()\">c</a><a href=\"&#106;avascript:x()\">d</a><a href=\"data:text/html,x\">e</a>",
+      "safe": "<a>a</a><a>b</a><a>c</a><a>d</a><a>e</a>"
+    },
+    {
+      "name": "keeps a mail and a phone address",
+      "html": "<a href=\"mailto:a@b.fr\">a</a><a href=tel:+331>b</a>",
+      "safe": "<a href=\"mailto:a@b.fr\" rel=\"noopener noreferrer nofollow\">a</a><a href=\"tel:+331\" rel=\"noopener noreferrer nofollow\">b</a>"
+    },
+    {
+      "name": "loads no image from elsewhere",
+      "html": "<img src=\"https://a.fr/pixel.gif\"><img src=cid:logo alt=Logo><img alt=\"none\">",
+      "safe": "<img src=\"cid:logo\" alt=\"Logo\">"
+    },
+    {
+      "name": "closes what stays open",
+      "html": "<div><p>a<b>b</div>c</p></b><table><tr><td>d",
+      "safe": "<div><p>a<b>b</b></p></div>c<table><tr><td>d</td></tr></table>"
+    },
+    {
+      "name": "reads a lone bracket as text",
+      "html": "1 < 2 > 0 <3 <",
+      "safe": "1 &lt; 2 &gt; 0 &lt;3 &lt;"
+    },
+    {
+      "name": "does not let an attribute end its tag",
+      "html": "<a title=\"&quot;><script>x()</script>\" href=\"https://a.fr\">a</a>",
+      "safe": "<a title=\"&quot;&gt;&lt;script&gt;x()&lt;/script&gt;\" href=\"https://a.fr\" rel=\"noopener noreferrer nofollow\">a</a>"
+    },
+    {
+      "name": "skips the comments and what never ends",
+      "html": "a<!-- <script>x()</script> -->b<!doctype html><?xml ?>c<p title=\"never",
+      "safe": "abc"
+    },
+    {
+      "name": "leaves out the unknown tags, not their words",
+      "html": "<html><head><title>T</title></head><body><custom-tag>a</custom-tag><form action=\"https://a.fr\">b<input></form></body></html>",
+      "safe": "ab"
+    },
+    {
+      "name": "keeps the entities",
+      "html": "a&nbsp;&amp;&lt;b&gt;",
+      "safe": "a&nbsp;&amp;&lt;b&gt;"
+    }
+  ],
+  "reply": [
+    {
+      "name": "a plain mail",
+      "text": "Hello\n\nNothing works.\n",
+      "reply": "Hello\n\nNothing works."
+    },
+    {
+      "name": "Gmail in English",
+      "text": "Still down\n\nOn Mon, Dec 21, 2026 at 9:00 AM Support <s@a.fr> wrote:\n> We have it.\n",
+      "reply": "Still down"
+    },
+    {
+      "name": "Gmail in French, the head on two lines",
+      "text": "Toujours en panne\r\n\r\nLe lun. 21 déc. 2026 à 09:00, Support de la société <\r\nsupport@a.fr> a écrit :\r\n\r\n> Bien reçu.\r\n",
+      "reply": "Toujours en panne"
+    },
+    {
+      "name": "Outlook in French",
+      "text": "Merci\n\nDe : Support <s@a.fr>\nEnvoyé : lundi 21 décembre 2026 09:00\nÀ : Lea\nObjet : RE: Panne\n\nBien reçu.",
+      "reply": "Merci"
+    },
+    {
+      "name": "Outlook in English, with its line",
+      "text": "Thanks\n________________________________\nFrom: Support <s@a.fr>\nSent: Monday\nTo: Lea\n\nWe have it.",
+      "reply": "Thanks"
+    },
+    {
+      "name": "the original message",
+      "text": "Danke\n\n-----Ursprüngliche Nachricht-----\nVon: Support\nWir haben es.",
+      "reply": "Danke"
+    },
+    {
+      "name": "Apple Mail in German",
+      "text": "Danke\n\nAm 21.12.2026 um 09:00 schrieb Support <s@a.fr>:\n\n> Wir haben es.",
+      "reply": "Danke"
+    },
+    {
+      "name": "a quote without a head",
+      "text": "Yes\n\n> Do you want it?\n>\n> Support",
+      "reply": "Yes"
+    },
+    {
+      "name": "answered below",
+      "text": "On Mon, Dec 21, 2026 Support wrote:\n> Which one?\n\nThe red one.",
+      "reply": "The red one."
+    },
+    {
+      "name": "answered between the lines",
+      "text": "> First?\nYes\n> Second?\nNo",
+      "reply": "> First?\nYes\n> Second?\nNo"
+    },
+    {
+      "name": "nothing but a quote",
+      "text": "> We have it.",
+      "reply": "> We have it."
+    },
+    {
+      "name": "words that look like a head",
+      "text": "From: me to you\nOn holidays I wrote: nothing",
+      "reply": "From: me to you\nOn holidays I wrote: nothing"
+    }
+  ],
+  "text": [
+    {
+      "html": "<p>Hello <b>Lea</b></p><p>a&nbsp;&amp; b<br>c</p>",
+      "text": "Hello Lea\na & b\nc"
+    },
+    {
+      "html": "<ul><li>one</li><li>two</li></ul><table><tr><td>a</td><td>b</td></tr></table>",
+      "text": "one\ntwo\na\tb"
+    }
+  ]
+}

@@ -20,8 +20,24 @@
 // keep the apps' pages off its site; SF_FORMER_DOMAINS, those the Organizations left, whose pages
 // lead to the same ones under SF_DOMAIN. Each domain needs its zone, `*` record and route.
 // SF_APP_MAIL_DOMAIN (absent: the apps' mails stay in their hosts, none is sent): the domain the
-// apps write from, once it is onboarded to Email Service. Use the Organizations', `forgeron.run`,
-// so that a bad app never harms the reputation of the sign-in codes; add it to both `vars`.
+// apps write from. It is the Organizations', `forgeron.run`, so that a bad app never harms the
+// reputation of the sign-in codes. What its zone holds, made once by hand (2026-12-25):
+// 1. Email Service, sending: the domain onboarded (SPF, DKIM and DMARC records), with "Email
+//    preview" off, so that Cloudflare keeps no copy of what the apps write.
+// 2. Email Routing on (MX records), its catch-all sent to this Worker: the apps' mails come in
+//    through `email()`, and nothing else may receive mail at the apex.
+// 3. What becomes of the mails that left: the queue `forgeron-app-mail-events`, its subscription to
+//    the six `message.*` events of `email.sending` for the domain, and this Worker as its consumer
+//    (10 retries). It is not said here, so that the token of the deploys needs no right on queues.
+// SF_DOMAINS_ZONE and SF_DOMAINS_TOKEN (a secret); one of them absent: no Organization's own
+// domain is taken. On the zone of SF_DOMAIN:
+// 1. Cloudflare for SaaS on (SSL/TLS, Custom Hostnames), and "Always Use HTTPS".
+// 2. A proxied record `*.domains` (AAAA 100::), which the CNAME lines of the Organizations name,
+//    and another, `fallback.domains`, set as the fallback origin.
+// 3. The route `*/*` of the zone to this Worker, in both environments: a request for a domain of
+//    an Organization's matches no other. Nothing else may answer on the zone without its own route.
+// 4. A token for that zone alone, with "SSL and Certificates: Edit" and nothing else
+//    (`wrangler secret put SF_DOMAINS_TOKEN`).
 // SF_AUTHORITIES: Forgeron's public keys made after SF_TRUST_ROOT (the build seal's release-ca,
 // the review key of system Clearances): new Organizations start with them, and
 // `/v1/operator/reconcile` adds them to the older ones. SF_OPERATOR_TOKEN (a secret) opens
@@ -38,6 +54,8 @@
     "SF_FORMER_DOMAINS": "forgeron.sh",
     "SF_IDENTITY_CA_ID": "forgeron-identity-ca",
     "SF_MAIL_FROM": "noreply@forgeron.sh",
+    "SF_APP_MAIL_DOMAIN": "forgeron.run",
+    "SF_DOMAINS_ZONE": "984bcfe3f0c62bf6e1eb30d27a0dcd52",
     "SF_AUTHORITIES": "[{\"id\": \"forgeron-release-1\", \"role\": \"release-ca\", \"key\": {\"alg\": \"ed25519\", \"spki\": \"MCowBQYDK2VwAyEASyurymqshYEKygpG3/Q0o5cNNYc0U2PcwN+v5hcizqM=\"}, \"validFrom\": \"2026-12-19T17:00:00Z\"}, {\"id\": \"forgeron-review-1\", \"role\": \"review\", \"key\": {\"alg\": \"ed25519\", \"spki\": \"MCowBQYDK2VwAyEA2xdgkBVAaBj+ZLpYx2woS3gXCu5jfVJoSuZp03HH3Ag=\"}, \"validFrom\": \"2026-12-19T17:38:23Z\"}, {\"id\": \"forgeron-review-2\", \"role\": \"review\", \"key\": {\"alg\": \"ed25519\", \"spki\": \"MCowBQYDK2VwAyEAzMXOyI4kwUefKI+WmT5HOKcQzQIAaXfD4in4iNU3QlE=\"}, \"validFrom\": \"2026-12-19T18:23:19Z\"}, {\"id\": \"forgeron-official-1\", \"role\": \"official\", \"key\": {\"alg\": \"ed25519\", \"spki\": \"MCowBQYDK2VwAyEALgPCqvWzNdpQmWEq8d7/ghsBCFxtP6V84wF9gzqExVQ=\"}, \"validFrom\": \"2026-12-19T21:45:38Z\"}, {\"id\": \"forgeron-revocation-1\", \"role\": \"revocation\", \"key\": {\"alg\": \"ed25519\", \"spki\": \"MCowBQYDK2VwAyEAgx30QRKXRhXSGM5VZCs7lNZ13pX86CQJ7CNbdE55M1I=\"}, \"validFrom\": \"2026-12-25T01:35:42Z\"}, {\"id\": \"forgeron-review-3\", \"role\": \"review\", \"key\": {\"alg\": \"ed25519\", \"spki\": \"MCowBQYDK2VwAyEAvG2qQiDlZvBSmlpgYcK2Psp3LYn7KTE8TkV8WsKHhog=\"}, \"validFrom\": \"2026-12-25T01:35:42Z\"}]",
   },
   // QuickJS of code mode (src/quickjs.ts): its `.wasm` is imported as a compiled module.
@@ -52,6 +70,8 @@
     { "pattern": "*.forgeron.sh/*", "zone_name": "forgeron.sh" },
     { "pattern": "*.forgeron.run/*", "zone_id": "984bcfe3f0c62bf6e1eb30d27a0dcd52" },
     { "pattern": "forgeron.run/*", "zone_id": "984bcfe3f0c62bf6e1eb30d27a0dcd52" },
+    // The Organizations' own domains (Cloudflare for SaaS).
+    { "pattern": "*/*", "zone_id": "984bcfe3f0c62bf6e1eb30d27a0dcd52" },
   ],
   "send_email": [{ "name": "SF_EMAIL" }],
   "services": [
@@ -69,6 +89,22 @@
       { "name": "SF_CONTROL", "class_name": "ControlObject" },
       { "name": "SF_DEPLOY", "class_name": "DeployObject" },
       { "name": "SF_BUILD", "class_name": "BuildObject", "script_name": "forgeron-builds" },
+      // The boxes of `compute()` (wrangler.computes.jsonc).
+      {
+        "name": "SF_COMPUTE_SMALL",
+        "class_name": "SmallCompute",
+        "script_name": "forgeron-computes",
+      },
+      {
+        "name": "SF_COMPUTE_MEDIUM",
+        "class_name": "MediumCompute",
+        "script_name": "forgeron-computes",
+      },
+      {
+        "name": "SF_COMPUTE_LARGE",
+        "class_name": "LargeCompute",
+        "script_name": "forgeron-computes",
+      },
     ],
   },
   "migrations": [
@@ -104,6 +140,8 @@
         "SF_FORMER_DOMAINS": "forgeron.sh",
         "SF_IDENTITY_CA_ID": "forgeron-identity-ca",
         "SF_MAIL_FROM": "noreply@forgeron.sh",
+        "SF_APP_MAIL_DOMAIN": "forgeron.run",
+        "SF_DOMAINS_ZONE": "984bcfe3f0c62bf6e1eb30d27a0dcd52",
         "SF_AUTHORITIES": "[{\"id\": \"forgeron-release-1\", \"role\": \"release-ca\", \"key\": {\"alg\": \"ed25519\", \"spki\": \"MCowBQYDK2VwAyEASyurymqshYEKygpG3/Q0o5cNNYc0U2PcwN+v5hcizqM=\"}, \"validFrom\": \"2026-12-19T17:00:00Z\"}, {\"id\": \"forgeron-review-1\", \"role\": \"review\", \"key\": {\"alg\": \"ed25519\", \"spki\": \"MCowBQYDK2VwAyEA2xdgkBVAaBj+ZLpYx2woS3gXCu5jfVJoSuZp03HH3Ag=\"}, \"validFrom\": \"2026-12-19T17:38:23Z\"}, {\"id\": \"forgeron-review-2\", \"role\": \"review\", \"key\": {\"alg\": \"ed25519\", \"spki\": \"MCowBQYDK2VwAyEAzMXOyI4kwUefKI+WmT5HOKcQzQIAaXfD4in4iNU3QlE=\"}, \"validFrom\": \"2026-12-19T18:23:19Z\"}, {\"id\": \"forgeron-official-1\", \"role\": \"official\", \"key\": {\"alg\": \"ed25519\", \"spki\": \"MCowBQYDK2VwAyEALgPCqvWzNdpQmWEq8d7/ghsBCFxtP6V84wF9gzqExVQ=\"}, \"validFrom\": \"2026-12-19T21:45:38Z\"}, {\"id\": \"forgeron-revocation-1\", \"role\": \"revocation\", \"key\": {\"alg\": \"ed25519\", \"spki\": \"MCowBQYDK2VwAyEAgx30QRKXRhXSGM5VZCs7lNZ13pX86CQJ7CNbdE55M1I=\"}, \"validFrom\": \"2026-12-25T01:35:42Z\"}, {\"id\": \"forgeron-review-3\", \"role\": \"review\", \"key\": {\"alg\": \"ed25519\", \"spki\": \"MCowBQYDK2VwAyEAvG2qQiDlZvBSmlpgYcK2Psp3LYn7KTE8TkV8WsKHhog=\"}, \"validFrom\": \"2026-12-25T01:35:42Z\"}]",
       },
       "rules": [
@@ -117,6 +155,8 @@
         { "pattern": "*.forgeron.sh/*", "zone_name": "forgeron.sh" },
         { "pattern": "*.forgeron.run/*", "zone_id": "984bcfe3f0c62bf6e1eb30d27a0dcd52" },
         { "pattern": "forgeron.run/*", "zone_id": "984bcfe3f0c62bf6e1eb30d27a0dcd52" },
+        // The Organizations' own domains (Cloudflare for SaaS).
+        { "pattern": "*/*", "zone_id": "984bcfe3f0c62bf6e1eb30d27a0dcd52" },
       ],
       "send_email": [{ "name": "SF_EMAIL" }],
       "services": [{ "binding": "SF_SEAL", "service": "forgeron-seal" }],
@@ -130,6 +170,22 @@
           { "name": "SF_CONTROL", "class_name": "ControlObject" },
           { "name": "SF_DEPLOY", "class_name": "DeployObject" },
           { "name": "SF_BUILD", "class_name": "BuildObject", "script_name": "forgeron-builds" },
+          // The boxes of `compute()` (wrangler.computes.jsonc).
+          {
+            "name": "SF_COMPUTE_SMALL",
+            "class_name": "SmallCompute",
+            "script_name": "forgeron-computes",
+          },
+          {
+            "name": "SF_COMPUTE_MEDIUM",
+            "class_name": "MediumCompute",
+            "script_name": "forgeron-computes",
+          },
+          {
+            "name": "SF_COMPUTE_LARGE",
+            "class_name": "LargeCompute",
+            "script_name": "forgeron-computes",
+          },
         ],
       },
       "r2_buckets": [

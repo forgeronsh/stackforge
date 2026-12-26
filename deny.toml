@@ -18,6 +18,17 @@ allow = [
     "CC0-1.0",
     "ISC",
     "BSD-3-Clause",
+    "0BSD",
+    "Python-2.0",
+]
+# MPL-2.0 is accepted for these four crates only, the CSS parser of the PDF engine (Takumi, in sf-pdf): it
+# asks to share the changes made to their own files, and they are used unchanged. Accepted by Ely Delva
+# on 2026-12-25. The same list is in .github/dependency-review-config.yml.
+exceptions = [
+    { crate = "cssparser@0.38.0", allow = ["MPL-2.0"] },
+    { crate = "cssparser-macros@0.7.1", allow = ["MPL-2.0"] },
+    { crate = "dtoa-short@0.3.5", allow = ["MPL-2.0"] },
+    { crate = "selectors@0.43.0", allow = ["MPL-2.0"] },
 ]
 confidence-threshold = 0.9
 # The list is the policy, not an inventory: a licence no dependency uses yet is fine.

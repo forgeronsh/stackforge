@@ -21,7 +21,7 @@ fn media_of(content_type: &str) -> String {
 }
 
 impl Host {
-    fn file_limits(&self, resource: &str) -> Option<&FileLimits> {
+    pub(crate) fn file_limits(&self, resource: &str) -> Option<&FileLimits> {
         self.setup
             .resources
             .iter()

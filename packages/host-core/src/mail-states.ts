@@ -60,12 +60,13 @@ export const mailRuns = (
   triggers: Readonly<Record<string, MailTrigger>>,
   changes: readonly MailChange[],
 ): Start[] =>
-  Object.entries(triggers).flatMap(([name, { status, tag }]) =>
+  Object.entries(triggers).flatMap(([name, on]) =>
     changes
       .filter(
         ({ move }) =>
-          (status as readonly string[]).includes(move.status) &&
-          (tag === undefined || tag === move.tag),
+          on.on === "status" &&
+          (on.status as readonly string[]).includes(move.status) &&
+          (on.tag === undefined || on.tag === move.tag),
       )
       .map(({ row, move }) => ({
         id: crypto.randomUUID(),

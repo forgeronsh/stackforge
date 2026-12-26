@@ -28,6 +28,8 @@ export const hostErrors = {
   /** The Organization has no such model, or its rules keep the app from it. */
   model_refused: { code: "SF4020", status: 403, retryable: false },
   ai_not_configured: { code: "SF4021", status: 503, retryable: false },
+  /** The connector is declared, and nobody said yet where it leads or with which account. */
+  not_connected: { code: "SF4022", status: 409, retryable: false },
   internal: { code: "SF4099", status: 500, retryable: true },
 } as const;
 

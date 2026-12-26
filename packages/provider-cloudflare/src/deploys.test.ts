@@ -8,8 +8,9 @@ import { createHash } from "node:crypto";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { create } from "../test/authenticator.ts";
+import { create, get, type SoftPasskey } from "../test/authenticator.ts";
 import { deployCloud, notesBundle, publisherSeal } from "../test/deploy.ts";
+import { sealedBundle } from "../test/sealed.ts";
 import type { Workerd } from "./testing.ts";
 import { readZip } from "./zip.ts";
 
@@ -39,6 +40,8 @@ interface Dev {
   ): Promise<{ status: number; body: Record<string, unknown> & unknown[] }>;
   device: string;
   signBytes(message: Uint8Array<ArrayBuffer>): Promise<Uint8Array>;
+  cookie: string;
+  passkey: SoftPasskey;
 }
 /** The developers of these tests, by handle. */
 const devs = new Map<string, Dev>();
@@ -144,7 +147,7 @@ async function developer(handle: string) {
     }
     return { status: reply.status, body: parsed as Record<string, unknown> & unknown[], bytes };
   };
-  const dev = { call, device, signBytes };
+  const dev = { call, device, signBytes, cookie, passkey: made.passkey };
   devs.set(handle, dev);
   return dev;
 }
@@ -304,6 +307,32 @@ describe("stackforge deploy against Forgeron Cloud", () => {
     expect(wrong.status).toBe(400);
     expect(JSON.stringify(wrong.body)).not.toContain("k-fake");
     expect((await lea.call("GET", `${ai}?month=x`)).status).toBe(400);
+    // A program of theirs gets a key, told once, for what the app lets it do.
+    const machines = "/v1/orgs/moreau/machines";
+    const create = { do: "create", name: "nightly", access: { notes: ["read"] } };
+    const made = await lea.call("POST", machines, create);
+    expect(made).toMatchObject({
+      status: 200,
+      body: { key: { key: expect.stringMatching(/^sfk_/) }, machines: [{ access: create.access }] },
+    });
+    expect(await lea.call("POST", machines, create)).toMatchObject({ status: 409 });
+    expect(await lea.call("POST", machines, { do: "fly" })).toMatchObject({ status: 400 });
+    const listed = await lea.call("GET", machines);
+    expect(listed.body).toMatchObject({ machines: [{ name: "nightly", keys: [{ used: null }] }] });
+    expect(JSON.stringify(listed.body)).not.toContain((made.body.key as { key: string }).key);
+    // Its settings and flags: this app declares none.
+    const settings = "/v1/orgs/moreau/settings";
+    expect(await lea.call("GET", `${settings}?app=notes`)).toMatchObject({
+      status: 200,
+      body: { settings: [], flags: [] },
+    });
+    expect((await lea.call("GET", `${settings}?app=gone`)).status).toBe(404);
+    const change = { do: "set", name: "a.b", to: "everyone", value: 1 };
+    expect(await lea.call("POST", settings, { app: "notes", change })).toMatchObject({
+      status: 409,
+      body: { error: { message: "notes declares no setting or flag a.b." } },
+    });
+    expect((await lea.call("POST", settings, { app: "notes", change: {} })).status).toBe(400);
     // What it may use: the owner sets less than the platform gives, never more.
     const quotas = "/v1/orgs/moreau/apps/notes/quotas";
     const limitOf = async (reply: Promise<{ body: unknown }>) =>
@@ -317,7 +346,95 @@ describe("stackforge deploy against Forgeron Cloud", () => {
     expect((await set(-1)).status).toBe(400);
     expect(await limitOf(set(null))).toBe(20_000);
     expect((await lea.call("GET", "/v1/orgs/moreau/apps/gone/quotas")).status).toBe(404);
+
+    // Which sites may show its pages in a frame.
+    const embeds = "/v1/orgs/moreau/apps/notes/embeds";
+    expect(await lea.call("GET", embeds)).toMatchObject({ status: 200, body: { sites: [] } });
+    const sites = ["https://www.example.com"];
+    expect(await lea.call("POST", embeds, { sites })).toMatchObject({ body: { sites } });
+    expect(await lea.call("GET", embeds)).toMatchObject({ body: { sites } });
+    expect((await lea.call("POST", embeds, { sites: ["*"] })).status).toBe(400);
+    expect((await lea.call("POST", embeds, { sites: [] })).body).toMatchObject({ sites: [] });
+
+    // What a removal takes away, and what it refuses.
+    const removal = "/v1/orgs/moreau/apps/lea.notes/removal";
+    expect(await lea.call("GET", removal)).toMatchObject({
+      status: 200,
+      body: { app: "lea.notes", database: expect.any(Number), usedBy: [], removed: null },
+    });
+    for (const [method, path, body, status] of [
+      ["POST", removal, { days: -1 }, 400],
+      ["POST", removal, { days: 1.5 }, 400],
+      ["DELETE", removal, undefined, 404],
+      ["GET", removal.replace("lea.notes", "lea.gone"), undefined, 404],
+    ] as const)
+      expect((await lea.call(method, path, body)).status).toBe(status);
+    expect((await lea.call("GET", "/v1/orgs/moreau/removed")).body).toMatchObject({ apps: [] });
+    // How long its tables keep their rows: `notes` has no table that says so.
+    const retention = "/v1/orgs/moreau/apps/notes/retention";
+    expect(await lea.call("GET", retention)).toMatchObject({ status: 200, body: { tables: [] } });
+    for (const [given, status] of [
+      [{ table: "notes", days: 0 }, 400],
+      [{ table: "notes" }, 400],
+      [{ table: "notes", days: null }, 409],
+    ] as const)
+      expect((await lea.call("POST", retention, given)).status).toBe(status);
+    expect((await lea.call("GET", retention.replace("notes/", "gone/"))).status).toBe(404);
+    // What is held of a person, and their erasure.
+    await org("addPerson", { name: "Max", email: "max@moreau.fr" });
+    const max = "/v1/orgs/moreau/people/max%40moreau.fr";
+    const person = { email: "max@moreau.fr" };
+    expect(await lea.call("GET", max)).toMatchObject({ status: 200, body: { person } });
+    expect((await lea.call("GET", `${max}?copy=1`)).body).toMatchObject({ person });
+    expect((await lea.call("POST", max, { force: "yes" })).status).toBe(400);
+    expect((await lea.call("POST", max, { force: true })).body).toMatchObject({ erased: true });
+    expect((await lea.call("GET", max)).status).toBe(404);
     expect((await lea.call("GET", "/v1/orgs/moreau/apps/notes/logs/%zz")).status).toBe(400);
+    // Its mails, and the addresses no app writes to any more.
+    const mails = await lea.call("GET", "/v1/orgs/moreau/apps/notes/mails?limit=5");
+    expect(mails).toMatchObject({ status: 200, body: { mails: [] } });
+    expect((await lea.call("GET", "/v1/orgs/moreau/apps/gone/mails")).status).toBe(404);
+    // Through the Organization's own mail server, for one of them.
+    const way = "/v1/orgs/moreau/apps/notes/mail-sender";
+    expect((await lea.call("GET", way)).body).toEqual({ sender: null });
+    const server = { email: "help@moreau.test", host: "smtp.moreau.test", port: 587, user: "help" };
+    for (const wrong of [{ port: 25 }, { host: "10.0.0.1" }, { host: "localhost" }, { email: "x" }])
+      expect(await lea.call("POST", way, { ...server, password: "p", ...wrong })).toMatchObject({
+        status: 400,
+      });
+    expect((await lea.call("POST", way, server)).status).toBe(400);
+    expect((await lea.call("POST", way, { ...server, password: "p" })).body).toEqual({
+      sender: server,
+    });
+    expect((await lea.call("GET", way)).body).toEqual({ sender: server });
+    expect((await lea.call("DELETE", way)).body).toEqual({ sender: null });
+    expect((await lea.call("POST", `${way.replace("sender", "tests")}`, { to: "x" })).status).toBe(
+      400,
+    );
+    // A domain of its own is taken only where the platform has a zone for them.
+    const domains = "/v1/orgs/moreau/domains";
+    expect((await lea.call("GET", domains)).body).toEqual({ domains: [] });
+    const own = { app: "notes", host: "support.moreau.test" };
+    expect(await lea.call("POST", domains, own)).toMatchObject({
+      status: 400,
+      body: { error: { message: expect.stringContaining("does not take domains") } },
+    });
+    expect((await lea.call("POST", domains, { app: "notes" })).status).toBe(400);
+    for (const [method, path] of [
+      ["DELETE", ""],
+      ["POST", "/check"],
+      ["POST", "/primary"],
+    ] as const)
+      expect((await lea.call(method, `${domains}/${own.host}${path}`)).status).toBe(404);
+    const dead = { email: "gone@example.com", why: "bounced", reason: "550", app: "lea.notes" };
+    await org("blockMail", dead);
+    const blocked = "/v1/orgs/moreau/blocked-mail";
+    expect((await lea.call("GET", `${blocked}?search=GONE`)).body).toEqual({
+      addresses: [{ ...dead, at: expect.stringMatching(/Z$/) }],
+    });
+    const unblock = `${blocked}/${encodeURIComponent("Gone@example.com")}`;
+    expect((await lea.call("DELETE", unblock)).body).toEqual({ unblocked: true });
+    expect((await lea.call("DELETE", unblock)).body).toEqual({ unblocked: false });
     const bad = encodeURIComponent('{"level":"loud"}');
     expect((await lea.call("GET", `/v1/orgs/moreau/apps/notes/logs?filter=${bad}`)).status).toBe(
       400,
@@ -383,7 +500,7 @@ describe("stackforge deploy against Forgeron Cloud", () => {
     expect(rebuild).not.toBe("");
     const checked = await deploy(lea, "1.2.0", rebuild);
     expect(checked.sealed.body).toMatchObject({ state: "live", version: "1.2.0" });
-  });
+  }, 30_000);
 
   it("refuses another's Organization, a seal of another key, and files that lie", async () => {
     const eve = await developer("eve");
@@ -392,7 +509,10 @@ describe("stackforge deploy against Forgeron Cloud", () => {
     expect((await eve.call("GET", "/v1/orgs/moreau/apps/lea.notes")).status).toBe(403);
     expect((await eve.call("GET", "/v1/orgs/moreau/apps/lea.notes/logs")).status).toBe(403);
     expect((await eve.call("GET", "/v1/orgs/moreau/apps/lea.notes/quotas")).status).toBe(403);
+    expect((await eve.call("GET", "/v1/orgs/moreau/apps/lea.notes/embeds")).status).toBe(403);
     expect((await eve.call("GET", "/v1/orgs/moreau/ai")).status).toBe(403);
+    expect((await eve.call("GET", "/v1/orgs/moreau/machines")).status).toBe(403);
+    expect((await eve.call("GET", "/v1/orgs/moreau/settings?app=notes")).status).toBe(403);
 
     const bytes = new TextEncoder().encode("hello");
     const lie = await eve.call("PUT", `/v1/blobs/${sha256("other")}`, bytes);
@@ -463,6 +583,11 @@ describe("stackforge deploy against Forgeron Cloud", () => {
     // They read what their own app logs; the others' logs are the owner's to read.
     expect((await sam.call("GET", `${theirs}/logs`)).status).toBe(200);
     expect((await sam.call("GET", `${theirs}/quotas`)).status).toBe(200);
+    expect((await sam.call("GET", `${theirs}/mails`)).status).toBe(200);
+    expect(await sam.call("GET", `${theirs}/mail-sender`)).toMatchObject({ status: 403 });
+    expect(await sam.call("GET", "/v1/orgs/moreau/apps/notes/mails")).toMatchObject(refused);
+    expect(await sam.call("GET", "/v1/orgs/moreau/blocked-mail")).toMatchObject({ status: 403 });
+    expect(await sam.call("GET", "/v1/orgs/moreau/domains")).toMatchObject({ status: 403 });
     const more = { name: "http_calls", limit: null };
     expect(await sam.call("POST", `${theirs}/quotas`, more)).toMatchObject({ status: 403 });
     for (const app of ["lea.notes", "notes", "moreau.board"])
@@ -654,10 +779,14 @@ describe("stackforge deploy against Forgeron Cloud", () => {
         restore: "none",
       });
     expect(await back()).toMatchObject({ status: 409, body: { error: { code: "SF6005" } } });
+    // Nor does a workflow it started go on with it.
+    const gone = async () => (await org("goneVersion", "lea.notes", digest)).result;
+    expect(await gone()).toContain("revoked");
 
     // Lifted, both orders let it come back.
     for (const { order: id } of [signed, harmful])
       expect(await operator("stops/lift", { order: id })).toMatchObject({ ok: true, waiting: [] });
+    expect(await gone()).toBeNull();
     expect(await back()).toMatchObject({ status: 201, body: { state: "live" } });
     expect((await open()).status).not.toBe(503);
     await deploy(lea, "1.4.1");
@@ -832,6 +961,94 @@ describe("stackforge deploy against Forgeron Cloud", () => {
       adminEmail: "eve@evecorp.test",
     });
     expect((await eve.call("GET", "/v1/orgs/evecorp/instances")).body.instances).toHaveLength(1);
+  });
+
+  it("opens the protected fields of an app once the passkey of its owner signs the terms", async () => {
+    const [lea, sam] = [devs.get("lea")!, devs.get("sam")!];
+    const asks = {
+      ...{ domain: "lea.payroll", mode: "write", fields: ["staff.iban"], why: "Pays <June>." },
+    };
+    const { files } = await sealedBundle({
+      ...{ org: "moreau", app: "lea.pay", version: "1.0.0", data: [asks] },
+      migrations: [["20261225000000_staff.sql", 'CREATE TABLE "staff" ("id" TEXT PRIMARY KEY);']],
+    });
+    const installed = await worker.fetch("/__test/install?org=moreau", {
+      method: "POST",
+      body: JSON.stringify({ files, update: { seq: 1 } }),
+    });
+    expect(await installed.json()).toMatchObject({ ok: true });
+
+    const agreements = "/v1/orgs/moreau/agreements";
+    const given = async () => (await lea.call("GET", agreements)).body.agreements;
+    const terms = { app: "lea.pay", domain: asks.domain, days: 30, perDay: 5 };
+    const ask = async () => {
+      const asked = await lea.call("POST", agreements, terms);
+      expect(asked).toMatchObject({ status: 202, body: { app: "lea.pay", agreement: null } });
+      return new URL(String(asked.body.sign));
+    };
+    const signPage = async (path: string, body: unknown, who: Dev) => {
+      const reply = await at(`${ACCOUNT}${path}`, {
+        method: "POST",
+        cookie: who.cookie,
+        headers: { origin: ACCOUNT, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      return (await reply.json()) as { ok?: boolean; challenge: string; rpId: string };
+    };
+    const signed = async (who: Dev, passkey: SoftPasskey, challenge: string) =>
+      signPage(
+        "/agree/sign",
+        {
+          credential: await get(passkey, {
+            challenge,
+            origin: ACCOUNT,
+            rpId: "console.forgeron.test",
+          }),
+        },
+        who,
+      );
+
+    const url = await ask();
+    const request = url.searchParams.get("request");
+    // The command alone opens nothing.
+    expect(await given()).toEqual([{ ...asks, app: "lea.pay", agreement: null }]);
+    const shown = await (await at(url.href, { cookie: lea.cookie })).text();
+    for (const text of ["staff.iban", "For 30 days, 5 rows a day at most.", "Pays &lt;June&gt;."])
+      expect(shown.replaceAll("<!-- -->", "")).toContain(text);
+    // Another account neither reads nor signs it, and another's passkey does not either.
+    expect((await at(url.href, { cookie: sam.cookie })).status).toBe(404);
+    expect(await signPage("/agree/options", { request }, sam)).toMatchObject({ ok: false });
+    const options = async () => (await signPage("/agree/options", { request }, lea)).challenge;
+    expect(await signed(lea, sam.passkey, await options())).toMatchObject({ ok: false });
+    expect(await signed(sam, lea.passkey, await options())).toMatchObject({ ok: false });
+    // A challenge of the sign-in agrees to nothing.
+    const signIn = (await (await page("/passkey/sign-in/options", {})).json()) as {
+      challenge: string;
+    };
+    expect(await signed(lea, lea.passkey, signIn.challenge)).toMatchObject({ ok: false });
+    expect(await given()).toMatchObject([{ agreement: null }]);
+
+    const [once, twice] = [await options(), await options()];
+    expect(await signed(lea, lea.passkey, once)).toEqual({ ok: true });
+    expect(await given()).toMatchObject([
+      { agreement: { mode: "write", fields: asks.fields, per_day: 5, until: expect.any(String) } },
+    ]);
+    // One request, one signature.
+    expect(await signed(lea, lea.passkey, twice)).toMatchObject({ ok: false });
+    // The history keeps what was signed: the challenge is the hash of the terms.
+    const history = (await org("installHistory", "lea.pay")).result as {
+      action: string;
+      proof?: { statement: string; clientDataJSON: string };
+    }[];
+    const proof = history.find((e) => e.action === "agreement")!.proof!;
+    expect(JSON.parse(proof.statement)).toMatchObject({ ...asks, ...terms, org: "moreau" });
+    const client = JSON.parse(Buffer.from(proof.clientDataJSON, "base64url").toString());
+    expect(client.challenge).toBe(createHash("sha256").update(proof.statement).digest("base64url"));
+    // Closing them again needs no passkey.
+    const end = { app: "lea.pay", domain: asks.domain, ended: true };
+    expect((await lea.call("POST", agreements, end)).body.agreements).toMatchObject([
+      { agreement: null },
+    ]);
   });
 
   it("moves the date of a theft earlier, never later", async () => {

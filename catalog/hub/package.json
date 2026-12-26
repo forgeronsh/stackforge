@@ -1,6 +1,6 @@
 {
   "name": "hub",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -8,7 +8,6 @@
   },
   "dependencies": {
     "@forgeron/icons": "https://github.com/forgeronsh/icons/releases/download/v0.2.1/forgeron-icons-0.2.1.tgz",
-    "@forgeron/shaders": "https://github.com/forgeronsh/ui/releases/download/shaders-v0.1.0/forgeron-shaders-0.1.0.tgz",
     "@stackforge/sdk": "workspace:*",
     "@stackforge/ui": "workspace:*",
     "react": "19.3.1"
@@ -17,8 +16,6 @@
     "@stackforge/build": "workspace:*",
     "@types/node": "24.19.2",
     "@types/react": "19.3.0",
-    "@types/react-dom": "19.3.0",
-    "react-dom": "19.3.1",
     "vitest": "5.0.5"
   }
 }

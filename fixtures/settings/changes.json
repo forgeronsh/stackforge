@@ -1,0 +1,437 @@
+{
+  "app": "purchases",
+  "teams": [
+    "finance",
+    "sales",
+    "pilot"
+  ],
+  "people": [
+    "per_lea"
+  ],
+  "now": 1798189200,
+  "by": "per_ada",
+  "declared": {
+    "settings": {
+      "approval.above": {
+        "module": "purchases",
+        "label": "Approve from",
+        "scope": "team",
+        "schema": {
+          "type": "number",
+          "default": 500,
+          "maximum": 100000
+        },
+        "required": false,
+        "was": "purchase.limit"
+      },
+      "erp.id": {
+        "module": "purchases",
+        "label": "Number",
+        "description": "The number of the shop.",
+        "scope": "instance",
+        "schema": {
+          "type": "string"
+        },
+        "required": true
+      },
+      "theme": {
+        "module": "purchases",
+        "label": "Theme",
+        "scope": "person",
+        "schema": {
+          "default": "light"
+        },
+        "required": false
+      }
+    },
+    "flags": {
+      "new.editor": {
+        "module": "purchases",
+        "description": "The new editor.",
+        "default": false,
+        "until": "2027-03-31"
+      }
+    }
+  },
+  "before": {
+    "settings": {
+      "purchase.limit": {
+        "module": "purchases",
+        "label": "Approve from",
+        "scope": "team",
+        "schema": {
+          "type": "number",
+          "default": 500
+        },
+        "required": false
+      }
+    },
+    "flags": {}
+  },
+  "after": {
+    "settings": {
+      "approval.above": {
+        "module": "purchases",
+        "label": "Approve from",
+        "scope": "team",
+        "schema": {
+          "type": "number",
+          "default": 500,
+          "maximum": 300
+        },
+        "required": false,
+        "was": "purchase.limit"
+      }
+    },
+    "flags": {}
+  },
+  "steps": [
+    {
+      "title": "An older version has the setting under another name",
+      "declared": "before",
+      "change": {
+        "do": "set",
+        "name": "purchase.limit",
+        "to": "everyone",
+        "value": 900
+      }
+    },
+    {
+      "declared": "before",
+      "change": {
+        "do": "set",
+        "name": "purchase.limit",
+        "to": "team:sales",
+        "value": 300
+      }
+    },
+    {
+      "title": "A value kept under the name before is read as it was given",
+      "given": [
+        {
+          "name": "purchase.limit",
+          "to": "everyone",
+          "value": 900
+        },
+        {
+          "name": "purchase.limit",
+          "to": "team:sales",
+          "value": 300
+        }
+      ]
+    },
+    {
+      "title": "The first change under the new name brings the others along, and leaves the old ones to the version before",
+      "change": {
+        "do": "set",
+        "name": "approval.above",
+        "to": "team:finance",
+        "value": 200
+      },
+      "given": [
+        {
+          "name": "approval.above",
+          "to": "everyone",
+          "value": 900
+        },
+        {
+          "name": "approval.above",
+          "to": "team:sales",
+          "value": 300
+        },
+        {
+          "name": "approval.above",
+          "to": "team:finance",
+          "value": 200
+        },
+        {
+          "name": "purchase.limit",
+          "to": "everyone",
+          "value": 900
+        },
+        {
+          "name": "purchase.limit",
+          "to": "team:sales",
+          "value": 300
+        }
+      ]
+    },
+    {
+      "title": "A value replaces the one before, and its team keeps its place",
+      "change": {
+        "do": "set",
+        "name": "approval.above",
+        "to": "team:sales",
+        "value": 350
+      }
+    },
+    {
+      "title": "An admin says which team counts first",
+      "change": {
+        "do": "order",
+        "name": "approval.above",
+        "teams": [
+          "finance"
+        ]
+      }
+    },
+    {
+      "title": "A value taken away is gone under both names",
+      "change": {
+        "do": "unset",
+        "name": "approval.above",
+        "to": "everyone"
+      },
+      "given": [
+        {
+          "name": "approval.above",
+          "to": "team:finance",
+          "value": 200
+        },
+        {
+          "name": "approval.above",
+          "to": "team:sales",
+          "value": 350
+        },
+        {
+          "name": "purchase.limit",
+          "to": "team:sales",
+          "value": 300
+        }
+      ]
+    },
+    {
+      "title": "Nothing was given to finance under this name",
+      "change": {
+        "do": "unset",
+        "name": "erp.id",
+        "to": "everyone"
+      },
+      "changed": false
+    },
+    {
+      "title": "A value of another type, or out of its bounds: each host says why in its own words",
+      "change": {
+        "do": "set",
+        "name": "approval.above",
+        "to": "everyone",
+        "value": "1000"
+      },
+      "refused": "approval.above does not take this value"
+    },
+    {
+      "change": {
+        "do": "set",
+        "name": "approval.above",
+        "to": "everyone",
+        "value": 100001
+      },
+      "refused": "approval.above does not take this value"
+    },
+    {
+      "change": {
+        "do": "order",
+        "name": "approval.above",
+        "teams": [
+          "pilot"
+        ]
+      },
+      "refused": "The team pilot has no value of its own for approval.above."
+    },
+    {
+      "change": {
+        "do": "set",
+        "name": "approval.other",
+        "to": "everyone",
+        "value": 1
+      },
+      "refused": "purchases declares no setting or flag approval.other."
+    },
+    {
+      "change": {
+        "do": "set",
+        "name": "approval.above",
+        "to": "person:per_lea",
+        "value": 1
+      },
+      "refused": "approval.above is set for everyone or for a team."
+    },
+    {
+      "change": {
+        "do": "set",
+        "name": "erp.id",
+        "to": "team:finance",
+        "value": "A1"
+      },
+      "refused": "erp.id is set for everyone only."
+    },
+    {
+      "change": {
+        "do": "set",
+        "name": "approval.above",
+        "to": "team:ghosts",
+        "value": 1
+      },
+      "refused": "There is no team ghosts."
+    },
+    {
+      "change": {
+        "do": "set",
+        "name": "theme",
+        "to": "person:per_ghost",
+        "value": "dark"
+      },
+      "refused": "There is no person per_ghost."
+    },
+    {
+      "change": {
+        "do": "set",
+        "name": "new.editor",
+        "to": "everyone",
+        "value": "yes"
+      },
+      "refused": "new.editor is a flag: it is true or false."
+    },
+    {
+      "change": {
+        "do": "set",
+        "name": "new.editor",
+        "to": "team:finance",
+        "value": true,
+        "percent": 20
+      },
+      "refused": "Only a flag that is on for everyone opens to a part of the people."
+    },
+    {
+      "change": {
+        "do": "set",
+        "name": "new.editor",
+        "to": "everyone",
+        "value": false,
+        "percent": 20
+      },
+      "refused": "Only a flag that is on for everyone opens to a part of the people."
+    },
+    {
+      "change": {
+        "do": "set",
+        "name": "erp.id",
+        "to": "everyone",
+        "value": "A1",
+        "percent": 20
+      },
+      "refused": "Only a flag that is on for everyone opens to a part of the people."
+    },
+    {
+      "change": {
+        "do": "set",
+        "name": "theme",
+        "to": "person:per_lea",
+        "value": "dark",
+        "locked": true
+      },
+      "refused": "Only the value of everyone is locked."
+    },
+    {
+      "title": "Two KiB of JSON is the most",
+      "change": {
+        "do": "set",
+        "name": "erp.id",
+        "to": "everyone",
+        "value": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+      },
+      "refused": "A value holds 2 KiB at most."
+    },
+    {
+      "change": {
+        "do": "set",
+        "name": "new.editor",
+        "to": "everyone",
+        "value": true,
+        "percent": 20
+      }
+    },
+    {
+      "change": {
+        "do": "set",
+        "name": "new.editor",
+        "to": "team:pilot",
+        "value": true
+      }
+    },
+    {
+      "change": {
+        "do": "set",
+        "name": "theme",
+        "to": "person:per_lea",
+        "value": {
+          "any": [
+            "json",
+            null,
+            1.5
+          ]
+        }
+      }
+    },
+    {
+      "title": "Everything given, by name, then in the order that counts",
+      "change": {
+        "do": "set",
+        "name": "erp.id",
+        "to": "everyone",
+        "value": "A1",
+        "locked": true
+      },
+      "given": [
+        {
+          "name": "approval.above",
+          "to": "team:finance",
+          "value": 200
+        },
+        {
+          "name": "approval.above",
+          "to": "team:sales",
+          "value": 350
+        },
+        {
+          "name": "erp.id",
+          "to": "everyone",
+          "value": "A1",
+          "locked": true
+        },
+        {
+          "name": "new.editor",
+          "to": "everyone",
+          "value": true,
+          "percent": 20
+        },
+        {
+          "name": "new.editor",
+          "to": "team:pilot",
+          "value": true
+        },
+        {
+          "name": "purchase.limit",
+          "to": "team:sales",
+          "value": 300
+        },
+        {
+          "name": "theme",
+          "to": "person:per_lea",
+          "value": {
+            "any": [
+              "json",
+              null,
+              1.5
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "lost": [
+    "setting approval.above: 350 given to team:sales is no longer accepted",
+    "setting erp.id: it is gone, and what was given to it no longer counts",
+    "setting theme: it is gone, and what was given to it no longer counts"
+  ]
+}

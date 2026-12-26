@@ -52,7 +52,10 @@
                 "user",
                 "job",
                 "app",
-                "none"
+                "none",
+                "anyone",
+                "guest",
+                "machine"
               ]
             },
             "id": {

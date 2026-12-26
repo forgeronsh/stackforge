@@ -1,0 +1,329 @@
+{
+  "suite": "host-api/1",
+  "group": "chat",
+  "title": "Chat channels: the chat.send permission, a channel by the app's own name, audit without content",
+  "header": {
+    "now": "2026-12-17T09:00:00Z",
+    "app": {
+      "id": "moreau.crm",
+      "version": "1.4.0"
+    },
+    "resources": [],
+    "grants": ["chat.send"],
+    "people": {},
+    "tickets": {
+      "tkt_marie": {
+        "kind": "user",
+        "id": "usr_marie"
+      }
+    }
+  },
+  "guarantees": [
+    {
+      "id": "HA-CHAT-01",
+      "title": "A granted message keeps the id the app gave and is audited without its content",
+      "steps": [
+        {
+          "call": {
+            "op": "chat.send",
+            "resource": null,
+            "args": {
+              "channel": "sales",
+              "title": "Deal to follow up",
+              "text": "Roof of the Moreau house",
+              "fields": [
+                {
+                  "name": "Late",
+                  "value": "12 days"
+                }
+              ],
+              "link": {
+                "text": "Open",
+                "path": "/deals/dl_1"
+              },
+              "tag": "deal.stale",
+              "id": "cht_1"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "id": "cht_1",
+              "status": "<string>"
+            }
+          },
+          "audit": [
+            {
+              "op": "chat.send",
+              "decision": "allow",
+              "reason": null,
+              "data_domain": null,
+              "actor_id": "usr_marie"
+            }
+          ],
+          "audit_excludes": "Moreau house"
+        },
+        {
+          "call": {
+            "op": "chat.send",
+            "resource": null,
+            "args": {
+              "channel": "sales",
+              "text": "Roof of the Moreau house",
+              "fields": [
+                {
+                  "name": "Late",
+                  "value": "12 days"
+                }
+              ],
+              "link": {
+                "text": "Open",
+                "path": "/deals/dl_1"
+              },
+              "tag": "deal.stale"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "id": "<string>",
+              "status": "<string>"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-CHAT-02",
+      "title": "A channel that is not a name, nothing to say, too many fields or a link elsewhere is malformed_call",
+      "steps": [
+        {
+          "call": {
+            "op": "chat.send",
+            "resource": null,
+            "args": {
+              "channel": "https://hooks.slack.com/services/x",
+              "title": "Deal to follow up",
+              "text": "Roof of the Moreau house",
+              "fields": [
+                {
+                  "name": "Late",
+                  "value": "12 days"
+                }
+              ],
+              "link": {
+                "text": "Open",
+                "path": "/deals/dl_1"
+              },
+              "tag": "deal.stale",
+              "id": "cht_1"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call",
+              "code": "SF4001"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "chat.send",
+            "resource": null,
+            "args": {
+              "channel": "sales",
+              "fields": [
+                {
+                  "name": "Late",
+                  "value": "12 days"
+                }
+              ],
+              "link": {
+                "text": "Open",
+                "path": "/deals/dl_1"
+              },
+              "tag": "deal.stale",
+              "id": "cht_1"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call",
+              "code": "SF4001"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "chat.send",
+            "resource": null,
+            "args": {
+              "channel": "sales",
+              "title": "Deal to follow up",
+              "text": "Roof of the Moreau house",
+              "fields": [
+                {
+                  "name": "Late",
+                  "value": "12 days"
+                },
+                {
+                  "name": "Late",
+                  "value": "12 days"
+                },
+                {
+                  "name": "Late",
+                  "value": "12 days"
+                },
+                {
+                  "name": "Late",
+                  "value": "12 days"
+                },
+                {
+                  "name": "Late",
+                  "value": "12 days"
+                },
+                {
+                  "name": "Late",
+                  "value": "12 days"
+                },
+                {
+                  "name": "Late",
+                  "value": "12 days"
+                },
+                {
+                  "name": "Late",
+                  "value": "12 days"
+                },
+                {
+                  "name": "Late",
+                  "value": "12 days"
+                },
+                {
+                  "name": "Late",
+                  "value": "12 days"
+                },
+                {
+                  "name": "Late",
+                  "value": "12 days"
+                }
+              ],
+              "link": {
+                "text": "Open",
+                "path": "/deals/dl_1"
+              },
+              "tag": "deal.stale",
+              "id": "cht_1"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call",
+              "code": "SF4001"
+            }
+          }
+        },
+        {
+          "call": {
+            "op": "chat.send",
+            "resource": null,
+            "args": {
+              "channel": "sales",
+              "title": "Deal to follow up",
+              "text": "Roof of the Moreau house",
+              "fields": [
+                {
+                  "name": "Late",
+                  "value": "12 days"
+                }
+              ],
+              "link": {
+                "text": "Open",
+                "path": "https://elsewhere.example/"
+              },
+              "tag": "deal.stale",
+              "id": "cht_1"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "malformed_call",
+              "code": "SF4001"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "HA-CHAT-03",
+      "title": "Without chat.send, permission_denied",
+      "header": {
+        "grants": []
+      },
+      "steps": [
+        {
+          "call": {
+            "op": "chat.send",
+            "resource": null,
+            "args": {
+              "channel": "sales",
+              "title": "Deal to follow up",
+              "text": "Roof of the Moreau house",
+              "fields": [
+                {
+                  "name": "Late",
+                  "value": "12 days"
+                }
+              ],
+              "link": {
+                "text": "Open",
+                "path": "/deals/dl_1"
+              },
+              "tag": "deal.stale",
+              "id": "cht_1"
+            },
+            "ctx": {
+              "request_id": "req_1",
+              "ticket": "tkt_marie"
+            }
+          },
+          "expect": {
+            "ok": false,
+            "error": {
+              "kind": "permission_denied",
+              "code": "SF4005",
+              "permission": "chat.send"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

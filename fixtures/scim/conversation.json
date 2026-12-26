@@ -1,0 +1,2219 @@
+{
+  "about": "What a company's directory says to an Organization, one request after the other. It starts with two people: Ada, the only Admin, and an invitation for tom@example.org in the team Sales. $name is an id, learned where it is first seen.",
+  "steps": [
+    {
+      "name": "what the service does",
+      "method": "GET",
+      "path": "/ServiceProviderConfig",
+      "status": 200,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:schemas:core:2.0:ServiceProviderConfig"
+        ],
+        "patch": {
+          "supported": true
+        },
+        "bulk": {
+          "supported": false,
+          "maxOperations": 0,
+          "maxPayloadSize": 0
+        },
+        "filter": {
+          "supported": true,
+          "maxResults": 200
+        },
+        "changePassword": {
+          "supported": false
+        },
+        "sort": {
+          "supported": false
+        },
+        "etag": {
+          "supported": false
+        },
+        "authenticationSchemes": [
+          {
+            "type": "oauthbearertoken",
+            "name": "Directory token",
+            "description": "The token that `stackforge sign-in directory` gives",
+            "primary": true
+          }
+        ],
+        "meta": {
+          "resourceType": "ServiceProviderConfig",
+          "location": "https://acme.example/scim/v2/ServiceProviderConfig"
+        }
+      }
+    },
+    {
+      "name": "the schemas",
+      "method": "GET",
+      "path": "/Schemas",
+      "status": 200,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:ListResponse"
+        ],
+        "totalResults": 2,
+        "startIndex": 1,
+        "itemsPerPage": 2,
+        "Resources": [
+          {
+            "schemas": [
+              "urn:ietf:params:scim:schemas:core:2.0:Schema"
+            ],
+            "id": "urn:ietf:params:scim:schemas:core:2.0:User",
+            "name": "User",
+            "description": "A member",
+            "attributes": [
+              {
+                "name": "userName",
+                "type": "string",
+                "multiValued": false,
+                "required": true,
+                "caseExact": false,
+                "mutability": "readWrite",
+                "returned": "default",
+                "uniqueness": "server"
+              },
+              {
+                "name": "externalId",
+                "type": "string",
+                "multiValued": false,
+                "required": false,
+                "caseExact": true,
+                "mutability": "readWrite",
+                "returned": "default",
+                "uniqueness": "none"
+              },
+              {
+                "name": "displayName",
+                "type": "string",
+                "multiValued": false,
+                "required": false,
+                "caseExact": false,
+                "mutability": "readWrite",
+                "returned": "default",
+                "uniqueness": "none"
+              },
+              {
+                "name": "name",
+                "type": "complex",
+                "multiValued": false,
+                "required": false,
+                "caseExact": false,
+                "mutability": "readWrite",
+                "returned": "default",
+                "uniqueness": "none",
+                "subAttributes": [
+                  {
+                    "name": "formatted",
+                    "type": "string",
+                    "multiValued": false,
+                    "required": false,
+                    "caseExact": false,
+                    "mutability": "readWrite",
+                    "returned": "default",
+                    "uniqueness": "none"
+                  },
+                  {
+                    "name": "givenName",
+                    "type": "string",
+                    "multiValued": false,
+                    "required": false,
+                    "caseExact": false,
+                    "mutability": "readWrite",
+                    "returned": "default",
+                    "uniqueness": "none"
+                  },
+                  {
+                    "name": "familyName",
+                    "type": "string",
+                    "multiValued": false,
+                    "required": false,
+                    "caseExact": false,
+                    "mutability": "readWrite",
+                    "returned": "default",
+                    "uniqueness": "none"
+                  }
+                ]
+              },
+              {
+                "name": "emails",
+                "type": "complex",
+                "multiValued": true,
+                "required": false,
+                "caseExact": false,
+                "mutability": "readWrite",
+                "returned": "default",
+                "uniqueness": "none",
+                "subAttributes": [
+                  {
+                    "name": "value",
+                    "type": "string",
+                    "multiValued": false,
+                    "required": false,
+                    "caseExact": false,
+                    "mutability": "readWrite",
+                    "returned": "default",
+                    "uniqueness": "none"
+                  },
+                  {
+                    "name": "type",
+                    "type": "string",
+                    "multiValued": false,
+                    "required": false,
+                    "caseExact": false,
+                    "mutability": "readWrite",
+                    "returned": "default",
+                    "uniqueness": "none"
+                  },
+                  {
+                    "name": "primary",
+                    "type": "boolean",
+                    "multiValued": false,
+                    "required": false,
+                    "caseExact": false,
+                    "mutability": "readWrite",
+                    "returned": "default",
+                    "uniqueness": "none"
+                  }
+                ]
+              },
+              {
+                "name": "active",
+                "type": "boolean",
+                "multiValued": false,
+                "required": false,
+                "caseExact": false,
+                "mutability": "readWrite",
+                "returned": "default",
+                "uniqueness": "none"
+              }
+            ],
+            "meta": {
+              "resourceType": "Schema",
+              "location": "https://acme.example/scim/v2/Schemas/urn:ietf:params:scim:schemas:core:2.0:User"
+            }
+          },
+          {
+            "schemas": [
+              "urn:ietf:params:scim:schemas:core:2.0:Schema"
+            ],
+            "id": "urn:ietf:params:scim:schemas:core:2.0:Group",
+            "name": "Group",
+            "description": "A team",
+            "attributes": [
+              {
+                "name": "displayName",
+                "type": "string",
+                "multiValued": false,
+                "required": true,
+                "caseExact": false,
+                "mutability": "readWrite",
+                "returned": "default",
+                "uniqueness": "server"
+              },
+              {
+                "name": "externalId",
+                "type": "string",
+                "multiValued": false,
+                "required": false,
+                "caseExact": true,
+                "mutability": "readWrite",
+                "returned": "default",
+                "uniqueness": "none"
+              },
+              {
+                "name": "members",
+                "type": "complex",
+                "multiValued": true,
+                "required": false,
+                "caseExact": false,
+                "mutability": "readWrite",
+                "returned": "default",
+                "uniqueness": "none",
+                "subAttributes": [
+                  {
+                    "name": "value",
+                    "type": "string",
+                    "multiValued": false,
+                    "required": false,
+                    "caseExact": true,
+                    "mutability": "immutable",
+                    "returned": "default",
+                    "uniqueness": "none"
+                  }
+                ]
+              }
+            ],
+            "meta": {
+              "resourceType": "Schema",
+              "location": "https://acme.example/scim/v2/Schemas/urn:ietf:params:scim:schemas:core:2.0:Group"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "one schema",
+      "method": "GET",
+      "path": "/Schemas/urn:ietf:params:scim:schemas:core:2.0:User",
+      "status": 200,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:schemas:core:2.0:Schema"
+        ],
+        "id": "urn:ietf:params:scim:schemas:core:2.0:User",
+        "name": "User",
+        "description": "A member",
+        "attributes": [
+          {
+            "name": "userName",
+            "type": "string",
+            "multiValued": false,
+            "required": true,
+            "caseExact": false,
+            "mutability": "readWrite",
+            "returned": "default",
+            "uniqueness": "server"
+          },
+          {
+            "name": "externalId",
+            "type": "string",
+            "multiValued": false,
+            "required": false,
+            "caseExact": true,
+            "mutability": "readWrite",
+            "returned": "default",
+            "uniqueness": "none"
+          },
+          {
+            "name": "displayName",
+            "type": "string",
+            "multiValued": false,
+            "required": false,
+            "caseExact": false,
+            "mutability": "readWrite",
+            "returned": "default",
+            "uniqueness": "none"
+          },
+          {
+            "name": "name",
+            "type": "complex",
+            "multiValued": false,
+            "required": false,
+            "caseExact": false,
+            "mutability": "readWrite",
+            "returned": "default",
+            "uniqueness": "none",
+            "subAttributes": [
+              {
+                "name": "formatted",
+                "type": "string",
+                "multiValued": false,
+                "required": false,
+                "caseExact": false,
+                "mutability": "readWrite",
+                "returned": "default",
+                "uniqueness": "none"
+              },
+              {
+                "name": "givenName",
+                "type": "string",
+                "multiValued": false,
+                "required": false,
+                "caseExact": false,
+                "mutability": "readWrite",
+                "returned": "default",
+                "uniqueness": "none"
+              },
+              {
+                "name": "familyName",
+                "type": "string",
+                "multiValued": false,
+                "required": false,
+                "caseExact": false,
+                "mutability": "readWrite",
+                "returned": "default",
+                "uniqueness": "none"
+              }
+            ]
+          },
+          {
+            "name": "emails",
+            "type": "complex",
+            "multiValued": true,
+            "required": false,
+            "caseExact": false,
+            "mutability": "readWrite",
+            "returned": "default",
+            "uniqueness": "none",
+            "subAttributes": [
+              {
+                "name": "value",
+                "type": "string",
+                "multiValued": false,
+                "required": false,
+                "caseExact": false,
+                "mutability": "readWrite",
+                "returned": "default",
+                "uniqueness": "none"
+              },
+              {
+                "name": "type",
+                "type": "string",
+                "multiValued": false,
+                "required": false,
+                "caseExact": false,
+                "mutability": "readWrite",
+                "returned": "default",
+                "uniqueness": "none"
+              },
+              {
+                "name": "primary",
+                "type": "boolean",
+                "multiValued": false,
+                "required": false,
+                "caseExact": false,
+                "mutability": "readWrite",
+                "returned": "default",
+                "uniqueness": "none"
+              }
+            ]
+          },
+          {
+            "name": "active",
+            "type": "boolean",
+            "multiValued": false,
+            "required": false,
+            "caseExact": false,
+            "mutability": "readWrite",
+            "returned": "default",
+            "uniqueness": "none"
+          }
+        ],
+        "meta": {
+          "resourceType": "Schema",
+          "location": "https://acme.example/scim/v2/Schemas/urn:ietf:params:scim:schemas:core:2.0:User"
+        }
+      }
+    },
+    {
+      "name": "the resource types",
+      "method": "GET",
+      "path": "/ResourceTypes",
+      "status": 200,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:ListResponse"
+        ],
+        "totalResults": 2,
+        "startIndex": 1,
+        "itemsPerPage": 2,
+        "Resources": [
+          {
+            "schemas": [
+              "urn:ietf:params:scim:schemas:core:2.0:ResourceType"
+            ],
+            "id": "User",
+            "name": "User",
+            "endpoint": "/Users",
+            "schema": "urn:ietf:params:scim:schemas:core:2.0:User",
+            "meta": {
+              "resourceType": "ResourceType",
+              "location": "https://acme.example/scim/v2/ResourceTypes/User"
+            }
+          },
+          {
+            "schemas": [
+              "urn:ietf:params:scim:schemas:core:2.0:ResourceType"
+            ],
+            "id": "Group",
+            "name": "Group",
+            "endpoint": "/Groups",
+            "schema": "urn:ietf:params:scim:schemas:core:2.0:Group",
+            "meta": {
+              "resourceType": "ResourceType",
+              "location": "https://acme.example/scim/v2/ResourceTypes/Group"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "the members who are there already",
+      "method": "GET",
+      "path": "/Users",
+      "status": 200,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:ListResponse"
+        ],
+        "totalResults": 1,
+        "startIndex": 1,
+        "itemsPerPage": 1,
+        "Resources": [
+          {
+            "schemas": [
+              "urn:ietf:params:scim:schemas:core:2.0:User"
+            ],
+            "id": "$ada",
+            "userName": "ada@example.org",
+            "displayName": "Ada",
+            "emails": [
+              {
+                "value": "ada@example.org",
+                "type": "work",
+                "primary": true
+              }
+            ],
+            "active": true,
+            "meta": {
+              "resourceType": "User",
+              "location": "https://acme.example/scim/v2/Users/$ada"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "Entra tests the connection with someone unknown",
+      "method": "GET",
+      "path": "/Users?filter=userName%20eq%20%22non-existent%20user%22",
+      "status": 200,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:ListResponse"
+        ],
+        "totalResults": 0,
+        "startIndex": 1,
+        "itemsPerPage": 0,
+        "Resources": []
+      }
+    },
+    {
+      "name": "Entra finds a member who is there already, whatever the case",
+      "method": "GET",
+      "path": "/Users?filter=userName%20eq%20%22Ada%40Example.org%22",
+      "status": 200,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:ListResponse"
+        ],
+        "totalResults": 1,
+        "startIndex": 1,
+        "itemsPerPage": 1,
+        "Resources": [
+          {
+            "schemas": [
+              "urn:ietf:params:scim:schemas:core:2.0:User"
+            ],
+            "id": "$ada",
+            "userName": "ada@example.org",
+            "displayName": "Ada",
+            "emails": [
+              {
+                "value": "ada@example.org",
+                "type": "work",
+                "primary": true
+              }
+            ],
+            "active": true,
+            "meta": {
+              "resourceType": "User",
+              "location": "https://acme.example/scim/v2/Users/$ada"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "Entra takes over that member",
+      "method": "PATCH",
+      "path": "/Users/$ada",
+      "body": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+        ],
+        "Operations": [
+          {
+            "op": "Add",
+            "path": "externalId",
+            "value": "oid-ada"
+          },
+          {
+            "op": "Replace",
+            "path": "displayName",
+            "value": "Ada L."
+          }
+        ]
+      },
+      "status": 200,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:schemas:core:2.0:User"
+        ],
+        "id": "$ada",
+        "externalId": "oid-ada",
+        "userName": "ada@example.org",
+        "displayName": "Ada L.",
+        "emails": [
+          {
+            "value": "ada@example.org",
+            "type": "work",
+            "primary": true
+          }
+        ],
+        "active": true,
+        "meta": {
+          "resourceType": "User",
+          "location": "https://acme.example/scim/v2/Users/$ada"
+        }
+      }
+    },
+    {
+      "name": "Entra creates someone; what we do not keep is passed over",
+      "method": "POST",
+      "path": "/Users",
+      "body": {
+        "schemas": [
+          "urn:ietf:params:scim:schemas:core:2.0:User",
+          "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"
+        ],
+        "externalId": "oid-lea",
+        "userName": "lea@example.org",
+        "active": true,
+        "displayName": "Léa Martin",
+        "emails": [
+          {
+            "primary": true,
+            "type": "work",
+            "value": "lea@example.org"
+          }
+        ],
+        "meta": {
+          "resourceType": "User"
+        },
+        "name": {
+          "formatted": "Léa Martin",
+          "familyName": "Martin",
+          "givenName": "Léa"
+        },
+        "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User": {
+          "department": "IT"
+        },
+        "roles": []
+      },
+      "status": 201,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:schemas:core:2.0:User"
+        ],
+        "id": "$lea",
+        "externalId": "oid-lea",
+        "userName": "lea@example.org",
+        "displayName": "Léa Martin",
+        "name": {
+          "formatted": "Léa Martin",
+          "familyName": "Martin",
+          "givenName": "Léa"
+        },
+        "emails": [
+          {
+            "value": "lea@example.org",
+            "type": "work",
+            "primary": true
+          }
+        ],
+        "active": true,
+        "meta": {
+          "resourceType": "User",
+          "location": "https://acme.example/scim/v2/Users/$lea"
+        }
+      }
+    },
+    {
+      "name": "Entra creates them again",
+      "method": "POST",
+      "path": "/Users",
+      "body": {
+        "schemas": [
+          "urn:ietf:params:scim:schemas:core:2.0:User",
+          "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"
+        ],
+        "externalId": "oid-lea",
+        "userName": "LEA@example.org",
+        "active": true,
+        "displayName": "Léa Martin",
+        "emails": [
+          {
+            "primary": true,
+            "type": "work",
+            "value": "LEA@example.org"
+          }
+        ],
+        "meta": {
+          "resourceType": "User"
+        },
+        "name": {
+          "formatted": "Léa Martin",
+          "familyName": "Martin",
+          "givenName": "Léa"
+        },
+        "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User": {
+          "department": "IT"
+        },
+        "roles": []
+      },
+      "status": 409,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:Error"
+        ],
+        "status": "409",
+        "scimType": "uniqueness",
+        "detail": "Another member has this address or userName."
+      }
+    },
+    {
+      "name": "someone invited is created",
+      "method": "POST",
+      "path": "/Users",
+      "body": {
+        "schemas": [
+          "urn:ietf:params:scim:schemas:core:2.0:User",
+          "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"
+        ],
+        "externalId": "oid-tom",
+        "userName": "tom@example.org",
+        "active": true,
+        "displayName": "Tom Petit",
+        "emails": [
+          {
+            "primary": true,
+            "type": "work",
+            "value": "tom@example.org"
+          }
+        ],
+        "meta": {
+          "resourceType": "User"
+        },
+        "name": {
+          "formatted": "Tom Petit",
+          "familyName": "Petit",
+          "givenName": "Tom"
+        },
+        "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User": {
+          "department": "IT"
+        },
+        "roles": []
+      },
+      "status": 201,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:schemas:core:2.0:User"
+        ],
+        "id": "$tom",
+        "externalId": "oid-tom",
+        "userName": "tom@example.org",
+        "displayName": "Tom Petit",
+        "name": {
+          "formatted": "Tom Petit",
+          "familyName": "Petit",
+          "givenName": "Tom"
+        },
+        "emails": [
+          {
+            "value": "tom@example.org",
+            "type": "work",
+            "primary": true
+          }
+        ],
+        "active": true,
+        "meta": {
+          "resourceType": "User",
+          "location": "https://acme.example/scim/v2/Users/$tom"
+        }
+      }
+    },
+    {
+      "name": "the name is changed by its parts",
+      "method": "PATCH",
+      "path": "/Users/$lea",
+      "body": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+        ],
+        "Operations": [
+          {
+            "op": "Replace",
+            "path": "name.familyName",
+            "value": "Durand"
+          },
+          {
+            "op": "Remove",
+            "path": "displayName"
+          },
+          {
+            "op": "Remove",
+            "path": "name.formatted"
+          }
+        ]
+      },
+      "status": 200,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:schemas:core:2.0:User"
+        ],
+        "id": "$lea",
+        "externalId": "oid-lea",
+        "userName": "lea@example.org",
+        "name": {
+          "familyName": "Durand",
+          "givenName": "Léa"
+        },
+        "emails": [
+          {
+            "value": "lea@example.org",
+            "type": "work",
+            "primary": true
+          }
+        ],
+        "active": true,
+        "meta": {
+          "resourceType": "User",
+          "location": "https://acme.example/scim/v2/Users/$lea"
+        }
+      }
+    },
+    {
+      "name": "the work address changes",
+      "method": "PATCH",
+      "path": "/Users/$lea",
+      "body": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+        ],
+        "Operations": [
+          {
+            "op": "Replace",
+            "path": "emails[type eq \"work\"].value",
+            "value": "lea.durand@example.org"
+          }
+        ]
+      },
+      "status": 200,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:schemas:core:2.0:User"
+        ],
+        "id": "$lea",
+        "externalId": "oid-lea",
+        "userName": "lea@example.org",
+        "name": {
+          "familyName": "Durand",
+          "givenName": "Léa"
+        },
+        "emails": [
+          {
+            "type": "work",
+            "value": "lea.durand@example.org",
+            "primary": true
+          }
+        ],
+        "active": true,
+        "meta": {
+          "resourceType": "User",
+          "location": "https://acme.example/scim/v2/Users/$lea"
+        }
+      }
+    },
+    {
+      "name": "an address that is not there yet is added",
+      "method": "PATCH",
+      "path": "/Users/$lea",
+      "body": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+        ],
+        "Operations": [
+          {
+            "op": "Add",
+            "path": "emails[type eq \"home\"].value",
+            "value": "lea@home.example"
+          }
+        ]
+      },
+      "status": 200,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:schemas:core:2.0:User"
+        ],
+        "id": "$lea",
+        "externalId": "oid-lea",
+        "userName": "lea@example.org",
+        "name": {
+          "familyName": "Durand",
+          "givenName": "Léa"
+        },
+        "emails": [
+          {
+            "type": "work",
+            "value": "lea.durand@example.org",
+            "primary": true
+          },
+          {
+            "type": "home",
+            "value": "lea@home.example"
+          }
+        ],
+        "active": true,
+        "meta": {
+          "resourceType": "User",
+          "location": "https://acme.example/scim/v2/Users/$lea"
+        }
+      }
+    },
+    {
+      "name": "an address of someone else is refused, and nothing of the request stays",
+      "method": "PATCH",
+      "path": "/Users/$lea",
+      "body": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+        ],
+        "Operations": [
+          {
+            "op": "Replace",
+            "path": "externalId",
+            "value": "other"
+          },
+          {
+            "op": "Replace",
+            "path": "emails[type eq \"work\"].value",
+            "value": "TOM@example.org"
+          }
+        ]
+      },
+      "status": 409,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:Error"
+        ],
+        "status": "409",
+        "scimType": "uniqueness",
+        "detail": "Another member has this address or userName."
+      }
+    },
+    {
+      "name": "Entra turns a person off with a text",
+      "method": "PATCH",
+      "path": "/Users/$lea",
+      "body": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+        ],
+        "Operations": [
+          {
+            "op": "Replace",
+            "path": "active",
+            "value": "False"
+          }
+        ]
+      },
+      "status": 200,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:schemas:core:2.0:User"
+        ],
+        "id": "$lea",
+        "externalId": "oid-lea",
+        "userName": "lea@example.org",
+        "name": {
+          "familyName": "Durand",
+          "givenName": "Léa"
+        },
+        "emails": [
+          {
+            "type": "work",
+            "value": "lea.durand@example.org",
+            "primary": true
+          },
+          {
+            "type": "home",
+            "value": "lea@home.example"
+          }
+        ],
+        "active": false,
+        "meta": {
+          "resourceType": "User",
+          "location": "https://acme.example/scim/v2/Users/$lea"
+        }
+      }
+    },
+    {
+      "name": "they are found among those who are off",
+      "method": "GET",
+      "path": "/Users?filter=active%20eq%20false",
+      "status": 200,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:ListResponse"
+        ],
+        "totalResults": 1,
+        "startIndex": 1,
+        "itemsPerPage": 1,
+        "Resources": [
+          {
+            "schemas": [
+              "urn:ietf:params:scim:schemas:core:2.0:User"
+            ],
+            "id": "$lea",
+            "externalId": "oid-lea",
+            "userName": "lea@example.org",
+            "name": {
+              "familyName": "Durand",
+              "givenName": "Léa"
+            },
+            "emails": [
+              {
+                "type": "work",
+                "value": "lea.durand@example.org",
+                "primary": true
+              },
+              {
+                "type": "home",
+                "value": "lea@home.example"
+              }
+            ],
+            "active": false,
+            "meta": {
+              "resourceType": "User",
+              "location": "https://acme.example/scim/v2/Users/$lea"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "Okta turns them on, without a path",
+      "method": "PATCH",
+      "path": "/Users/$lea",
+      "body": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+        ],
+        "Operations": [
+          {
+            "op": "replace",
+            "value": {
+              "active": true
+            }
+          }
+        ]
+      },
+      "status": 200,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:schemas:core:2.0:User"
+        ],
+        "id": "$lea",
+        "externalId": "oid-lea",
+        "userName": "lea@example.org",
+        "name": {
+          "familyName": "Durand",
+          "givenName": "Léa"
+        },
+        "emails": [
+          {
+            "type": "work",
+            "value": "lea.durand@example.org",
+            "primary": true
+          },
+          {
+            "type": "home",
+            "value": "lea@home.example"
+          }
+        ],
+        "active": true,
+        "meta": {
+          "resourceType": "User",
+          "location": "https://acme.example/scim/v2/Users/$lea"
+        }
+      }
+    },
+    {
+      "name": "dotted names and another schema, without a path",
+      "method": "PATCH",
+      "path": "/Users/$lea",
+      "body": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+        ],
+        "Operations": [
+          {
+            "op": "replace",
+            "value": {
+              "displayName": "Léa D.",
+              "name.givenName": "Lea",
+              "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:department": "IT"
+            }
+          }
+        ]
+      },
+      "status": 200,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:schemas:core:2.0:User"
+        ],
+        "id": "$lea",
+        "externalId": "oid-lea",
+        "userName": "lea@example.org",
+        "displayName": "Léa D.",
+        "name": {
+          "familyName": "Durand",
+          "givenName": "Lea"
+        },
+        "emails": [
+          {
+            "type": "work",
+            "value": "lea.durand@example.org",
+            "primary": true
+          },
+          {
+            "type": "home",
+            "value": "lea@home.example"
+          }
+        ],
+        "active": true,
+        "meta": {
+          "resourceType": "User",
+          "location": "https://acme.example/scim/v2/Users/$lea"
+        }
+      }
+    },
+    {
+      "name": "a path in another schema is passed over",
+      "method": "PATCH",
+      "path": "/Users/$lea",
+      "body": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+        ],
+        "Operations": [
+          {
+            "op": "Add",
+            "path": "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:manager",
+            "value": "x"
+          }
+        ]
+      },
+      "status": 200,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:schemas:core:2.0:User"
+        ],
+        "id": "$lea",
+        "externalId": "oid-lea",
+        "userName": "lea@example.org",
+        "displayName": "Léa D.",
+        "name": {
+          "familyName": "Durand",
+          "givenName": "Lea"
+        },
+        "emails": [
+          {
+            "type": "work",
+            "value": "lea.durand@example.org",
+            "primary": true
+          },
+          {
+            "type": "home",
+            "value": "lea@home.example"
+          }
+        ],
+        "active": true,
+        "meta": {
+          "resourceType": "User",
+          "location": "https://acme.example/scim/v2/Users/$lea"
+        }
+      }
+    },
+    {
+      "name": "Okta creates someone, with a password that nobody keeps",
+      "method": "POST",
+      "path": "/Users",
+      "body": {
+        "schemas": [
+          "urn:ietf:params:scim:schemas:core:2.0:User"
+        ],
+        "userName": "zoe@example.org",
+        "name": {
+          "givenName": "Zoé",
+          "familyName": "Roy"
+        },
+        "emails": [
+          {
+            "primary": true,
+            "value": "zoe@example.org",
+            "type": "work"
+          }
+        ],
+        "displayName": "Zoé Roy",
+        "locale": "en-US",
+        "externalId": "00u1",
+        "groups": [],
+        "password": "x",
+        "active": true
+      },
+      "status": 201,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:schemas:core:2.0:User"
+        ],
+        "id": "$zoe",
+        "externalId": "00u1",
+        "userName": "zoe@example.org",
+        "displayName": "Zoé Roy",
+        "name": {
+          "givenName": "Zoé",
+          "familyName": "Roy"
+        },
+        "emails": [
+          {
+            "value": "zoe@example.org",
+            "type": "work",
+            "primary": true
+          }
+        ],
+        "active": true,
+        "meta": {
+          "resourceType": "User",
+          "location": "https://acme.example/scim/v2/Users/$zoe"
+        }
+      }
+    },
+    {
+      "name": "Okta sends the whole person again, turned off",
+      "method": "PUT",
+      "path": "/Users/$zoe",
+      "body": {
+        "schemas": [
+          "urn:ietf:params:scim:schemas:core:2.0:User"
+        ],
+        "id": "00u1",
+        "userName": "zoe@example.org",
+        "name": {
+          "givenName": "Zoé",
+          "familyName": "Roy"
+        },
+        "emails": [
+          {
+            "primary": true,
+            "value": "zoe@example.org",
+            "type": "work"
+          }
+        ],
+        "active": false
+      },
+      "status": 200,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:schemas:core:2.0:User"
+        ],
+        "id": "$zoe",
+        "externalId": "00u1",
+        "userName": "zoe@example.org",
+        "name": {
+          "givenName": "Zoé",
+          "familyName": "Roy"
+        },
+        "emails": [
+          {
+            "value": "zoe@example.org",
+            "type": "work",
+            "primary": true
+          }
+        ],
+        "active": false,
+        "meta": {
+          "resourceType": "User",
+          "location": "https://acme.example/scim/v2/Users/$zoe"
+        }
+      }
+    },
+    {
+      "name": "someone without an address",
+      "method": "POST",
+      "path": "/Users",
+      "body": {
+        "userName": "bob"
+      },
+      "status": 400,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:Error"
+        ],
+        "status": "400",
+        "scimType": "invalidValue",
+        "detail": "A member needs an address: in emails, or as userName."
+      }
+    },
+    {
+      "name": "a userName that is no address, with an address beside it",
+      "method": "POST",
+      "path": "/Users",
+      "body": {
+        "userName": "bob",
+        "emails": [
+          {
+            "value": "Bob@example.org"
+          }
+        ]
+      },
+      "status": 201,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:schemas:core:2.0:User"
+        ],
+        "id": "$bob",
+        "userName": "bob",
+        "emails": [
+          {
+            "value": "Bob@example.org"
+          }
+        ],
+        "active": true,
+        "meta": {
+          "resourceType": "User",
+          "location": "https://acme.example/scim/v2/Users/$bob"
+        }
+      }
+    },
+    {
+      "name": "found by its userName among those who are on",
+      "method": "GET",
+      "path": "/Users?filter=userName%20eq%20%22bob%22%20and%20active%20eq%20true",
+      "status": 200,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:ListResponse"
+        ],
+        "totalResults": 1,
+        "startIndex": 1,
+        "itemsPerPage": 1,
+        "Resources": [
+          {
+            "schemas": [
+              "urn:ietf:params:scim:schemas:core:2.0:User"
+            ],
+            "id": "$bob",
+            "userName": "bob",
+            "emails": [
+              {
+                "value": "Bob@example.org"
+              }
+            ],
+            "active": true,
+            "meta": {
+              "resourceType": "User",
+              "location": "https://acme.example/scim/v2/Users/$bob"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "found by an address",
+      "method": "GET",
+      "path": "/Users?filter=emails%5Btype%20eq%20%22home%22%5D.value%20eq%20%22lea%40home.example%22",
+      "status": 200,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:ListResponse"
+        ],
+        "totalResults": 1,
+        "startIndex": 1,
+        "itemsPerPage": 1,
+        "Resources": [
+          {
+            "schemas": [
+              "urn:ietf:params:scim:schemas:core:2.0:User"
+            ],
+            "id": "$lea",
+            "externalId": "oid-lea",
+            "userName": "lea@example.org",
+            "displayName": "Léa D.",
+            "name": {
+              "familyName": "Durand",
+              "givenName": "Lea"
+            },
+            "emails": [
+              {
+                "type": "work",
+                "value": "lea.durand@example.org",
+                "primary": true
+              },
+              {
+                "type": "home",
+                "value": "lea@home.example"
+              }
+            ],
+            "active": true,
+            "meta": {
+              "resourceType": "User",
+              "location": "https://acme.example/scim/v2/Users/$lea"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "found by the directory's id, to the letter",
+      "method": "GET",
+      "path": "/Users?filter=externalId%20eq%20%22OID-LEA%22",
+      "status": 200,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:ListResponse"
+        ],
+        "totalResults": 0,
+        "startIndex": 1,
+        "itemsPerPage": 0,
+        "Resources": []
+      }
+    },
+    {
+      "name": "a filter that we do not read is refused",
+      "method": "GET",
+      "path": "/Users?filter=userName%20co%20%22a%22",
+      "status": 400,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:Error"
+        ],
+        "status": "400",
+        "scimType": "invalidFilter",
+        "detail": "This filter is not understood: userName co \"a\""
+      }
+    },
+    {
+      "name": "so is one on what we do not keep",
+      "method": "GET",
+      "path": "/Users?filter=title%20eq%20%22a%22",
+      "status": 400,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:Error"
+        ],
+        "status": "400",
+        "scimType": "invalidFilter",
+        "detail": "This filter is not understood: title eq \"a\""
+      }
+    },
+    {
+      "name": "so is a cut one",
+      "method": "GET",
+      "path": "/Users?filter=userName%20eq%20%22a%22%20and%20",
+      "status": 400,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:Error"
+        ],
+        "status": "400",
+        "scimType": "invalidFilter",
+        "detail": "This filter is not understood: userName eq \"a\" and "
+      }
+    },
+    {
+      "name": "an unknown operation",
+      "method": "PATCH",
+      "path": "/Users/$lea",
+      "body": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+        ],
+        "Operations": [
+          {
+            "op": "move",
+            "path": "active",
+            "value": true
+          }
+        ]
+      },
+      "status": 400,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:Error"
+        ],
+        "status": "400",
+        "scimType": "invalidSyntax",
+        "detail": "op is add, replace or remove."
+      }
+    },
+    {
+      "name": "a path that cannot be read",
+      "method": "PATCH",
+      "path": "/Users/$lea",
+      "body": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+        ],
+        "Operations": [
+          {
+            "op": "replace",
+            "path": "emails[",
+            "value": true
+          }
+        ]
+      },
+      "status": 400,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:Error"
+        ],
+        "status": "400",
+        "scimType": "invalidPath",
+        "detail": "This path is not understood: emails["
+      }
+    },
+    {
+      "name": "remove without a path",
+      "method": "PATCH",
+      "path": "/Users/$lea",
+      "body": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+        ],
+        "Operations": [
+          {
+            "op": "remove"
+          }
+        ]
+      },
+      "status": 400,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:Error"
+        ],
+        "status": "400",
+        "scimType": "noTarget",
+        "detail": "remove needs a path."
+      }
+    },
+    {
+      "name": "no operations",
+      "method": "PATCH",
+      "path": "/Users/$lea",
+      "body": {},
+      "status": 400,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:Error"
+        ],
+        "status": "400",
+        "scimType": "invalidSyntax",
+        "detail": "Operations is a list."
+      }
+    },
+    {
+      "name": "a person needs a userName",
+      "method": "PATCH",
+      "path": "/Users/$lea",
+      "body": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+        ],
+        "Operations": [
+          {
+            "op": "remove",
+            "path": "userName"
+          }
+        ]
+      },
+      "status": 400,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:Error"
+        ],
+        "status": "400",
+        "scimType": "invalidValue",
+        "detail": "userName is needed."
+      }
+    },
+    {
+      "name": "the last Admin is not turned off",
+      "method": "PATCH",
+      "path": "/Users/$ada",
+      "body": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+        ],
+        "Operations": [
+          {
+            "op": "Replace",
+            "path": "active",
+            "value": false
+          }
+        ]
+      },
+      "status": 400,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:Error"
+        ],
+        "status": "400",
+        "scimType": "mutability",
+        "detail": "This is the last active Admin: make someone else an Admin first."
+      }
+    },
+    {
+      "name": "nor deleted",
+      "method": "DELETE",
+      "path": "/Users/$ada",
+      "status": 400,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:Error"
+        ],
+        "status": "400",
+        "scimType": "mutability",
+        "detail": "This is the last active Admin: make someone else an Admin first."
+      }
+    },
+    {
+      "name": "Entra creates a group",
+      "method": "POST",
+      "path": "/Groups",
+      "body": {
+        "schemas": [
+          "urn:ietf:params:scim:schemas:core:2.0:Group",
+          "http://schemas.microsoft.com/2006/11/ResourceManagement/ADSCIM/2.0/Group"
+        ],
+        "externalId": "g-it",
+        "displayName": "IT & Sécurité",
+        "meta": {
+          "resourceType": "Group"
+        }
+      },
+      "status": 201,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:schemas:core:2.0:Group"
+        ],
+        "id": "it-securite",
+        "externalId": "g-it",
+        "displayName": "IT & Sécurité",
+        "members": [],
+        "meta": {
+          "resourceType": "Group",
+          "location": "https://acme.example/scim/v2/Groups/it-securite"
+        }
+      }
+    },
+    {
+      "name": "Entra adds two members",
+      "method": "PATCH",
+      "path": "/Groups/it-securite",
+      "body": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+        ],
+        "Operations": [
+          {
+            "op": "Add",
+            "path": "members",
+            "value": [
+              {
+                "$ref": null,
+                "value": "$lea"
+              },
+              {
+                "$ref": null,
+                "value": "$tom"
+              }
+            ]
+          }
+        ]
+      },
+      "status": 204,
+      "reply": null
+    },
+    {
+      "name": "Entra adds one of them again",
+      "method": "PATCH",
+      "path": "/Groups/it-securite",
+      "body": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+        ],
+        "Operations": [
+          {
+            "op": "Add",
+            "path": "members",
+            "value": [
+              {
+                "value": "$lea"
+              }
+            ]
+          }
+        ]
+      },
+      "status": 204,
+      "reply": null
+    },
+    {
+      "name": "the group",
+      "method": "GET",
+      "path": "/Groups/it-securite",
+      "status": 200,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:schemas:core:2.0:Group"
+        ],
+        "id": "it-securite",
+        "externalId": "g-it",
+        "displayName": "IT & Sécurité",
+        "members": [
+          {
+            "value": "$lea",
+            "$ref": "https://acme.example/scim/v2/Users/$lea"
+          },
+          {
+            "value": "$tom",
+            "$ref": "https://acme.example/scim/v2/Users/$tom"
+          }
+        ],
+        "meta": {
+          "resourceType": "Group",
+          "location": "https://acme.example/scim/v2/Groups/it-securite"
+        }
+      }
+    },
+    {
+      "name": "Entra removes one, listed in the value",
+      "method": "PATCH",
+      "path": "/Groups/it-securite",
+      "body": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+        ],
+        "Operations": [
+          {
+            "op": "Remove",
+            "path": "members",
+            "value": [
+              {
+                "$ref": null,
+                "value": "$lea"
+              }
+            ]
+          }
+        ]
+      },
+      "status": 204,
+      "reply": null
+    },
+    {
+      "name": "the group by its name, without its members",
+      "method": "GET",
+      "path": "/Groups?filter=displayName%20eq%20%22it%20%26%20s%C3%A9curit%C3%A9%22&excludedAttributes=members",
+      "status": 200,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:ListResponse"
+        ],
+        "totalResults": 1,
+        "startIndex": 1,
+        "itemsPerPage": 1,
+        "Resources": [
+          {
+            "schemas": [
+              "urn:ietf:params:scim:schemas:core:2.0:Group"
+            ],
+            "id": "it-securite",
+            "externalId": "g-it",
+            "displayName": "IT & Sécurité",
+            "meta": {
+              "resourceType": "Group",
+              "location": "https://acme.example/scim/v2/Groups/it-securite"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "the group that has this member",
+      "method": "GET",
+      "path": "/Groups?filter=id%20eq%20%22it-securite%22%20and%20members%20eq%20%22%24tom%22",
+      "status": 200,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:ListResponse"
+        ],
+        "totalResults": 1,
+        "startIndex": 1,
+        "itemsPerPage": 1,
+        "Resources": [
+          {
+            "schemas": [
+              "urn:ietf:params:scim:schemas:core:2.0:Group"
+            ],
+            "id": "it-securite",
+            "externalId": "g-it",
+            "displayName": "IT & Sécurité",
+            "members": [
+              {
+                "value": "$tom",
+                "$ref": "https://acme.example/scim/v2/Users/$tom"
+              }
+            ],
+            "meta": {
+              "resourceType": "Group",
+              "location": "https://acme.example/scim/v2/Groups/it-securite"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "the standard's way to remove one",
+      "method": "PATCH",
+      "path": "/Groups/it-securite",
+      "body": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+        ],
+        "Operations": [
+          {
+            "op": "remove",
+            "path": "members[value eq \"$tom\"]"
+          }
+        ]
+      },
+      "status": 204,
+      "reply": null
+    },
+    {
+      "name": "Okta renames it, with its id in the value",
+      "method": "PATCH",
+      "path": "/Groups/it-securite",
+      "body": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+        ],
+        "Operations": [
+          {
+            "op": "replace",
+            "value": {
+              "id": "it-securite",
+              "displayName": "IT"
+            }
+          }
+        ]
+      },
+      "status": 204,
+      "reply": null
+    },
+    {
+      "name": "Okta replaces the members",
+      "method": "PATCH",
+      "path": "/Groups/it-securite",
+      "body": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+        ],
+        "Operations": [
+          {
+            "op": "replace",
+            "path": "members",
+            "value": [
+              {
+                "value": "$lea",
+                "display": "lea"
+              }
+            ]
+          }
+        ]
+      },
+      "status": 204,
+      "reply": null
+    },
+    {
+      "name": "a stranger is no member",
+      "method": "PATCH",
+      "path": "/Groups/it-securite",
+      "body": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+        ],
+        "Operations": [
+          {
+            "op": "add",
+            "path": "members",
+            "value": [
+              {
+                "value": "per_nobody"
+              }
+            ]
+          }
+        ]
+      },
+      "status": 400,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:Error"
+        ],
+        "status": "400",
+        "scimType": "invalidValue",
+        "detail": "There is no member per_nobody."
+      }
+    },
+    {
+      "name": "the whole group is sent",
+      "method": "PUT",
+      "path": "/Groups/it-securite",
+      "body": {
+        "displayName": "IT",
+        "members": [
+          {
+            "value": "$tom"
+          }
+        ]
+      },
+      "status": 200,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:schemas:core:2.0:Group"
+        ],
+        "id": "it-securite",
+        "externalId": "g-it",
+        "displayName": "IT",
+        "members": [
+          {
+            "value": "$tom",
+            "$ref": "https://acme.example/scim/v2/Users/$tom"
+          }
+        ],
+        "meta": {
+          "resourceType": "Group",
+          "location": "https://acme.example/scim/v2/Groups/it-securite"
+        }
+      }
+    },
+    {
+      "name": "a second group of the name",
+      "method": "POST",
+      "path": "/Groups",
+      "body": {
+        "displayName": "it"
+      },
+      "status": 409,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:Error"
+        ],
+        "status": "409",
+        "scimType": "uniqueness",
+        "detail": "Another team has this name."
+      }
+    },
+    {
+      "name": "a group that becomes the same id",
+      "method": "POST",
+      "path": "/Groups",
+      "body": {
+        "displayName": "IT / Sécurité",
+        "members": [
+          {
+            "value": "$lea"
+          }
+        ]
+      },
+      "status": 201,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:schemas:core:2.0:Group"
+        ],
+        "id": "it-securite-2",
+        "displayName": "IT / Sécurité",
+        "members": [
+          {
+            "value": "$lea",
+            "$ref": "https://acme.example/scim/v2/Users/$lea"
+          }
+        ],
+        "meta": {
+          "resourceType": "Group",
+          "location": "https://acme.example/scim/v2/Groups/it-securite-2"
+        }
+      }
+    },
+    {
+      "name": "a name without a letter we can use",
+      "method": "POST",
+      "path": "/Groups",
+      "body": {
+        "displayName": "営業"
+      },
+      "status": 201,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:schemas:core:2.0:Group"
+        ],
+        "id": "team",
+        "displayName": "営業",
+        "members": [],
+        "meta": {
+          "resourceType": "Group",
+          "location": "https://acme.example/scim/v2/Groups/team"
+        }
+      }
+    },
+    {
+      "name": "a team of ours is not the directory's",
+      "method": "POST",
+      "path": "/Groups",
+      "body": {
+        "displayName": "Admins"
+      },
+      "status": 409,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:Error"
+        ],
+        "status": "409",
+        "scimType": "uniqueness",
+        "detail": "Admins is a team of Stackforge, that no directory changes: give the group another name."
+      }
+    },
+    {
+      "name": "nor is it shown",
+      "method": "GET",
+      "path": "/Groups/admin",
+      "status": 404,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:Error"
+        ],
+        "status": "404",
+        "detail": "There is nothing here."
+      }
+    },
+    {
+      "name": "every group",
+      "method": "GET",
+      "path": "/Groups?attributes=displayName",
+      "status": 200,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:ListResponse"
+        ],
+        "totalResults": 4,
+        "startIndex": 1,
+        "itemsPerPage": 4,
+        "Resources": [
+          {
+            "schemas": [
+              "urn:ietf:params:scim:schemas:core:2.0:Group"
+            ],
+            "id": "it-securite",
+            "displayName": "IT"
+          },
+          {
+            "schemas": [
+              "urn:ietf:params:scim:schemas:core:2.0:Group"
+            ],
+            "id": "it-securite-2",
+            "displayName": "IT / Sécurité"
+          },
+          {
+            "schemas": [
+              "urn:ietf:params:scim:schemas:core:2.0:Group"
+            ],
+            "id": "sales",
+            "displayName": "Sales"
+          },
+          {
+            "schemas": [
+              "urn:ietf:params:scim:schemas:core:2.0:Group"
+            ],
+            "id": "team",
+            "displayName": "営業"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a page, with some attributes",
+      "method": "GET",
+      "path": "/Groups?startIndex=2&count=2&attributes=displayName",
+      "status": 200,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:ListResponse"
+        ],
+        "totalResults": 4,
+        "startIndex": 2,
+        "itemsPerPage": 2,
+        "Resources": [
+          {
+            "schemas": [
+              "urn:ietf:params:scim:schemas:core:2.0:Group"
+            ],
+            "id": "it-securite-2",
+            "displayName": "IT / Sécurité"
+          },
+          {
+            "schemas": [
+              "urn:ietf:params:scim:schemas:core:2.0:Group"
+            ],
+            "id": "sales",
+            "displayName": "Sales"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a group is deleted",
+      "method": "DELETE",
+      "path": "/Groups/it-securite",
+      "status": 204,
+      "reply": null
+    },
+    {
+      "name": "it is gone",
+      "method": "GET",
+      "path": "/Groups/it-securite",
+      "status": 404,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:Error"
+        ],
+        "status": "404",
+        "detail": "There is nothing here."
+      }
+    },
+    {
+      "name": "a person is deleted",
+      "method": "DELETE",
+      "path": "/Users/$tom",
+      "status": 204,
+      "reply": null
+    },
+    {
+      "name": "they are gone for the directory",
+      "method": "GET",
+      "path": "/Users/$tom",
+      "status": 404,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:Error"
+        ],
+        "status": "404",
+        "detail": "There is nothing here."
+      }
+    },
+    {
+      "name": "they come back the same",
+      "method": "POST",
+      "path": "/Users",
+      "body": {
+        "schemas": [
+          "urn:ietf:params:scim:schemas:core:2.0:User",
+          "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"
+        ],
+        "externalId": "oid-tom2",
+        "userName": "tom@example.org",
+        "active": true,
+        "displayName": "Tom Petit",
+        "emails": [
+          {
+            "primary": true,
+            "type": "work",
+            "value": "tom@example.org"
+          }
+        ],
+        "meta": {
+          "resourceType": "User"
+        },
+        "name": {
+          "formatted": "Tom Petit",
+          "familyName": "Petit",
+          "givenName": "Tom"
+        },
+        "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User": {
+          "department": "IT"
+        },
+        "roles": []
+      },
+      "status": 201,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:schemas:core:2.0:User"
+        ],
+        "id": "$tom",
+        "externalId": "oid-tom2",
+        "userName": "tom@example.org",
+        "displayName": "Tom Petit",
+        "name": {
+          "formatted": "Tom Petit",
+          "familyName": "Petit",
+          "givenName": "Tom"
+        },
+        "emails": [
+          {
+            "value": "tom@example.org",
+            "type": "work",
+            "primary": true
+          }
+        ],
+        "active": true,
+        "meta": {
+          "resourceType": "User",
+          "location": "https://acme.example/scim/v2/Users/$tom"
+        }
+      }
+    },
+    {
+      "name": "nothing at this address",
+      "method": "GET",
+      "path": "/Things",
+      "status": 404,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:Error"
+        ],
+        "status": "404",
+        "detail": "There is nothing here."
+      }
+    },
+    {
+      "name": "nor deeper",
+      "method": "GET",
+      "path": "/Users/$lea/name",
+      "status": 404,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:Error"
+        ],
+        "status": "404",
+        "detail": "There is nothing here."
+      }
+    },
+    {
+      "name": "a method that we do not have",
+      "method": "DELETE",
+      "path": "/Users",
+      "status": 405,
+      "reply": {
+        "schemas": [
+          "urn:ietf:params:scim:api:messages:2.0:Error"
+        ],
+        "status": "405",
+        "detail": "GET or POST."
+      }
+    }
+  ]
+}

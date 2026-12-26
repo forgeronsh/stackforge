@@ -222,6 +222,10 @@ pub enum ShellMessageVariant1SkeletonDefinitionsItemKind {
     Entity,
     #[serde(rename = "value_object")]
     ValueObject,
+    #[serde(rename = "setting")]
+    Setting,
+    #[serde(rename = "flag")]
+    Flag,
     #[serde(rename = "event")]
     Event,
     #[serde(rename = "schedule")]
@@ -232,6 +236,8 @@ pub enum ShellMessageVariant1SkeletonDefinitionsItemKind {
     Mail,
     #[serde(rename = "workflow")]
     Workflow,
+    #[serde(rename = "compute")]
+    Compute,
     #[serde(rename = "bridge")]
     Bridge,
 }
@@ -263,11 +269,14 @@ impl ::std::fmt::Display for ShellMessageVariant1SkeletonDefinitionsItemKind {
             Self::Table => f.write_str("table"),
             Self::Entity => f.write_str("entity"),
             Self::ValueObject => f.write_str("value_object"),
+            Self::Setting => f.write_str("setting"),
+            Self::Flag => f.write_str("flag"),
             Self::Event => f.write_str("event"),
             Self::Schedule => f.write_str("schedule"),
             Self::Webhook => f.write_str("webhook"),
             Self::Mail => f.write_str("mail"),
             Self::Workflow => f.write_str("workflow"),
+            Self::Compute => f.write_str("compute"),
             Self::Bridge => f.write_str("bridge"),
         }
     }
@@ -285,11 +294,14 @@ impl ::std::str::FromStr for ShellMessageVariant1SkeletonDefinitionsItemKind {
             "table" => Ok(Self::Table),
             "entity" => Ok(Self::Entity),
             "value_object" => Ok(Self::ValueObject),
+            "setting" => Ok(Self::Setting),
+            "flag" => Ok(Self::Flag),
             "event" => Ok(Self::Event),
             "schedule" => Ok(Self::Schedule),
             "webhook" => Ok(Self::Webhook),
             "mail" => Ok(Self::Mail),
             "workflow" => Ok(Self::Workflow),
+            "compute" => Ok(Self::Compute),
             "bridge" => Ok(Self::Bridge),
             _ => Err("invalid value".into()),
         }

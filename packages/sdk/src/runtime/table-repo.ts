@@ -14,7 +14,7 @@ import { addedColumns, type TableDefinition } from "../data.ts";
 import { StackforgeError } from "../errors.ts";
 import { decode, decodeRow, encode } from "./codec.ts";
 import { select, type Writes } from "./database.ts";
-import { Columns, invalid, quote, type Sql, type Tables } from "./columns.ts";
+import { Columns, closed, invalid, quote, type Sql, type Tables } from "./columns.ts";
 import {
   afterSql,
   condition,
@@ -28,6 +28,7 @@ import { sqlParam } from "./host.ts";
 import { customsOf, fieldsOf } from "./fields.ts";
 import { entries, revert } from "./history.ts";
 import { Keeper, type Hold, type Rights } from "./rights.ts";
+import { eraseFamily } from "./erase.ts";
 import { bury, deletion, empty, unbury } from "./trash.ts";
 import { loads, type Loads } from "./load.ts";
 import { excerptOf } from "./excerpt.ts";
@@ -50,6 +51,8 @@ export function tableRepo(
   stamp: () => { now: string; by: string },
   /** Those of the person; without, the app reads and writes everything. */
   rights?: Rights,
+  /** What every read goes through, on the columns of the whole table (`outside`). */
+  only?: { filter: unknown; table: TableDefinition },
 ): TableRepo<any> {
   const customs = customsOf(writes);
   const columns = new Columns(definition, tables, definition.name, 0, customs, rights);
@@ -61,7 +64,7 @@ export function tableRepo(
   const anyCustom = [...tables.values()].some((table) => table.customFields);
   /** A filter or a sort on custom fields needs their definitions, read before. */
   const ready = async (options: unknown) => {
-    if (anyCustom && mentions(options)) await customs.load();
+    if (anyCustom && (mentions(options) || mentions(only?.filter))) await customs.load();
   };
   const { shape } = columns;
   const { name } = definition;
@@ -103,6 +106,7 @@ export function tableRepo(
   };
   /** The conditions of a read: the filter, and which side of the trash. */
   const conditions = (filter: unknown, trash: InTrash | undefined): Sql[] => {
+    if (trash !== undefined && only !== undefined) throw closed(name, "`trash`");
     if (trash !== undefined) {
       needsTrash("`trash`");
       if (trash !== "only" && trash !== "with")
@@ -115,6 +119,9 @@ export function tableRepo(
           ? [`${columns.sql("deletedAt")} IS NOT NULL`]
           : [];
     return [
+      ...(only === undefined
+        ? []
+        : [condition(new Columns(only.table, tables, name, 0, customs), only.filter)]),
       ...(filter === undefined ? [] : [condition(columns, filter)]),
       ...[...side, ...columns.readable()].map((sql) => ({ sql, params: [] })),
     ];
@@ -562,6 +569,14 @@ export function tableRepo(
         writes.add({ sql: `DELETE FROM ${t}${w.sql}`, params: w.params });
       else await bury(definition, tables, writes, stamp(), w);
       return matched;
+    },
+    async erase(id) {
+      if (keeper !== undefined) {
+        const hold = await keeper.hold(id);
+        if (hold?.read !== true) return;
+        if (!hold.delete) throw keeper.refused("erase this row");
+      }
+      await eraseFamily(tables, writes, [{ table: name, ids: [id] }], stamp().now);
     },
     async restore(id) {
       needsTrash("restore");

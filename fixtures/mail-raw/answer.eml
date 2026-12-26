@@ -1,0 +1,44 @@
+Received: from mail.example.com by mx.cloudflare.net; Thu, 24 Dec 2026 10:00:00 +0000
+Authentication-Results: mx.cloudflare.net;
+ dkim=pass header.d=example.com;
+ dmarc=pass header.from=example.com policy.dmarc=reject;
+ spf=pass smtp.mailfrom=lea@example.com
+Authentication-Results: mx.cloudflare.net; dmarc=fail
+From: =?UTF-8?Q?L=C3=A9a_Martin?= <Lea@example.com>
+To: Support <support.helpdesk-acme@apps.test>, second@example.com
+Cc: "Durand, Paul" <paul@example.com>
+Reply-To: team@example.com
+Subject: =?UTF-8?B?UsOpZjogZmFjdHVyZQ==?=
+Message-ID: <a1@example.com>
+References: <b0@example.com>
+ <b1@example.com>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="m"
+
+--m
+Content-Type: multipart/alternative; boundary="a"
+
+--a
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+
+Voil=C3=A0 la facture.
+--a
+Content-Type: text/html; charset=utf-8
+
+<p>Voilà la <b>facture</b>.</p>
+--a--
+--m
+Content-Type: application/pdf; name="facture.pdf"
+Content-Disposition: attachment; filename="facture.pdf"
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjcK
+--m
+Content-Type: image/png
+Content-Disposition: inline
+Content-ID: <logo@example.com>
+Content-Transfer-Encoding: base64
+
+iVBORw0KGgo=
+--m--

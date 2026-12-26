@@ -2,7 +2,7 @@
 //! apps left there, newest first, until the person has read it. Forgeron Cloud keeps the same
 //! table with the same bounds (`packages/provider-cloudflare/src/org.ts`).
 
-use rusqlite::params;
+use rusqlite::{OptionalExtension as _, params};
 use serde_json::Value;
 
 use crate::store::{MemberError, Members};
@@ -23,6 +23,41 @@ pub struct Notice<'a> {
     /// A path of the app.
     pub link: Option<&'a str>,
     pub tag: Option<&'a str>,
+    /// The message it tells: its mail leaves only if this stays unread.
+    pub message: Option<&'a str>,
+    /// Whether the devices of the person show it too.
+    pub pushed: bool,
+}
+
+/// What is chosen for the messages of the apps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Told {
+    /// When their mails leave: `wait`, `now` or `never`.
+    Mail,
+    /// Whether the devices show them: `on` or `off`.
+    Push,
+}
+
+impl Told {
+    /// The column of the choice, in the table `message_<column>`.
+    const fn column(self) -> &'static str {
+        match self {
+            Self::Mail => "mail",
+            Self::Push => "push",
+        }
+    }
+}
+
+/// What one person or an admin chose for the mails or the pushes of the messages.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageRule {
+    /// By an admin, over what the person chose.
+    pub imposed: bool,
+    /// The app, by its label; `None` for every app.
+    pub app: Option<String>,
+    /// Its message; `None` for every one.
+    pub message: Option<String>,
+    pub choice: String,
 }
 
 /// A notification of an inbox.
@@ -54,7 +89,7 @@ impl Members {
     /// When the person is unknown or the store fails.
     pub fn notify(&self, notice: &Notice<'_>, now: i64) -> Result<i64, MemberError> {
         self.conn.execute(
-            "INSERT INTO notification (person, app, tag, title, body, link, created) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT INTO notification (person, app, tag, title, body, link, created, message, pushed) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![
                 notice.person,
                 notice.app,
@@ -62,7 +97,9 @@ impl Members {
                 notice.title,
                 notice.body,
                 notice.link,
-                now
+                now,
+                notice.message,
+                notice.pushed.then_some(1),
             ],
         )?;
         let id = self.conn.last_insert_rowid();
@@ -122,6 +159,133 @@ impl Members {
         })
     }
 
+    /// What was chosen for the mail of the message `id` named `tag`, if anything, and whether the
+    /// person saw its notification.
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub fn message_mail(
+        &self,
+        person: &str,
+        app: &str,
+        id: &str,
+        tag: Option<&str>,
+    ) -> Result<(Option<String>, bool), MemberError> {
+        let chosen = self.chosen(Told::Mail, person, app, tag)?;
+        let read = self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM notification WHERE person = ?1 AND app = ?2
+             AND message = ?3 AND read IS NOT NULL)",
+            params![person, app, id],
+            |row| row.get(0),
+        )?;
+        Ok((chosen, read))
+    }
+
+    /// What was chosen for a message of `app`, if anything: what an admin imposes comes first,
+    /// then the closest choice of the person.
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub fn chosen(
+        &self,
+        what: Told,
+        person: &str,
+        app: &str,
+        message: Option<&str>,
+    ) -> Result<Option<String>, MemberError> {
+        let kind = what.column();
+        let sql = format!(
+            "SELECT {kind} FROM message_{kind} WHERE person IN ('', ?1) AND app IN ('', ?2)
+             AND message IN ('', ?3) ORDER BY person <> '', message = '', app = '' LIMIT 1"
+        );
+        let given = params![person, app, message.unwrap_or_default()];
+        Ok(self
+            .conn
+            .query_row(&sql, given, |row| row.get(0))
+            .optional()?)
+    }
+
+    /// What the admins chose, and what `person` did.
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub fn message_rules(
+        &self,
+        what: Told,
+        person: Option<&str>,
+    ) -> Result<Vec<MessageRule>, MemberError> {
+        let kind = what.column();
+        let mut statement = self.conn.prepare_cached(&format!(
+            "SELECT person = '', nullif(app, ''), nullif(message, ''), {kind} FROM message_{kind}
+             WHERE person IN ('', ?1) ORDER BY person, app, message"
+        ))?;
+        let rules = statement
+            .query_map(params![person.unwrap_or_default()], |row| {
+                Ok(MessageRule {
+                    imposed: row.get(0)?,
+                    app: row.get(1)?,
+                    message: row.get(2)?,
+                    choice: row.get(3)?,
+                })
+            })?
+            .collect::<Result<_, _>>()?;
+        Ok(rules)
+    }
+
+    /// Makes a choice for the messages, of `person` or, as an admin, for everyone (`None`);
+    /// without one, forgets it. [`Told`] says what it can be.
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub fn choose(
+        &self,
+        what: Told,
+        person: Option<&str>,
+        (app, message): (Option<&str>, Option<&str>),
+        choice: Option<&str>,
+    ) -> Result<(), MemberError> {
+        let kind = what.column();
+        let [person, app, message] = [person, app, message].map(Option::unwrap_or_default);
+        if let Some(choice) = choice {
+            self.conn.execute(
+                &format!("INSERT OR REPLACE INTO message_{kind} (person, app, message, {kind}) VALUES (?1, ?2, ?3, ?4)"),
+                params![person, app, message, choice],
+            )?;
+        } else {
+            self.conn.execute(
+                &format!(
+                    "DELETE FROM message_{kind} WHERE person = ?1 AND app = ?2 AND message = ?3"
+                ),
+                params![person, app, message],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// The messages the apps told lately (those with a mail, or a push), to `person` or to
+    /// anyone: the app and the message.
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub fn messages_told(
+        &self,
+        what: Told,
+        person: Option<&str>,
+    ) -> Result<Vec<(String, String)>, MemberError> {
+        let column = match what {
+            Told::Mail => "message",
+            Told::Push => "pushed",
+        };
+        let mut statement = self.conn.prepare_cached(&format!(
+            "SELECT DISTINCT app, tag FROM notification WHERE tag IS NOT NULL
+             AND {column} IS NOT NULL AND (?1 IS NULL OR person = ?1) ORDER BY 1, 2"
+        ))?;
+        let told = statement
+            .query_map(params![person], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<_, _>>()?;
+        Ok(told)
+    }
+
     /// Marks one notification of the person's read, or all of them (`None`). `false` when there
     /// is no such notification in their inbox.
     ///
@@ -161,7 +325,60 @@ mod tests {
             body: None,
             link: Some("/x"),
             tag: None,
+            message: None,
+            pushed: false,
         }
+    }
+
+    #[test]
+    fn what_an_admin_imposes_comes_before_what_the_person_chose() {
+        let members = Members::memory(SessionPolicy::default()).unwrap();
+        let ada = members
+            .add_person("ada@acme.fr", Some("Ada"), false, 1)
+            .unwrap();
+        let chosen = |app: &str, tag: &str| {
+            let (chosen, _) = members.message_mail(&ada, app, "msg_1", Some(tag)).unwrap();
+            chosen.unwrap_or_default()
+        };
+        assert_eq!(chosen("notes", "late"), "");
+        let choose = |person: Option<&str>, app, message, mail| {
+            members
+                .choose(Told::Mail, person, (app, message), mail)
+                .unwrap();
+        };
+        choose(Some(&ada), None, None, Some("never"));
+        choose(Some(&ada), Some("notes"), Some("late"), Some("now"));
+        assert_eq!(chosen("notes", "late"), "now");
+        assert_eq!(chosen("notes", "paid"), "never");
+        choose(None, Some("notes"), None, Some("wait"));
+        assert_eq!(chosen("notes", "late"), "wait");
+        assert_eq!(chosen("tasks", "late"), "never");
+        assert_eq!(
+            members.message_rules(Told::Mail, Some(&ada)).unwrap().len(),
+            3
+        );
+        choose(None, Some("notes"), None, None);
+        assert_eq!(chosen("notes", "late"), "now");
+        assert_eq!(members.message_rules(Told::Mail, None).unwrap(), []);
+
+        let told = Notice {
+            tag: Some("late"),
+            message: Some("msg_1"),
+            ..notice("notes", &ada, "Late")
+        };
+        members.notify(&told, 1).unwrap();
+        let read = || {
+            let (_, read) = members.message_mail(&ada, "notes", "msg_1", None).unwrap();
+            read
+        };
+        assert!(!read());
+        members.mark_read(&ada, None, 2).unwrap();
+        assert!(read());
+        let late = ("notes".to_owned(), "late".to_owned());
+        assert_eq!(
+            members.messages_told(Told::Mail, Some(&ada)).unwrap(),
+            [late]
+        );
     }
 
     #[test]

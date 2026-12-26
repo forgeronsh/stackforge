@@ -1,0 +1,81 @@
+{
+  "addresses": [
+    { "base": "https://erp.example.com", "path": "/orders?open=1#top", "url": "https://erp.example.com/orders?open=1" },
+    { "base": "https://erp.example.com/", "path": "/orders", "url": "https://erp.example.com/orders" },
+    { "base": "https://erp.example.com/api/v2/", "path": "/orders", "url": "https://erp.example.com/api/v2/orders" },
+    { "base": "https://erp.example.com:8443/api", "path": "/orders", "url": "https://erp.example.com:8443/api/orders" },
+    { "base": "https://erp.example.com/api", "path": "https://erp.example.com/api/orders?page=2", "url": "https://erp.example.com/api/orders?page=2" },
+    { "base": "https://erp.example.com/api", "path": "/a/../b", "url": "https://erp.example.com/api/b" },
+    { "base": "https://erp.example.com/api", "path": "/files/a%2Fb", "url": "https://erp.example.com/api/files/a%2Fb" },
+    { "base": "https://erp.example.com/api", "path": "//evil.test/x", "url": "https://erp.example.com/api//evil.test/x" },
+    { "base": "https://erp.example.com", "path": "//evil.test/x", "url": "https://erp.example.com//evil.test/x" },
+    { "base": "https://erp.example.com", "path": "/@evil.test/x", "url": "https://erp.example.com/@evil.test/x" },
+    { "base": "https://erp.example.com/api", "path": "/../admin", "url": null },
+    { "base": "https://erp.example.com/api", "path": "/%2e%2e/admin", "url": null },
+    { "base": "https://erp.example.com/api", "path": "/..%2fadmin", "url": null },
+    { "base": "https://erp.example.com/api", "path": "/%2E%2e%5Cadmin", "url": null },
+    { "base": "https://erp.example.com/api", "path": "/\\..\\..\\admin", "url": null },
+    { "base": "https://erp.example.com/api", "path": "https://erp.example.com/apis/orders", "url": null },
+    { "base": "https://erp.example.com/api", "path": "https://evil.test/api/orders", "url": null },
+    { "base": "https://erp.example.com/api", "path": "http://erp.example.com/api/orders", "url": null },
+    { "base": "https://erp.example.com/api", "path": "https://erp.example.com:444/api/orders", "url": null },
+    { "base": "https://erp.example.com", "path": "https://erp.example.com@evil.test/orders", "url": null },
+    { "base": "https://erp.example.com", "path": "https://me:pw@erp.example.com/orders", "url": null },
+    { "base": "https://erp.example.com", "path": "@evil.test/x", "url": null },
+    { "base": "https://erp.example.com", "path": "orders", "url": null }
+  ],
+  "hosts": [
+    { "path": "https://gmail.googleapis.com/gmail/v1", "url": "https://gmail.googleapis.com/gmail/v1" },
+    { "path": "/drive/v3/files", "url": "https://www.googleapis.com/drive/v3/files" },
+    { "path": "https://googleapis.com/a", "url": null },
+    { "path": "https://evilgoogleapis.com/a", "url": null },
+    { "path": "https://gmail.googleapis.com:8443/a", "url": null },
+    { "path": "http://gmail.googleapis.com/a", "url": null },
+    { "path": "https://me@gmail.googleapis.com/a", "url": null },
+    { "path": "https://gmail.googleapis.com/a/%2e%2e%2fb", "url": null }
+  ],
+  "bases": [
+    { "url": "https://erp.example.com/api", "accepted": true },
+    { "url": "https://erp.example.com:8443", "accepted": true },
+    { "url": "http://erp.example.com", "accepted": false },
+    { "url": "https://10.0.0.8", "accepted": false },
+    { "url": "https://169.254.169.254/latest", "accepted": false },
+    { "url": "https://[::1]/", "accepted": false },
+    { "url": "https://2130706433/", "accepted": false },
+    { "url": "https://localhost:9000", "accepted": false },
+    { "url": "https://printer.local", "accepted": false },
+    { "url": "https://erp.example.com.", "accepted": false },
+    { "url": "https://me:pw@erp.example.com", "accepted": false },
+    { "url": "https://erp.example.com/?key=1", "accepted": false },
+    { "url": "https://erp.example.com/api/..%2f", "accepted": false },
+    { "url": "ftp://erp.example.com", "accepted": false },
+    { "url": "erp.example.com", "accepted": false },
+    { "type": "postgres", "url": "postgres://db.example.com/sales", "accepted": true },
+    { "type": "postgres", "url": "postgresql://db.example.com:6432/sales", "accepted": true },
+    { "type": "mysql", "url": "mysql://db.example.com/shop", "accepted": true },
+    { "type": "mysql", "url": "postgres://db.example.com/sales", "accepted": false },
+    { "type": "postgres", "url": "https://db.example.com/sales", "accepted": false },
+    { "type": "http", "url": "postgres://db.example.com/sales", "accepted": false },
+    { "type": "postgres", "url": "postgres://me:pw@db.example.com/sales", "accepted": false },
+    { "type": "postgres", "url": "postgres://10.0.0.8/sales", "accepted": false },
+    { "type": "postgres", "url": "postgres://localhost/sales", "accepted": false },
+    { "type": "postgres", "url": "postgres://db.internal/sales", "accepted": false },
+    { "type": "postgres", "url": "postgres://2130706433/sales", "accepted": false }
+  ],
+  "databases": [
+    {
+      "url": "postgres://DB.example.com/sales",
+      "address": { "engine": "postgres", "host": "db.example.com", "port": 5432, "database": "sales" }
+    },
+    {
+      "url": "MySQL://db.example.com:443/my%20shop",
+      "address": { "engine": "mysql", "host": "db.example.com", "port": 443, "database": "my shop" }
+    },
+    { "url": "postgres://db.example.com", "address": null },
+    { "url": "postgres://db.example.com/", "address": null },
+    { "url": "postgres://db.example.com/a/b", "address": null },
+    { "url": "postgres://db.example.com/a?sslmode=disable", "address": null },
+    { "url": "postgres://db.example.com/%zz", "address": null },
+    { "url": "redis://db.example.com/0", "address": null }
+  ]
+}

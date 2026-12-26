@@ -7,4 +7,5 @@ export const deals = table("deals", {
   indexes: [["companyId"], ["stage", "updatedAt"]],
   relations: { company: one("companies", { by: "companyId", onDelete: "cascade" }) },
   trash: { days: 30 },
+  retain: { days: 3650, after: "updatedAt" },
 });

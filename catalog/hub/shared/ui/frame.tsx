@@ -1,122 +1,144 @@
-// The frames of the hub, from the workspace shell of @forgeron/ui. The home page sits under the
-// top bar (the Organization's switcher, the person); the account page is an app of its own in the
-// switcher, with the same sidebar as every other app.
-import { Home01Icon, UserCircleIcon } from "@forgeron/icons";
+// The frames of the hub. Its own pages (home, all apps, notifications) sit on a sheet under the
+// top bar: the switcher, the bell, the person. The account has the frame of every app, with its
+// places in the menu.
 import {
-  AccountMenu,
-  AppSwitcher,
-  WorkspaceShell,
-  WorkspaceTopBar,
-  type WorkspaceApp,
-  type WorkspaceLink,
-} from "@stackforge/ui/blocks/workspace";
-import { PixelLoader } from "@stackforge/ui/pixel-loader";
+  ArrowLeft01Icon,
+  BubbleChatIcon,
+  Key01Icon,
+  LaptopIcon,
+  UserCircleIcon,
+} from "@forgeron/icons";
+import {
+  navigate,
+  useLauncher,
+  useLocation,
+  type Launcher,
+  type NotificationsState,
+} from "@stackforge/sdk/pages";
+import { WorkspaceTopBar } from "@stackforge/ui/blocks/workspace";
+import { Blueprint } from "@stackforge/ui/blueprint";
+import { Account, AppFrame, Bell, Switcher } from "@stackforge/ui/frame";
+import { Grain } from "@stackforge/ui/grain";
+import { IconButton } from "@stackforge/ui/identity";
+import { Toaster } from "@stackforge/ui/overlays";
 import "@stackforge/ui/styles.css";
-import { Link, type Launcher } from "@stackforge/sdk/pages";
-import type { ReactNode } from "react";
+import type { MouseEvent, ReactNode } from "react";
 
-import { Grain } from "./grain.tsx";
+import { pageOfHub } from "./places.ts";
 import "./hub.css";
 
-/** The account page is listed as an app of the switcher, after the apps of the person. */
-const ACCOUNT_ID = "account";
-
-function appsOf(launcher: Launcher): WorkspaceApp[] {
-  return launcher.account
-    ? [...launcher.apps, { id: ACCOUNT_ID, name: "Your account", url: launcher.account }]
-    : launcher.apps;
+/** Opens the hub's own pages without a reload, wherever the link is drawn, the panels included. */
+function follow(event: MouseEvent) {
+  if (event.defaultPrevented || event.button !== 0) return;
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  const link = event.target instanceof Element ? event.target.closest("a") : null;
+  const to = link && !link.target ? pageOfHub(link.href, window.location.origin) : null;
+  if (to === null) return;
+  event.preventDefault();
+  navigate(to);
 }
 
-function Switcher(props: { launcher: Launcher; current?: string }) {
-  return (
-    <AppSwitcher
-      organization={props.launcher.organization.name}
-      apps={appsOf(props.launcher)}
-      {...(props.current ? { current: props.current } : {})}
-      hub={props.launcher.hub}
-      system={[ACCOUNT_ID]}
-    />
-  );
-}
-
-function Account(props: { launcher: Launcher; wide?: boolean }) {
+/** A page of the hub. Without a launcher yet, the bar keeps its height and stays empty. */
+export function HubFrame(props: {
+  launcher: Launcher | undefined;
+  notifications: NotificationsState;
+  /** The grain in the corners of the sheet: on the home page. */
+  grain?: boolean;
+  children: ReactNode;
+}) {
   const { launcher } = props;
   return (
-    <AccountMenu
-      {...(props.wide ? { wide: true } : { size: 22 })}
-      person={{
-        name: launcher.person.name ?? launcher.person.email ?? "You",
-        email: launcher.person.email,
-        detail: launcher.person.teams.map((t) => t.name).join(", ") || null,
-      }}
-      links={[
-        ...(launcher.account
-          ? [{ label: "Your account", href: launcher.account, icon: UserCircleIcon }]
-          : []),
-        ...(launcher.hub ? [{ label: "Hub", href: launcher.hub, icon: Home01Icon }] : []),
-      ]}
-      signOut={{ label: "Sign out of every app", href: launcher.signOut }}
-    />
-  );
-}
-
-/** The home page's frame: the top bar, then a sheet with a centred column. */
-export function HubFrame(props: { launcher: Launcher; children: ReactNode }) {
-  return (
-    <>
-      <WorkspaceTopBar
-        switcher={<Switcher launcher={props.launcher} />}
-        end={<Account launcher={props.launcher} />}
-      />
-      <div className="hub-sheet">
-        <Grain className="hub-corners" />
-        <main className="fg-ws-hub">{props.children}</main>
+    <Toaster>
+      <div className="hub" onClick={follow}>
+        {launcher ? (
+          <WorkspaceTopBar
+            switcher={<Switcher launcher={launcher} />}
+            end={
+              <>
+                <Bell launcher={launcher} state={props.notifications} />
+                <Account launcher={launcher} />
+              </>
+            }
+          />
+        ) : (
+          <div className="hub-bar" />
+        )}
+        <div className="hub-sheet">
+          {props.grain ? <Grain /> : null}
+          <main className="hub-main">{props.children}</main>
+        </div>
       </div>
-    </>
+    </Toaster>
   );
 }
 
-const RouterLink: WorkspaceLink = (props) => (
-  <Link to={props.href} className={props.className} aria-current={props["aria-current"]}>
-    {props.children}
-  </Link>
-);
-
-/** The account page's frame: the switcher on Your account, its places, the panel. */
-export function AccountFrame(props: { launcher: Launcher; title: ReactNode; children: ReactNode }) {
+/** The name of a page of the hub, the way back, its actions. */
+export function Head(props: { title: string; children?: ReactNode }) {
   return (
-    <WorkspaceShell
-      label="Your account"
-      link={RouterLink}
-      switcher={<Switcher launcher={props.launcher} current={ACCOUNT_ID} />}
-      nav={[
-        {
-          title: "Your account",
-          items: [
+    <header className="hub-head">
+      <IconButton icon={ArrowLeft01Icon} label="Back to the Hub" href="/" />
+      <h1>{props.title}</h1>
+      {props.children ? <span className="hub-head-end">{props.children}</span> : null}
+    </header>
+  );
+}
+
+/** What stands in for the pages where there are no members: `stackforge dev`. */
+export function NoMembers() {
+  return (
+    <main className="hub-main">
+      <div className="fg-ap-empty">
+        <Blueprint scene="lost" />
+        <b>The hub lists the apps of an Organization</b>
+        <p>Members see it once they sign in to a server; there is none in development.</p>
+      </div>
+    </main>
+  );
+}
+
+const PLACES = [
+  { label: "Profile", href: "/account", icon: UserCircleIcon },
+  { label: "Sessions", href: "/account/sessions", icon: LaptopIcon },
+  { label: "Claude", href: "/account/claude", icon: BubbleChatIcon },
+  { label: "Keys", href: "/account/keys", icon: Key01Icon },
+];
+
+/** A page of the person's account. */
+export function AccountFrame(props: { title: string; children: ReactNode }) {
+  const { pathname } = useLocation();
+  const launcher = useLauncher();
+  if (launcher === null) return <NoMembers />;
+  return (
+    <Toaster>
+      <div onClick={follow}>
+        <AppFrame
+          label="Your account"
+          place={{ name: "Account", icon: "/account.svg" }}
+          nav={[
             {
-              label: "Profile and sessions",
-              href: "/account",
-              icon: UserCircleIcon,
-              current: true,
+              items: PLACES.filter((p) => p.href !== "/account/claude" || launcher?.mcp).map(
+                (place) => ({ ...place, current: place.href === pathname }),
+              ),
             },
-          ],
-        },
-        { items: [{ label: "Your apps", href: "/", icon: Home01Icon }] },
-      ]}
-      account={<Account launcher={props.launcher} wide />}
-      title={props.title}
-    >
-      <div className="fg-ws-body">{props.children}</div>
-    </WorkspaceShell>
+          ]}
+          title={<b>{props.title}</b>}
+        >
+          <div className="hub-body">{props.children}</div>
+        </AppFrame>
+      </div>
+    </Toaster>
   );
 }
 
-/** What a page shows while its data comes, or when it could not come. */
-export function Loading(props: { error?: Error | null | undefined }) {
-  if (props.error) return <p className="fg-ws-error">{props.error.message}</p>;
+/** One line of the account: what it is, what it means, what can be done. */
+export function Row(props: { title: ReactNode; help?: ReactNode; children?: ReactNode }) {
   return (
-    <div className="fg-ws-wait">
-      <PixelLoader label="Loading" />
+    <div className="hub-set">
+      <span className="hub-set-t">
+        <b>{props.title}</b>
+        {props.help ? <span>{props.help}</span> : null}
+      </span>
+      {props.children ? <span className="hub-set-c">{props.children}</span> : null}
     </div>
   );
 }

@@ -17,7 +17,40 @@
  *   GET  /v1/orgs/{org}/apps/{app}/logs/{run}              one run in full
  *   GET  /v1/orgs/{org}/apps/{app}/metrics?filter=<json>   how it runs, by minute or hour
  *   GET  /v1/orgs/{org}/apps/{app}/errors                  its errors, grouped
+ *   GET  /v1/orgs/{org}/apps/{app}/mails?limit=<n>         the mails it sent and received
+ *   GET  /v1/orgs/{org}/apps/{app}/mail-sender             the mail server it writes through
+ *   POST /v1/orgs/{org}/apps/{app}/mail-sender {email, host, port, user, password}
+ *                                              its owner has it write from their own domain
+ *   DELETE /v1/orgs/{org}/apps/{app}/mail-sender           from the platform's address again
+ *   POST /v1/orgs/{org}/apps/{app}/mail-tests {to}         sends one mail, says what stops it
+ *   GET  /v1/orgs/{org}/message-mail           when the mails that go with notifications leave
+ *   POST /v1/orgs/{org}/message-mail {app, message, mail}
+ *                                              its owner imposes it: wait, now, never, or null
+ *   GET  /v1/orgs/{org}/sms                    the account of the text messages, what they used
+ *   POST /v1/orgs/{org}/sms {account, prefixes}            its owner connects one
+ *   DELETE /v1/orgs/{org}/sms                  no text message leaves any more
+ *   POST /v1/orgs/{org}/sms/limits {app, limit}            what each app may send in a month
+ *   POST /v1/orgs/{org}/sms/tests {to}         sends one text message, says what stops it
+ *   GET  /v1/orgs/{org}/apps/{app}/chat-channels           its channels, and what it posted
+ *   POST /v1/orgs/{org}/apps/{app}/chat-channels {name, address}
+ *                                              its owner connects one to Slack or Teams
+ *   DELETE /v1/orgs/{org}/apps/{app}/chat-channels/{name}  posts there no more
+ *   POST /v1/orgs/{org}/apps/{app}/chat-tests {name}       posts one message, says what stops it
  *   GET  /v1/orgs/{org}/apps/{app}/versions/{version}/bundle   its sealed .sfb
+ *   GET  /v1/orgs/{org}/people/{person}        what erasing them does (?copy=1: what is held of them)
+ *   POST /v1/orgs/{org}/people/{person}        erases them, by id or address
+ *   GET  /v1/orgs/{org}/holds                 the people and rows nothing erases meanwhile
+ *   POST /v1/orgs/{org}/holds {person | app, table, row, why}   its owner holds one; why null ends it
+ *   GET  /v1/orgs/{org}/agreements            the Enclave fields its apps ask for, and what it agreed to
+ *   POST /v1/orgs/{org}/agreements {app, domain, days, perDay}   where its owner signs it; {ended: true} ends it
+ *   GET  /v1/orgs/{org}/audit                 how many days the audit log is kept; null: without end
+ *   POST /v1/orgs/{org}/audit {days, sure}    its owner sets it; not done when events would go unsure
+ *   GET  /v1/orgs/{org}/apps/{app}/retention   how long its tables keep their rows
+ *   POST /v1/orgs/{org}/apps/{app}/retention {table, days, sure}   its owner sets it for one
+ *   GET  /v1/orgs/{org}/apps/{app}/removal     what removing it takes away, and whether it is removed
+ *   POST /v1/orgs/{org}/apps/{app}/removal {days, force}   its owner removes it, for `days` days
+ *   DELETE /v1/orgs/{org}/apps/{app}/removal   puts a removed app back, with its data
+ *   GET  /v1/orgs/{org}/removed                the apps removed that can still be put back
  *   GET  /v1/orgs/{org}/developers             who the Organization counts among its developers
  *   POST /v1/orgs/{org}/developers {handle, publishes}   its owner vouches for a developer
  *                                              (Countersign), who may also publish in its name
@@ -28,6 +61,15 @@
  *   POST /v1/orgs/{org}/isolation {on, allow}  its owner turns it on or off
  *   GET  /v1/orgs/{org}/ai?month=<YYYY-MM>     its AI: sources, models, budgets, what was spent
  *   POST /v1/orgs/{org}/ai {sources, models, budgets, ...}   its owner changes the fields given
+ *   GET  /v1/orgs/{org}/settings?app=<app>     the settings and flags of an app, what was given
+ *   POST /v1/orgs/{org}/settings {app, change}   its owner makes one change (`SettingChange`)
+ *   GET  /v1/orgs/{org}/blocked-mail?search=<text>   the addresses its apps no longer write to
+ *   DELETE /v1/orgs/{org}/blocked-mail/{email}       they write to it again
+ *   GET  /v1/orgs/{org}/domains                its own domains, and the DNS lines they need
+ *   POST /v1/orgs/{org}/domains {app, host}    an app answers at a domain of its own
+ *   POST /v1/orgs/{org}/domains/{host}/check   looks at its DNS and certificate now
+ *   POST /v1/orgs/{org}/domains/{host}/primary   the app's other addresses lead there
+ *   DELETE /v1/orgs/{org}/domains/{host}       the app leaves it
  *   GET  /v1/orgs/{org}/developer              its own place in the Developer Program
  *   POST /v1/orgs/{org}/developer {name}       it joins, to publish in its own name
  *   POST /v1/orgs/{org}/partner {note}         it asks to become a Partner
@@ -48,18 +90,34 @@ import {
   deployRequestProblems,
 } from "@stackforge/contracts/deploy";
 import { MetricsFilter, RunFilter, operations } from "@stackforge/contracts/host-api";
+import { MachineChange } from "@stackforge/contracts/machines";
+import { CompanyChange } from "@stackforge/contracts/company";
+import { SettingChange } from "@stackforge/contracts/settings";
+import { WebhookChange } from "@stackforge/contracts/webhooks-out";
 import { isExceptional } from "@stackforge/contracts/manifest";
 import { preAuthEncoding } from "@stackforge/contracts/trust";
-import { fromBase64, ulid } from "@stackforge/host-core";
+import {
+  MACHINE_TOKEN_PATH,
+  AUDIT_DAYS,
+  MAIL_CHOICES,
+  chatTool,
+  fromBase64,
+  isPrefix,
+  smsAccount,
+  ulid,
+} from "@stackforge/host-core";
 
 import type { AccountsObject } from "./accounts.ts";
 import type { TelemetryOp } from "./admin.ts";
 import type { Owned } from "./attestations.ts";
 import type { ControlObject } from "./control.ts";
-import { appOrigin, orgOrigin, readPlace, type Place } from "./address.ts";
+import { HOST_NAME, appOrigin, orgOrigin, readPlace, type Place } from "./address.ts";
 import { organizationPublisher } from "./developer.ts";
 import { blobKey, type BlobStore, type DeployObject, type DeployOrgHost } from "./deploys.ts";
 import { NO_STORE, type PlatformMail } from "./http.ts";
+import { MESSAGE_NAME } from "./hub.ts";
+import type { MailSender } from "./smtp.ts";
+import { REMOVED_DAYS } from "./org.ts";
 import { writeZip } from "./zip.ts";
 
 /** What the deploy API reaches. */
@@ -83,7 +141,33 @@ const JSON_BYTES = 8 * 1024 * 1024;
 
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
 /** What only the owner of an Organization reads and sets, under `/v1/orgs/{org}/`. */
-const OWNER_ONLY = ["developers", "developer-mode", "isolation", "ai", "developer", "partner"];
+const OWNER_ONLY = [
+  "developers",
+  "developer-mode",
+  "isolation",
+  "ai",
+  "machines",
+  "webhooks",
+  "sign-in",
+  "settings",
+  "developer",
+  "partner",
+  "removed",
+  "people",
+  "holds",
+  "audit",
+  "agreements",
+  "blocked-mail",
+  "message-mail",
+  "sms",
+  "domains",
+];
+/** The app's own name of a chat channel. */
+const CHAT_CHANNEL = /^[a-z][a-z0-9-]{0,39}$/;
+/** The messages of chat channels shown, latest first; the text messages of each app too. */
+const CHATS = 50;
+/** The most lines a list of mails holds. */
+const MAILS = 500;
 /** What an owner says of an app's pause, or of the mails that waited; `null` when malformed. */
 function pauseRequest(
   given: unknown,
@@ -95,7 +179,81 @@ function pauseRequest(
   const text = message?.trim() ?? "";
   return text.length > 500 ? null : { paused, message: text === "" ? null : text };
 }
+/** How long a removed app waits, and whether others may lose it; `null` when malformed. */
+function removalRequest(given: unknown): { days: number; force: boolean } | null {
+  const { days = REMOVED_DAYS.default, force = false } = (given ?? {}) as Record<string, unknown>;
+  if (typeof days !== "number" || !Number.isInteger(days) || typeof force !== "boolean")
+    return null;
+  return days < 0 || days > REMOVED_DAYS.max ? null : { days, force };
+}
+/** What to hold, or no more (`why` null). */
+function holdRequest(
+  given: unknown,
+): [{ person: string } | { app: string; table: string; row: string }, string | null] | null {
+  const { person, app, table, row, why } = (given ?? {}) as Record<string, unknown>;
+  const text = (value: unknown): value is string =>
+    typeof value === "string" && value.trim() !== "" && value.length <= 500;
+  if (why !== null && !text(why)) return null;
+  if (text(person) && app === undefined) return [{ person }, why];
+  return text(app) && text(table) && text(row) && person === undefined
+    ? [{ app, table, row }, why]
+    : null;
+}
+
+/** How long a table keeps its rows: some days, null for no end, or what the app declares. */
+function retentionRequest(
+  given: unknown,
+): { table: string; days: number | null | "declared"; sure: boolean } | null {
+  const { table, days, sure = false } = (given ?? {}) as Record<string, unknown>;
+  if (typeof table !== "string" || typeof sure !== "boolean") return null;
+  if (days === null || days === "declared") return { table, days, sure };
+  if (typeof days !== "number" || !Number.isInteger(days)) return null;
+  return days >= 1 && days <= 36_500 ? { table, days, sure } : null;
+}
+
+/** Which agreement, and its terms: null to end it. */
+function agreementRequest(
+  given: unknown,
+):
+  | [app: string, domain: string, terms: { days: number | null; perDay: number | null } | null]
+  | null {
+  const asked = (given ?? {}) as Record<string, unknown>;
+  const { app, domain, days = null, perDay = null, ended = false } = asked;
+  const whole = (n: unknown, max: number): n is number | null =>
+    n === null || (typeof n === "number" && Number.isInteger(n) && n >= 1 && n <= max);
+  if (typeof app !== "string" || typeof domain !== "string" || typeof ended !== "boolean")
+    return null;
+  if (ended) return [app, domain, null];
+  return whole(days, 36_500) && whole(perDay, 1_000_000) ? [app, domain, { days, perDay }] : null;
+}
+
+/** How long the audit log is kept: some days, or null for no end. */
+function auditRequest(given: unknown): { days: number | null; sure: boolean } | null {
+  const { days, sure = false } = (given ?? {}) as Record<string, unknown>;
+  if (typeof sure !== "boolean") return null;
+  if (days === null) return { days, sure };
+  if (typeof days !== "number" || !Number.isInteger(days)) return null;
+  return days >= AUDIT_DAYS.min && days <= AUDIT_DAYS.max ? { days, sure } : null;
+}
 const DEPLOY_ID = /^dep_[0-9A-HJKMNP-TV-Z]{26}$/;
+
+/** An address, as far as a mail server is needed to know more. */
+const EMAIL = /^[^\s@<>\p{Cc}]{1,64}@[^\s@<>\p{Cc}]{1,255}$/u;
+
+/** The mail server an owner gives, or what is wrong with it. */
+function senderIn(given: unknown): (MailSender & { password: string }) | string {
+  const { email, host, port, user, password } = (given ?? {}) as Record<string, unknown>;
+  const short = (text: unknown): text is string =>
+    typeof text === "string" && text !== "" && text.length <= 1000;
+  if (!short(email) || !EMAIL.test(email)) return "`email` is not an address.";
+  if (!short(host) || !HOST_NAME.test(host.toLowerCase()))
+    return "`host` is not the name of a server, such as smtp.example.com.";
+  if (port !== 465 && port !== 587)
+    return "`port` is 465 or 587, where a mail server takes mail from an account.";
+  if (!short(user) || user.includes("\0")) return "`user` is the name of the mail account.";
+  if (!short(password) || password.includes("\0")) return "`password` is missing.";
+  return { email, host: host.toLowerCase(), port, user, password };
+}
 
 /** An `ApiError` (C7). */
 export function apiError(
@@ -381,8 +539,14 @@ export async function deployApi(
     }
     if (parts.length === 4 && request.method === "DELETE") {
       const name = parts[3] ?? "";
-      if (!(await control.removeInstance(`${org}--${name}`)))
-        return apiError(404, "SF7001", `${org} has no instance ${name} to delete.`);
+      const gone = await control.removeInstance(`${org}--${name}`);
+      if (gone === "held")
+        return apiError(
+          409,
+          "SF7001",
+          `Something in ${name} is held: end that hold first (stackforge org holds).`,
+        );
+      if (!gone) return apiError(404, "SF7001", `${org} has no instance ${name} to delete.`);
       return ok({ organization: org, deleted: name });
     }
     return apiError(405, "SF7001", "GET, POST {name, title, adminEmail}, or DELETE …/{name}.");
@@ -403,6 +567,90 @@ export async function deployApi(
         return apiError(400, "SF7001", "GET, or POST {enabled: true or false}.");
       await host.setDeveloperMode(given.enabled, signed.account);
       return ok(await host.developerMode());
+    }
+    if (parts[2] === "removed" && parts.length === 3) {
+      const place = await placed();
+      if (place === null) return noInstance();
+      if (request.method !== "GET") return apiError(405, "SF7001", "GET.");
+      return ok({ apps: await door.orgHost(place.storage).removedApps() });
+    }
+    if (parts[2] === "people" && parts.length === 4) {
+      const place = await placed();
+      if (place === null) return noInstance();
+      const host = door.orgHost(place.storage);
+      const who = decodeURIComponent(parts[3] ?? "");
+      const force = given.force ?? false;
+      if (!["GET", "POST"].includes(request.method) || typeof force !== "boolean")
+        return apiError(
+          400,
+          "SF7001",
+          "GET what erasing them does, GET ?copy=1 for the copy of what is held of them, or POST {force: true or false} to erase them.",
+        );
+      const found =
+        request.method === "POST"
+          ? await host.erasePerson(who, { force })
+          : url.searchParams.has("copy")
+            ? await host.exportPerson(who)
+            : await host.erasePerson(who, { plan: true });
+      if (found === null)
+        return apiError(404, "SF7001", `There is no ${who.slice(0, 100)} in ${org}.`);
+      return "refused" in found ? apiError(409, "SF7001", found.refused) : ok(found);
+    }
+    if (parts[2] === "agreements" && parts.length === 3) {
+      const place = await placed();
+      if (place === null) return noInstance();
+      const host = door.orgHost(place.storage);
+      if (request.method === "GET") return ok({ agreements: await host.agreements() });
+      const asked = request.method === "POST" ? agreementRequest(given) : null;
+      if (asked === null)
+        return apiError(
+          400,
+          "SF7001",
+          "GET, or POST {app, domain, days, perDay}, or {app, domain, ended: true}.",
+        );
+      const [name, inDomain, terms] = asked;
+      const one = await host.agreementAsked(name, inDomain);
+      if (one === null) return apiError(404, "SF7001", `${name} asks for nothing in ${inDomain}.`);
+      // Closing needs no signature. Opening does: the page of the console asks for the passkey.
+      if (terms === null)
+        return ok({ agreements: await host.setAgreement(one.app, inDomain, null, signed.account) });
+      const { app, mode, fields, why, agreement } = one;
+      const { id, expiresIn } = await accounts.askAgreement(signed.account, {
+        ...{ org: label, app, domain: inDomain, mode, fields: [...fields], why, ...terms },
+      });
+      const sign = `${url.origin}/agree?request=${id}`;
+      return ok({ sign, expiresIn, app, domain: inDomain, agreement }, 202);
+    }
+    if (parts[2] === "audit" && parts.length === 3) {
+      const place = await placed();
+      if (place === null) return noInstance();
+      const host = door.orgHost(place.storage);
+      if (request.method === "GET") return ok({ days: await host.auditDays() });
+      const asked = request.method === "POST" ? auditRequest(given) : null;
+      return asked === null
+        ? apiError(
+            400,
+            "SF7001",
+            `GET, or POST {days, sure}: from ${AUDIT_DAYS.min} days, or null to keep the audit log without end.`,
+          )
+        : ok(await host.setAuditDays(asked.days, asked.sure));
+    }
+    if (parts[2] === "holds" && parts.length === 3) {
+      const place = await placed();
+      if (place === null) return noInstance();
+      const host = door.orgHost(place.storage);
+      if (request.method === "GET") return ok(await host.holds());
+      const asked = request.method === "POST" ? holdRequest(given) : null;
+      if (asked === null)
+        return apiError(
+          400,
+          "SF7001",
+          "GET, or POST {person, why} or {app, table, row, why}: why it is held, null to end it.",
+        );
+      const held = await host.setHold(...asked, signed.account);
+      return held === null
+        ? apiError(404, "SF7001", `There is nothing such to hold in ${org}.`)
+        : ok(held);
     }
     if (parts[2] === "isolation" && parts.length === 3) {
       const place = await placed();
@@ -443,6 +691,171 @@ export async function deployApi(
       return refused === null
         ? ok(await host.aiOverview())
         : apiError(409, "SF7001", refused.message);
+    }
+    if (parts[2] === "machines" && parts.length === 3) {
+      const place = await placed();
+      if (place === null) return noInstance();
+      const host = door.orgHost(place.storage);
+      const found = async () => ({
+        machines: await host.machines(),
+        token_address: `${orgOrigin(place.address, domain)}${MACHINE_TOKEN_PATH}`,
+      });
+      if (request.method === "GET") return ok(await found());
+      if (request.method !== "POST") return apiError(405, "SF7001", "GET, or POST a change.");
+      const change = MachineChange.safeParse(given);
+      if (!change.success)
+        return apiError(400, "SF7001", `The change is malformed: ${change.error.message}`);
+      const made = await host.changeMachine(change.data, signed.account);
+      return "refused" in made
+        ? apiError(409, "SF7001", made.refused)
+        : ok({ ...(await found()), ...(made.key === null ? {} : { key: made.key }) });
+    }
+    if (parts[2] === "webhooks" && parts.length === 3) {
+      const place = await placed();
+      if (place === null) return noInstance();
+      const host = door.orgHost(place.storage);
+      if (request.method === "GET") return ok({ webhooks: await host.webhooksOut() });
+      if (request.method !== "POST") return apiError(405, "SF7001", "GET, or POST a change.");
+      const change = WebhookChange.safeParse(given);
+      if (!change.success)
+        return apiError(400, "SF7001", `The change is malformed: ${change.error.message}`);
+      const done = await host.changeWebhook(change.data, signed.account);
+      return "refused" in done
+        ? apiError(409, "SF7001", done.refused)
+        : ok({ webhooks: await host.webhooksOut(), ...(done.made === null ? {} : done.made) });
+    }
+    if (parts[2] === "sign-in" && parts.length === 3) {
+      const place = await placed();
+      if (place === null) return noInstance();
+      const host = door.orgHost(place.storage);
+      if (request.method === "GET") return ok(await host.companySignIn());
+      if (request.method !== "POST") return apiError(405, "SF7001", "GET, or POST a change.");
+      const change = CompanyChange.safeParse(given);
+      if (!change.success)
+        return apiError(400, "SF7001", `The change is malformed: ${change.error.message}`);
+      const done = await host.changeCompany(change.data, signed.account);
+      return done !== null && "refused" in done
+        ? apiError(409, "SF7001", done.refused)
+        : ok({ ...(await host.companySignIn()), ...done });
+    }
+    if (parts[2] === "settings" && parts.length === 3) {
+      const place = await placed();
+      if (place === null) return noInstance();
+      const host = door.orgHost(place.storage);
+      const post = request.method === "POST";
+      if (!post && request.method !== "GET")
+        return apiError(405, "SF7001", "GET, or POST a change.");
+      const app = post ? String(given.app) : (url.searchParams.get("app") ?? "");
+      if (post) {
+        const change = SettingChange.safeParse(given.change);
+        if (!change.success)
+          return apiError(400, "SF7001", `The change is malformed: ${change.error.message}`);
+        const made = await host.changeSetting(app, change.data, signed.account);
+        if ("refused" in made) return apiError(409, "SF7001", made.refused);
+      }
+      const view = await host.settings(app);
+      return view === null ? apiError(404, "SF7001", `There is no app ${app}.`) : ok(view);
+    }
+    if (parts[2] === "blocked-mail") {
+      const place = await placed();
+      if (place === null) return noInstance();
+      const host = door.orgHost(place.storage);
+      if (parts.length === 3 && request.method === "GET") {
+        const found = await host.blockedAddresses(url.searchParams.get("search") ?? "", MAILS);
+        const addresses = found.map((a) => ({ ...a, at: new Date(a.at).toISOString() }));
+        return ok({ addresses });
+      }
+      if (parts.length === 4 && request.method === "DELETE")
+        return ok({ unblocked: await host.unblockMail(decodeURIComponent(parts[3] ?? "")) });
+      return apiError(405, "SF7001", "GET, or DELETE …/blocked-mail/{email}.");
+    }
+    if (parts.length === 3 && parts[2] === "message-mail") {
+      const place = await placed();
+      if (place === null) return noInstance();
+      const host = door.orgHost(place.storage);
+      if (request.method === "GET") return ok(await host.mailChoices(null));
+      const { app = null, message = null, mail } = given;
+      const known = MAIL_CHOICES.find((choice) => choice === mail);
+      if (
+        request.method !== "POST" ||
+        (known === undefined && mail !== null) ||
+        (app !== null && typeof app !== "string") ||
+        (message !== null && (typeof message !== "string" || !MESSAGE_NAME.test(message)))
+      )
+        return apiError(400, "SF7001", "GET, or POST {app, message, mail}: wait, now or never.");
+      return (await host.chooseMail(null, { app, message, mail: known ?? null }))
+        ? ok(await host.mailChoices(null))
+        : apiError(404, "SF7001", `There is no app ${app ?? ""} in ${label}.`);
+    }
+    if (parts[2] === "sms" && parts.length <= 4) {
+      const place = await placed();
+      if (place === null) return noInstance();
+      const host = door.orgHost(place.storage);
+      const { account, prefixes, app = null, limit, to } = given;
+      const what = `${request.method} ${parts[3] ?? ""}`;
+      if (what === "GET ") return ok(await host.smsSettings(CHATS));
+      if (what === "DELETE ") {
+        await host.connectSms(null, [], `@${signed.handle}`);
+        return ok(await host.smsSettings(0));
+      }
+      if (what === "POST ") {
+        const read = smsAccount(account);
+        if (read === null)
+          return apiError(400, "SF7001", "`account` is neither one of OVHcloud nor of Twilio.");
+        if (
+          !Array.isArray(prefixes) ||
+          prefixes.length === 0 ||
+          prefixes.length > 50 ||
+          !prefixes.every((p) => typeof p === "string" && isPrefix(p))
+        )
+          return apiError(400, "SF7001", "`prefixes` lists the countries to write to: +33, +32.");
+        await host.connectSms(read, prefixes as string[], `@${signed.handle}`);
+        return ok(await host.smsSettings(0));
+      }
+      if (what === "POST limits") {
+        const fine = Number.isInteger(limit) && Number(limit) >= 0 && Number(limit) <= 1_000_000;
+        if ((!fine && limit !== null) || (app !== null && typeof app !== "string"))
+          return apiError(400, "SF7001", "`limit` is a number of messages a month, or null.");
+        return (await host.setSmsLimit(app, limit === null ? null : Number(limit)))
+          ? ok(await host.smsSettings(0))
+          : apiError(404, "SF7001", "Connect an account first, and name an app that is here.");
+      }
+      if (what === "POST tests") {
+        if (typeof to !== "string" || !/^\+[1-9][0-9]{6,14}$/.test(to))
+          return apiError(400, "SF7001", "`to` is a number with its country: +33612345678.");
+        return ok(await host.testSms(to));
+      }
+      return apiError(405, "SF7001", "GET, POST or DELETE …/sms, POST …/sms/limits or /tests.");
+    }
+    if (parts[2] === "domains") {
+      const place = await placed();
+      if (place === null) return noInstance();
+      const { address } = place;
+      if (parts.length === 3 && request.method === "GET")
+        return ok({ domains: await control.domains(address) });
+      if (parts.length === 3 && request.method === "POST") {
+        const { app, host } = given;
+        if (typeof app !== "string" || typeof host !== "string")
+          return apiError(400, "SF7001", "POST {app, host}: the app, and its domain.");
+        const added = await control.addDomain(address, app, host, identity);
+        return added.ok ? ok(added.domain, 201) : apiError(400, "SF7001", added.message);
+      }
+      const written = `https://${decodeURIComponent(parts[3] ?? "")}`;
+      const host = URL.canParse(written) ? new URL(written).hostname : "";
+      const unknown = () => apiError(404, "SF7001", `${label} has no domain ${host}.`);
+      if (parts.length === 4 && request.method === "DELETE")
+        return (await control.removeDomain(address, host, identity))
+          ? ok({ removed: host })
+          : unknown();
+      if (parts.length === 5 && request.method === "POST") {
+        if (parts[4] === "primary" && !(await control.setMainDomain(address, host, identity)))
+          return unknown();
+        if (parts[4] === "check" || parts[4] === "primary") {
+          const domain = await control.checkDomain(address, host);
+          return domain === null ? unknown() : ok(domain);
+        }
+      }
+      return apiError(405, "SF7001", "GET, POST {app, host}, or DELETE …/domains/{host}.");
     }
     if (parts[2] === "developer" && parts.length === 3) {
       if (request.method === "POST") {
@@ -518,6 +931,81 @@ export async function deployApi(
         ? apiError(404, "SF7001", `There is no app ${app} in ${label}.`)
         : ok(found);
     }
+    if (parts.length === 5 && parts[4] === "mails" && request.method === "GET") {
+      if (organization.owner !== signed.account && app.split(".")[0] !== signed.handle)
+        return apiError(
+          403,
+          "SF7002",
+          `Only the owner of ${org} reads the mails of ${app}: it is not one of your apps.`,
+        );
+      const asked = Number(url.searchParams.get("limit") ?? 50);
+      const limit = Number.isInteger(asked) ? Math.min(Math.max(asked, 1), MAILS) : 50;
+      const mails = await host.appMails(app, limit);
+      return mails === null
+        ? apiError(404, "SF7001", `There is no app ${app} in ${label}.`)
+        : ok({ mails });
+    }
+    if (parts.length === 5 && (parts[4] === "mail-sender" || parts[4] === "mail-tests")) {
+      if (organization.owner !== signed.account)
+        return apiError(403, "SF7002", `Only the owner of ${org} sets how its apps send mail.`);
+      const noApp = () => apiError(404, "SF7001", `There is no app ${app} in ${label}.`);
+      if (parts[4] === "mail-tests") {
+        const { to } = (body() ?? {}) as { to?: unknown };
+        if (request.method !== "POST" || typeof to !== "string" || !EMAIL.test(to))
+          return apiError(400, "SF7001", "POST {to}: the address to write to.");
+        const tested = await host.testMail(app, to);
+        return tested === null ? noApp() : ok(tested);
+      }
+      if (request.method === "GET") {
+        const sender = await host.mailSender(app);
+        return sender === undefined ? noApp() : ok({ sender });
+      }
+      const by = `@${signed.handle}`;
+      if (request.method === "DELETE")
+        return (await host.setMailSender(app, null, by)) ? ok({ sender: null }) : noApp();
+      const sender = senderIn(body());
+      if (request.method !== "POST" || typeof sender === "string")
+        return apiError(
+          400,
+          "SF7001",
+          typeof sender === "string" ? sender : "GET, DELETE, or POST a mail server.",
+        );
+      if (!(await host.setMailSender(app, sender, by))) return noApp();
+      const { password: _never, ...shown } = sender;
+      return ok({ sender: shown });
+    }
+    if (parts[4] === "chat-channels" || (parts.length === 5 && parts[4] === "chat-tests")) {
+      if (organization.owner !== signed.account)
+        return apiError(403, "SF7002", `Only the owner of ${org} sets where its apps post.`);
+      const noApp = () => apiError(404, "SF7001", `There is no app ${app} in ${label}.`);
+      if (parts.length === 5 && parts[4] === "chat-channels" && request.method === "GET") {
+        const found = await host.chatChannels(app, CHATS);
+        return found === null ? noApp() : ok(found);
+      }
+      const removed = request.method === "DELETE" && parts.length === 6;
+      const { name, address } = (removed ? { name: parts[5] } : (body() ?? {})) as {
+        name?: unknown;
+        address?: unknown;
+      };
+      if (!removed && (request.method !== "POST" || parts.length !== 5))
+        return apiError(405, "SF7001", "GET, POST {name, address}, or DELETE …/{name}.");
+      if (typeof name !== "string" || !CHAT_CHANNEL.test(name))
+        return apiError(400, "SF7001", "`name` is the app's name of a channel, such as sales.");
+      if (parts[4] === "chat-tests") {
+        const tested = await host.testChat(app, name);
+        return tested === null ? noApp() : ok(tested);
+      }
+      const tool = typeof address === "string" ? chatTool(address) : null;
+      if (!removed && tool === null)
+        return apiError(
+          400,
+          "SF7001",
+          "`address` is neither a Slack incoming webhook nor a Teams workflow.",
+        );
+      const given = removed ? null : String(address);
+      if (!(await host.connectChat(app, name, given, `@${signed.handle}`))) return noApp();
+      return ok({ channel: removed ? null : { name, tool } });
+    }
     // What an app may use: read by the same people, set by the owner alone.
     if (parts.length === 5 && parts[4] === "quotas") {
       const owns = organization.owner === signed.account;
@@ -537,6 +1025,23 @@ export async function deployApi(
       const found = await host.appQuotas(app, request.method === "POST" ? set.data : undefined);
       if (found === null) return apiError(404, "SF7001", `There is no app ${app} in ${label}.`);
       return "message" in found ? apiError(409, "SF7001", found.message) : ok(found);
+    }
+    // Which sites may show its pages in a frame: the owner's to say.
+    if (parts.length === 5 && parts[4] === "embeds") {
+      if (organization.owner !== signed.account)
+        return apiError(403, "SF7002", `Only the owner of ${org} says which sites show its apps.`);
+      if (request.method !== "GET" && request.method !== "POST")
+        return apiError(405, "SF7001", "GET, or POST {sites}.");
+      const set = operations["admin.embeds.set"].args.omit({ app: true }).safeParse(body());
+      if (request.method === "POST" && !set.success)
+        return apiError(400, "SF7001", `The sites are malformed: ${set.error.message}`);
+      const found = await host.appEmbeds(
+        app,
+        request.method === "POST" ? set.data?.sites : undefined,
+      );
+      return found === null
+        ? apiError(404, "SF7001", `There is no app ${app} in ${label}.`)
+        : ok(found);
     }
     // Pausing an app, or running it again, is its owner's, whoever made it.
     if (parts.length === 5 && parts[4] === "pause") {
@@ -559,6 +1064,59 @@ export async function deployApi(
             : await host.setAppPause(app, asked, signed.account);
       if (found === null) return apiError(404, "SF7001", `There is no app ${app} in ${label}.`);
       return "refused" in found ? apiError(409, "SF6005", found.refused) : ok(found);
+    }
+    // How long its tables keep their rows: the Organization answers for it, not the developer.
+    if (parts.length === 5 && parts[4] === "retention") {
+      if (organization.owner !== signed.account)
+        return apiError(
+          403,
+          "SF7002",
+          `Only the owner of ${org} sets how long its apps keep data.`,
+        );
+      if (request.method !== "GET" && request.method !== "POST")
+        return apiError(405, "SF7001", "GET, or POST {table, days, sure}.");
+      const asked = request.method === "POST" ? retentionRequest(body()) : undefined;
+      if (asked === null)
+        return apiError(
+          400,
+          "SF7001",
+          "POST {table, days: 1 to 36500, null for no end or declared, sure: true or false}.",
+        );
+      const found = await host.retention(
+        app,
+        asked === undefined ? undefined : { ...asked, by: signed.account },
+      );
+      if (found === null) return apiError(404, "SF7001", `There is no app ${app} in ${label}.`);
+      return "refused" in found ? apiError(409, "SF7001", found.refused) : ok(found);
+    }
+    // Removing an app too.
+    if (parts.length === 5 && parts[4] === "removal") {
+      if (organization.owner !== signed.account)
+        return apiError(403, "SF7002", `Only the owner of ${org} removes its apps.`);
+      if (!["GET", "POST", "DELETE"].includes(request.method))
+        return apiError(405, "SF7001", "GET, POST {days, force}, or DELETE to put it back.");
+      const asked = removalRequest(body());
+      if (asked === null)
+        return apiError(
+          400,
+          "SF7001",
+          `POST {days: 0 to ${REMOVED_DAYS.max}, force: true or false}.`,
+        );
+      const found =
+        request.method === "GET"
+          ? await host.removalPlan(app)
+          : request.method === "POST"
+            ? await host.removeApp(app, asked, signed.account)
+            : await host.putBackApp(app, signed.account);
+      if (found === null)
+        return apiError(
+          404,
+          "SF7001",
+          request.method === "DELETE"
+            ? `${app} is not among the apps removed from ${label}.`
+            : `There is no app ${app} in ${label}.`,
+        );
+      return "refused" in found ? apiError(409, "SF7009", found.refused) : ok(found);
     }
     const [owner] = app.split(".");
     if (owner !== org && owner !== signed.handle)

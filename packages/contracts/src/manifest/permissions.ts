@@ -32,11 +32,19 @@ export const PERMISSIONS = {
     level: "standard",
     summary: "Notify people inside the organization",
   },
+  "notifications.push": {
+    level: "standard",
+    summary: "Show notifications on the phones and computers people added",
+  },
   "actions.on-behalf": {
     level: "standard",
     summary: "Act on behalf of the person signed in, with their own access",
   },
   "email.send": { level: "sensitive", summary: "Send emails outside the organization" },
+  "email.receive": {
+    level: "sensitive",
+    summary: "Receive mail at its own addresses, from outside the organization too",
+  },
   "sms.send": { level: "sensitive", summary: "Send text messages" },
   "chat.send": { level: "sensitive", summary: "Post to chat tools (Slack, Teams)" },
   "network.fetch": {
@@ -57,9 +65,23 @@ export const PERMISSIONS = {
     level: "sensitive",
     summary: "Run tasks in the background and on a schedule",
   },
+  "compute.run": {
+    level: "sensitive",
+    summary: "Run heavy work apart (Python scripts), without Internet",
+  },
   "webhooks.receive": {
     level: "sensitive",
     summary: "Receive what other services send it, once their signature is checked",
+  },
+  "public.expose": {
+    level: "sensitive",
+    summary: "Open the listed pages, actions and data to anyone, without an account",
+    targets: true,
+  },
+  "guests.sign-in": {
+    level: "sensitive",
+    summary: "Let guests, who are no members, sign in to use the listed pages, actions and data",
+    targets: true,
   },
   "mcp.expose": { level: "sensitive", summary: "Offer its actions as tools to AI assistants" },
   "bridges.consume": {

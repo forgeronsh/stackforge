@@ -1,0 +1,11 @@
+{
+  "keyBytes": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31],
+  "nonce": "ZGVmZ2hpamtsbW5v",
+  "name": [
+    "acme.people",
+    "employees",
+    "iban"
+  ],
+  "value": "\"FR76 é 0189\"",
+  "sealed": "sfe1.630dcd29.ZGVmZ2hpamtsbW5val2MUU_JlTceUm7Q40eW4mDdZutI04-R8ShW38KF"
+}
