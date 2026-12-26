@@ -1,0 +1,1 @@
+{ "extends": "@stackforge/tsconfig/base.json", "include": ["src"] }
