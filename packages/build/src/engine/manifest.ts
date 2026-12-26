@@ -205,12 +205,12 @@ async function fromDefinitions(
   );
   for (const { options } of transfers)
     workflows[String(options["work"])] = optional({ why: text(options["description"]) });
-  // A document is an action, and the channel its changes are told on.
+  // A shared text is an action, and the channel its changes are told on.
   const channels = Object.fromEntries(
     defs
-      .filter((d) => d.kind === "action" && text(d.options["document"]) !== undefined)
-      .map(({ name, options: { access, document } }) => [
-        String(document),
+      .filter((d) => d.kind === "action" && text(d.options["sharedText"]) !== undefined)
+      .map(({ name, options: { access, sharedText } }) => [
+        String(sharedText),
         { access, send: access, presence: true, authorize: name },
       ]),
   );
@@ -358,7 +358,7 @@ async function fromDefinitions(
       ...(Object.keys(tables).length > 0 ? { database: {} } : {}),
       schedules,
       ...(Object.keys(workflows).length > 0 ? { workflows } : {}),
-      // What a document does once saved waits in the queue.
+      // What a shared text does once saved waits in the queue.
       ...(Object.keys(channels).length > 0 ? { queue: {} } : {}),
       ...(Object.keys(computes).length > 0 ? { computes } : {}),
       ...(transfers.length > 0 ? { blob: withTransfers(ownResources["blob"]) } : {}),

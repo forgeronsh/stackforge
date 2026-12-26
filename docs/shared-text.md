@@ -1,13 +1,13 @@
 # A text several people write
 
-A `document()` is a text that several people edit at once: the body of a page, the description of a
+A `sharedText()` is a text that several people edit at once: the body of a page, the description of a
 task. It belongs to a row of a table. Everyone sees what the others write as they write it, with their
 cursors, and a person whose network drops keeps writing: everything comes together once it is back.
 
 ```ts
-import { document } from "@stackforge/sdk";
+import { sharedText } from "@stackforge/sdk";
 
-export const pageBody = document(
+export const pageBody = sharedText(
   {
     name: "pages.body",
     description: "The text of a page.",
@@ -23,9 +23,9 @@ export const pageBody = document(
 );
 ```
 
-It lives in `modules/<module>/documents/`. A document has the id of its row, needs no column of yours,
+It lives in `modules/<module>/texts/`. A text has the id of its row, needs no column of yours,
 and is deleted with the row. `access` is the level that reads it, `write` the one that writes in it. The
-[rights](rights.md) of the table hold too: who does not read the row does not open its document, and who
+[rights](rights.md) of the table hold too: who does not read the row does not open its text, and who
 may not change it only reads.
 
 What you may add:
@@ -41,10 +41,10 @@ What you may add:
 
 ## In a page
 
-`useDocument` opens it. Give what it returns to an editor for Yjs, such as Tiptap:
+`useSharedText` opens it. Give what it returns to an editor for Yjs, such as Tiptap:
 
 ```tsx
-import { useDocument, type OpenDocument } from "@stackforge/sdk/pages";
+import { useSharedText, type OpenText } from "@stackforge/sdk/pages";
 import Collaboration from "@tiptap/extension-collaboration";
 import CollaborationCaret from "@tiptap/extension-collaboration-caret";
 import { EditorContent, useEditor } from "@tiptap/react";
@@ -52,12 +52,12 @@ import StarterKit from "@tiptap/starter-kit";
 import { useEffect } from "react";
 
 function PageBody({ id }: { id: string }) {
-  const body = useDocument("pages.body", id);
+  const body = useSharedText("pages.body", id);
   if (body.status === "closed") return <p>This page is no longer shared with you.</p>;
   return body.doc === null ? <p>Loading</p> : <Editor key={id} body={body} />;
 }
 
-function Editor({ body }: { body: OpenDocument }) {
+function Editor({ body }: { body: OpenText }) {
   const editor = useEditor({
     extensions: [
       // Yjs has its own undo, which leaves what the others wrote.
@@ -95,7 +95,7 @@ those who have the page open see it, and what they are writing in the blocks tha
 A text is kept as the other fields are: do not write in it what belongs in a field of the
 [Enclave](enclave.md). For a PDF, see [PDF documents](documents.md).
 
-One change is 1 MiB at most, and a document 8 MiB. Put images and files in `ctx.files`, and only their
+One change is 1 MiB at most, and a text 8 MiB. Put images and files in `ctx.files`, and only their
 address in the text.
 
 A row that is deleted or [erased](erase-a-row.md) takes its text with it, and a backup put back does not
@@ -105,7 +105,7 @@ holds about them.
 
 ## Tests
 
-An action that writes the document and a query that reads it are tested like any other. To check who may
+An action that writes the text and a query that reads it are tested like any other. To check who may
 open it, call it as its page does:
 
 ```ts

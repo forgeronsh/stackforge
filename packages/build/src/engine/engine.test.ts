@@ -184,13 +184,13 @@ describe("the real engine", () => {
     ]);
   });
 
-  it("gives a document the channel its changes are told on", async () => {
+  it("gives a text the channel its changes are told on", async () => {
     const root = project();
     writeFileSync(
       join(root, "modules/tasks/actions/body.action.ts"),
       `import { action } from "@stackforge/sdk";
 import { z } from "zod";
-const options = { name: "tasks.body", description: "The text.", access: "read", write: "write", document: "tasks-body", interfaces: [], input: z.object({}), output: z.object({}) };
+const options = { name: "tasks.body", description: "The text.", access: "read", write: "write", sharedText: "tasks-body", interfaces: [], input: z.object({}), output: z.object({}) };
 export const body = action(options, async () => ({}));
 `,
     );

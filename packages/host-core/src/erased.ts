@@ -135,15 +135,15 @@ export function eraseAgain(driver: SqlDriver, erased: readonly Erased[]): number
         `DELETE FROM _sf_history WHERE "table" = ? AND row IN (SELECT value FROM json_each(?))`,
         [table, ids],
       );
-  // And the texts people wrote in these rows (`documents.ts`).
-  if (tables.has("_sf_doc"))
+  // And the texts people wrote in these rows (`shared-texts.ts`).
+  if (tables.has("_sf_text"))
     for (const { table, ids } of deletions) {
       const theirs = `"table" = ? AND key IN (SELECT value FROM json_each(?))`;
       driver.exec(
-        `DELETE FROM _sf_doc_update WHERE (document, key) IN (SELECT document, key FROM _sf_doc WHERE ${theirs})`,
+        `DELETE FROM _sf_text_update WHERE (name, key) IN (SELECT name, key FROM _sf_text WHERE ${theirs})`,
         [table, ids],
       );
-      driver.exec(`DELETE FROM _sf_doc WHERE ${theirs}`, [table, ids]);
+      driver.exec(`DELETE FROM _sf_text WHERE ${theirs}`, [table, ids]);
     }
   renameAgain(driver, again, tables);
   return again.length;

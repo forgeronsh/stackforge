@@ -62,7 +62,7 @@ import { filesOf } from "./files.ts";
 import { documentsOf } from "./documents.ts";
 import { imagesOf } from "./images.ts";
 import { HostSession, MAIN, fromHostError, type HostTransport } from "./host.ts";
-import { afterDeletes } from "./shared-documents.ts";
+import { afterDeletes } from "./shared-texts.ts";
 import { connectorsOf } from "./connectors.ts";
 import { hostFetch } from "./http.ts";
 import { finished, inputOf, readRequest, routeFor } from "./routes.ts";
@@ -265,7 +265,7 @@ export class Engine {
   constructor(options: EngineOptions) {
     this.registry = new Registry(options.sources);
     this.#closing = afterDeletes(
-      [...this.registry.documents].map(([name, { table }]) => ({ name, table })),
+      [...this.registry.texts].map(([name, { table }]) => ({ name, table })),
     );
     this.#options = options;
     this.#grants = new Set(options.grants ?? this.registry.permissions);
@@ -672,8 +672,8 @@ export class Engine {
         await writes.flush();
       }
     };
-    const documents = this.registry.documents.size > 0;
-    return erasePerson(tables, writes, person, this.now().toISOString(), settle, documents);
+    const texts = this.registry.texts.size > 0;
+    return erasePerson(tables, writes, person, this.now().toISOString(), settle, texts);
   }
 
   /** Erases the guests who did not come for as long as the app keeps them, one by one. */

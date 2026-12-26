@@ -96,7 +96,7 @@ impl Decl<'_> {
     /// query name, the folder for the rest.
     fn module(&self) -> String {
         match (self.function, &self.name) {
-            ("action" | "query" | "importer" | "exporter" | "document" | "route", Some(name)) => {
+            ("action" | "query" | "importer" | "exporter" | "sharedText" | "route", Some(name)) => {
                 name.split('.').next().unwrap_or(name).to_owned()
             }
             _ => self.folder.clone(),
@@ -124,7 +124,7 @@ fn literal_fields(function: &str) -> &'static [&'static str] {
         ],
         "importer" => &["name", "description", "access", "into", "match"],
         "exporter" => &["name", "description", "access", "from", "filter", "columns"],
-        "document" => &["name", "description", "access", "write", "table"],
+        "sharedText" => &["name", "description", "access", "write", "table"],
         "job" => &["name", "cron", "timezone", "description"],
         "schedule" => &["name", "description"],
         "workflow" => &["name", "description", "waitsFor"],
@@ -196,7 +196,7 @@ fn required_fields(function: &str) -> &'static [&'static str] {
         "action" | "query" => &["name", "access", "input"],
         "importer" => &["name", "access", "into", "row"],
         "exporter" => &["name", "access", "from", "columns"],
-        "document" => &["name", "access", "write", "table"],
+        "sharedText" => &["name", "access", "write", "table"],
         "job" => &["name", "cron"],
         "schedule" | "workflow" => &["name", "input"],
         "compute" => &["name", "tools", "script", "input"],
@@ -230,7 +230,7 @@ fn family_folder(function: &str) -> Option<&'static [&'static str]> {
         "webhook" | "mail" | "receivedMail" | "trigger" => &["triggers/"],
         "importer" => &["imports/"],
         "exporter" => &["exports/"],
-        "document" => &["documents/"],
+        "sharedText" => &["texts/"],
         "workflow" => &["workflows/"],
         "compute" => &["computes/"],
         "message" => &["messages/"],
@@ -252,7 +252,7 @@ fn family_folder(function: &str) -> Option<&'static [&'static str]> {
 /// The skeleton kind of a declaration (worker/1 `DefinitionKind`), when it has one.
 fn skeleton_kind(function: &str) -> Option<&'static str> {
     Some(match function {
-        "action" | "importer" | "exporter" | "document" => "action",
+        "action" | "importer" | "exporter" | "sharedText" => "action",
         "query" => "query",
         "job" => "job",
         "page" => "page",
@@ -549,7 +549,7 @@ fn check_fields(decls: &[Decl<'_>], findings: &mut Vec<Finding>) {
                 }
                 if matches!(
                     d.function,
-                    "action" | "query" | "importer" | "exporter" | "document" | "route"
+                    "action" | "query" | "importer" | "exporter" | "sharedText" | "route"
                 ) && o.get("description").is_none()
                 {
                     findings.push(
@@ -732,7 +732,7 @@ fn check_names(decls: &[Decl<'_>], findings: &mut Vec<Finding>) {
         let Some(name) = &d.name else { continue };
         if matches!(
             d.function,
-            "action" | "query" | "importer" | "exporter" | "document" | "route"
+            "action" | "query" | "importer" | "exporter" | "sharedText" | "route"
         ) {
             let folder = &d.folder;
             if folder != "app" && !name.starts_with(&format!("{folder}.")) {
@@ -1097,7 +1097,7 @@ fn check_access(decls: &[Decl<'_>], levels: &HashSet<String>, findings: &mut Vec
     for d in decls {
         if !matches!(
             d.function,
-            "action" | "query" | "importer" | "exporter" | "document" | "route" | "page" | "view"
+            "action" | "query" | "importer" | "exporter" | "sharedText" | "route" | "page" | "view"
         ) {
             continue;
         }
@@ -1901,7 +1901,7 @@ fn build_manifest(
     for d in decls {
         let Some(name) = d.name.clone() else { continue };
         match d.function {
-            "action" | "query" | "importer" | "exporter" | "document" => {
+            "action" | "query" | "importer" | "exporter" | "sharedText" => {
                 let mut a = Map::new();
                 a.insert("module".to_owned(), json!(d.module()));
                 insert_opt(&mut a, "description", d.field("description"));
@@ -1914,7 +1914,7 @@ fn build_manifest(
                     }),
                 );
                 insert_opt(&mut a, "access", d.field("access"));
-                if d.function == "document" {
+                if d.function == "sharedText" {
                     // The SDK gives both schemas, and its changes are told on a channel. Only the
                     // pages speak its format.
                     for field in ["input", "output"] {
@@ -2231,7 +2231,7 @@ fn build_manifest(
     {
         accept_transfers(&mut resources);
     }
-    if decls.iter().any(|d| d.function == "document") {
+    if decls.iter().any(|d| d.function == "sharedText") {
         // What `saved` does waits there.
         resources.entry("queue").or_insert(json!({}));
     }

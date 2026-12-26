@@ -1,12 +1,12 @@
-// The documents that several people edit: what is kept, who may open them, what the app reads.
+// The texts that several people edit: what is kept, who may open them, what the app reads.
 import { prosemirrorJSONToYDoc, yXmlFragmentToProsemirrorJSON } from "@tiptap/y-tiptap";
 import { Schema } from "prosemirror-model";
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
 
-import { action, app, document, one, table, z, type RichText } from "./index.ts";
+import { action, app, sharedText, one, table, z, type RichText } from "./index.ts";
 import { fromBase64, toBase64 } from "./runtime/base64.ts";
-import { FIELD, richTextOf, wordsOf, writeRichText } from "./runtime/document-text.ts";
+import { FIELD, richTextOf, wordsOf, writeRichText } from "./runtime/rich-text.ts";
 
 import { testApp } from "./testing.ts";
 
@@ -34,7 +34,7 @@ const paragraph = (text: string): RichText => ({
   content: [{ type: "text", text }],
 });
 const runs: { id: string; people: string[] }[] = [];
-const body = document(
+const body = sharedText(
   {
     name: "pages.body",
     description: "The text of a page.",
@@ -138,7 +138,7 @@ const sql = async (t: App, text: string) => {
   return (answer.result as { rows: unknown[][] }).rows;
 };
 
-describe("a document", () => {
+describe("a text", () => {
   it("merges what two people wrote at the same time, and tells it on its channel", async () => {
     const t = mount();
     await page(t);
@@ -204,7 +204,7 @@ describe("a document", () => {
       },
     );
     const seen: unknown[] = [];
-    const text = document(
+    const text = sharedText(
       { name: "pages.body", description: "It.", access: "read", write: "write", table: "pages" },
       { saved: async ({ id }, ctx) => void seen.push(await ctx["pages"].get(id)) },
     );
@@ -243,7 +243,7 @@ describe("a document", () => {
     await page(t);
     for (const update of ["!!", toBase64(new Uint8Array([9, 9, 9, 9]))])
       await expect(edit(t, update)).rejects.toMatchObject({ code: "INVALID_INPUT" });
-    expect(await sql(t, "SELECT count(*) FROM _sf_doc_update")).toEqual([[0]]);
+    expect(await sql(t, "SELECT count(*) FROM _sf_text_update")).toEqual([[0]]);
   });
 
   it("puts its changes together when they are many, and loses none", async () => {
@@ -251,7 +251,7 @@ describe("a document", () => {
     await page(t);
     const doc = new Y.Doc();
     for (let i = 0; i < 130; i += 1) await edit(t, typed(doc, `Line ${i}`));
-    const [[rows]] = (await sql(t, "SELECT count(*) FROM _sf_doc_update")) as [[number]];
+    const [[rows]] = (await sql(t, "SELECT count(*) FROM _sf_text_update")) as [[number]];
     expect(rows).toBeLessThan(40);
     expect(wordsIn((await open(t)).update)).toHaveLength(130);
   });
@@ -261,7 +261,7 @@ describe("a document", () => {
     await page(t);
     const doc = new Y.Doc();
     for (let i = 0; i < 4; i += 1) await edit(t, typed(doc, String(i).repeat(700_000)));
-    const sizes = (await sql(t, "SELECT part, length(data) FROM _sf_doc_update ORDER BY id")) as [
+    const sizes = (await sql(t, "SELECT part, length(data) FROM _sf_text_update ORDER BY id")) as [
       number | null,
       number,
     ][];
@@ -304,8 +304,8 @@ describe("a document", () => {
     await edit(t, typed(new Y.Doc(), "Gone"));
     await edit(t, typed(new Y.Doc(), "Stays"), "p2");
     await t.run(remove, { id: "s1" });
-    expect(await sql(t, "SELECT key FROM _sf_doc")).toEqual([["p2"]]);
-    expect(await sql(t, "SELECT key FROM _sf_doc_update")).toEqual([["p2"]]);
+    expect(await sql(t, "SELECT key FROM _sf_text")).toEqual([["p2"]]);
+    expect(await sql(t, "SELECT key FROM _sf_text_update")).toEqual([["p2"]]);
   });
 
   it("forgets a person erased before `saved` ran", async () => {
@@ -314,7 +314,7 @@ describe("a document", () => {
     runs.length = 0;
     await edit(person(t, "ada"), typed(new Y.Doc(), "One"));
     await t.people.erase("ada");
-    expect(await sql(t, 'SELECT "table", people FROM _sf_doc')).toEqual([
+    expect(await sql(t, 'SELECT "table", people FROM _sf_text')).toEqual([
       ["pages", '{"per_former":1}'],
     ]);
     await t.clock.advance("10 seconds");
@@ -337,7 +337,7 @@ describe("a document", () => {
   });
 });
 
-describe("the text of a document", () => {
+describe("the words of a text", () => {
   const schema = new Schema({
     nodes: {
       doc: { content: "block+" },

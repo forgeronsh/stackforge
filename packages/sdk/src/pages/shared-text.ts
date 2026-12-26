@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
 /*
- * The page's side of a `document()`: a copy of the document (Yjs) that the editor changes, kept
- * the same as the app's. What the person writes is sent a few times a second to the document's
+ * The page's side of a `sharedText()`: a copy of the text (Yjs) that the editor changes, kept
+ * the same as the app's. What the person writes is sent a few times a second to the text's
  * action; what others write arrives on its realtime channel. Without a network the person keeps
  * writing, and everything is sent once it is back: a change sent twice counts once.
  */
@@ -17,11 +17,11 @@ import {
 import * as Y from "yjs";
 
 import { fromBase64, toBase64 } from "../runtime/base64.ts";
-import { DOCUMENT_EVENTS, channelOf } from "../runtime/document-channel.ts";
+import { TEXT_EVENTS, channelOf } from "../runtime/shared-text-channel.ts";
 import { ApiError, action } from "./client.ts";
 import { membersOf, realtime, type RealtimeFrame, type Where } from "./realtime.ts";
 
-export type DocumentStatus =
+export type SharedTextStatus =
   /** Not read yet. */
   | "loading"
   /** Everything the person wrote is in the app. */
@@ -31,11 +31,11 @@ export type DocumentStatus =
   | "offline"
   /** The app refuses what was written (`error` says why): it is only in this page. */
   | "refused"
-  /** The document is gone, or no longer shared with this person. */
+  /** The text is gone, or no longer shared with this person. */
   | "closed";
 
-export interface DocumentState {
-  status: DocumentStatus;
+export interface SharedTextState {
+  status: SharedTextStatus;
   /** Whether this person may write. */
   write: boolean;
   /** Who has it open, this person included. */
@@ -44,13 +44,13 @@ export interface DocumentState {
 }
 
 /** How a page reaches its app; a test gives its own. */
-export interface DocumentTransport {
+export interface SharedTextTransport {
   call(input: Record<string, unknown>, init: { keepalive?: boolean }): Promise<unknown>;
   subscribe(where: Where, listener: (frame: RealtimeFrame) => void): () => void;
   send(where: Where, event: string, data: Json): void;
 }
 
-export interface DocumentDelays {
+export interface SharedTextDelays {
   /** Between two sendings while others have it open. */
   together: number;
   /** The same, alone: nobody waits for it. */
@@ -62,7 +62,7 @@ export interface DocumentDelays {
   retry: number;
 }
 
-const DELAYS: DocumentDelays = {
+const DELAYS: SharedTextDelays = {
   together: 300,
   alone: 1000,
   cursor: 100,
@@ -101,16 +101,16 @@ interface Opened {
   key: string;
 }
 
-export class DocumentConnection {
+export class SharedTextConnection {
   readonly doc = new Y.Doc();
   /** Where everyone's cursor is, as the editors for Yjs expect it. */
   readonly awareness = new Awareness(this.doc);
   readonly #channel: string;
   readonly #id: string;
-  readonly #transport: DocumentTransport;
-  readonly #delays: DocumentDelays;
-  readonly #changed: (state: DocumentState) => void;
-  #state: DocumentState = { status: "loading", write: false, people: [], error: undefined };
+  readonly #transport: SharedTextTransport;
+  readonly #delays: SharedTextDelays;
+  readonly #changed: (state: SharedTextState) => void;
+  #state: SharedTextState = { status: "loading", write: false, people: [], error: undefined };
   #key: string | undefined;
   #leave: (() => void) | undefined;
   /** What the person wrote and the app does not have yet. */
@@ -130,9 +130,9 @@ export class DocumentConnection {
   constructor(
     name: string,
     id: string,
-    transport: DocumentTransport,
-    changed: (state: DocumentState) => void = () => undefined,
-    delays: Partial<DocumentDelays> = {},
+    transport: SharedTextTransport,
+    changed: (state: SharedTextState) => void = () => undefined,
+    delays: Partial<SharedTextDelays> = {},
   ) {
     this.#channel = channelOf(name);
     this.#id = id;
@@ -154,7 +154,7 @@ export class DocumentConnection {
     void this.read();
   }
 
-  get state(): DocumentState {
+  get state(): SharedTextState {
     return this.#state;
   }
 
@@ -257,15 +257,15 @@ export class DocumentConnection {
     this.#leave = undefined;
   }
 
-  #say(change: Partial<DocumentState>): void {
+  #say(change: Partial<SharedTextState>): void {
     const next = { ...this.#state, ...change };
-    const keys = Object.keys(change) as (keyof DocumentState)[];
+    const keys = Object.keys(change) as (keyof SharedTextState)[];
     if (keys.every((key) => next[key] === this.#state[key])) return;
     this.#state = next;
     this.#changed(next);
   }
 
-  #settled(write: boolean): DocumentStatus {
+  #settled(write: boolean): SharedTextStatus {
     return write && this.#waiting ? "saving" : "saved";
   }
 
@@ -297,7 +297,7 @@ export class DocumentConnection {
     if (code === "FORBIDDEN" || code === "TOO_LARGE" || code === "INVALID_INPUT") {
       this.#say({ status: "refused", error });
       if (code !== "FORBIDDEN") return;
-      // The right to write may be gone, or the whole document: it is read again below.
+      // The right to write may be gone, or the whole text: it is read again below.
     } else this.#say({ status: this.#state.status === "loading" ? "loading" : "offline", error });
     this.#readLater(Math.min(MAX_RETRY_MS, this.#delays.retry * 2 ** this.#failures));
     this.#failures += 1;
@@ -326,7 +326,7 @@ export class DocumentConnection {
     // What was written between the reading and the joining, or while the connection was lost.
     if (frame.t === "joined") void this.read();
     if (frame.t === "error" && JOIN_REFUSED.has(frame.code)) {
-      // The document moved on meanwhile, or the host could not tell: ask again from the start.
+      // The text moved on meanwhile, or the host could not tell: ask again from the start.
       this.#leave?.();
       this.#leave = undefined;
       this.#key = undefined;
@@ -335,14 +335,14 @@ export class DocumentConnection {
     if (frame.t !== "message") return;
     const { event, data, from } = frame;
     const { update } = (data ?? {}) as { update?: unknown };
-    // Anyone who listens may send on the channel: only the app says what the document is.
-    if (from === null && event === DOCUMENT_EVENTS.moved) void this.read();
-    if (from === null && event === DOCUMENT_EVENTS.edit) {
+    // Anyone who listens may send on the channel: only the app says what the text is.
+    if (from === null && event === TEXT_EVENTS.moved) void this.read();
+    if (from === null && event === TEXT_EVENTS.edit) {
       if (typeof update === "string") Y.applyUpdate(this.doc, fromBase64(update), this);
       // Too big for a message, or made after a change this page never got.
       if (typeof update !== "string" || this.doc.store.pendingStructs !== null) void this.read();
     }
-    if (from !== null && event === DOCUMENT_EVENTS.cursor && typeof update === "string")
+    if (from !== null && event === TEXT_EVENTS.cursor && typeof update === "string")
       this.#point(from, update);
   }
 
@@ -387,19 +387,19 @@ export class DocumentConnection {
   #sendCursor(): void {
     if (this.#key === undefined || !this.#together) return;
     const update = toBase64(encodeAwarenessUpdate(this.awareness, [this.doc.clientID]));
-    this.#transport.send({ channel: this.#channel, key: this.#key }, DOCUMENT_EVENTS.cursor, {
+    this.#transport.send({ channel: this.#channel, key: this.#key }, TEXT_EVENTS.cursor, {
       update,
     });
   }
 }
 
-/** A connection of this page to the document `id` of the app's `document()` named `name`. */
-export function connectDocument(
+/** A connection of this page to the text `id` of the app's `sharedText()` named `name`. */
+export function connectSharedText(
   name: string,
   id: string,
-  changed: (state: DocumentState) => void,
-): DocumentConnection {
-  const connection = new DocumentConnection(
+  changed: (state: SharedTextState) => void,
+): SharedTextConnection {
+  const connection = new SharedTextConnection(
     name,
     id,
     {

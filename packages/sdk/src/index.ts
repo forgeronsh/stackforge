@@ -222,13 +222,13 @@ export {
   type RouteOptions,
 } from "./route.ts";
 export {
-  document,
-  type DocumentCode,
-  type DocumentDefinition,
-  type DocumentOptions,
-  type DocumentRight,
+  sharedText,
+  type SharedTextCode,
+  type SharedTextDefinition,
+  type SharedTextOptions,
+  type SharedTextRight,
   type RichText,
-} from "./document.ts";
+} from "./shared-text.ts";
 export {
   exporter,
   importer,

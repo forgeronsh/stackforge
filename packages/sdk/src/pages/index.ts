@@ -28,7 +28,11 @@ import type { PageDefinition } from "../declarations.ts";
 import { createHooks } from "../hooks.ts";
 import { membersOf, realtime, type PresenceMember, type RealtimeFrame } from "./realtime.ts";
 import { action, query } from "./client.ts";
-import { connectDocument, type DocumentConnection, type DocumentState } from "./document.ts";
+import {
+  connectSharedText,
+  type SharedTextConnection,
+  type SharedTextState,
+} from "./shared-text.ts";
 import { withBase, withoutBase } from "./base.ts";
 import { compile, match } from "./router.ts";
 import { Shell } from "./shell.ts";
@@ -232,18 +236,18 @@ export function usePresence(
   return members;
 }
 
-// Documents.
+// Shared texts.
 
-export type { DocumentState, DocumentStatus } from "./document.ts";
+export type { SharedTextState, SharedTextStatus } from "./shared-text.ts";
 
-export interface OpenDocument extends DocumentState {
-  /** The document (Yjs), for the editor; `null` until it was read once. */
-  doc: DocumentConnection["doc"] | null;
+export interface OpenText extends SharedTextState {
+  /** The text (Yjs), for the editor; `null` until it was read once. */
+  doc: SharedTextConnection["doc"] | null;
   /** What Tiptap's CollaborationCaret takes, to show everyone's cursor. */
-  provider: Pick<DocumentConnection, "awareness"> | null;
+  provider: Pick<SharedTextConnection, "awareness"> | null;
 }
 
-const NOT_OPEN: OpenDocument = {
+const NOT_OPEN: OpenText = {
   status: "loading",
   write: false,
   people: [],
@@ -253,25 +257,25 @@ const NOT_OPEN: OpenDocument = {
 };
 
 /**
- * Opens a `document()` of the app while the component is shown, with those who have it open:
- * `const body = useDocument("pages.body", page.id)`. Give `body.doc` to an editor for Yjs once it
+ * Opens a `sharedText()` of the app while the component is shown, with those who have it open:
+ * `const body = useSharedText("pages.body", page.id)`. Give `body.doc` to an editor for Yjs once it
  * is there, and let the person type when `body.write`. What is written is saved by itself.
  */
-export function useDocument(name: string, id: string): OpenDocument {
-  const [open, setOpen] = useState<{ of: string; state: OpenDocument }>();
+export function useSharedText(name: string, id: string): OpenText {
+  const [open, setOpen] = useState<{ of: string; state: OpenText }>();
   const of = `${name}/${id}`;
   useEffect(() => {
-    let connection: DocumentConnection | undefined;
-    const show = (state: DocumentState) => {
+    let connection: SharedTextConnection | undefined;
+    const show = (state: SharedTextState) => {
       if (connection === undefined) return;
       const shown =
         state.status === "loading" ? NOT_OPEN : { doc: connection.doc, provider: connection };
-      setOpen({ of, state: { ...shown, ...state } as OpenDocument });
+      setOpen({ of, state: { ...shown, ...state } as OpenText });
     };
-    connection = connectDocument(name, id, show);
+    connection = connectSharedText(name, id, show);
     return () => connection.close();
   }, [name, id, of]);
-  // Another document was asked for since: what is open is not this one.
+  // Another text was asked for since: what is open is not this one.
   return open?.of === of ? open.state : NOT_OPEN;
 }
 

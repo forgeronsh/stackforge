@@ -1,7 +1,7 @@
 import * as Y from "yjs";
 
 /*
- * Between the document of an editor (ProseMirror, so Tiptap) and what Yjs keeps of it, without
+ * Between the text of an editor (ProseMirror, so Tiptap) and what Yjs keeps of it, without
  * the schema of the editor: the same shapes as `@tiptap/y-tiptap`, which the editor uses.
  */
 
@@ -54,7 +54,7 @@ function nodesOf(parent: Y.XmlFragment, depth = 0): RichText[] {
   });
 }
 
-/** The document an editor would show. */
+/** The text an editor would show. */
 export const richTextOf = (doc: Y.Doc): RichText => ({
   type: "doc",
   content: nodesOf(doc.getXmlFragment(FIELD)),

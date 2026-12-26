@@ -1,18 +1,18 @@
-// Several people on the same document, each with the real page side, on a real app (testApp).
+// Several people on the same text, each with the real page side, on a real app (testApp).
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 
-import { action, app, document, table, z } from "../index.ts";
-import { FIELD, richTextOf, wordsOf } from "../runtime/document-text.ts";
+import { action, app, sharedText, table, z } from "../index.ts";
+import { FIELD, richTextOf, wordsOf } from "../runtime/rich-text.ts";
 import { isStackforgeError } from "../errors.ts";
 import { testApp, type TestApp } from "../testing.ts";
 import { ApiError } from "./client.ts";
-import { DocumentConnection } from "./document.ts";
+import { SharedTextConnection } from "./shared-text.ts";
 import type { RealtimeFrame } from "./realtime.ts";
 
 const wiki = app({ id: "moreau.wiki", name: "Wiki", modules: ["pages"] } as never);
 const pages = table("pages", { row: z.object({ id: z.string(), only: z.string().nullable() }) });
-const body = document(
+const body = sharedText(
   { name: "pages.body", description: "The text.", access: "read", write: "write", table: "pages" },
   {
     open: async ({ id }, ctx) => {
@@ -50,7 +50,7 @@ async function mount(): Promise<TestApp> {
 function pageOf(t: TestApp, id: string, levels = ["read", "write"]) {
   const as = t.as({ id, levels });
   const network = { up: true, calls: [] as string[], lost: 0, refuses: false };
-  const connection = new DocumentConnection(
+  const connection = new SharedTextConnection(
     "pages.body",
     "p1",
     {
@@ -129,7 +129,7 @@ const ready = (...all: ReturnType<typeof pageOf>[]) =>
     }
   });
 
-describe("a document open in several pages", () => {
+describe("a text open in several pages", () => {
   it("shows each one what the others write, and says when it is saved", async () => {
     const t = await mount();
     const [ada, bob, eve] = ["ada", "bob", "eve"].map((id) => pageOf(t, id)) as [

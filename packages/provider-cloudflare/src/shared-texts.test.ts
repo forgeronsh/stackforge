@@ -8,10 +8,10 @@ import { bundle, entryOf, root } from "../test/bundle.ts";
 import { startWorkerd, type Workerd } from "./testing.ts";
 
 const APP = `
-import { action, app, document, query, table, z } from ${JSON.stringify(join(root, "packages/sdk/src/index.ts"))};
+import { action, app, sharedText, query, table, z } from ${JSON.stringify(join(root, "packages/sdk/src/index.ts"))};
 export const wiki = app({ id: "local.wiki", name: "Wiki", modules: ["pages"] });
 export const pages = table("pages", { row: z.object({ id: z.string(), text: z.string() }) });
-export const body = document(
+export const body = sharedText(
   { name: "pages.body", description: "The text.", access: "read", write: "write", table: "pages" },
   { saved: async ({ id }, ctx) => { await ctx.pages.patch(id, { text: await body.text(ctx, id) }); } },
 );
@@ -47,7 +47,7 @@ const open = (now: string) =>
     body: JSON.stringify({
       recording: "host-api/1",
       name: "wiki",
-      description: "an app with a document",
+      description: "an app with a text",
       now,
       app: { id: "local.wiki", version: "0.1.0" },
       resources: [
@@ -77,7 +77,7 @@ afterAll(async () => {
 });
 
 /**
- * What someone who opened an empty document adds to it, in the format of Yjs: client `client`
+ * What someone who opened an empty text adds to it, in the format of Yjs: client `client`
  * puts one paragraph, whose text is `text` (short ASCII).
  */
 function typed(client: number, text: string): string {
@@ -93,7 +93,7 @@ function typed(client: number, text: string): string {
   ]).toString("base64");
 }
 
-describe("a document in workerd", () => {
+describe("a text in workerd", () => {
   it("keeps what twenty people write at the same time", async () => {
     await run("pages.add", { id: "p1" });
     const people = Array.from({ length: 20 }, (_, i) => i + 1);

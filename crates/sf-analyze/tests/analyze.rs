@@ -610,7 +610,7 @@ fn an_importer_is_an_action_with_a_workflow_and_the_files_it_takes() {
 }
 
 #[test]
-fn a_document_is_an_action_and_the_channel_its_changes_are_told_on() {
+fn a_shared_text_is_an_action_and_the_channel_its_changes_are_told_on() {
     let source = |path: &str, text: &str| SourceFile {
         path: path.to_owned(),
         text: format!("{text}\n"),
@@ -626,9 +626,9 @@ fn a_document_is_an_action_and_the_channel_its_changes_are_told_on() {
                 "import { module } from \"@stackforge/sdk\";\nexport default module({ name: \"pages\" });",
             ),
             source(
-                "modules/pages/documents/body.document.ts",
+                "modules/pages/texts/body.text.ts",
                 &format!(
-                    "import {{ document }} from \"@stackforge/sdk\";\nexport const body = document({{ name: \"pages.body\", description: \"The text of a page.\", access: \"read\", {options} }}, {{ saved: async ({{ id }}, {{ pages }}) => {{}} }});"
+                    "import {{ sharedText }} from \"@stackforge/sdk\";\nexport const body = sharedText({{ name: \"pages.body\", description: \"The text of a page.\", access: \"read\", {options} }}, {{ saved: async ({{ id }}, {{ pages }}) => {{}} }});"
                 ),
             ),
         ]
